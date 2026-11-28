@@ -33,9 +33,10 @@
 ///
 /// **`self` is informational.** It is Apogee's own read-only tools and
 /// status reads served over stdio (`apogee mcp serve`, 54a), listed with the
-/// entry another MCP host takes. Registered into Apogee it would serve Apogee
-/// the tools it already has natively, so `--from self` is refused with that
-/// reason.
+/// entry another MCP host takes -- and (58c) the entry a coding host takes,
+/// `mcp serve --profile knowledge`, which leaves out the file and git tools
+/// that host has. Registered into Apogee it would serve Apogee the tools it
+/// already has natively, so `--from self` is refused with that reason.
 namespace apogee::operations {
 
 /// What `mcp list` and the shell's MCP view say with no server configured:
@@ -61,6 +62,10 @@ struct McpPreset {
     /// preset in `mcp presets`, after `create --from`'s "Test it" line and as
     /// the document's `note` (56d) -- empty for most.
     std::string_view note{};
+    /// The `mcp serve --profile` a coding host's entry runs (58c), or empty
+    /// when the preset has no such entry -- `self` alone: `knowledge`, the
+    /// same server without the file and git tools a coding host has.
+    std::string_view coding_host_profile{};
 };
 
 /// The presets, in the order `mcp presets` lists them.
@@ -119,6 +124,12 @@ struct McpPresetResolution {
 /// The server entry another MCP host takes: `{"command": ..., "args": [...]}`.
 [[nodiscard]] nlohmann::json mcp_host_entry(const McpPresetResolution& resolution);
 
+/// The server entry a coding host takes (58c): `mcp_host_entry`'s command
+/// and arguments with `--profile <preset.coding_host_profile>` after them;
+/// null when the preset has no coding host's entry.
+[[nodiscard]] nlohmann::json mcp_coding_host_entry(const McpPreset& preset,
+                                                   const McpPresetResolution& resolution);
+
 /// The configured server that runs Xcode's bridge -- `xcrun mcpbridge`, or
 /// `mcpbridge` by its path -- or empty: what `check`'s `mcpbridge` row names
 /// as registered (56d).
@@ -127,7 +138,8 @@ struct McpPresetResolution {
 /// `mcp presets --output-format json`: `{"object": "list", "data": [...]}`,
 /// one row per preset -- its facts, what it registers here, whether it can
 /// run and why not, the `--from` line or the refusal, its `note` when it has
-/// one, and another host's entry.
+/// one, and another host's entry -- and, since 58c, a coding host's entry
+/// (`coding_host_entry`) where it has one.
 [[nodiscard]] nlohmann::json mcp_presets_document(const McpPresetHost& host);
 
 }  // namespace apogee::operations

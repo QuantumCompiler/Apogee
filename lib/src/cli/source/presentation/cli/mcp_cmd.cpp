@@ -255,8 +255,16 @@ void bind_presets(CLI::App& parent, const RootContext& context) {
                 }
             } else {
                 std::cout << indent << "for another MCP host: \"" << preset.server_name
-                          << "\": " << operations::mcp_host_entry(resolution).dump() << "\n"
-                          << indent
+                          << "\": " << operations::mcp_host_entry(resolution).dump() << "\n";
+                // 58c: both entries, the full one and the coding host's.
+                if (const nlohmann::json coding =
+                        operations::mcp_coding_host_entry(preset, resolution);
+                    !coding.is_null()) {
+                    std::cout << indent
+                              << "for a coding host, without the file and git tools it has: \""
+                              << preset.server_name << "\": " << coding.dump() << "\n";
+                }
+                std::cout << indent
                           << "not registered into Apogee: it already has these tools natively\n";
             }
             if (!resolution.runnable()) {
@@ -333,8 +341,9 @@ void bind_enable(CLI::App& parent, const RootContext& context, bool enabled) {
 }
 
 /// One server behind both spellings: `mcp serve` and its alias.
-void serve_or_fail(const RootContext& context) {
-    const int status = serve_mcp(context, std::cin, std::cout, std::cerr);
+void serve_or_fail(const RootContext& context,
+                   const ServeProfile& profile = serve_profiles().front()) {
+    const int status = serve_mcp(context, std::cin, std::cout, std::cerr, profile);
     if (status != 0) {
         throw CLI::RuntimeError(status);
     }
@@ -358,8 +367,25 @@ void bind_serve(CLI::App& parent, const RootContext& context) {
         "embed the query through the collection's embedder: one small call per search, which a "
         "paid embedder bills, as a chat's search does; so may knowledge_query, through the "
         "records' embedder, and never a rerank judge. "
+        "With --profile knowledge, for a coding host such as Claude Code, it serves the same "
+        "tools without the file and git reads that host already has: notes, document search, "
+        "graph navigation, every read above, and complete where listed. "
         "The entry a host takes: apogee mcp presets.");
-    cmd->callback([&context]() { serve_or_fail(context); });
+    // 58c: the profiles are one table (`serve_profiles`); the help, the
+    // check and the completion all read it.
+    std::string profiles;
+    for (const ServeProfile& each : serve_profiles()) {
+        profiles += std::string{profiles.empty() ? "" : ", or "} + std::string{each.name} + " (" +
+                    std::string{each.summary} + ")";
+    }
+    auto profile = std::make_shared<std::string>(kServeProfileAll);
+    cmd->add_option("--profile", *profile, "Which tools to serve: " + profiles)
+        ->check(CLI::IsMember(serve_profile_names()))
+        ->capture_default_str();
+    cmd->callback([&context, profile]() {
+        // The check above took only a profile's word.
+        serve_or_fail(context, *find_serve_profile(*profile));
+    });
 }
 
 }  // namespace

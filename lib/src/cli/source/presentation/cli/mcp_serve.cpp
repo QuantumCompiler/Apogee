@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <limits>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -219,7 +220,58 @@ private:
     std::ostream& out_;
 };
 
+// ---- the profiles (58c): the one table -----------------------------------
+// Every native toolset is placed in each profile, kept or dropped; the test
+// holds the two lists to `tools::toolset_names()`, so a toolset added later
+// is placed here before any profile serves it.
+
+constexpr std::array<std::string_view, 6> kAllKeeps{tools::kFsToolset,  tools::kShellToolset,
+                                                    tools::kGitToolset, tools::kNotesToolset,
+                                                    tools::kRagToolset, tools::kGraphToolset};
+
+/// Apogee's own: its notes store, document search and graph navigation.
+constexpr std::array<std::string_view, 3> kKnowledgeKeeps{tools::kNotesToolset, tools::kRagToolset,
+                                                          tools::kGraphToolset};
+
+/// What a coding host has of its own (the spike's W4): the file and git
+/// reads, and a shell -- which serves no tool in either profile, since
+/// `run_command` writes, but is the host's all the same.
+constexpr std::array<std::string_view, 3> kKnowledgeDrops{tools::kFsToolset, tools::kShellToolset,
+                                                          tools::kGitToolset};
+
+constexpr std::array<ServeProfile, 2> kProfiles{{
+    {.name = kServeProfileAll,
+     .summary = "every tool, the default",
+     .kept = kAllKeeps,
+     .dropped = {}},
+    {.name = kServeProfileKnowledge,
+     .summary = "for a coding host, the same tools without the file and git tools it already has",
+     .kept = kKnowledgeKeeps,
+     .dropped = kKnowledgeDrops},
+}};
+
 }  // namespace
+
+std::span<const ServeProfile> serve_profiles() noexcept {
+    return kProfiles;
+}
+
+const ServeProfile* find_serve_profile(std::string_view name) noexcept {
+    for (const ServeProfile& profile : kProfiles) {
+        if (profile.name == name) {
+            return &profile;
+        }
+    }
+    return nullptr;
+}
+
+std::vector<std::string> serve_profile_names() {
+    std::vector<std::string> names;
+    for (const ServeProfile& profile : kProfiles) {
+        names.emplace_back(profile.name);
+    }
+    return names;
+}
 
 std::span<const std::string_view> status_read_names() noexcept {
     return kStatusReads;
@@ -930,7 +982,8 @@ std::string server_instructions(const ServerInventory& inventory) {
     }
 }
 
-int serve_mcp(const RootContext& context, std::istream& in, std::ostream& out, std::ostream& err) {
+int serve_mcp(const RootContext& context, std::istream& in, std::ostream& out, std::ostream& err,
+              const ServeProfile& profile) {
     // The native toolsets only, never the MCP registry: a config that
     // listed this very command as a server would otherwise spawn itself
     // without end.
@@ -958,6 +1011,13 @@ int serve_mcp(const RootContext& context, std::istream& in, std::ostream& out, s
     options.harness = &models.harness();
     options.fs_root = harness::expand_env(config.tools.fs_root);
     options.disabled = config.tools.disabled;
+    // The profile only drops whole toolsets (58c), beside what the config
+    // switched off: a tool it keeps is registered exactly as the full set's.
+    for (const std::string_view toolset : profile.dropped) {
+        if (std::ranges::find(options.disabled, toolset) == options.disabled.end()) {
+            options.disabled.emplace_back(toolset);
+        }
+    }
     tools::register_native_toolsets(registry, options);
     // search_documents resolves its retriever as chat's tool does -- the
     // collection's embedder asked of the providers (54b) -- so they are

@@ -22,8 +22,8 @@
 namespace apogee::tools {
 namespace {
 
-constexpr std::array<std::string_view, 6> kToolsetNames{"fs",    "shell", "git",
-                                                        "notes", "rag",   "graph"};
+constexpr std::array<std::string_view, 6> kToolsetNames{
+    kFsToolset, kShellToolset, kGitToolset, kNotesToolset, kRagToolset, kGraphToolset};
 
 constexpr std::array<std::string_view, 6> kDestructiveTools{
     "write_file", "edit_file", "delete_file", "run_command", "write_note", "delete_note"};
@@ -70,15 +70,15 @@ std::span<const std::string_view> destructive_tool_names() noexcept {
 }
 
 void register_native_toolsets(agent::ToolRegistry& registry, const ToolsetOptions& options) {
-    if (!disabled(options, "fs")) {
+    if (!disabled(options, kFsToolset)) {
         register_fs_tools(registry, effective_fs_root(options.fs_root).path, options.read_limit);
     }
     // Shell and git start programs: where this build cannot, they are not
     // offered at all (57k), as web_search is not without an instance.
-    if (options.child_processes && !disabled(options, "shell")) {
+    if (options.child_processes && !disabled(options, kShellToolset)) {
         register_shell_tool(registry, effective_cwd(options), options.shell_timeout);
     }
-    if (options.child_processes && !disabled(options, "git")) {
+    if (options.child_processes && !disabled(options, kGitToolset)) {
         GitOptions git;
         git.timeout = options.git_timeout;
         git.working_directory = effective_cwd(options);
@@ -88,14 +88,14 @@ void register_native_toolsets(agent::ToolRegistry& registry, const ToolsetOption
         git.live_review = options.live_review;
         register_git_tools(registry, git);
     }
-    if (!disabled(options, "notes")) {
+    if (!disabled(options, kNotesToolset)) {
         register_notes_tools(registry,
                              options.notes_dir.empty() ? harness::notes_dir() : options.notes_dir);
     }
-    if (!disabled(options, "rag")) {
+    if (!disabled(options, kRagToolset)) {
         register_rag_tools(registry, options.harness, options.config);
     }
-    if (!disabled(options, "graph")) {
+    if (!disabled(options, kGraphToolset)) {
         // Read-only (27l): ungated, and served by `mcp serve` with the rest.
         register_graph_tools(registry, GraphToolsOptions{.config = options.config, .scope = {}});
     }
@@ -105,10 +105,10 @@ void register_native_toolsets(agent::ToolRegistry& registry, const ToolsetOption
     // with all of them.
     Environment environment;
     environment.working_directory = effective_cwd(options);
-    if (options.child_processes && !disabled(options, "shell")) {
+    if (options.child_processes && !disabled(options, kShellToolset)) {
         environment.shell = std::string{shell_program()};
     }
-    if (!disabled(options, "fs")) {
+    if (!disabled(options, kFsToolset)) {
         environment.fs_root = effective_fs_root(options.fs_root).path;
     }
     // The policy is read off the registry asking (26p), so it names only
@@ -166,7 +166,7 @@ std::string why_not_offered(std::string_view tool, bool child_processes) {
         return {};
     }
     const std::string toolset = toolset_of(tool);
-    if (toolset != "shell" && toolset != "git") {
+    if (toolset != kShellToolset && toolset != kGitToolset) {
         return {};
     }
     // The words `check`'s Tools section and `start_child` use (57k).

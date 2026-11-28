@@ -47,7 +47,39 @@
 ///
 /// **Additive.** Tools are only ever added, never renamed or removed: a host
 /// registered against an older Apogee keeps every tool it was offered.
+///
+/// **Two profiles** (58c): `--profile all`, the default and every spelling an
+/// older host was registered with, serves the whole set; `--profile
+/// knowledge`, for a coding host, serves it less the native toolsets that
+/// host already has -- the file and git reads -- so its model reads the
+/// project through its own tools and permissions. A profile only drops whole
+/// toolsets: a tool it keeps is the full set's own, listed and answered the
+/// same, and the reads and the calls the config lists are always kept.
 namespace apogee::commands {
+
+inline constexpr std::string_view kServeProfileAll = "all";
+inline constexpr std::string_view kServeProfileKnowledge = "knowledge";
+
+/// One profile `mcp serve --profile` takes (58c): its word, one line on who
+/// it is for, and the native toolsets (`tools::toolset_names()`) it serves
+/// and those it drops -- each toolset in exactly one of the two, so a toolset
+/// added later is placed in every profile before it is served by one.
+struct ServeProfile {
+    std::string_view name{};
+    std::string_view summary{};
+    std::span<const std::string_view> kept{};
+    std::span<const std::string_view> dropped{};
+};
+
+/// The profiles, in the order `--help` and completion offer them: the one
+/// table.
+[[nodiscard]] std::span<const ServeProfile> serve_profiles() noexcept;
+
+/// The profile named exactly `name`, or nullptr.
+[[nodiscard]] const ServeProfile* find_serve_profile(std::string_view name) noexcept;
+
+/// Every profile's word, for `--profile`'s check and its completion.
+[[nodiscard]] std::vector<std::string> serve_profile_names();
 
 inline constexpr std::string_view kModelsListRead = "models_list";
 inline constexpr std::string_view kModelsStatusRead = "models_status";
@@ -212,10 +244,13 @@ struct ServerInventory {
 [[nodiscard]] std::string server_instructions(const ServerInventory& inventory);
 
 /// What `apogee mcp serve` serves for `context`, read from `in` and answered
-/// on `out` until `in` ends: the native read-only tools, then the status
-/// reads, then the calls the config lists, narrated on `err` -- introduced
-/// by `server_instructions` over the setup as it starts (58a). Returns
-/// `serve_stdio`'s status, 0 at a clean end.
-int serve_mcp(const RootContext& context, std::istream& in, std::ostream& out, std::ostream& err);
+/// on `out` until `in` ends: the native read-only tools `profile` keeps (58c;
+/// the whole set by default), then the status reads, then the calls the
+/// config lists, narrated on `err` -- introduced by `server_instructions`
+/// over the setup as it starts (58a), so it names only what the profile
+/// serves. The profile's dropped toolsets join `tools.disabled`, never
+/// replacing it. Returns `serve_stdio`'s status, 0 at a clean end.
+int serve_mcp(const RootContext& context, std::istream& in, std::ostream& out, std::ostream& err,
+              const ServeProfile& profile = serve_profiles().front());
 
 }  // namespace apogee::commands

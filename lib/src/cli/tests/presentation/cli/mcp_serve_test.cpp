@@ -12,6 +12,7 @@
 #include <limits>
 #include <random>
 #include <set>
+#include <span>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -31,6 +32,7 @@
 #include "modelstore/sidecar.h"
 #include "modelstore/snapshot.h"
 #include "operations/collections.h"
+#include "operations/mcp_presets.h"
 #include "secrets/store.h"
 #include "support/cli_home.h"
 #include "support/env_guard.h"
@@ -66,6 +68,8 @@ struct Served {
     int code = -1;
     std::vector<nlohmann::json> frames;
     std::string err;
+    /// stdout as written, for a comparison byte for byte (58c).
+    std::string out;
 
     [[nodiscard]] const nlohmann::json& reply(int id) const {
         for (const nlohmann::json& frame : frames) {
@@ -97,6 +101,7 @@ struct Served {
         throw;
     }
     std::cin.rdbuf(old_in);
+    served.out = out;
     std::istringstream lines{out};
     std::string line;
     while (std::getline(lines, line)) {
@@ -1472,4 +1477,311 @@ TEST_CASE("under a custom root the no-config introduction names check without th
                                        "is missing, and each read answers with its own reason."));
     CHECK_THAT(text, !ContainsSubstring(root.path().string()));
     CHECK(text.find('/') == std::string::npos);
+}
+
+// ---- the coding-host profile (58c) ------------------------------------------
+
+namespace {
+
+/// The tools a coding host already has (58c's W4): the file reads, and the
+/// git reads where this build serves them (57k).
+[[nodiscard]] std::vector<std::string> host_duplicates() {
+    return {"read_file",  "list_directory", "search_files", "grep_files",
+            "git_status", "git_log",        "git_diff",     "git_show"};
+}
+
+[[nodiscard]] bool host_duplicate(const std::string& name) {
+    const std::vector<std::string> duplicates = host_duplicates();
+    return std::ranges::find(duplicates, name) != duplicates.end();
+}
+
+/// `tools` less the host's own, each kept entry as it was.
+[[nodiscard]] nlohmann::json without_host_duplicates(const nlohmann::json& tools) {
+    nlohmann::json kept = nlohmann::json::array();
+    for (const nlohmann::json& tool : tools) {
+        if (!host_duplicate(tool["name"].get<std::string>())) {
+            kept.push_back(tool);
+        }
+    }
+    return kept;
+}
+
+[[nodiscard]] std::vector<std::string_view> sorted(std::span<const std::string_view> words) {
+    std::vector<std::string_view> out{words.begin(), words.end()};
+    std::ranges::sort(out);
+    return out;
+}
+
+/// `mcp serve --profile knowledge`, the coding host's spelling.
+[[nodiscard]] std::vector<std::string> knowledge_spelling() {
+    return {"mcp", "serve", "--profile", "knowledge"};
+}
+
+}  // namespace
+
+TEST_CASE("the profiles are one table, and every toolset is placed in each",
+          "[cli][mcp][serve][58c]") {
+    // One table holds which toolsets each profile serves and which it drops:
+    // a toolset added later is in neither list, and fails here until placed.
+    const std::vector<std::string_view> every = sorted(apogee::tools::toolset_names());
+    std::vector<std::string_view> names;
+    for (const apogee::commands::ServeProfile& profile : apogee::commands::serve_profiles()) {
+        INFO(profile.name);
+        names.push_back(profile.name);
+        CHECK_FALSE(profile.summary.empty());
+        std::vector<std::string_view> placed{profile.kept.begin(), profile.kept.end()};
+        placed.insert(placed.end(), profile.dropped.begin(), profile.dropped.end());
+        std::ranges::sort(placed);
+        // Each toolset in exactly one of the two: none missing, none twice.
+        CHECK(placed == every);
+    }
+    CHECK(names == std::vector<std::string_view>{"all", "knowledge"});
+    CHECK(apogee::commands::serve_profile_names() == std::vector<std::string>{"all", "knowledge"});
+    CHECK(apogee::commands::kServeProfileAll == "all");
+    CHECK(apogee::commands::kServeProfileKnowledge == "knowledge");
+
+    // The full set drops nothing; the coding host's drops what it has.
+    const apogee::commands::ServeProfile* all = apogee::commands::find_serve_profile("all");
+    REQUIRE(all != nullptr);
+    CHECK(all->dropped.empty());
+    const apogee::commands::ServeProfile* knowledge =
+        apogee::commands::find_serve_profile("knowledge");
+    REQUIRE(knowledge != nullptr);
+    CHECK(sorted(knowledge->dropped) == std::vector<std::string_view>{"fs", "git", "shell"});
+    CHECK(sorted(knowledge->kept) == std::vector<std::string_view>{"graph", "notes", "rag"});
+    CHECK(apogee::commands::find_serve_profile("nope") == nullptr);
+    CHECK(apogee::commands::find_serve_profile("") == nullptr);
+    CHECK(apogee::commands::find_serve_profile("Knowledge") == nullptr);
+}
+
+TEST_CASE(
+    "the knowledge profile lists the full set less the file and git tools, as the full set "
+    "lists them",
+    "[cli][mcp][serve][58c]") {
+    const CallableFiles files;
+    const CliHome home{files.config({"local"})};
+    const Served full = serve(home, {"mcp", "serve"}, {initialize(), list_tools()});
+    const Served knowledge = serve(home, knowledge_spelling(), {initialize(), list_tools()});
+    INFO(full.err << knowledge.err);
+    REQUIRE(full.code == 0);
+    REQUIRE(knowledge.code == 0);
+    const nlohmann::json& every = full.reply(2)["result"]["tools"];
+    const nlohmann::json& kept = knowledge.reply(2)["result"]["tools"];
+
+    // A profile only removes whole toolsets: each tool it keeps is the full
+    // set's own entry -- its name, description, schema and hint -- in its
+    // place, and nothing else is listed.
+    CHECK(kept == without_host_duplicates(every));
+    const std::vector<std::string> names = names_in(kept);
+    for (const std::string& dropped : host_duplicates()) {
+        INFO(dropped);
+        CHECK(std::ranges::find(names, dropped) == names.end());
+    }
+    // The spike's 22 less the 8 is 14; with 58b's six reads and complete
+    // listed, 21 -- on every build: where no git read is served (57k), the
+    // full set lacks it too, so only the file reads leave it.
+    CHECK(names ==
+          std::vector<std::string>{"collection_info", "graph_explain",   "graph_neighbors",
+                                   "graph_path",      "graph_query",     "list_collections",
+                                   "list_notes",      "read_note",       "search_documents",
+                                   "models_list",     "models_status",   "train_status",
+                                   "train_versions",  "check",           "list_graphs",
+                                   "graph_stats",     "graph_report",    "knowledge_list",
+                                   "knowledge_info",  "knowledge_query", "complete"});
+    const bool git = apogee::tools::ToolsetOptions{}.child_processes;
+    CHECK(names_in(every).size() == names.size() + (git ? 8U : 4U));
+    // The server is the same server: its name and version.
+    CHECK(knowledge.reply(1)["result"]["serverInfo"] == full.reply(1)["result"]["serverInfo"]);
+}
+
+TEST_CASE("the full set is today's under every spelling: no flag, --profile all and the alias",
+          "[cli][mcp][serve][58c]") {
+    // An existing registration answers exactly as before (ADR 0006): the
+    // frames as written, byte for byte, whatever spelling started it.
+    const CallableFiles files;
+    const CliHome home{files.config({"local"})};
+    plant_shop(home);
+    plant_records();
+    const std::vector<nlohmann::json> handshake{initialize(), list_tools(), call(10, "list_notes"),
+                                                call(11, "models_status")};
+    const Served bare = serve(home, {"mcp", "serve"}, handshake);
+    const Served all = serve(home, {"mcp", "serve", "--profile", "all"}, handshake);
+    const Served alias = serve(home, {"__mcp-tools"}, handshake);
+    REQUIRE(bare.code == 0);
+    REQUIRE(all.code == 0);
+    REQUIRE(alias.code == 0);
+    CHECK_FALSE(bare.out.empty());
+    CHECK(all.out == bare.out);
+    CHECK(alias.out == bare.out);
+    CHECK(all.err == bare.err);
+
+    // Today's list by name and place: the native reads in the registry's
+    // order, the git four where served, the reads, then complete.
+    const bool git = apogee::tools::ToolsetOptions{}.child_processes;
+    std::vector<std::string> today{"collection_info"};
+    if (git) {
+        today.insert(today.end(), {"git_diff", "git_log", "git_show", "git_status"});
+    }
+    today.insert(
+        today.end(),
+        {"graph_explain",    "graph_neighbors", "graph_path",      "graph_query",   "grep_files",
+         "list_collections", "list_directory",  "list_notes",      "read_file",     "read_note",
+         "search_documents", "search_files",    "models_list",     "models_status", "train_status",
+         "train_versions",   "check",           "list_graphs",     "graph_stats",   "graph_report",
+         "knowledge_list",   "knowledge_info",  "knowledge_query", "complete"});
+    CHECK(names_in(bare.reply(2)["result"]["tools"]) == today);
+}
+
+TEST_CASE("a kept tool answers the same under either profile, and a dropped one is no tool",
+          "[cli][mcp][serve][58c]") {
+    const CallableFiles files;
+    const CliHome home{files.config({"local"})};
+    plant_shop(home);
+    plant_records();
+    const std::vector<nlohmann::json> calls{
+        call(10, "list_notes"),
+        call(11, "search_documents", {{"query", "checkout"}, {"collection", "notes"}}),
+        call(12, "list_collections"),
+        call(13, "graph_explain", {{"node", "checkout"}, {"graph", "shop"}}),
+        call(14, "models_status"),
+        call(15, "list_graphs"),
+        call(16, "knowledge_query", {{"question", "cancel button"}}),
+        call(17, "complete", {{"prompt", "hi"}, {"backend", "local"}}),
+        call(18, "list_directory", {{"path", "."}}),
+        call(19, "git_status"),
+        call(20, "read_file", {{"path", "anything.txt"}})};
+    const Served full = serve(home, {"mcp", "serve"}, calls);
+    const Served knowledge = serve(home, knowledge_spelling(), calls);
+    INFO(full.err << knowledge.err);
+    REQUIRE(full.code == 0);
+    REQUIRE(knowledge.code == 0);
+    for (int id = 10; id <= 17; ++id) {
+        INFO("call " << id);
+        const Answer whole = answer_of(full, id);
+        const Answer profiled = answer_of(knowledge, id);
+        CHECK_FALSE(whole.is_error);
+        CHECK(profiled.is_error == whole.is_error);
+        CHECK(profiled.text == whole.text);
+    }
+    // Not vacuous: the full set reads the folder.
+    CHECK_FALSE(answer_of(full, 18).is_error);
+    // The host's own tools are not served here: a call to one is no tool, as
+    // complete is where nothing lists it.
+    CHECK(answer_of(knowledge, 18).text == "Error: no such tool 'list_directory'");
+    CHECK(answer_of(knowledge, 19).text == "Error: no such tool 'git_status'");
+    CHECK(answer_of(knowledge, 20).text == "Error: no such tool 'read_file'");
+    for (const int id : {18, 19, 20}) {
+        CHECK(answer_of(knowledge, id).is_error);
+    }
+}
+
+TEST_CASE("the knowledge profile introduces itself naming no tool it drops",
+          "[cli][mcp][serve][58c][58a]") {
+    // 58a's introduction is composed from the tools the server lists, so the
+    // profile's flows into it: the same text, its native kinds the profile's.
+    const CallableFiles files;
+    const CliHome home{files.config({"local"})};
+    plant_shop(home);
+    plant_records();
+    const Served full = serve(home, {"mcp", "serve"}, {initialize()});
+    const Served knowledge = serve(home, knowledge_spelling(), {initialize(), list_tools()});
+    REQUIRE(full.code == 0);
+    REQUIRE(knowledge.code == 0);
+    const std::string text = instructions_of(knowledge);
+    INFO(text);
+    const bool git = apogee::tools::ToolsetOptions{}.child_processes;
+    std::string expected = instructions_of(full);
+    const std::string kinds = std::string{"native reads (files, "} + (git ? "git, " : "");
+    REQUIRE(expected.find(kinds) != std::string::npos);
+    expected.replace(expected.find(kinds), kinds.size(), "native reads (");
+    CHECK(text == expected);
+    CHECK_THAT(text, ContainsSubstring("native reads (notes, document search, graph navigation) "
+                                       "and Apogee's own reads"));
+    for (const std::string& dropped : host_duplicates()) {
+        INFO(dropped);
+        CHECK_THAT(text, !ContainsSubstring(dropped));
+    }
+    // Every tool it names is one the profile lists.
+    const std::vector<std::string> names = names_in(knowledge.reply(2)["result"]["tools"]);
+    for (const char* named : {"search_documents", "knowledge_query", "graph_query", "graph_path",
+                              "models_status", "complete", "list_collections", "list_graphs"}) {
+        INFO(named);
+        CHECK(std::ranges::find(names, named) != names.end());
+    }
+    CHECK(text.size() <= apogee::commands::kInstructionsBound);
+}
+
+TEST_CASE("a profile adds to tools.disabled, never replaces it", "[cli][mcp][serve][58c]") {
+    const CliHome home{std::string{kConfig} + "\ntools:\n  disabled: [graph]\n"};
+    const Served full = serve(home, {"mcp", "serve"}, {list_tools()});
+    const Served knowledge = serve(home, knowledge_spelling(), {list_tools()});
+    REQUIRE(full.code == 0);
+    REQUIRE(knowledge.code == 0);
+    const std::vector<std::string> every = names_in(full.reply(2)["result"]["tools"]);
+    const std::vector<std::string> names = names_in(knowledge.reply(2)["result"]["tools"]);
+    // The config's switch holds under both; the profile's on top of it.
+    CHECK(std::ranges::find(every, "graph_query") == every.end());
+    CHECK(std::ranges::find(names, "graph_query") == names.end());
+    CHECK(std::ranges::find(every, "read_file") != every.end());
+    CHECK(std::ranges::find(names, "read_file") == names.end());
+    CHECK(names == std::vector<std::string>{"collection_info", "list_collections", "list_notes",
+                                            "read_note", "search_documents", "models_list",
+                                            "models_status", "train_status", "train_versions",
+                                            "check", "list_graphs", "graph_stats", "graph_report",
+                                            "knowledge_list", "knowledge_info", "knowledge_query"});
+}
+
+TEST_CASE("mcp serve --profile completes its two values, is in the help, and refuses another",
+          "[cli][mcp][serve][58c][completion]") {
+    const CliHome home{std::string{kConfig}};
+    std::string out;
+    std::string err;
+    REQUIRE(home.run({"__complete", "mcp", "serve", "--"}, &out, &err) == 0);
+    CHECK_THAT(out, ContainsSubstring("--profile"));
+    REQUIRE(home.run({"__complete", "mcp", "serve", "--profile", ""}, &out, &err) == 0);
+    CHECK(out == "all\nknowledge\n");
+    REQUIRE(home.run({"__complete", "mcp", "serve", "--profile", "k"}, &out, &err) == 0);
+    CHECK(out == "knowledge\n");
+    REQUIRE(home.run({"mcp", "serve", "--help"}, &out, &err) == 0);
+    CHECK_THAT(out, ContainsSubstring("--profile"));
+    CHECK_THAT(out, ContainsSubstring("knowledge"));
+    CHECK_THAT(out, ContainsSubstring("without the file and git tools"));
+    // Every value it offers is one the verb takes, and only those (ADR 0007).
+    for (const char* profile : {"all", "knowledge"}) {
+        INFO(profile);
+        const Served served = serve(home, {"mcp", "serve", "--profile", profile}, {list_tools()});
+        CHECK(served.code == 0);
+    }
+    CHECK(home.run({"mcp", "serve", "--profile", "nope"}, &out, &err) != 0);
+    CHECK(out.empty());
+    CHECK_THAT(err, ContainsSubstring("nope"));
+    // The alias is unchanged: hidden, and serving the full set only.
+    REQUIRE(home.run({"__complete", ""}, &out, &err) == 0);
+    CHECK_THAT(out, !ContainsSubstring("__mcp-tools"));
+}
+
+TEST_CASE("the coding-host entry mcp presets prints serves the knowledge profile",
+          "[cli][mcp][serve][presets][58c]") {
+    // The preset names the profile by its word; the table is the one place
+    // that word means anything, so the entry is run, not compared.
+    const apogee::operations::McpPreset* self = apogee::operations::find_mcp_preset("self");
+    REQUIRE(self != nullptr);
+    CHECK(apogee::commands::find_serve_profile(self->coding_host_profile) != nullptr);
+    const CliHome home{std::string{kConfig}};
+    std::string out;
+    std::string err;
+    REQUIRE(home.run({"mcp", "presets", "--output-format", "json"}, &out, &err) == 0);
+    const nlohmann::json row = nlohmann::json::parse(out)["data"][1];
+    REQUIRE(row["name"] == "self");
+    REQUIRE(row.contains("coding_host_entry"));
+    const nlohmann::json& args = row["coding_host_entry"]["server"]["args"];
+    REQUIRE(args.is_array());
+    const std::vector<std::string> spelling = args.get<std::vector<std::string>>();
+    CHECK(spelling == knowledge_spelling());
+    const Served entry = serve(home, spelling, {list_tools()});
+    const Served knowledge = serve(home, knowledge_spelling(), {list_tools()});
+    REQUIRE(entry.code == 0);
+    CHECK(entry.out == knowledge.out);
+    // The full entry is today's.
+    CHECK(row["host_entry"]["server"]["args"] == nlohmann::json::array({"mcp", "serve"}));
 }

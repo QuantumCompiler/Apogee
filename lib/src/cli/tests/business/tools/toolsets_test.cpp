@@ -31,6 +31,29 @@ TEST_CASE("every native toolset is a word a suite can pin", "[tools][toolsets][s
     }
 }
 
+TEST_CASE("each toolset's name is one constant, and the list is those constants in order",
+          "[tools][toolsets][58c]") {
+    // 58c: `mcp serve`'s profiles name toolsets by these constants, so a
+    // profile table cannot spell one its own way.
+    const std::vector<std::string_view> names{apogee::tools::toolset_names().begin(),
+                                              apogee::tools::toolset_names().end()};
+    CHECK(names ==
+          std::vector<std::string_view>{apogee::tools::kFsToolset, apogee::tools::kShellToolset,
+                                        apogee::tools::kGitToolset, apogee::tools::kNotesToolset,
+                                        apogee::tools::kRagToolset, apogee::tools::kGraphToolset});
+    CHECK(names == std::vector<std::string_view>{"fs", "shell", "git", "notes", "rag", "graph"});
+    // Each switches off the set it names, as `tools.disabled` does.
+    apogee::tools::ToolsetOptions options;
+    options.child_processes = true;
+    options.disabled = {std::string{apogee::tools::kFsToolset},
+                        std::string{apogee::tools::kGitToolset}};
+    for (const std::string& name : apogee::tools::native_tool_names(options)) {
+        INFO(name);
+        CHECK(toolset_of(name) != apogee::tools::kFsToolset);
+        CHECK(toolset_of(name) != apogee::tools::kGitToolset);
+    }
+}
+
 TEST_CASE("each registered tool files under its toolset", "[tools][toolsets][suites]") {
     const auto words = apogee::harness::suite_toolset_names();
     for (const std::string_view toolset : apogee::tools::toolset_names()) {

@@ -61,6 +61,11 @@ TEST_CASE("mcp presets lists what the box ships, with its document", "[cli][mcp]
     CHECK_THAT(out, ContainsSubstring("self       Apogee's own read-only tools"));
     CHECK_THAT(out, ContainsSubstring("for another MCP host: \"apogee\": "));
     CHECK_THAT(out, ContainsSubstring(R"("args":["mcp","serve"])"));
+    // 58c: both host entries, the full one and the coding host's.
+    CHECK_THAT(out, ContainsSubstring(
+                        "           for a coding host, without the file and git tools it has: "
+                        "\"apogee\": "));
+    CHECK_THAT(out, ContainsSubstring(R"("args":["mcp","serve","--profile","knowledge"])"));
     CHECK_THAT(out, ContainsSubstring("not registered into Apogee"));
 
     // 56d: Xcode's bridge, with what Apogee cannot see under it.
@@ -76,6 +81,11 @@ TEST_CASE("mcp presets lists what the box ships, with its document", "[cli][mcp]
     CHECK(document["data"][0]["command"] == ready.python.string());
     CHECK(document["data"][0]["args"] == nlohmann::json::array({ready.script.string()}));
     CHECK(document["data"][1]["args"] == nlohmann::json::array({"mcp", "serve"}));
+    CHECK(document["data"][1]["host_entry"]["server"]["args"] ==
+          nlohmann::json::array({"mcp", "serve"}));
+    CHECK(document["data"][1]["coding_host_entry"]["server"]["args"] ==
+          nlohmann::json::array({"mcp", "serve", "--profile", "knowledge"}));
+    CHECK(document["data"][1]["coding_host_entry"]["name"] == "apogee");
 }
 
 TEST_CASE("create --from writes the config byte for byte as the hand-typed registration",

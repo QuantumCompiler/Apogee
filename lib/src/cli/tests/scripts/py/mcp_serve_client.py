@@ -6,7 +6,7 @@ public `mcp serve` and the hidden alias `__mcp-tools` -- speaks JSON-RPC to it
 line by line as any MCP host would, and checks that:
 
 - stdout carries JSON-RPC frames and nothing else;
-- both spellings list the same tools, every one marked read-only, no writer
+- every spelling lists the same tools, every one marked read-only, no writer
   among them, the status reads last and in order -- 54a's five, then 58b's
   graph and knowledge reads;
 - each status read answers with the document `apogee <verb>
@@ -23,8 +23,16 @@ the 2,000-character bound, the same under both spellings. With
 `--instructions-out=<path>` it is written there, for the caller to hold to
 what the setup holds.
 
+58c: `mcp serve --profile all` is a third spelling of the same server, its
+list and introduction the other two's exactly. With `--profile=knowledge`
+the client instead holds `mcp serve --profile knowledge` to the full set
+`mcp serve` lists: the same tools, each entry as the full set lists it and in
+its place, less the file and git tools a coding host has -- none of which is
+listed or named in its introduction -- and every call answering as it does in
+the full set. `--instructions-out` then writes the profile's introduction.
+
 usage: mcp_serve_client.py <apogee-binary> <calls.json> [--callables=<name,...>]
-                           [--instructions-out=<path>]
+                           [--instructions-out=<path>] [--profile=knowledge]
 
 `calls.json` is a list of {"tool": ..., "arguments": {...}, "expect": <path
 of the CLI's JSON output>}. Exit 0 on success; a failure names what differed.
@@ -41,7 +49,12 @@ STATUS_READS = ["models_list", "models_status", "train_status", "train_versions"
                 "list_graphs", "graph_stats", "graph_report", "knowledge_list",
                 "knowledge_info", "knowledge_query"]
 WRITERS = ("write_file", "edit_file", "write_note", "run_command")
-SPELLINGS = (["mcp", "serve"], ["__mcp-tools"])
+# 58c: `--profile all` is the full set by another spelling.
+SPELLINGS = (["mcp", "serve"], ["__mcp-tools"], ["mcp", "serve", "--profile", "all"])
+# 58c: what the knowledge profile leaves out -- a coding host's own file and
+# git reads (the git four only where the build serves them).
+HOST_DUPLICATES = ("read_file", "list_directory", "search_files", "grep_files",
+                   "git_status", "git_log", "git_diff", "git_show")
 # 58a: the most the introduction may run to.
 INSTRUCTIONS_BOUND = 2000
 
@@ -81,24 +94,30 @@ def converse(binary, spelling, calls):
 def main():
     if len(sys.argv) < 3:
         fail("usage: mcp_serve_client.py <apogee-binary> <calls.json> [--callables=<name,...>]"
-             " [--instructions-out=<path>]")
+             " [--instructions-out=<path>] [--profile=knowledge]")
     binary, calls_path = sys.argv[1], sys.argv[2]
     callables = []
     instructions_out = None
+    profile = None
     for argument in sys.argv[3:]:
         if argument.startswith("--callables="):
             callables = [name for name in argument[len("--callables="):].split(",") if name]
         elif argument.startswith("--instructions-out="):
             instructions_out = argument[len("--instructions-out="):]
+        elif argument == "--profile=knowledge":
+            profile = "knowledge"
         else:
             fail("unknown argument: " + argument)
+    # The full set first, then the profile held to it (58c).
+    spellings = SPELLINGS if profile is None else (["mcp", "serve"],
+                                                  ["mcp", "serve", "--profile", profile])
     tail = STATUS_READS + callables
     with open(calls_path, encoding="utf-8") as handle:
         calls = json.load(handle)
 
     listings = []
     introductions = []
-    for spelling in SPELLINGS:
+    for spelling in spellings:
         words = " ".join(spelling)
         replies = converse(binary, spelling, calls)
         initialized = replies.get(1, {}).get("result", {})
@@ -147,14 +166,36 @@ def main():
                      % (words, call["tool"], text, expected))
             print("%s: %s is the CLI's document, byte for byte" % (words, call["tool"]))
 
-    if listings[0] != listings[1]:
-        fail("mcp serve and __mcp-tools list different tools")
-    if introductions[0] != introductions[1]:
-        fail("mcp serve and __mcp-tools introduce themselves differently")
+    if profile is not None:
+        # A profile only drops whole toolsets: what it keeps is the full
+        # set's own entries, in their places, and nothing else.
+        kept = [tool for tool in listings[0] if tool["name"] not in HOST_DUPLICATES]
+        if listings[1] != kept:
+            fail("mcp serve --profile %s is not the full set less the host's tools:\n  full: %s"
+                 "\n  profile: %s" % (profile, [t["name"] for t in listings[0]],
+                                      [t["name"] for t in listings[1]]))
+        if len(kept) == len(listings[0]):
+            fail("the full set held none of the host's tools, so nothing was dropped")
+        for dropped in HOST_DUPLICATES:
+            if dropped in introductions[1]:
+                fail("mcp serve --profile %s's introduction names %s, which it does not serve"
+                     % (profile, dropped))
+        if instructions_out is not None:
+            with open(instructions_out, "w", encoding="utf-8") as handle:
+                handle.write(introductions[1])
+        print("mcp_serve_client: OK (%d tools in the full set, %d under --profile %s)"
+              % (len(listings[0]), len(listings[1]), profile))
+        return
+    for index in range(1, len(spellings)):
+        words = " ".join(spellings[index])
+        if listings[index] != listings[0]:
+            fail("mcp serve and %s list different tools" % words)
+        if introductions[index] != introductions[0]:
+            fail("mcp serve and %s introduce themselves differently" % words)
     if instructions_out is not None:
         with open(instructions_out, "w", encoding="utf-8") as handle:
             handle.write(introductions[0])
-    print("mcp_serve_client: OK (%d tools under both spellings)" % len(listings[0]))
+    print("mcp_serve_client: OK (%d tools under every spelling)" % len(listings[0]))
 
 
 if __name__ == "__main__":

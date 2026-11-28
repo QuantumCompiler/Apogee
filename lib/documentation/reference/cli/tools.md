@@ -385,7 +385,7 @@ json`, in [machine-mode.md](machine-mode.md)), and the admin plane's `POST
 |---|---|
 | `code-exec` | The code-execution server below: `run_python` and `write_input`, registered as `code`. It needs the server seeded (`apogee check --fix`) and a Python: the training environment's, else `python3` on PATH. |
 | `xcode` | Xcode's own tools -- build, run, tests, previews, documentation search, the issue navigator, file reads and writes (`BuildProject`, `GetBuildLog`, `RunAllTests`, `XcodeRead`, `XcodeListWindows` and the rest, as Xcode lists them) -- served by Xcode 26.3 or later through `xcrun mcpbridge`, registered as `xcode` with `xcrun`'s absolute path. It lists everywhere and registers on macOS only (`Xcode runs on macOS only` elsewhere). Its note says what Apogee cannot see: Xcode must be running with the project open, its Settings › Intelligence › Model Context Protocol › "Allow External Agents to Use Xcode Tools" on, and the first connection asks you in Xcode to allow the binary -- asked again after every install or update, since Xcode approves an agent by its code signature and hash and Apogee's macOS builds are ad-hoc signed. What the bridge does with Xcode closed is not yet measured (the first live run records it); either way a server that does not answer is skipped at a run's start, never fatal. `apogee check`'s `Xcode` section says whether this Mac's Xcode has the bridge. `apogee bootstrap` never registers it: that is yours to do, once Xcode is set. |
-| `self` | Apogee's own read-only tools (files, git, notes, document search, graph navigation) and its status reads -- and `complete`, where you list it on a local backend -- served on stdio by [`apogee mcp serve`](#apogee-as-an-mcp-server-apogee-mcp-serve) **for another MCP host**: a desktop assistant or an editor takes the entry the listing prints. It is never registered into Apogee, which already has these tools natively, so `--from self` is refused with that reason. |
+| `self` | Apogee's own read-only tools (files, git, notes, document search, graph navigation) and its status reads -- and `complete`, where you list it on a local backend -- served on stdio by [`apogee mcp serve`](#apogee-as-an-mcp-server-apogee-mcp-serve) **for another MCP host**: a desktop assistant or an editor takes the entry the listing prints. Since 58c the listing prints two: the full one, and a coding host's (`mcp serve --profile knowledge`, [below](#a-lighter-set-for-a-coding-host---profile-knowledge)), the same tools without the file and git reads a host such as Claude Code already has. It is never registered into Apogee, which already has these tools natively, so `--from self` is refused with that reason. |
 
 Web search is not a preset. It stays yours: point Apogee at a SearXNG
 instance you run, as [*Web search through SearXNG*](#web-search-through-searxng)
@@ -460,7 +460,16 @@ entry a host takes is the one `apogee mcp presets` prints for `self`:
 ```
 
 with this machine's path to the binary filled in (`--output-format json`
-gives it as `host_entry`). `apogee mcp serve --help` says the same.
+gives it as `host_entry`). A coding host -- Claude Code, an editor's
+assistant -- takes the other entry it prints (since 58c), the same server
+under the knowledge profile, [below](#a-lighter-set-for-a-coding-host---profile-knowledge):
+
+```json
+"apogee": {"command": "/path/to/apogee", "args": ["mcp", "serve", "--profile", "knowledge"]}
+```
+
+(`coding_host_entry` in the document). `apogee mcp serve --help` says the
+same.
 
 **What it serves.** Two kinds of tool, every one read-only
 (`readOnlyHint: true`), and a third you switch on yourself. Nothing writes,
@@ -551,6 +560,42 @@ appear in its next `tools/list`. The server still answers to its earlier,
 hidden spelling, `apogee __mcp-tools`. A host registered with it before 54a
 needs no change and gets the same tools.
 
+### A lighter set for a coding host: `--profile knowledge`
+
+A coding host already reads files and runs git with its own tools and its
+own permissions. Since 58c, `--profile` chooses what the server serves:
+
+| Profile | Native toolsets served | Left out | Tools |
+|---|---|---|---|
+| `all` (the default) | `fs`, `git`, `notes`, `rag`, `graph` | none | 28, and `complete` where listed (24 on the Windows build, which serves no git read) |
+| `knowledge` | `notes`, `rag`, `graph` | `fs` and `git`: `read_file`, `list_directory`, `search_files`, `grep_files`, `git_status`, `git_log`, `git_diff`, `git_show` | 20, and `complete` where listed, on every build |
+
+Under `knowledge` the server serves the notes reads, `search_documents` and
+the collection reads, the four graph tools, all eleven reads above and
+`complete` where your config lists it. The rules:
+
+- **A profile only leaves out whole toolsets.** Every tool it keeps is the
+  full set's own: the same name, description and schema, in the same place,
+  answering the same. A tool it leaves out is no tool there: a call to
+  `read_file` answers `Error: no such tool 'read_file'`.
+- **The reads and the calls are always kept.** Only native toolsets are left
+  out. Under `knowledge` the `shell` toolset counts as left out too, though
+  it serves nothing under either profile, since `run_command` writes.
+- **`tools.disabled` still holds.** A profile's toolsets are left out on top
+  of the ones your config switches off, never instead of them.
+- **The default is unchanged.** `apogee mcp serve`, `apogee mcp serve
+  --profile all` and the hidden `apogee __mcp-tools` serve the full set,
+  byte for byte as before 58c. The hidden spelling takes no `--profile`:
+  it is kept for hosts registered with it.
+- **The introduction follows the profile.** It names only tools the server
+  lists, so under `knowledge` its native reads are notes, document search
+  and graph navigation, and it names none of the file or git tools.
+- **One table.** The profiles and the toolsets each keeps are one table in
+  the code, held by a test to the toolsets that exist: a toolset added later
+  is placed in every profile before any serves it. A value other than `all`
+  or `knowledge` is refused before anything is served, and tab completion
+  offers the two.
+
 ### What the server says when a host connects
 
 Since 58a, the `initialize` reply carries MCP's `instructions`: what the
@@ -559,9 +604,10 @@ a server's instructions into its model's system prompt, so the model knows
 what Apogee holds before it calls anything. They hold three parts:
 
 - **What Apogee is**, and the server's two kinds of tool, naming only the
-  kinds of native read this server lists (no git on the Windows build, and
-  none a `tools.disabled` toolset switched off). When your config offers
-  `complete`, they say so.
+  kinds of native read this server lists (no git on the Windows build, none
+  a `tools.disabled` toolset switched off, and since 58c no files or git
+  under `--profile knowledge`). When your config offers `complete`, they say
+  so.
 - **What your setup holds**, as names and counts. They list each collection
   `list_collections` lists, with its chunk count and the model its vectors
   are from (`lexical only` for none). They list each graph `graph list` names,

@@ -4,8 +4,9 @@
 # run, disabled and deleted -- and the in-binary server driven by the client
 # as one more server, so the fixture is Apogee itself with nothing installed:
 # `mcp serve` (54a) and its hidden alias `__mcp-tools`, the status reads held
-# to the CLI's own documents byte for byte by an external client, and its
-# introduction (58a) to the setup it names.
+# to the CLI's own documents byte for byte by an external client, its
+# introduction (58a) to the setup it names, and the coding host's profile
+# (58c, `--profile knowledge`) to the full set less the file and git tools.
 #
 # POSIX only, like the other shell checks. Needs python3 for the scaffolded
 # server (the same interpreter the PTY checks already need).
@@ -132,6 +133,22 @@ grep -q "knowledge records: 1, 1 shipped" "$WORK_DIR/instructions.txt" || fail "
 grep -q "their indexed documents and decisions: search_documents, knowledge_query" "$WORK_DIR/instructions.txt" || fail "the instructions did not say which tool answers what: $(cat "$WORK_DIR/instructions.txt")"
 if grep -q "local models for complete" "$WORK_DIR/instructions.txt"; then fail "the instructions offered complete with nothing listed"; fi
 if grep -qF "$WORK_DIR" "$WORK_DIR/instructions.txt" || grep -qF "$SRC_ROOT" "$WORK_DIR/instructions.txt"; then fail "the instructions carry a path: $(cat "$WORK_DIR/instructions.txt")"; fi
+# --- the coding host's profile (58c): the same server less the host's tools --
+# The full set and `--profile knowledge` side by side: the profile lists the
+# full set's own entries less the file and git reads, every read answering as
+# in the full set, and its introduction names none of the tools it drops.
+python3 "$(dirname "$0")/../py/mcp_serve_client.py" "$APOGEE_BIN" "$WORK_DIR/serve-calls.json" --profile=knowledge --instructions-out="$WORK_DIR/instructions-knowledge.txt" </dev/null >"$WORK_DIR/knowledge.txt" 2>&1 || fail "mcp serve --profile knowledge: $(cat "$WORK_DIR/knowledge.txt")"
+grep -q "native reads (notes, document search, graph navigation)" "$WORK_DIR/instructions-knowledge.txt" || fail "the profile's introduction did not name its native kinds alone: $(cat "$WORK_DIR/instructions-knowledge.txt")"
+grep -q "notes (1 chunk, lexical only)" "$WORK_DIR/instructions-knowledge.txt" || fail "the profile's introduction lost the inventory: $(cat "$WORK_DIR/instructions-knowledge.txt")"
+# The full entry and the coding host's, both printed by mcp presets' self.
+"$APOGEE_BIN" mcp presets --output-format json </dev/null >"$WORK_DIR/presets.json" 2>/dev/null || fail "mcp presets --output-format json"
+python3 -c 'import json,sys; row = json.load(open(sys.argv[1]))["data"][1]; sys.exit(0 if row["name"] == "self" and row["host_entry"]["server"]["args"] == ["mcp", "serve"] and row["coding_host_entry"]["server"]["args"] == ["mcp", "serve", "--profile", "knowledge"] and row["coding_host_entry"]["server"]["command"] == row["host_entry"]["server"]["command"] else 1)' "$WORK_DIR/presets.json" || fail "mcp presets' self does not print both entries: $(cat "$WORK_DIR/presets.json")"
+"$APOGEE_BIN" mcp presets </dev/null >"$WORK_DIR/presets.txt" 2>/dev/null || fail "mcp presets"
+grep -qF 'for another MCP host: "apogee": {"args":["mcp","serve"],' "$WORK_DIR/presets.txt" || fail "mcp presets did not print the full entry: $(cat "$WORK_DIR/presets.txt")"
+grep -qF 'for a coding host, without the file and git tools it has: "apogee": {"args":["mcp","serve","--profile","knowledge"],' "$WORK_DIR/presets.txt" || fail "mcp presets did not print the coding host's entry: $(cat "$WORK_DIR/presets.txt")"
+if "$APOGEE_BIN" mcp serve --profile nope </dev/null >"$WORK_DIR/nope.out" 2>"$WORK_DIR/nope.err"; then fail "an unknown profile was served"; fi
+[ ! -s "$WORK_DIR/nope.out" ] || fail "a refused profile wrote to stdout: $(cat "$WORK_DIR/nope.out")"
+
 # The public spelling registered as one more server, through the production
 # client: the entry `mcp presets` prints for another host.
 [ "$("$APOGEE_BIN" mcp presets --output-format json </dev/null | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["data"][1]["args"]))')" = '["mcp", "serve"]' ] || fail "mcp presets' self does not name mcp serve"
@@ -170,6 +187,10 @@ python3 "$(dirname "$0")/../py/mcp_serve_client.py" "$APOGEE_BIN" "$WORK_DIR/cal
 # the editor, never is.
 grep -q "local models for complete: served (at most 1024 tokens)" "$WORK_DIR/instructions-callable.txt" || fail "the instructions did not offer served: $(cat "$WORK_DIR/instructions-callable.txt")"
 if grep -q "paid" "$WORK_DIR/instructions-callable.txt"; then fail "the instructions named the billed backend: $(cat "$WORK_DIR/instructions-callable.txt")"; fi
+# 58c: the coding host's profile keeps complete where it is listed, last and
+# not read-only, answering as the full set's does.
+python3 "$(dirname "$0")/../py/mcp_serve_client.py" "$APOGEE_BIN" "$WORK_DIR/callable-calls.json" --callables=complete --profile=knowledge --instructions-out="$WORK_DIR/instructions-callable-knowledge.txt" </dev/null >"$WORK_DIR/callable-knowledge.txt" 2>&1 || fail "mcp serve --profile knowledge's callable set: $(cat "$WORK_DIR/callable-knowledge.txt")"
+grep -q "local models for complete: served (at most 1024 tokens)" "$WORK_DIR/instructions-callable-knowledge.txt" || fail "the profile's introduction did not offer served: $(cat "$WORK_DIR/instructions-callable-knowledge.txt")"
 "$APOGEE_BIN" config set-backend served --mcp-serve "" </dev/null >/dev/null || fail "take complete back"
 
 # --- a tool-using run connects at startup, and a dead server is skipped ------

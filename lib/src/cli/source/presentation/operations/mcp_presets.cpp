@@ -4,7 +4,10 @@
 
 #include <array>
 #include <stdexcept>
+#include <string>
 #include <system_error>
+#include <utility>
+#include <vector>
 
 #include "contracts/suggested_command.h"
 #include "operations/code_exec_server.h"
@@ -47,6 +50,8 @@ constexpr std::array<McpPreset, 3> kPresets{{
                    "Apogee it would serve Apogee the tools it already has natively. Give "
                    "another host its entry instead",
         .note = "",
+        // 58c: a coding host's entry leaves out the tools that host has.
+        .coding_host_profile = "knowledge",
     },
     // 56d: Xcode's own tools, through the stdio bridge Xcode 26.3 and later
     // ship -- Apple's documented registration, `xcrun mcpbridge`.
@@ -196,6 +201,17 @@ nlohmann::json mcp_host_entry(const McpPresetResolution& resolution) {
     return nlohmann::json{{"command", resolution.command}, {"args", resolution.args}};
 }
 
+nlohmann::json mcp_coding_host_entry(const McpPreset& preset,
+                                     const McpPresetResolution& resolution) {
+    if (preset.coding_host_profile.empty()) {
+        return nullptr;
+    }
+    std::vector<std::string> args = resolution.args;
+    args.emplace_back("--profile");
+    args.emplace_back(preset.coding_host_profile);
+    return nlohmann::json{{"command", resolution.command}, {"args", std::move(args)}};
+}
+
 std::string registered_xcode_server(const harness::Config& config) {
     for (const auto& [name, server] : config.mcp_servers) {
         const std::filesystem::path command{server.command};
@@ -241,6 +257,12 @@ nlohmann::json mcp_presets_document(const McpPresetHost& host) {
         }
         row["host_entry"] =
             nlohmann::json{{"name", preset.server_name}, {"server", mcp_host_entry(resolution)}};
+        // 58c: beside the full entry, never in its place (ADR 0006).
+        if (const nlohmann::json coding = mcp_coding_host_entry(preset, resolution);
+            !coding.is_null()) {
+            row["coding_host_entry"] =
+                nlohmann::json{{"name", preset.server_name}, {"server", coding}};
+        }
         data.push_back(std::move(row));
     }
     return nlohmann::json{{"object", "list"}, {"data", std::move(data)}};

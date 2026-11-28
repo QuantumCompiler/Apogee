@@ -1706,6 +1706,11 @@ the same way ([tools.md](tools.md#apogee-as-an-mcp-server-apogee-mcp-serve)).
   from a dev build, `apogee --dev` or `apogee --custom <file>` from a run
   given that flag; a release build with no flag prints `apogee`, as before. Each carries `host_entry`,
   `{"name", "server": {"command", "args"}}`: the entry another MCP host takes.
+  Since CLI 58c `self` also carries `coding_host_entry`, the same shape: the
+  entry a coding host takes, its `args` `["mcp", "serve", "--profile",
+  "knowledge"]` -- the server without the file and git tools that host has
+  ([tools.md](tools.md#a-lighter-set-for-a-coding-host---profile-knowledge));
+  no other row carries it, and `host_entry` is unchanged.
   Since 56d a third preset, `xcode` -- `xcrun mcpbridge`, `xcrun` by its
   absolute path, `runnable` on macOS only (`missing`: `Xcode runs on macOS
   only`) -- and a preset that needs something done outside Apogee carries

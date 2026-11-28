@@ -68,8 +68,18 @@ struct FsRoot {
 /// share.
 [[nodiscard]] FsRoot effective_fs_root(const std::filesystem::path& configured);
 
-/// The toolset names `tools.disabled` accepts: fs, shell, git, notes, rag,
-/// graph.
+/// Each native toolset's name, the one spelling: what `tools.disabled`
+/// switches off, a suite's `toolset:` pins and `mcp serve`'s profiles (58c)
+/// keep or drop.
+inline constexpr std::string_view kFsToolset = "fs";
+inline constexpr std::string_view kShellToolset = "shell";
+inline constexpr std::string_view kGitToolset = "git";
+inline constexpr std::string_view kNotesToolset = "notes";
+inline constexpr std::string_view kRagToolset = "rag";
+inline constexpr std::string_view kGraphToolset = "graph";
+
+/// The toolset names `tools.disabled` accepts, in registration order: fs,
+/// shell, git, notes, rag, graph.
 [[nodiscard]] std::span<const std::string_view> toolset_names() noexcept;
 
 /// The word of `harness::suite_toolset_names()` a registered tool falls
