@@ -56,7 +56,7 @@ After the edits, verify the whole system (script it — don't eyeball):
 
 - every relative `.md` link in `lib/documentation/`, `.claude/skills/` and the eight layer cards (`lib/src/cli/{source,tests}/<layer>/CLAUDE.md`) resolves, and `harness.layer_context` passes -- the cards, the ADR index and ADRs 0001/0008 agree with `cmake/modules.cmake`;
 - the backlog index rows exactly match the documents on disk, numbering is sequential, and every gate names an existing item earlier in the order;
-- the release overview's rows match the product indexes: the same ids, links, gates and statuses for the release in progress and maintenance, **Being built now** listing exactly the 🚧 rows, the counts adding up, one Later releases line per queued track;
+- the release overview's rows match the product indexes: the same ids, links, gates and statuses for the release in progress and maintenance, **Being built now** listing exactly the 🚧 rows, **The build order** holding every item of the release in progress at the step its gates give it, the counts adding up, one Later releases line per queued track;
 - no version table is left empty — the in-development version's emptied table was retired above — and every version table's directory matches its rows;
 - every row of every item's Open questions table has a Status of `[user]` / `[default]` / `(consumed decision)`, and every item's header (KEY-id H1, Status, Fix version, Blocked by, Blocks) agrees with its index row;
 - no template markers or `_TODO:_` placeholders were newly introduced without being deliberate.

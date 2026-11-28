@@ -18,6 +18,18 @@ Outside the release, no maintenance item is waiting: the last, the CLI's M62, sh
 
 **Can start today** (nothing gates them): [CLI 64a](cli/v0.2.2/apogee-update.md), [mod 2a](mod/v0.2.2/claude-code-plugin.md) and [mod 2b](mod/v0.2.2/mod-graphs-and-knowledge.md) (2a since CLI 58c shipped and 2b since CLI 58b shipped, both 2026-11-28); no maintenance item is left.
 
+### The build order
+
+Every item planned for this release, across every product, in the order the work has to happen. **Step** 1 waits on nothing still pending, so it can start now; an item in step 2 waits on something in step 1, and so on. Items in the same step can be built side by side. Within a step the rows run CLI, Apple apps, mod, design (the apps are the CLI's clients), each in its own index's build order.
+
+| Step | Product | # | Item | Status | Waits on |
+|---|---|---|---|---|---|
+| 1 | CLI | 64a | [`apogee update` brings the installed binary to the latest release](cli/v0.2.2/apogee-update.md) | 🟢 | — |
+| 1 | Mod | 2a | [Apogee as a Claude Code plugin](mod/v0.2.2/claude-code-plugin.md) | 🟢 | — |
+| 1 | Mod | 2b | [The desktop mod shows graphs and knowledge records](mod/v0.2.2/mod-graphs-and-knowledge.md) | 🟢 | — |
+
+Maintenance items are outside this order: they belong to no release (see [Any time: maintenance](#any-time-maintenance)).
+
 ### The CLI ([queue](cli/README.md#v022))
 
 **Track 58, Claude aware of Apogee:** `apogee mcp serve` answers with 28 read-only tools since 58b added the graph and knowledge reads ([shipped 2026-11-28](../assistant/cli/MILESTONES.md#2026-11-28--mcp-serve-graphs-and-knowledge-backlog-item-58b-the-server-serves-graphs-and-knowledge-records)) and says what it is and what your setup holds since 58a ([shipped 2026-11-28](../assistant/cli/MILESTONES.md#2026-11-28--mcp-serve-introduces-itself-backlog-item-58a-the-server-introduces-itself)), so a host such as Claude Code knows when to use it. A coding host registers `mcp serve --profile knowledge` since 58c ([shipped 2026-11-28](../assistant/cli/MILESTONES.md#2026-11-28--mcp-serve-coding-host-profile-backlog-item-58c-a-lighter-tool-set-for-coding-hosts)): the same server without the file and git tools it has, 20 tools. Since 58d ([shipped 2026-11-28](../assistant/cli/MILESTONES.md#2026-11-28--mcp-serve-opt-in-refresh-backlog-item-58d-the-server-refreshes-what-the-person-lists)) a host refreshes what you list: `graph_update` re-parses a code graph listing `update`, with no model, and `collection_refresh` re-ingests the files a collection listing `ingest` records, through its local embedder -- neither ever reading a new path. The track is complete.
@@ -84,13 +96,13 @@ There is no Android queue yet.
 A skill or session that changes a product's index changes this page in the same pass:
 - **An item is taken:** its row's Status turns 🚧 here and it joins **Being built now**, named with its product and id and linked to its document, in the same pass as its index row and its ticket's header. **Being built now** lists every 🚧 row in every queue, maintenance included, or says "nothing".
 - **An item is put back** (the build stopped without shipping): its Status returns to 🟢 or 🔒, and it leaves **Being built now**.
-- **An item is added:** its row goes into its release's section here, or into Later releases as a track line, with its Status.
-- **An item ships:** its row leaves, and the counts and "can start today" are updated.
+- **An item is added:** its row goes into its release's section here, or into Later releases as a track line, with its Status. An item of the release in progress also joins **The build order** at its step.
+- **An item ships:** its row leaves, here and in **The build order**, whose steps are worked out again (an item that waited only on it moves up), and the counts and "can start today" are updated.
 - **An item moves:** its row moves.
 - **An item is split:** its sub-items replace its row.
-- **A gate changes:** the row's "Waits on" changes, and its Status with it (🔒 to 🟢 when its last gate ships).
-- **A release ships:** the next release becomes "in progress".
+- **A gate changes:** the row's "Waits on" changes, and its Status with it (🔒 to 🟢 when its last gate ships); **The build order**'s steps are worked out again.
+- **A release ships:** the next release becomes "in progress", and its items make up **The build order**.
 
 Each row's Status here is its index row's Status emoji, and the index stays the authority. This page can only show what the indexes say: an item someone builds without marking it 🚧 looks idle here, so taking an item always marks it.
 
-The docs check catches a stale link here, but not a missing row or a stale Status. So the backlog skills' validation step also compares this page with the product indexes: the same rows, gates and statuses, and **Being built now** naming exactly the 🚧 rows.
+The docs check catches a stale link here, but not a missing row or a stale Status. So the backlog skills' validation step also compares this page with the product indexes: the same rows, gates and statuses, **Being built now** naming exactly the 🚧 rows, and **The build order** holding every item of the release in progress at the step its gates give it: an item waiting on nothing pending is step 1, and any other is one step after the latest step it waits on.
