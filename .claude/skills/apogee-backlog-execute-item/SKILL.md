@@ -50,7 +50,7 @@ Each row of the Open questions table carries one Status tag:
 
 ## 5. Build
 
-- Mark the item's index row **in progress** in the backlog README so parallel sessions see it's taken, and its header's **Status** (🚧 In progress) in the same pass: the header restates the row.
+- Mark the item's index row **in progress** in the backlog README so parallel sessions see it's taken, and its header's **Status** (🚧 In progress) in the same pass: the header restates the row. [The release overview](../../../lib/documentation/backlog/README.md#keeping-this-page-true) marks it too, in the same pass: its row's Status 🚧, and the item named under **Being built now**, so anyone reading the overview sees it is taken. A build that stops without shipping puts all three back.
 - One item at a time. Honor the item's Constraints and the repo-wide rules (CLAUDE.md → Invariants and Code Style).
 - **Superpowers at this step** ([Superpowers fits the docs-first lifecycle](../../../lib/documentation/assistant/cli/CLAUDE.md#superpowers-fits-the-docs-first-lifecycle), the user's call, 2026-11-07). The item's document is the approved design, so `superpowers:brainstorming` does not run again, and the request to build is the approval. Use `superpowers:test-driven-development` for each change. For an item of several tasks, `superpowers:writing-plans`, then `superpowers:subagent-driven-development` (or `executing-plans` where no subagent tool exists), in a worktree from `superpowers:using-git-worktrees`. Its defaults give way here:
   - The plan restates nothing the document decides, and it is a session-only file in the scratchpad (with none, a `mktemp -d` directory outside the repository), **never committed**. writing-plans' hand-off is self-review against the document, with no wait.

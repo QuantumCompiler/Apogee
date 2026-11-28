@@ -1,10 +1,12 @@
 # Backlog
 
-The work queue, seen one release at a time. This page is the **overview**: what each release plans across every product, with every item linked to its document. Each product's own index (its `README.md`, linked below) stays the **authority** on its rows, ids, gates and format. This page mirrors it and is updated in the same pass. The [documentation router](../CLAUDE.md) says which product a change belongs to.
+The work queue, seen one release at a time. This page is the **overview**: what is being built right now, and what each release plans across every product, with every item linked to its document. Each product's own index (its `README.md`, linked below) stays the **authority** on its rows, ids, gates and format. This page mirrors it and is updated in the same pass. The [documentation router](../CLAUDE.md) says which product a change belongs to.
 
 ## v0.2.2, the release in progress
 
 The branch is `v0.2.2`; the last published release is [v0.2.1](https://github.com/QuantumCompiler/Apogee/releases/tag/v0.2.1), released 2026-11-26.
+
+**Being built now:** nothing. No item in any queue is marked in progress (🚧).
 
 **Still to build: 3 items.**
 - **The CLI:** 1. Track 64, self-update: `apogee update`. Track 58, Claude aware of Apogee, is complete: the MCP server serves graphs and knowledge records since 58b shipped, introduces itself since 58a shipped, offers a lighter set to coding hosts since 58c shipped, and refreshes what you list since 58d shipped, all 2026-11-28.
@@ -22,18 +24,18 @@ Outside the release, no maintenance item is waiting: the last, the CLI's M62, sh
 
 **Track 64, self-update:** `apogee update`, the third install path beside the two installers, with a once-a-day notice, on by default on a terminal (your call, 2026-11-26).
 
-| # | Item | Waits on |
-|---|---|---|
-| 64a | [`apogee update` brings the installed binary to the latest release](cli/v0.2.2/apogee-update.md) | — |
+| # | Item | Status | Waits on |
+|---|---|---|---|
+| 64a | [`apogee update` brings the installed binary to the latest release](cli/v0.2.2/apogee-update.md) | 🟢 | — |
 
 ### The mod ([queue](mod/README.md#v022))
 
 **Track 2, Claude aware of Apogee:** the server reaches Claude through both hosts.
 
-| # | Item | Waits on |
-|---|---|---|
-| 2a | [Apogee as a Claude Code plugin](mod/v0.2.2/claude-code-plugin.md) | — |
-| 2b | [The desktop mod shows graphs and knowledge records](mod/v0.2.2/mod-graphs-and-knowledge.md) | — |
+| # | Item | Status | Waits on |
+|---|---|---|---|
+| 2a | [Apogee as a Claude Code plugin](mod/v0.2.2/claude-code-plugin.md) | 🟢 | — |
+| 2b | [The desktop mod shows graphs and knowledge records](mod/v0.2.2/mod-graphs-and-knowledge.md) | 🟢 | — |
 
 **One step is yours, still open from v0.2.1.** The merge ruleset that makes CI gate merges into `stable` is not in force yet (`required-checks.py --verify`, 2026-11-26: "there is no 'Stable: CI must pass' ruleset"). `lib/scripts/required-checks.py --pr 12 --apply` creates it from v0.2.1's pull request, the mod's two jobs, `what changed (mod)` and `build mod`, among its required checks ([the ROADMAP line](../assistant/cli/ROADMAP.md#v021--the-mods-cli-siblings-track-54-apogee-in-xcode-track-56-and-the-second-bug-sweep-track-57-released-2026-11-26--release-notes)).
 
@@ -45,8 +47,8 @@ None now.
 
 Maintenance items aren't tied to a release; any one can be picked up by name.
 
-| Product | # | Item | Waits on |
-|---|---|---|---|
+| Product | # | Item | Status | Waits on |
+|---|---|---|---|---|
 
 ## Later releases
 
@@ -80,11 +82,15 @@ There is no Android queue yet.
 ## Keeping this page true
 
 A skill or session that changes a product's index changes this page in the same pass:
-- **An item is added:** its row goes into its release's section here, or into Later releases as a track line.
+- **An item is taken:** its row's Status turns 🚧 here and it joins **Being built now**, named with its product and id and linked to its document, in the same pass as its index row and its ticket's header. **Being built now** lists every 🚧 row in every queue, maintenance included, or says "nothing".
+- **An item is put back** (the build stopped without shipping): its Status returns to 🟢 or 🔒, and it leaves **Being built now**.
+- **An item is added:** its row goes into its release's section here, or into Later releases as a track line, with its Status.
 - **An item ships:** its row leaves, and the counts and "can start today" are updated.
 - **An item moves:** its row moves.
 - **An item is split:** its sub-items replace its row.
-- **A gate changes:** the row's "Waits on" changes.
+- **A gate changes:** the row's "Waits on" changes, and its Status with it (🔒 to 🟢 when its last gate ships).
 - **A release ships:** the next release becomes "in progress".
 
-The docs check catches a stale link here, but not a missing row. So the backlog skills' validation step also compares this page with the product indexes.
+Each row's Status here is its index row's Status emoji, and the index stays the authority. This page can only show what the indexes say: an item someone builds without marking it 🚧 looks idle here, so taking an item always marks it.
+
+The docs check catches a stale link here, but not a missing row or a stale Status. So the backlog skills' validation step also compares this page with the product indexes: the same rows, gates and statuses, and **Being built now** naming exactly the 🚧 rows.

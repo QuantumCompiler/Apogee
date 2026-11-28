@@ -46,7 +46,7 @@ One document in `maintenance/`, kebab-case, to `/apogee-backlog-create-item`'s f
 ## 4. Place it and update the docs
 
 1. **Index**: the row takes the home's next maintenance id ever assigned, at its table's end (claimable at any time by name; a gate only if it truly consumes a pending item); the preamble gains the item's one-sentence origin, and a home whose maintenance table does not exist yet gains it with this first item, the CLI's conventions mirrored.
-   - **The overview**: [the release overview](../../../lib/documentation/backlog/README.md#keeping-this-page-true) gains the row in its maintenance table.
+   - **The overview**: [the release overview](../../../lib/documentation/backlog/README.md#keeping-this-page-true) gains the row, with its Status, in its maintenance table.
 2. **ROADMAP**: one line in the home's matching section, in its style — the evidence summarized, the fix's shape, the link.
 3. **MILESTONES is never touched**; SPEC only if the user agreed a principle actually changed (rare for a bug — a bug is behavior diverging from the docs, not the docs changing).
 4. Validate with the standard scripted routine (rows ↔ docs, sequences, gates, links, and the release overview's maintenance table against the index) before reporting.

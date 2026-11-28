@@ -10,7 +10,7 @@ An item that needs an app or the CLI to change gets a sibling in that queue ([th
 2. Once specced, it gets **its own document here**, written as a ticket ([Document format](#document-format)): a kebab-case filename in its table's folder, listed in the index in build order. The same pass adds it to the [backlog overview](../README.md#keeping-this-page-true).
 3. When an agent **takes** it, the document **is** the working spec:
    - confirm scope with the user first (its **Open questions**);
-   - mark its row 🚧 and its ticket's header Status (🚧 In progress);
+   - mark its row 🚧 and its ticket's header Status (🚧 In progress), and its row in the [backlog overview](../README.md#keeping-this-page-true) with it (Status 🚧, listed under **Being built now**);
    - build. One item at a time.
 4. When it **ships**, it is recorded in [MILESTONES.md](../../assistant/design/MILESTONES.md). The document and its row are **deleted**, and every item it gated has its index row and its ticket's header updated in the same pass: **Blocked by** loses the shipped id, **Status** turns 🟢 Ready when that was its last gate, and the shipped id leaves any **Blocks**. Its row leaves the [backlog overview](../README.md#keeping-this-page-true) too, with the counts, "can start today" and any "Waits on" it satisfied updated.
 
