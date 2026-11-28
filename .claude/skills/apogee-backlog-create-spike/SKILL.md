@@ -47,14 +47,14 @@ Every document follows the backlog README's format and `/apogee-backlog-create-i
 ## 4. Place the set and update the docs
 
 1. **Index** (backlog README (`lib/documentation/backlog/<app>/README.md`)): one row per document in its table (creating a table and its directory for a first item), ids ascending, gates in the Status cells — and **the track preamble tells the spike's story**: when it ran, what it measured (the headline numbers), how it split, and which calls are recorded where. That paragraph is what lets a future agent trust the documents without the chat.
-   - **The overview**: [the release overview](../../../lib/documentation/backlog/README.md#keeping-this-page-true) gains the set: its rows, each with its Status, in the release's section when it is the release in progress, otherwise one Later releases track line, with the counts updated.
+   - **The overview**: [the release overview](../../../lib/documentation/backlog/README.md#keeping-this-page-true) gains the set: its rows, each with its Status, in the release's section when it is the release in progress, otherwise one Later releases track line, with the counts updated; for the release in progress, each row joins **The build order** at the step its gates give it, so the sibling gates show as later steps.
 2. **ROADMAP.md (`lib/documentation/assistant/<app>/ROADMAP.md`)**: the release's section (or Maintenance/Architecture) gains one line per item; a new release section is introduced with the spike summarized the way the existing sections do it.
 3. **SPEC.md** only per step 2's rule — the dated revision agreed with the user, nothing else.
 4. **MILESTONES.md is never touched** — unless the spike itself shipped a kept probe or a milestone-recorded run, in which case that record already exists and is only cited, never written here.
 
 ## 5. Validate before reporting
 
-The standard scripted routine, never by eye: rows ↔ documents both ways; the release overview's rows (or its Later releases line) match the index; Version cells match directories where the table carries them; each document's header (KEY-id H1, Status, Fix version, Blocked by, Blocks, Epic) agrees with its row; every sequence ascends; every gate (including the new sibling gates) names a real pending id; the full relative-link sweep (the two illustrative MILESTONES lines are known false positives); every measurement quoted in a document appears with the same number the report gave.
+The standard scripted routine, never by eye: rows ↔ documents both ways; the release overview's rows (or its Later releases line) match the index, and **The build order** places each new row at the step its gates give it; Version cells match directories where the table carries them; each document's header (KEY-id H1, Status, Fix version, Blocked by, Blocks, Epic) agrees with its row; every sequence ascends; every gate (including the new sibling gates) names a real pending id; the full relative-link sweep (the two illustrative MILESTONES lines are known false positives); every measurement quoted in a document appears with the same number the report gave.
 
 ## 6. Report
 

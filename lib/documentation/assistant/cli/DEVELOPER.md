@@ -1391,7 +1391,7 @@ In the Actions list that run is titled `v<VERSION> PR Release`, and the pull req
    ```sh
    git checkout stable && git pull && git checkout -b vX.Y.Z+1 && git push -u origin vX.Y.Z+1
    ```
-   Then the [backlog overview](../../backlog/README.md#keeping-this-page-true) moves on: the next release becomes "in progress", and its opening line names the new branch and the release just published.
+   Then the [backlog overview](../../backlog/README.md#keeping-this-page-true) moves on: the next release becomes "in progress", its opening line names the new branch and the release just published, and its items make up **The build order**.
 
 **Changes that leave the CLI alone** (2026-09-25, superseding the same day's documentation-only rule). A pull request that changes nothing the CLI is built from — documentation, skills, root Markdown, `lib/release/VERSION`, a future GUI application — builds no CLI, as above, and its merge publishes a release only if it bumped `lib/release/VERSION`. It is judged by its whole test merge, so a docs commit pushed onto a PR that also changes the CLI still runs everything. To push docs mid-review without a run, put `[skip ci]` in the commit message. The PR's last commit must still run, or its required checks never report and the merge has nothing to release.
 

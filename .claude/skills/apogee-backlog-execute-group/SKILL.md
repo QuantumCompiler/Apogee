@@ -30,7 +30,7 @@ For each item, in order:
 
 1. Mark its row 🚧 (and its header's Status, and its row and **Being built now** in [the release overview](../../../lib/documentation/backlog/README.md#keeping-this-page-true)), build **per its document** — constraints, technical approach, testing, acceptance criteria, real-weights rules where they apply — and verify (`lib/scripts/cicd.sh --test` before anything is called done).
 2. Ship it through the Documentation and Status flow: MILESTONES entry; the document deleted with its index row (and any other item's gate this satisfied, updated in its row and its header's Blocked by); ROADMAP line checked/moved; codebase maps updated; SPEC only on a real shape change.
-   The row leaves [the release overview](../../../lib/documentation/backlog/README.md#keeping-this-page-true) in the same change, with its counts, "can start today" and the gates it satisfied.
+   The row leaves [the release overview](../../../lib/documentation/backlog/README.md#keeping-this-page-true) in the same change, with its counts, "can start today", the gates it satisfied and **The build order**'s steps.
    Superpowers works inside each item exactly as `/apogee-backlog-execute-item` step 5 says ([Superpowers fits the docs-first lifecycle](../../../lib/documentation/assistant/cli/CLAUDE.md#superpowers-fits-the-docs-first-lifecycle)). The group command answers its waits in advance:
    - The plan is self-reviewed, and the method is `subagent-driven-development` (or `executing-plans` without a subagent tool).
    - The worktree is consented to and based on the release branch.
@@ -72,7 +72,7 @@ This skill is chosen precisely when successive items should complete with nobody
 ## 5. End of the run
 
 - A version table that empties is **not** a release: the emptied table stays in the index until the pre-merge docs pass retires it (`/apogee-maintenance-update-documents`), and the roll (VERSION bump, ROADMAP state swap) is `/apogee-maintenance-update-release`'s job, on the user's word, and making the overview's next release "in progress" follows the release's own steps (`lib/documentation/assistant/cli/DEVELOPER.md` → What you actually do, step 5). Maintenance and Architecture tables persist empty — they are permanent fixtures.
-- Run the standard index validation (rows ↔ docs, sequences, gates, links, and the release overview against the index) — the run deleted rows and documents in step pairs, and the sweep proves it stayed consistent.
+- Run the standard index validation (rows ↔ docs, sequences, gates, links, and the release overview against the index: its rows, statuses, **Being built now** and **The build order**) — the run deleted rows and documents in step pairs, and the sweep proves it stayed consistent.
 
 ## 6. Report
 

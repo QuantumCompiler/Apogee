@@ -46,7 +46,7 @@ A track whose document is deliberately unwritten (a "its document is still to be
 - **Narratives that the renumber makes false.** Any "(the number freed by …)" or "asked for … for vX" story must be re-read after the pass and rewritten to stay true (e.g. "as track 30; renumbered 31 the same day when X took v0.1.4 — nothing has shipped under either number").
 - **Record the renumber itself**, dated, where the queue's story is told: the new (or removed) track's preamble paragraph states that the former tracks N–M and versions vA–vB became N+1–M+1 and vA+1–vB+1 (or the reverse), numbers bumped with their directories and references, the user's call.
 - **The index:** insert the new version's table at its release-order position (or remove the vacated one), with its preamble; every other table keeps its rows in order — a swap renumbers, it never reorders.
-- **The overview:** [the release overview](../../../lib/documentation/backlog/README.md#keeping-this-page-true) follows the renumber: its release sections and Later releases lines carry the new versions and track numbers. Only this product's cells move: another product's track on the same release stays in its row, and a row the slide leaves empty goes.
+- **The overview:** [the release overview](../../../lib/documentation/backlog/README.md#keeping-this-page-true) follows the renumber: its release sections and Later releases lines carry the new versions and track numbers, and **The build order** holds the items of whichever release is in progress after the slide. Only this product's cells move: another product's track on the same release stays in its row, and a row the slide leaves empty goes.
 - **ROADMAP:** insert the new release's section at the right spot under **Up next** (or remove it); the scripted pass already bumped the surviving section headers and links.
 - **MILESTONES is edited only where it references pending work** — forward-looking lines like "backlog item 27, for v0.1.4" or a shipped spike's description of its pending split. Shipped history is never rewritten beyond those references.
 - **SPEC** usually needs only what the script already did (targeted-version mentions in scope bullets). Read its diff and confirm it is exactly that.
@@ -56,7 +56,7 @@ A track whose document is deliberately unwritten (a "its document is still to be
 Run the standard routine (a throwaway script, not by eye):
 
 - Parse every index table: rows ↔ documents on disk, both directions; each File link's display name equals its basename; **each row's Version cell equals its directory**.
-- The release overview's sections and Later releases lines match the indexes after the slide, and other products' cells are unchanged.
+- The release overview's sections and Later releases lines match the indexes after the slide, **The build order** holds the release in progress's items at their steps, and other products' cells are unchanged.
 - Sequences ascend: A*, M*, and the lettered items across the version tables.
 - Every 🔒 gate names a real pending id.
 - Full relative-link sweep over the backlog, README, ROADMAP, MILESTONES, CLAUDE, DEVELOPER (the two illustrative `](url)` / `](absolute URL)` lines in MILESTONES are known false positives).

@@ -70,7 +70,7 @@ When the acceptance criteria pass, in the same change (per CLAUDE.md):
 
 1. Record the work in `MILESTONES.md` (`lib/documentation/assistant/<app>/MILESTONES.md`) (fold into the matching milestone, or start a new lettered one).
 2. **Delete the item's backlog document and its index row** — the backlog holds pending work only. Update any other document whose gate this satisfied: its index row and its header's **Blocked by** (and **Status**, when the gate was its last), and this item's mention in any header's **Blocks**.
-   - Take the row out of [the release overview](../../../lib/documentation/backlog/README.md#keeping-this-page-true) too, updating its counts, "can start today" and any gate it satisfied.
+   - Take the row out of [the release overview](../../../lib/documentation/backlog/README.md#keeping-this-page-true) too, updating its counts, "can start today", any gate it satisfied and **The build order**'s steps (an item that waited only on it moves up).
 3. Check the box / move the line in ROADMAP.md.
 4. Update the Codebase Map in CLAUDE.md and DEVELOPER.md for new/moved files.
 5. Update SPEC.md only if scope, non-goals, or principles actually changed.

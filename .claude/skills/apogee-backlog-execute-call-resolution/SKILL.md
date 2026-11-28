@@ -44,5 +44,5 @@ Per answer, in the document, immediately:
 ## 4. Validate and report
 
 - The group's documents grep clean: no `[user]` Status cells remain except the deliberate skips; no `[default]` rows remain except those skipped or deliberately left for build time (say which and why).
-- The standard index validation (rows ↔ docs, gates, links, and the release overview against the index) still passes — resolution edits documents, so the sweep proves nothing tore.
+- The standard index validation (rows ↔ docs, gates, links, and the release overview against the index: its rows, statuses, **Being built now** and **The build order**) still passes — resolution edits documents, so the sweep proves nothing tore.
 - Report: every call asked and its answer, one line each; the decisions recorded per document; the consequences that were propagated; the skips (🚧 docs, declined calls, missing documents) with what still blocks what; and the group's state now — ideally "nothing in this table waits on a question."

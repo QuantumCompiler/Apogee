@@ -122,7 +122,7 @@ Every change should satisfy this before merge:
 When a work item ships, in the same change:
 
 1. **Extend [MILESTONES.md](MILESTONES.md)** — fold the work into the matching milestone (or start a new one for a genuinely new area): goal, what was built, trade-offs.
-2. **Delete the backlog document** and its index row — the backlog holds pending work only — and its row in the [backlog overview](../../backlog/README.md#keeping-this-page-true), updating the counts, "can start today" and any "Waits on" it satisfied; every item it gated has its index row and its ticket's header updated in the same pass: **Blocked by** loses the shipped id, **Status** turns 🟢 Ready when that was its last gate, and the shipped id leaves any **Blocks**.
+2. **Delete the backlog document** and its index row — the backlog holds pending work only — and its row in the [backlog overview](../../backlog/README.md#keeping-this-page-true), updating the counts, "can start today", any "Waits on" it satisfied and **The build order**'s steps; every item it gated has its index row and its ticket's header updated in the same pass: **Blocked by** loses the shipped id, **Status** turns 🟢 Ready when that was its last gate, and the shipped id leaves any **Blocks**.
 3. **Update [ROADMAP.md](ROADMAP.md)** — check the box / move the line to shipped.
 4. **Update the [Codebase Map](#codebase-map) and [DEVELOPER.md](DEVELOPER.md)** for any new/moved/deleted files.
 5. **Update [SPEC.md](../gui/SPEC.md)** only if scope, non-goals, or principles actually changed.

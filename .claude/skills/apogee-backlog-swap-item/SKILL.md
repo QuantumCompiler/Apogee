@@ -43,7 +43,7 @@ Per the index's own moving-rows rule, all of a piece:
 1. **The document:** `git mv` into the destination table's directory (plain `mv` for an untracked file). Fix its links for the new location: same-table links become bare filenames, cross-table ones `../<table-dir>/<file>`; out-of-backlog links (`../../../assistant/<app>/…` from a table directory such as `backlog/cli/v0.2.2/`, one `../` more from a platform's own folder such as `backlog/darwin/macos/v0.2.4/`) keep their depth when the item stays at the same level, and gain or lose one `../` when it moves into or out of a platform folder (the index's moving-rows rule).
 2. **The document's content:** the header restates the new row — the KEY-id H1 with the new id (and the destination queue's key, `CLI`/`APP`/`DSN`/`MOD`, and **Project** on a cross-queue move), **Status**, **Fix version** (`v0.1.<x>`, `Maintenance (any time)` or `Architecture`), **Epic** (the destination table's track, or — for a standing queue), **Blocked by** and **Blocks**, with the links in **Links** to match — and the **Decision log** gains a dated row recording the move, the new id, who called it, and what it re-numbered.
 3. **The index:** the row moves to the destination table (new id, new Version cell — `v0.1.<x>`, `maint.`, or `arch.`), the source table's trailing rows re-id, and **both tables' preambles** tell the story (the precedents: "moved to the Maintenance table as M1 and M2 …, re-lettering this tail"; "specced into Maintenance as M4 … and moved here later that day").
-   - **The overview:** the row moves in [the release overview](../../../lib/documentation/backlog/README.md#keeping-this-page-true) too, with its new id, section and counts; the slid trailing ids re-id there too, and any "Waits on" naming a moved or slid id follows.
+   - **The overview:** the row moves in [the release overview](../../../lib/documentation/backlog/README.md#keeping-this-page-true) too, with its new id, section and counts; the slid trailing ids re-id there too, and any "Waits on" naming a moved or slid id follows. **The build order** follows too: a row moved into the release in progress joins it at its step, one moved out leaves it, and the steps are worked out again.
 4. **ROADMAP:** the item's line moves between sections (a release board ↔ the Maintenance/Architecture section), restyled to the destination's line conventions; slid items' link labels update in place.
 5. **MILESTONES** changes only if it carries a forward-looking reference to a moved or slid id (rare for item moves); shipped history is never rewritten.
 
@@ -52,7 +52,7 @@ Per the index's own moving-rows rule, all of a piece:
 The standard scripted routine, never by eye:
 
 - Index tables parse; rows ↔ documents on disk both ways; each row's Version cell matches its directory where a Version column exists; File display names equal their basenames.
-- The release overview matches both tables: the moved row under its new id and section, slid ids and any "Waits on" naming them updated, the counts right.
+- The release overview matches both tables: the moved row under its new id and section, slid ids and any "Waits on" naming them updated, the counts right, and **The build order** holding exactly the release in progress's rows at their steps.
 - Every per-table sequence ascends and the source's gap is closed (M-, A-, and each release's letters).
 - Every 🔒 gate names a real pending id — including gates that named the moved item.
 - Each touched document's header (KEY-id H1, Status, Fix version, Epic, Blocked by, Blocks) agrees with its row.
