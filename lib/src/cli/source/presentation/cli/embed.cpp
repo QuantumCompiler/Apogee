@@ -4,12 +4,14 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <iomanip>
 #include <iostream>
 #include <map>
 #include <memory>
 #include <optional>
 #include <sstream>
+#include <stdexcept>
 #include <system_error>
 
 #include "agentloop/embed_func.h"
@@ -24,6 +26,7 @@
 #include "contracts/config.h"
 #include "contracts/config_edit.h"
 #include "contracts/layout.h"
+#include "contracts/mcp_serve.h"
 #include "contracts/paths.h"
 #include "contracts/suggested_command.h"
 #include "embedstore/ingest.h"
@@ -31,6 +34,7 @@
 #include "harness/harness.h"
 #include "machine/json_reporter.h"
 #include "operations/collections.h"
+#include "platform/file_lock.h"
 #include "views/status_line.h"
 
 namespace apogee::commands {
@@ -69,6 +73,40 @@ void require_plain_name(std::string_view name) {
         throw std::runtime_error{"no collection named '" + name + "'"};
     }
     return path;
+}
+
+/// `--mcp-serve`'s value (58d) as the names it lists: comma-separated, each
+/// trimmed, `""` none.
+[[nodiscard]] std::vector<std::string> served_call_names(std::string_view value) {
+    std::vector<std::string> names;
+    std::size_t start = 0;
+    while (start <= value.size()) {
+        const std::size_t comma = value.find(',', start);
+        std::string_view word = value.substr(
+            start, comma == std::string_view::npos ? std::string_view::npos : comma - start);
+        while (!word.empty() && word.front() == ' ') {
+            word.remove_prefix(1);
+        }
+        while (!word.empty() && word.back() == ' ') {
+            word.remove_suffix(1);
+        }
+        if (!word.empty() && std::ranges::find(names, word) == names.end()) {
+            names.emplace_back(word);
+        }
+        if (comma == std::string_view::npos) {
+            break;
+        }
+        start = comma + 1;
+    }
+    return names;
+}
+
+[[nodiscard]] std::string served_call_text(const std::vector<std::string>& names) {
+    std::string out;
+    for (const std::string& name : names) {
+        out += (out.empty() ? "" : ",") + name;
+    }
+    return out;
 }
 
 /// Runs a carved read for a command: its text on stdout, its refusal the
@@ -206,6 +244,247 @@ struct Providers {
 
 }  // namespace
 
+IngestOutcome run_ingest(const harness::Config* config, const std::filesystem::path& config_path,
+                         const IngestRun& run, std::ostream& out,
+                         const harness::Harness* providers_given) {
+    const harness::EmbeddingConfig* registered =
+        config != nullptr ? config->find_embedding(run.collection) : nullptr;
+    // Lexical or vector, decided ONCE by the shared resolver -- and under
+    // the user's spend rule: a whole collection is never pushed through a
+    // paid embedder unless asked. The pin is the collection's own.
+    std::optional<Providers> providers;
+    std::optional<agentloop::Embedder> embedder;
+    std::string embedder_reason;
+    const std::string pin = registered != nullptr ? registered->retriever : std::string{};
+    const std::string collection_backend =
+        registered != nullptr ? registered->backend : std::string{};
+    if (config != nullptr && run.retriever != "lexical" && pin != "lexical") {
+        const harness::Harness* harness = providers_given;
+        if (harness == nullptr) {
+            providers.emplace(*config, config_path);
+            harness = &providers->harness;
+        }
+        embedder =
+            agentloop::resolve_embedder(*harness, *config, collection_backend, embedder_reason);
+    }
+    const agentloop::IngestRetrieval decision =
+        agentloop::resolve_ingest_retriever(run.retriever, pin, facts_for(embedder));
+    if (!decision.error.empty()) {
+        throw IngestRefusal(decision.error +
+                            (embedder_reason.empty() ? "" : " (" + embedder_reason + ")"));
+    }
+
+    embedstore::EmbedChunks embed;
+    if (decision.retriever == agentloop::Retriever::Vector) {
+        embed = [&embedder](const std::vector<std::string>& texts) {
+            return embedder->embed(texts, {});
+        };
+    }
+
+    IngestOutcome outcome;
+    embedstore::IngestReport& report = outcome.report;
+    agentloop::IngestBinding binding;
+    try {
+        // The binding before this run writes: what an untouched source
+        // with no model of its own recorded has its vectors from (57s).
+        std::string bound_before;
+        {
+            const embedstore::Store store{collection_path(run.collection)};
+            const embedstore::Store::EmbeddingBinding recorded = store.embedding_model();
+            bound_before = recorded.mixed.empty() ? recorded.model : std::string{};
+        }
+        // Each file is read, chunked and -- with an embedder -- embedded
+        // in turn: said on one line, numbered against the walk (M1).
+        BusyLine busy{std::cerr,
+                      decision.retriever == agentloop::Retriever::Vector ? "embedding" : "reading",
+                      busy_options(run.quiet)};
+        const std::string verb =
+            decision.retriever == agentloop::Retriever::Vector ? "embedding " : "reading ";
+        const std::string run_model =
+            decision.retriever == agentloop::Retriever::Vector ? embedder->model : "";
+        const embedstore::IngestProgress progress =
+            [&busy, &verb](std::size_t done, std::size_t total, const std::filesystem::path& file) {
+                busy.report(verb + file.filename().string(), done, total);
+            };
+        report = run.target.has_value()
+                     ? embedstore::ingest_path(collection_path(run.collection), *run.target,
+                                               run.chunking, embed, progress, run_model)
+                     : embedstore::refresh_sources(collection_path(run.collection), run.chunking,
+                                                   embed, progress, run_model);
+        embedstore::Store store{collection_path(run.collection)};
+        const embedstore::Store::Stats stats = store.stats();
+
+        // Record the space the vectors live in -- one model's, or that
+        // there is more than one -- so a later query under another model
+        // falls to lexical instead of scoring across spaces. Decided from
+        // every vectored source's model, never from this run's alone
+        // (57s): a partial re-ingest under B leaves A's vectors in A's
+        // space.
+        agentloop::IngestBindingFacts facts;
+        facts.run_model = run_model;
+        facts.vectors_written = report.vectors_written;
+        const std::map<std::string, embedstore::Store::SourceIngest> ingests =
+            store.source_ingests();
+        for (const std::string& source : store.vectored_sources()) {
+            const auto found = ingests.find(source);
+            facts.source_models.push_back(found != ingests.end() && !found->second.model.empty()
+                                              ? found->second.model
+                                              : bound_before);
+        }
+        binding = agentloop::resolve_ingest_binding(facts);
+        switch (binding.action) {
+            case agentloop::BindingAction::Bind:
+                store.set_embedding_model(binding.model, stats.dimension);
+                break;
+            case agentloop::BindingAction::Mixed:
+                store.mark_embedding_mixed(binding.models, stats.dimension);
+                break;
+            case agentloop::BindingAction::Clear:
+                store.clear_embedding_model();
+                break;
+            case agentloop::BindingAction::Keep:
+                break;
+        }
+    } catch (const std::exception& e) {
+        throw IngestRefusal(e.what());
+    }
+    outcome.vectors = decision.retriever == agentloop::Retriever::Vector;
+    outcome.model = outcome.vectors ? embedder->model : std::string{};
+
+    // The first line is the whole story in brief -- the app shows it as
+    // the ingest's outcome -- and every line after it names its part.
+    out << report.files_read << " file(s), " << report.chunks_written << " chunk(s)";
+    if (outcome.vectors) {
+        out << ", " << report.vectors_written << " vector(s) [" << outcome.model << "]";
+    }
+    std::vector<std::string> brief;
+    if (!report.replaced.empty()) {
+        brief.push_back(std::to_string(report.replaced.size()) + " replaced");
+    }
+    if (!report.collisions.empty()) {
+        brief.push_back(std::to_string(report.collisions.size()) + " refused");
+    }
+    if (!report.left_out.empty()) {
+        brief.push_back(std::to_string(report.left_out.size()) + " left out");
+    }
+    for (std::size_t index = 0; index < brief.size(); ++index) {
+        out << (index == 0 ? " (" : ", ") << brief[index];
+    }
+    out << (brief.empty() ? "" : ")") << "\n";
+    // What the outcome alone does not show -- a whole collection kept off
+    // a paid embedder, sources left in another model's space -- is a note
+    // (CLI-M58): after the outcome, one stderr line each.
+    if (!decision.note.empty()) {
+        say_note("embed", decision.note);
+    }
+    if (!binding.warning.empty()) {
+        say_note("embed", binding.warning);
+    }
+    print_ingest_details(out, run.collection, report, run.verbose);
+    if (!report.unvectorised.empty()) {
+        // Named, like every skip: these chunks are searchable by text but
+        // invisible to vector search, and the resolver will say so until
+        // they are re-ingested.
+        out << "\nstored without vectors " << report.unvectorised.size() << ":\n";
+        for (const std::string& entry : report.unvectorised) {
+            out << "  " << entry << "\n";
+        }
+    }
+    if (report.files_skipped > 0) {
+        // Every skip is NAMED. A corpus that quietly omitted half a
+        // directory answers wrongly and gives no clue why.
+        out << "\nskipped " << report.files_skipped << ":\n";
+        for (const std::string& skip : report.skips) {
+            out << "  " << skip << "\n";
+        }
+        if (!embedstore::pdftotext_available()) {
+            out << "\n(install poppler for PDF support -- it provides pdftotext)\n";
+        }
+    }
+    return outcome;
+}
+
+CollectionEmbedderAnswer collection_embedder_answer(const harness::Harness& harness,
+                                                    const harness::Config& config,
+                                                    std::string_view name) {
+    const harness::EmbeddingConfig* entry = config.find_embedding(name);
+    CollectionEmbedderAnswer answer;
+    if (entry != nullptr && entry->retriever == "lexical") {
+        // Pinned lexical, its ingest embeds nothing: nothing to bill (58d).
+        answer.metered = false;
+        return answer;
+    }
+    std::string reason;
+    const std::optional<agentloop::Embedder> embedder = agentloop::resolve_embedder(
+        harness, config, entry != nullptr ? entry->backend : std::string{}, reason);
+    if (!embedder.has_value()) {
+        answer.unknown = reason.empty() ? "no embedder resolves" : reason;
+        return answer;
+    }
+    answer.embedder = embedder->backend;
+    answer.metered = embedder->metered;
+    return answer;
+}
+
+CollectionEmbedderProbe collection_embedder_probe(std::filesystem::path config_path) {
+    return [config_path = std::move(config_path)](const harness::Config& config,
+                                                  std::string_view name) {
+        const Providers providers{config, config_path};
+        return collection_embedder_answer(providers.harness, config, name);
+    };
+}
+
+CollectionRefreshOutcome refresh_collection(const RootContext& context, const std::string& name,
+                                            const harness::Harness* providers, std::ostream& out) {
+    std::filesystem::path config_path;
+    harness::Config config;
+    try {
+        config_path = harness::resolve_config_path(context.config_path);
+        config = harness::load_config(config_path);
+    } catch (const std::exception& e) {
+        throw IngestRefusal(e.what());
+    }
+    try {
+        (void)existing_collection(name);
+    } catch (const std::exception& e) {
+        throw IngestRefusal(e.what());
+    }
+    // The chunking an ingest with no flags takes: the entry's, else 512/64.
+    embedstore::ChunkOptions chunking{.size = 512, .overlap = 64};
+    if (const harness::EmbeddingConfig* entry = config.find_embedding(name); entry != nullptr) {
+        if (entry->chunk_size.value_or(0) > 0) {
+            chunking.size = static_cast<std::size_t>(*entry->chunk_size);
+        }
+        if (entry->chunk_overlap.value_or(-1) >= 0) {
+            chunking.overlap = static_cast<std::size_t>(*entry->chunk_overlap);
+        }
+    }
+    // One refresh of a collection at a time: a second is refused, never
+    // queued behind the first.
+    platform::FileLock::Refusal why;
+    const std::optional<platform::FileLock> lock = platform::FileLock::acquire(
+        std::filesystem::path{collection_path(name).string() + ".refresh.lock"},
+        std::chrono::milliseconds{0}, why);
+    if (!lock.has_value()) {
+        throw IngestRefusal(why.timed_out
+                                ? "a refresh of '" + name +
+                                      "' is already running -- wait for it to finish, "
+                                      "then refresh again"
+                                : "'" + name + "' cannot take its refresh lock: " + why.error);
+    }
+    const IngestOutcome outcome = run_ingest(&config, config_path,
+                                             IngestRun{.collection = name,
+                                                       .retriever = {},
+                                                       .chunking = chunking,
+                                                       .quiet = true,
+                                                       .verbose = false,
+                                                       .target = std::nullopt},
+                                             out, providers);
+    return CollectionRefreshOutcome{.files = outcome.report.files_read,
+                                    .skipped = outcome.report.files_skipped,
+                                    .model = outcome.model};
+}
+
 std::string_view EmbedCommand::name() const noexcept {
     return "embed";
 }
@@ -263,8 +542,18 @@ void EmbedCommand::bind(CLI::App& root, const RootContext& context) {
     auto in_verbose = std::make_shared<bool>(false);
     ingest->add_flag("-v,--verbose", *in_verbose,
                      "Name every path the walk left out and every source replaced");
+    auto in_mcp_serve = std::make_shared<std::string>();
+    CLI::Option* mcp_serve_option =
+        ingest
+            ->add_option("--mcp-serve", *in_mcp_serve,
+                         "The refresh 'apogee mcp serve' may run on this collection for another "
+                         "MCP host: ingest -- consent for a host to re-ingest the files it "
+                         "records, given only where its embedder is local and unmetered "
+                         "(recorded on the collection's entry; \"\" takes it back)")
+            ->type_name(word_list_value(harness::mcp_serve_collection_names()));
     ingest->callback([&context, in_collection, in_path, in_size, in_overlap, in_retriever, in_graph,
-                      in_quiet, in_verbose, size_option, overlap_option]() {
+                      in_quiet, in_verbose, size_option, overlap_option, in_mcp_serve,
+                      mcp_serve_option]() {
         require_plain_name(*in_collection);
 
         const std::filesystem::path target{*in_path};
@@ -323,149 +612,51 @@ void EmbedCommand::bind(CLI::App& root, const RootContext& context) {
             fail(plan.words);
         }
 
-        // Lexical or vector, decided ONCE by the shared resolver -- and under
-        // the user's spend rule: a whole collection is never pushed through a
-        // paid embedder unless asked. The pin is the collection's own.
-        std::optional<Providers> providers;
-        std::optional<agentloop::Embedder> embedder;
-        std::string embedder_reason;
-        const std::string pin = registered != nullptr ? registered->retriever : std::string{};
-        const std::string collection_backend =
-            registered != nullptr ? registered->backend : std::string{};
-        if (config.has_value() && *in_retriever != "lexical" && pin != "lexical") {
-            providers.emplace(*config, config_path);
-            embedder = agentloop::resolve_embedder(providers->harness, *config, collection_backend,
-                                                   embedder_reason);
-        }
-        const agentloop::IngestRetrieval decision =
-            agentloop::resolve_ingest_retriever(*in_retriever, pin, facts_for(embedder));
-        if (!decision.error.empty()) {
-            fail(decision.error + (embedder_reason.empty() ? "" : " (" + embedder_reason + ")"));
+        // `--mcp-serve` (58d): the consent asked before the first byte, of
+        // the collection as this run leaves it -- its entry, or the one the
+        // registration writes -- so a billed embedder ingests nothing.
+        std::optional<std::vector<std::string>> listing;
+        if (mcp_serve_option->count() > 0) {
+            if (!config.has_value()) {
+                fail("--mcp-serve: the config cannot be read, so nothing can be listed -- " +
+                     config_trouble + " (nothing was ingested or edited)");
+            }
+            listing = served_call_names(*in_mcp_serve);
+            if (const std::string refusal = harness::mcp_serve_collection_refusal(*listing);
+                !refusal.empty()) {
+                fail("--mcp-serve: " + refusal + " (nothing was ingested or edited)");
+            }
+            if (!listing->empty()) {
+                harness::Config planned = *config;
+                if (planned.find_embedding(*in_collection) == nullptr) {
+                    planned.embeddings.emplace(*in_collection, write.entry);
+                }
+                const CollectionEmbedderAnswer answer =
+                    collection_embedder_probe(config_path)(planned, *in_collection);
+                if (!answer.eligible()) {
+                    fail(harness::mcp_serve_collection_ineligible(*in_collection, answer.embedder,
+                                                                  answer.metered, answer.unknown) +
+                         " (nothing was ingested or edited)");
+                }
+            }
         }
 
-        embedstore::EmbedChunks embed;
-        if (decision.retriever == agentloop::Retriever::Vector) {
-            embed = [&embedder](const std::vector<std::string>& texts) {
-                return embedder->embed(texts, {});
-            };
-        }
-
-        embedstore::IngestReport report;
-        agentloop::IngestBinding binding;
+        // The run itself (58d: one core the served refresh shares): the
+        // retriever decided once, the walk, the binding, the outcome lines.
+        IngestOutcome outcome;
         try {
-            // The binding before this run writes: what an untouched source
-            // with no model of its own recorded has its vectors from (57s).
-            std::string bound_before;
-            {
-                const embedstore::Store store{collection_path(*in_collection)};
-                const embedstore::Store::EmbeddingBinding recorded = store.embedding_model();
-                bound_before = recorded.mixed.empty() ? recorded.model : std::string{};
-            }
-            // Each file is read, chunked and -- with an embedder -- embedded
-            // in turn: said on one line, numbered against the walk (M1).
-            BusyLine busy{
-                std::cerr,
-                decision.retriever == agentloop::Retriever::Vector ? "embedding" : "reading",
-                busy_options(*in_quiet)};
-            const std::string verb =
-                decision.retriever == agentloop::Retriever::Vector ? "embedding " : "reading ";
-            const std::string run_model =
-                decision.retriever == agentloop::Retriever::Vector ? embedder->model : "";
-            report = embedstore::ingest_path(
-                collection_path(*in_collection), target, chunking, embed,
-                [&busy, &verb](std::size_t done, std::size_t total,
-                               const std::filesystem::path& file) {
-                    busy.report(verb + file.filename().string(), done, total);
-                },
-                run_model);
-            embedstore::Store store{collection_path(*in_collection)};
-            const embedstore::Store::Stats stats = store.stats();
-
-            // Record the space the vectors live in -- one model's, or that
-            // there is more than one -- so a later query under another model
-            // falls to lexical instead of scoring across spaces. Decided from
-            // every vectored source's model, never from this run's alone
-            // (57s): a partial re-ingest under B leaves A's vectors in A's
-            // space.
-            agentloop::IngestBindingFacts facts;
-            facts.run_model = run_model;
-            facts.vectors_written = report.vectors_written;
-            const std::map<std::string, embedstore::Store::SourceIngest> ingests =
-                store.source_ingests();
-            for (const std::string& source : store.vectored_sources()) {
-                const auto found = ingests.find(source);
-                facts.source_models.push_back(found != ingests.end() && !found->second.model.empty()
-                                                  ? found->second.model
-                                                  : bound_before);
-            }
-            binding = agentloop::resolve_ingest_binding(facts);
-            switch (binding.action) {
-                case agentloop::BindingAction::Bind:
-                    store.set_embedding_model(binding.model, stats.dimension);
-                    break;
-                case agentloop::BindingAction::Mixed:
-                    store.mark_embedding_mixed(binding.models, stats.dimension);
-                    break;
-                case agentloop::BindingAction::Clear:
-                    store.clear_embedding_model();
-                    break;
-                case agentloop::BindingAction::Keep:
-                    break;
-            }
-        } catch (const std::exception& e) {
+            outcome = run_ingest(config.has_value() ? &*config : nullptr, config_path,
+                                 IngestRun{.collection = *in_collection,
+                                           .retriever = *in_retriever,
+                                           .chunking = chunking,
+                                           .quiet = *in_quiet,
+                                           .verbose = *in_verbose,
+                                           .target = target},
+                                 std::cout);
+        } catch (const IngestRefusal& e) {
             fail(e.what());
         }
-
-        // The first line is the whole story in brief -- the app shows it as
-        // the ingest's outcome -- and every line after it names its part.
-        std::cout << report.files_read << " file(s), " << report.chunks_written << " chunk(s)";
-        if (decision.retriever == agentloop::Retriever::Vector) {
-            std::cout << ", " << report.vectors_written << " vector(s) [" << embedder->model << "]";
-        }
-        std::vector<std::string> brief;
-        if (!report.replaced.empty()) {
-            brief.push_back(std::to_string(report.replaced.size()) + " replaced");
-        }
-        if (!report.collisions.empty()) {
-            brief.push_back(std::to_string(report.collisions.size()) + " refused");
-        }
-        if (!report.left_out.empty()) {
-            brief.push_back(std::to_string(report.left_out.size()) + " left out");
-        }
-        for (std::size_t index = 0; index < brief.size(); ++index) {
-            std::cout << (index == 0 ? " (" : ", ") << brief[index];
-        }
-        std::cout << (brief.empty() ? "" : ")") << "\n";
-        // What the outcome alone does not show -- a whole collection kept off
-        // a paid embedder, sources left in another model's space -- is a note
-        // (CLI-M58): after the outcome, one stderr line each.
-        if (!decision.note.empty()) {
-            say_note("embed", decision.note);
-        }
-        if (!binding.warning.empty()) {
-            say_note("embed", binding.warning);
-        }
-        print_ingest_details(std::cout, *in_collection, report, *in_verbose);
-        if (!report.unvectorised.empty()) {
-            // Named, like every skip: these chunks are searchable by text but
-            // invisible to vector search, and the resolver will say so until
-            // they are re-ingested.
-            std::cout << "\nstored without vectors " << report.unvectorised.size() << ":\n";
-            for (const std::string& entry : report.unvectorised) {
-                std::cout << "  " << entry << "\n";
-            }
-        }
-        if (report.files_skipped > 0) {
-            // Every skip is NAMED. A corpus that quietly omitted half a
-            // directory answers wrongly and gives no clue why.
-            std::cout << "\nskipped " << report.files_skipped << ":\n";
-            for (const std::string& skip : report.skips) {
-                std::cout << "  " << skip << "\n";
-            }
-            if (!embedstore::pdftotext_available()) {
-                std::cout << "\n(install poppler for PDF support -- it provides pdftotext)\n";
-            }
-        }
+        (void)outcome;
 
         // Register a collection the config has not met, through the one path
         // that writes a config file -- so this edit is byte-for-byte the edit
@@ -491,6 +682,45 @@ void EmbedCommand::bind(CLI::App& root, const RootContext& context) {
             if (!done.ok()) {
                 registration_failed = true;
                 say_note("embed", done.error + (*in_graph ? "; --graph was not run" : ""));
+            }
+        }
+
+        // The listing (58d), through the one editor, once the entry is
+        // there: the write asks the text it writes, under the lock.
+        if (listing.has_value()) {
+            if (registration_failed || !plan.words.empty()) {
+                say_note("embed", "--mcp-serve was not recorded: '" + *in_collection +
+                                      "' has no entry in the config to hold it");
+            } else {
+                const CollectionEmbedderProbe probe = collection_embedder_probe(config_path);
+                try {
+                    harness::edit_config_file(config_path, [&](std::string_view content) {
+                        std::string edited = harness::set_embedding_mcp_serve(
+                            content, *in_collection, served_call_text(*listing));
+                        if (!listing->empty()) {
+                            const harness::Config written =
+                                harness::parse_config(edited, config_path.string());
+                            const CollectionEmbedderAnswer answer = probe(written, *in_collection);
+                            if (!answer.eligible()) {
+                                throw std::runtime_error(harness::mcp_serve_collection_ineligible(
+                                    *in_collection, answer.embedder, answer.metered,
+                                    answer.unknown));
+                            }
+                        }
+                        return edited;
+                    });
+                } catch (const std::exception& e) {
+                    fail(std::string{"--mcp-serve: "} + e.what() +
+                         " -- the ingest landed, the listing did not");
+                }
+                std::cout << "collection '" << *in_collection << "' "
+                          << (listing->empty()
+                                  ? "lists nothing under mcp_serve -- mcp serve offers no "
+                                    "collection_refresh on it"
+                                  : "lists ingest under mcp_serve -- mcp serve offers "
+                                    "collection_refresh on it, re-ingesting the files it records "
+                                    "through its embedder")
+                          << "\n";
             }
         }
 

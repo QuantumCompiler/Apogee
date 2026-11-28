@@ -22,6 +22,7 @@
 #include "contracts/host.h"
 #include "contracts/jsonc.h"
 #include "contracts/layout.h"
+#include "contracts/mcp_serve.h"
 #include "contracts/suggested_command.h"
 #include "platform/platform.h"
 
@@ -842,6 +843,16 @@ Lines format_backend_entry(std::string_view name, const BackendConfig& backend,
 }
 
 /// Renders one collection entry's lines (key line first), each terminated.
+/// Bare words, comma-separated, as a flow list of names holds them -- the
+/// tables' names need no quoting.
+std::string joined_words(const std::vector<std::string>& words) {
+    std::string out;
+    for (const std::string& word : words) {
+        out += (out.empty() ? "" : ", ") + word;
+    }
+    return out;
+}
+
 Lines format_embedding_entry(std::string_view name, const EmbeddingConfig& collection,
                              std::string_view terminator) {
     Lines out;
@@ -870,6 +881,9 @@ Lines format_embedding_entry(std::string_view name, const EmbeddingConfig& colle
     }
     if (!collection.rerank.empty()) {
         field("rerank", yaml_scalar(collection.rerank));
+    }
+    if (!collection.mcp_serve.empty()) {
+        field("mcp_serve", "[" + joined_words(collection.mcp_serve) + "]");
     }
     return out;
 }
@@ -1394,6 +1408,11 @@ Lines format_graph_entry(std::string_view name, const NamedGraphConfig& graph,
     }
     if (graph.max_entities != NamedGraphConfig{}.max_entities) {
         field("max_entities", std::to_string(graph.max_entities));
+    }
+    // A listing (58d) is carried by every write of the whole entry, so
+    // `graph build --source` never drops the person's consent.
+    if (!graph.mcp_serve.empty()) {
+        field("mcp_serve", "[" + joined_words(graph.mcp_serve) + "]");
     }
     return out;
 }
@@ -2320,7 +2339,8 @@ std::vector<std::string_view> backend_text_fields() {
 /// Each name is a bare word, so the list needs no quoting; whether it names
 /// something the entry can run is the loader's question, asked on the
 /// edit's own re-parse. `field` names the line in a refusal.
-std::string flow_list_of_names(std::string_view field, std::string_view value) {
+std::string flow_list_of_names(std::string_view field, std::string_view value,
+                               std::string_view example = {}) {
     std::string list;
     std::size_t start = 0;
     while (start <= value.size()) {
@@ -2336,10 +2356,13 @@ std::string flow_list_of_names(std::string_view field, std::string_view value) {
         if (word.empty() || !std::ranges::all_of(word, [](char c) {
                 return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
             })) {
-            throw ConfigEditError(
-                std::string{field} + ": '" + std::string{value} +
-                "' is not a comma-separated list of tool names (e.g. " +
-                (field == "mcp_serve" ? "complete" : "web_search,code_execution") + ")");
+            throw ConfigEditError(std::string{field} + ": '" + std::string{value} +
+                                  "' is not a comma-separated list of tool names (e.g. " +
+                                  (!example.empty() ? std::string{example}
+                                   : field == "mcp_serve"
+                                       ? std::string{"complete"}
+                                       : std::string{"web_search,code_execution"}) +
+                                  ")");
         }
         list += (list.empty() ? "" : ", ") + std::string{word};
         if (comma == std::string_view::npos) {
@@ -2348,6 +2371,64 @@ std::string flow_list_of_names(std::string_view field, std::string_view value) {
         start = comma + 1;
     }
     return "[" + list + "]";
+}
+
+/// Sets `<section>.<name>.mcp_serve` (58d) to the flow list `value` names:
+/// replaced where it stands, a comment after it kept, or written after the
+/// entry's last field; an empty `value` removes the line and its value's
+/// lines. `noun` names the entry in a refusal, `example` the list it takes.
+std::string set_entry_mcp_serve(std::string_view content, std::string_view section,
+                                std::string_view noun, std::string_view name,
+                                std::string_view value, std::string_view example) {
+    const std::string rendered =
+        value.empty() ? std::string{} : flow_list_of_names("mcp_serve", value, example);
+    Lines lines = split_lines(content);
+    const std::string terminator = dominant_terminator(lines);
+    const SectionRange range = find_section(lines, section);
+    if (!range.found) {
+        throw ConfigEditError("no '" + std::string{section} + ":' section in this config");
+    }
+    const std::optional<std::size_t> key_line = find_entry_line(lines, range, name);
+    if (!key_line.has_value()) {
+        throw missing_entry(noun, section, name);
+    }
+    const auto [begin, end] = entry_extent(lines, *key_line, range.end);
+    const std::string dotted = dotted_path({section, name, "mcp_serve"});
+    for (std::size_t i = begin + 1; i < end; ++i) {
+        const std::string_view line = body(lines[i]);
+        if (is_blank(line) || is_comment(line) || indent_of(line) != kFieldIndent) {
+            continue;
+        }
+        refuse_key_spelling(line, kFieldIndent, "mcp_serve", dotted);
+        if (!line.substr(kFieldIndent).starts_with("mcp_serve:")) {
+            continue;
+        }
+        if (rendered.empty()) {
+            remove_field(lines, i, end, kFieldIndent);
+        } else {
+            replace_field_value(lines, i, end, kFieldIndent, rendered, terminator);
+        }
+        return join_lines(lines);
+    }
+    if (rendered.empty()) {
+        return std::string{content};  // nothing listed, nothing to take back
+    }
+    if (!lines[end - 1].empty() && lines[end - 1].back() != '\n') {
+        lines[end - 1] += terminator;
+    }
+    lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(end),
+                 std::string(kFieldIndent, ' ') + "mcp_serve: " + rendered + terminator);
+    return join_lines(lines);
+}
+
+std::string set_graph_mcp_serve(std::string_view content, std::string_view name,
+                                std::string_view value) {
+    return set_entry_mcp_serve(content, "graphs", "graph", name, value, kServedUpdate);
+}
+
+std::string set_embedding_mcp_serve(std::string_view content, std::string_view name,
+                                    std::string_view value) {
+    return set_entry_mcp_serve(content, "embeddings", "collection", name, value, kServedIngest);
 }
 
 std::string set_backend_field(std::string_view content, std::string_view name,
@@ -3701,6 +3782,20 @@ std::string set_embedding_graph_enabled(std::string_view content, std::string_vi
                                         bool enabled) {
     return in_format(content, [&](std::string_view text) {
         return yaml_text::set_embedding_graph_enabled(text, collection, enabled);
+    });
+}
+
+std::string set_graph_mcp_serve(std::string_view content, std::string_view name,
+                                std::string_view value) {
+    return in_format(content, [&](std::string_view text) {
+        return yaml_text::set_graph_mcp_serve(text, name, value);
+    });
+}
+
+std::string set_embedding_mcp_serve(std::string_view content, std::string_view name,
+                                    std::string_view value) {
+    return in_format(content, [&](std::string_view text) {
+        return yaml_text::set_embedding_mcp_serve(text, name, value);
     });
 }
 

@@ -92,3 +92,26 @@ TEST_CASE("on an open job stream a note is a notice with its words alone, and st
     apogee::commands::say_note("models", "note: after the stream");
     CHECK(captured.err.str() == "apogee models: note: after the stream\n");
 }
+
+TEST_CASE("while a served call captures its notes, a note is its line there and nowhere else",
+          "[commands][notes][58d]") {
+    // A served call's result carries its notes (58d): the line the command
+    // would say on stderr, where it falls among the call's own text.
+    const Captured captured;
+    std::ostringstream result;
+    {
+        const apogee::commands::NoteCapture capture{result};
+        result << "Code graph for \"shop\" (no model):\n";
+        apogee::commands::say_note("graph", "source tree /gone is not a directory");
+        CHECK(apogee::commands::NoteCapture::current() == &result);
+    }
+    CHECK(apogee::commands::NoteCapture::current() == nullptr);
+    CHECK(result.str() ==
+          "Code graph for \"shop\" (no model):\napogee graph: source tree /gone is not a "
+          "directory\n");
+    CHECK(captured.out.str().empty());
+    CHECK(captured.err.str().empty());
+    // Ended, a note is a stderr line again.
+    apogee::commands::say_note("graph", "after");
+    CHECK(captured.err.str() == "apogee graph: after\n");
+}

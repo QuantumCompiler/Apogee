@@ -147,6 +147,19 @@ public:
 [[nodiscard]] std::string set_embedding_graph_enabled(std::string_view content,
                                                       std::string_view collection, bool enabled);
 
+/// Sets `graphs.<name>.mcp_serve` and `embeddings.<name>.mcp_serve` (58d)
+/// -- the refresh `apogee mcp serve` may run on that entry -- to the
+/// comma-separated `value` as a flow list: replaced where it stands (a
+/// comment after it kept) or written after the entry's last field; an empty
+/// `value` takes the listing back, the line removed. Each kind's names are
+/// the loader's question, asked on the edit's own re-parse. Throws
+/// ConfigEditError for a value that is no list of names, or an entry not in
+/// the config.
+[[nodiscard]] std::string set_graph_mcp_serve(std::string_view content, std::string_view name,
+                                              std::string_view value);
+[[nodiscard]] std::string set_embedding_mcp_serve(std::string_view content, std::string_view name,
+                                                  std::string_view value);
+
 /// Sets `backends.<name>.model_path` to `path`, replacing the value in place
 /// (keeping any trailing comment) or inserting the field right after
 /// `type:` when the entry has none. Scoped to the `backends:` section: a

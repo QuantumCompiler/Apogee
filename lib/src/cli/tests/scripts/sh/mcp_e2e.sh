@@ -193,6 +193,19 @@ python3 "$(dirname "$0")/../py/mcp_serve_client.py" "$APOGEE_BIN" "$WORK_DIR/cal
 grep -q "local models for complete: served (at most 1024 tokens)" "$WORK_DIR/instructions-callable-knowledge.txt" || fail "the profile's introduction did not offer served: $(cat "$WORK_DIR/instructions-callable-knowledge.txt")"
 "$APOGEE_BIN" config set-backend served --mcp-serve "" </dev/null >/dev/null || fail "take complete back"
 
+# --- the refreshes the person lists (58d): graph_update, model-free ----------
+# shop lists update through the verb that writes its entry; the project moves
+# on, a function the graph has never seen; a host's graph_update re-parses
+# the tree the config records and a following graph_query finds it; a path is
+# refused by name. Taken back, the call is gone and the face is read-only.
+"$APOGEE_BIN" graph build shop --mcp-serve update -q </dev/null >"$WORK_DIR/listed-update.txt" 2>"$WORK_DIR/listed-update.err" || fail "graph build --mcp-serve update: $(cat "$WORK_DIR/listed-update.err")"
+grep -q "graph 'shop' lists update under mcp_serve" "$WORK_DIR/listed-update.txt" || fail "the listing was not said: $(cat "$WORK_DIR/listed-update.txt")"
+grep -q '"mcp_serve": \["update"\]' "$APOGEE_HOME/config/config.json" || fail "the listing is not in the config: $(cat "$APOGEE_HOME/config/config.json")"
+printf '\n\ndef refund():\n    return Store().charge(-5)\n' >>"$SRC_ROOT/shop/app.py"
+python3 "$(dirname "$0")/../py/mcp_refresh_client.py" "$APOGEE_BIN" shop refund </dev/null >"$WORK_DIR/refresh.txt" 2>&1 || fail "mcp serve's graph_update: $(cat "$WORK_DIR/refresh.txt")"
+"$APOGEE_BIN" graph build shop --mcp-serve "" -q </dev/null >/dev/null 2>"$WORK_DIR/unlisted.err" || fail "take update back: $(cat "$WORK_DIR/unlisted.err")"
+python3 "$(dirname "$0")/../py/mcp_refresh_client.py" "$APOGEE_BIN" shop refund --absent </dev/null >"$WORK_DIR/refresh-absent.txt" 2>&1 || fail "mcp serve after update was taken back: $(cat "$WORK_DIR/refresh-absent.txt")"
+
 # --- a tool-using run connects at startup, and a dead server is skipped ------
 "$APOGEE_BIN" mcp create dead --command /bin/sh --args -c 'echo "fatal: no upstream" >&2; exit 1' </dev/null >/dev/null || fail "register the dying server"
 "$APOGEE_BIN" complete --tools "hi" </dev/null >"$WORK_DIR/run.txt" 2>"$WORK_DIR/run.err" || fail "complete --tools with servers configured: $(cat "$WORK_DIR/run.err")"

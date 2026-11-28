@@ -692,6 +692,14 @@ struct EmbeddingConfig {
 
     /// The knowledge graph over this collection, when one is configured.
     GraphConfig graph{};
+
+    /// The refresh `apogee mcp serve` may run on this collection for another
+    /// MCP host (58d): `ingest` -- the files its store records re-ingested,
+    /// never a new path. Empty, the default, serves none. Only a collection
+    /// whose embedder is local and unmetered by its provider's word may list
+    /// it, which the writer asks at write and the server again at its start
+    /// and at each call. The loader refuses any other name.
+    std::vector<std::string> mcp_serve{};
 };
 
 /// One entry under `graphs:` -- a **named knowledge graph spanning several
@@ -722,6 +730,10 @@ struct NamedGraphConfig {
     int hops = 1;
     /// Neighbour entities an expansion injects, at most.
     int max_entities = 8;
+    /// The refresh `apogee mcp serve` may run on this graph for another MCP
+    /// host (58d): `update` -- its `sources` re-parsed, no model. Empty, the
+    /// default, serves none; the loader refuses any other name.
+    std::vector<std::string> mcp_serve{};
 };
 
 /// One entry under `mcp_servers:` -- a stdio MCP server the loop connects

@@ -5,11 +5,14 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <limits>
+#include <optional>
 #include <random>
 #include <set>
 #include <span>
@@ -32,7 +35,9 @@
 #include "modelstore/sidecar.h"
 #include "modelstore/snapshot.h"
 #include "operations/collections.h"
+#include "operations/graph_sources.h"
 #include "operations/mcp_presets.h"
+#include "platform/file_lock.h"
 #include "secrets/store.h"
 #include "support/cli_home.h"
 #include "support/env_guard.h"
@@ -1784,4 +1789,422 @@ TEST_CASE("the coding-host entry mcp presets prints serves the knowledge profile
     CHECK(entry.out == knowledge.out);
     // The full entry is today's.
     CHECK(row["host_entry"]["server"]["args"] == nlohmann::json::array({"mcp", "serve"}));
+}
+
+// ---- 58d: the refreshes the person lists -----------------------------------
+
+namespace {
+
+/// A home with an embedder that bills nothing (`embed`), and -- named by
+/// `default_embedding` when `billed` -- one whose script bills each call.
+[[nodiscard]] std::string refresh_config(const std::filesystem::path& paid_script, bool billed) {
+    return "backends:\n  local:\n    type: mock\n    model: mock-1\n  embed:\n    type: mock\n"
+           "    embedding_model: mock-space\n  paid:\n    type: mock\n    embedding_model: "
+           "paid-space\n    model_path: " +
+           paid_script.string() +
+           "\n\nmodels:\n  default: local\n  default_embedding: " + (billed ? "paid" : "embed") +
+           "\n";
+}
+
+/// The billed embedder's script, written where the test owns it.
+struct PaidScript {
+    apogee::testing::TempDir dir{"mcp-serve-58d-" + std::to_string(std::random_device{}())};
+    std::filesystem::path path = dir.path() / "paid.json";
+
+    PaidScript() {
+        write_file(path, R"({"metered": true, "turns": [{"text": "paid"}]})");
+    }
+};
+
+/// The text a home's config file holds now.
+[[nodiscard]] std::string config_text(const CliHome& home) {
+    std::ifstream in{home.config_path(), std::ios::binary};
+    return {std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
+}
+
+/// The tool `name` as `tools/list` lists it.
+[[nodiscard]] const nlohmann::json& tool_named(const nlohmann::json& tools, std::string_view name) {
+    for (const nlohmann::json& tool : tools) {
+        if (tool["name"] == name) {
+            return tool;
+        }
+    }
+    FAIL("no tool named " << name);
+    return tools.front();
+}
+
+/// The spike's shop, its code graph built and listed for a host's update.
+void plant_listed_shop(const CliHome& home) {
+    plant_shop(home, /*built=*/false);
+    std::string out;
+    std::string err;
+    INFO(out << err);
+    REQUIRE(home.run({"graph", "build", "--source", (home.home() / "project").string(), "--graph",
+                      "shop", "--mcp-serve", "update", "-q"},
+                     &out, &err) == 0);
+    CHECK_THAT(out, ContainsSubstring("graph 'shop' lists update under mcp_serve"));
+}
+
+[[nodiscard]] apogee::commands::RootContext context_of(const CliHome& home) {
+    apogee::commands::RootContext context;
+    context.config_path = home.config_path().string();
+    return context;
+}
+
+}  // namespace
+
+TEST_CASE("with nothing listed, no refresh is served and the reads are as they were",
+          "[cli][mcp][serve][58d]") {
+    const CliHome home{std::string{kConfig}};
+    plant_shop(home);
+    const Served served = serve(home, {"mcp", "serve"},
+                                {list_tools(), call(10, "graph_update", {{"graph", "shop"}}),
+                                 call(11, "collection_refresh", {{"collection", "notes"}})});
+    REQUIRE(served.code == 0);
+    const std::vector<std::string> names = names_in(served.reply(2)["result"]["tools"]);
+    CHECK(names.back() == "knowledge_query");
+    CHECK(std::ranges::find(names, "graph_update") == names.end());
+    CHECK(std::ranges::find(names, "collection_refresh") == names.end());
+    CHECK(answer_of(served, 10).text == "Error: no such tool 'graph_update'");
+    CHECK(answer_of(served, 11).text == "Error: no such tool 'collection_refresh'");
+    CHECK(served.err.empty());
+    CHECK_THAT(config_text(home), !ContainsSubstring("mcp_serve"));
+}
+
+TEST_CASE("a listed graph's update re-parses its recorded trees, and graph_query sees the edit",
+          "[cli][mcp][serve][graph][58d]") {
+    const CliHome home{std::string{kConfig}};
+    plant_listed_shop(home);
+    CHECK_THAT(config_text(home), ContainsSubstring("mcp_serve: [update]"));
+    // The project moves on: a function the graph has never seen.
+    write_file(home.home() / "project" / "app.py",
+               "from store import Store\n\n\ndef checkout():\n    return Store().charge(5)\n\n\n"
+               "def refund():\n    return Store().charge(-5)\n");
+    const Served served =
+        serve(home, {"mcp", "serve"},
+              {initialize(), list_tools(), call(10, "graph_update", {{"graph", "shop"}}),
+               call(11, "graph_query", {{"graph", "shop"}, {"question", "refund"}}),
+               call(12, "graph_update", {{"graph", "shop"}})});
+    INFO(served.err);
+    REQUIRE(served.code == 0);
+
+    // A call, not a read: listed after the reads, its only argument the
+    // graph, one of the listed names -- no path is in its schema.
+    const nlohmann::json& tools = served.reply(2)["result"]["tools"];
+    const std::vector<std::string> names = names_in(tools);
+    CHECK(names.back() == "graph_update");
+    CHECK(names[names.size() - 2] == "knowledge_query");
+    const nlohmann::json& update = tool_named(tools, "graph_update");
+    CHECK(update["annotations"]["readOnlyHint"] == false);
+    CHECK(update["inputSchema"]["properties"].size() == 1);
+    CHECK(update["inputSchema"]["properties"]["graph"]["enum"] == nlohmann::json::array({"shop"}));
+    CHECK(update["inputSchema"]["required"] == nlohmann::json::array({"graph"}));
+    CHECK(update["inputSchema"]["additionalProperties"] == false);
+    const std::string description = update["description"].get<std::string>();
+    CHECK_THAT(description, ContainsSubstring("no model"));
+    CHECK_THAT(description, ContainsSubstring("mcp_serve"));
+
+    const Answer refreshed = answer_of(served, 10);
+    INFO(refreshed.text);
+    CHECK_FALSE(refreshed.is_error);
+    CHECK_THAT(refreshed.text, StartsWith("Updating the code of \"shop\""));
+    CHECK_THAT(refreshed.text, ContainsSubstring("1 parsed, 1 unchanged since the last build"));
+    const Answer found = answer_of(served, 11);
+    CHECK_FALSE(found.is_error);
+    CHECK_THAT(found.text, ContainsSubstring("refund"));
+    // Narrated on stderr, the stream a host captures.
+    CHECK_THAT(served.err,
+               ContainsSubstring("apogee mcp serve: update on 'shop': 1 file(s) re-parsed"));
+
+    // The text is the command's: with nothing changed since, the call's and
+    // `graph update shop --quiet`'s are one, less the final newline.
+    std::string out;
+    std::string err;
+    REQUIRE(home.run({"graph", "update", "shop", "--quiet"}, &out, &err) == 0);
+    CHECK(answer_of(served, 12).text + "\n" == out);
+    CHECK(err.empty());
+}
+
+TEST_CASE("graph_update takes no path and no unknown argument, and only a listed graph",
+          "[cli][mcp][serve][graph][58d]") {
+    const CliHome home{std::string{kConfig}};
+    plant_listed_shop(home);
+    const Served served =
+        serve(home, {"mcp", "serve"},
+              {call(10, "graph_update", {{"graph", "shop"}, {"path", "/etc"}}),
+               call(11, "graph_update", {{"graph", "notes"}}), call(12, "graph_update"),
+               call(13, "graph_update", {{"graph", 7}}), call(14, "check")});
+    REQUIRE(served.code == 0);
+    CHECK(answer_of(served, 10).text ==
+          "Error: 'path' is not an argument graph_update takes -- it refreshes only what the "
+          "config records, and takes the graph alone");
+    CHECK(answer_of(served, 11).text ==
+          "Error: 'notes' is not a graph graph_update refreshes here -- it may name shop");
+    CHECK(answer_of(served, 12).text == "Error: graph is required: one of shop");
+    CHECK(answer_of(served, 13).text == "Error: graph must be a string");
+    // Nothing ran: no refusal is narrated as a refresh.
+    CHECK_THAT(served.err, !ContainsSubstring("update on"));
+    // And the server went on.
+    CHECK_FALSE(answer_of(served, 14).text.empty());
+}
+
+TEST_CASE("graph_update reads consent again at the call, and a running refresh is refused",
+          "[cli][mcp][serve][graph][58d]") {
+    const CliHome home{std::string{kConfig}};
+    plant_listed_shop(home);
+    const apogee::commands::RootContext context = context_of(home);
+    std::ostringstream narration;
+    const apogee::mcp::ServedCall update =
+        apogee::commands::served_graph_update(context, {"shop"}, narration);
+
+    SECTION("a build of it running refuses the call at once, not queued") {
+        std::string refusal;
+        const std::optional<apogee::platform::FileLock> held = apogee::commands::lock_graph_build(
+            apogee::agentloop::graph_db_path("shop"), "shop", refusal);
+        REQUIRE(held.has_value());
+        const apogee::mcp::ToolCallResult result = update.answer({{"graph", "shop"}});
+        CHECK(result.is_error);
+        CHECK_THAT(result.text,
+                   ContainsSubstring("another build or a delete of \"shop\" is running"));
+    }
+    SECTION("a listing taken back since the server started runs nothing") {
+        std::string out;
+        std::string err;
+        INFO(err);
+        REQUIRE(home.run({"graph", "build", "shop", "--mcp-serve", "", "-q"}, &out, &err) == 0);
+        CHECK_THAT(config_text(home), !ContainsSubstring("mcp_serve"));
+        const apogee::mcp::ToolCallResult result = update.answer({{"graph", "shop"}});
+        CHECK(result.is_error);
+        CHECK(result.text ==
+              "Error: 'shop' no longer lists update under mcp_serve -- the config changed since "
+              "this server started, and nothing was run");
+    }
+    CHECK(narration.str().find("update on 'shop'") == std::string::npos);
+}
+
+TEST_CASE("graph build --mcp-serve lists update through the one editor, and refuses a misfit",
+          "[cli][mcp][serve][graph][config][58d]") {
+    const CliHome home{std::string{kConfig}};
+    plant_listed_shop(home);
+    std::string out;
+    std::string err;
+    // Set again, nothing moves; any other word is refused before a byte.
+    const std::string listed = config_text(home);
+    REQUIRE(home.run({"graph", "build", "shop", "--mcp-serve", "update", "-q"}, &out, &err) == 0);
+    CHECK(config_text(home) == listed);
+    CHECK(home.run({"graph", "build", "shop", "--mcp-serve", "ingest", "-q"}, &out, &err) == 1);
+    CHECK_THAT(err, ContainsSubstring("'ingest' is not a call apogee mcp serve makes on a graph "
+                                      "(known: update)"));
+    CHECK(config_text(home) == listed);
+    // A collection lists ingest, written by embed ingest; a graph of
+    // collections alone has no tree to re-parse.
+    CHECK(home.run({"graph", "build", "notes", "--mcp-serve", "update", "-q"}, &out, &err) == 1);
+    CHECK_THAT(err, ContainsSubstring("'notes' is a collection"));
+    CHECK_THAT(err, ContainsSubstring("--mcp-serve ingest"));
+    REQUIRE(home.run({"config", "add-graph", "talk", "--collections", "notes"}, &out, &err) == 0);
+    const std::string before = config_text(home);
+    CHECK(home.run({"graph", "build", "talk", "--mcp-serve", "update", "-q"}, &out, &err) == 1);
+    CHECK_THAT(err, ContainsSubstring("graph 'talk' has no source trees -- update re-parses them"));
+    CHECK(config_text(home) == before);
+    // Completion offers the table's word (ADR 0007).
+    REQUIRE(home.run({"__complete", "graph", "build", "--mcp-serve", ""}, &out, &err) == 0);
+    CHECK(out == "update\n");
+    REQUIRE(home.run({"__complete", "embed", "ingest", "notes", "x", "--mcp-serve", ""}, &out,
+                     &err) == 0);
+    CHECK(out == "ingest\n");
+}
+
+TEST_CASE("a listed collection's refresh re-ingests the files its store records, and no other",
+          "[cli][mcp][serve][rag][58d]") {
+    const PaidScript paid;
+    const CliHome home{refresh_config(paid.path, /*billed=*/false)};
+    const std::filesystem::path docs = home.home() / "docs";
+    write_file(docs / "paint.md", "The painter mixed ultramarine pigment with oil.\n");
+    write_file(docs / "rust.md", "Rust ownership moves values between bindings.\n");
+    write_file(home.home() / "alone.md", "A file ingested on its own, beside others.\n");
+    write_file(home.home() / "beside.md", "cobalt beside the lone file, never pointed at\n");
+    std::string out;
+    std::string err;
+    INFO(out << err);
+    REQUIRE(home.run({"embed", "ingest", "notes", docs.string(), "--mcp-serve", "ingest"}, &out,
+                     &err) == 0);
+    CHECK_THAT(out, ContainsSubstring("collection 'notes' lists ingest under mcp_serve"));
+    REQUIRE(home.run({"embed", "ingest", "notes", (home.home() / "alone.md").string()}, &out,
+                     &err) == 0);
+    CHECK_THAT(config_text(home), ContainsSubstring("mcp_serve: [ingest]"));
+    // The listing reads back as config get reads a field, one per line.
+    REQUIRE(home.run({"config", "get", "embeddings.notes.mcp_serve"}, &out, &err) == 0);
+    CHECK(out == "ingest\n");
+
+    // The documents move on, and a new one lands beside them.
+    write_file(docs / "paint.md", "The painter mixed cobalt pigment with oil.\n");
+    write_file(docs / "new.md", "cobalt in a file no ingest ever read\n");
+    const Served served =
+        serve(home, {"mcp", "serve"},
+              {list_tools(), call(10, "collection_refresh", {{"collection", "notes"}}),
+               call(11, "search_documents",
+                    {{"query", "cobalt"}, {"collection", "notes"}, {"retriever", "lexical"}}),
+               call(12, "collection_refresh", {{"collection", "notes"}, {"path", docs.string()}})});
+    INFO(served.err);
+    REQUIRE(served.code == 0);
+    const nlohmann::json& tools = served.reply(2)["result"]["tools"];
+    const nlohmann::json& refresh = tool_named(tools, "collection_refresh");
+    CHECK(names_in(tools).back() == "collection_refresh");
+    CHECK(refresh["annotations"]["readOnlyHint"] == false);
+    CHECK(refresh["inputSchema"]["properties"].size() == 1);
+    CHECK(refresh["inputSchema"]["properties"]["collection"]["enum"] ==
+          nlohmann::json::array({"notes"}));
+    CHECK(refresh["inputSchema"]["additionalProperties"] == false);
+
+    const Answer refreshed = answer_of(served, 10);
+    INFO(refreshed.text);
+    CHECK_FALSE(refreshed.is_error);
+    // Exactly the three files its ingests recorded, each from its folder,
+    // embedded through the collection's own embedder.
+    CHECK_THAT(refreshed.text,
+               StartsWith("3 file(s), 3 chunk(s), 3 vector(s) [mock-space] (3 replaced)"));
+    const Answer search = answer_of(served, 11);
+    CHECK_THAT(search.text, ContainsSubstring("paint.md"));
+    CHECK_THAT(search.text, !ContainsSubstring("new.md"));
+    CHECK_THAT(search.text, !ContainsSubstring("beside.md"));
+    CHECK(answer_of(served, 12).text ==
+          "Error: 'path' is not an argument collection_refresh takes -- it refreshes only what "
+          "the collection records, and takes the collection alone");
+    CHECK_THAT(served.err,
+               ContainsSubstring("apogee mcp serve: ingest on 'notes': 3 source(s) re-ingested"));
+}
+
+TEST_CASE("a collection whose embedder bills is refused at write, left out at start, and said",
+          "[cli][mcp][serve][rag][spend][58d]") {
+    const PaidScript paid;
+    const CliHome home{refresh_config(paid.path, /*billed=*/true)};
+    const std::filesystem::path docs = home.home() / "docs";
+    write_file(docs / "paint.md", "The painter mixed ultramarine pigment with oil.\n");
+    const std::string before = config_text(home);
+    std::string out;
+    std::string err;
+    CHECK(home.run({"embed", "ingest", "notes", docs.string(), "--mcp-serve", "ingest"}, &out,
+                   &err) == 1);
+    CHECK_THAT(err, ContainsSubstring("'notes' cannot serve ingest: its embedder 'paid' bills "
+                                      "each call"));
+    CHECK_THAT(err, ContainsSubstring("nothing was ingested or edited"));
+    CHECK(config_text(home) == before);
+    CHECK_FALSE(std::filesystem::exists(apogee::commands::collection_path("notes")));
+
+    // Written by hand on the billed collection, the listing is left out at
+    // the server's start and said; nothing is offered to refuse.
+    REQUIRE(home.run({"embed", "ingest", "notes", docs.string()}, &out, &err) == 0);
+    {
+        std::string text = config_text(home);
+        text = apogee::harness::set_embedding_mcp_serve(text, "notes", "ingest");
+        std::ofstream{home.config_path(), std::ios::binary} << text;
+    }
+    const Served served =
+        serve(home, {"mcp", "serve"},
+              {list_tools(), call(10, "collection_refresh", {{"collection", "notes"}})});
+    REQUIRE(served.code == 0);
+    const std::vector<std::string> names = names_in(served.reply(2)["result"]["tools"]);
+    CHECK(std::ranges::find(names, "collection_refresh") == names.end());
+    CHECK(answer_of(served, 10).text == "Error: no such tool 'collection_refresh'");
+    CHECK_THAT(served.err,
+               ContainsSubstring("apogee mcp serve: 'notes' cannot serve ingest: its embedder "
+                                 "'paid' bills each call"));
+    CHECK_THAT(served.err, ContainsSubstring("; it is not served"));
+}
+
+TEST_CASE("the introduction says what a served refresh writes, and names only what is served",
+          "[cli][mcp][serve][58d][58a]") {
+    const CliHome home{std::string{kConfig}};
+    plant_listed_shop(home);
+    for (const char* profile : {"all", "knowledge"}) {
+        INFO(profile);
+        const Served served =
+            serve(home, {"mcp", "serve", "--profile", profile}, {initialize(), list_tools()});
+        REQUIRE(served.code == 0);
+        const std::string text = served.reply(1)["result"]["instructions"].get<std::string>();
+        INFO(text);
+        // Both profiles serve the refresh: a graph's update is Apogee's own.
+        CHECK(names_in(served.reply(2)["result"]["tools"]).back() == "graph_update");
+        CHECK_THAT(text, !ContainsSubstring("read-only face"));
+        CHECK_THAT(text, !ContainsSubstring("Nothing it serves writes"));
+        CHECK_THAT(text, ContainsSubstring("graph_update"));
+        CHECK_THAT(text, ContainsSubstring("no model"));
+        CHECK_THAT(text, !ContainsSubstring("collection_refresh"));
+        CHECK(text.size() <= apogee::commands::kInstructionsBound);
+    }
+}
+
+TEST_CASE("mcp serve's help and the self preset name the refreshes, and what writes",
+          "[cli][mcp][serve][presets][58d]") {
+    const CliHome home{std::string{kConfig}};
+    std::string out;
+    std::string err;
+    REQUIRE(home.run({"mcp", "serve", "--help"}, &out, &err) == 0);
+    INFO(out);
+    CHECK_THAT(out, !ContainsSubstring("Nothing writes, and"));
+    CHECK_THAT(out, ContainsSubstring("graph_update"));
+    CHECK_THAT(out, ContainsSubstring("collection_refresh"));
+    CHECK_THAT(out, ContainsSubstring("--mcp-serve update"));
+    CHECK_THAT(out, ContainsSubstring("--mcp-serve ingest"));
+    const auto presets = apogee::operations::mcp_presets();
+    const auto self =
+        std::ranges::find(presets, std::string_view{"self"}, &apogee::operations::McpPreset::name);
+    REQUIRE(self != presets.end());
+    CHECK_THAT(std::string{self->provides}, ContainsSubstring("graph_update"));
+    CHECK_THAT(std::string{self->provides}, ContainsSubstring("collection_refresh"));
+}
+
+TEST_CASE("collection_refresh reads consent and the embedder again, and refuses a second run",
+          "[cli][mcp][serve][rag][58d]") {
+    const PaidScript paid;
+    const CliHome home{refresh_config(paid.path, /*billed=*/false)};
+    const std::filesystem::path docs = home.home() / "docs";
+    write_file(docs / "paint.md", "The painter mixed ultramarine pigment with oil.\n");
+    std::string out;
+    std::string err;
+    INFO(out << err);
+    REQUIRE(home.run({"embed", "ingest", "notes", docs.string(), "--mcp-serve", "ingest"}, &out,
+                     &err) == 0);
+    const apogee::commands::RootContext context = context_of(home);
+    apogee::commands::ServedModels models{apogee::harness::load_config(home.config_path()),
+                                          home.config_path()};
+    std::ostringstream narration;
+    const apogee::mcp::ServedCall refresh =
+        apogee::commands::served_collection_refresh(context, models, {"notes"}, narration);
+
+    SECTION("a refresh of it running refuses the call at once, not queued") {
+        apogee::platform::FileLock::Refusal why;
+        const std::optional<apogee::platform::FileLock> held = apogee::platform::FileLock::acquire(
+            std::filesystem::path{apogee::commands::collection_path("notes").string() +
+                                  ".refresh.lock"},
+            std::chrono::milliseconds{0}, why);
+        REQUIRE(held.has_value());
+        const apogee::mcp::ToolCallResult result = refresh.answer({{"collection", "notes"}});
+        CHECK(result.is_error);
+        CHECK(result.text ==
+              "Error: a refresh of 'notes' is already running -- wait for it to finish, then "
+              "refresh again");
+    }
+    SECTION("a listing taken back runs nothing") {
+        REQUIRE(home.run({"embed", "ingest", "notes", docs.string(), "--mcp-serve", ""}, &out,
+                         &err) == 0);
+        CHECK_THAT(out, ContainsSubstring("collection 'notes' lists nothing under mcp_serve"));
+        CHECK_THAT(config_text(home), !ContainsSubstring("mcp_serve"));
+        const apogee::mcp::ToolCallResult result = refresh.answer({{"collection", "notes"}});
+        CHECK(result.text ==
+              "Error: 'notes' no longer lists ingest under mcp_serve -- the config changed since "
+              "this server started, and nothing was run");
+    }
+    SECTION("an embedder moved to one that bills since the start is refused at the call") {
+        std::string text = config_text(home);
+        const std::string from = "default_embedding: embed";
+        REQUIRE(text.find(from) != std::string::npos);
+        text.replace(text.find(from), from.size(), "default_embedding: paid");
+        std::ofstream{home.config_path(), std::ios::binary} << text;
+        const apogee::mcp::ToolCallResult result = refresh.answer({{"collection", "notes"}});
+        CHECK(result.is_error);
+        CHECK_THAT(result.text,
+                   ContainsSubstring("'notes' cannot serve ingest: its embedder 'paid' bills"));
+    }
+    CHECK(narration.str().find("ingest on 'notes'") == std::string::npos);
 }

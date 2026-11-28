@@ -13,6 +13,7 @@
 
 #include "backends/factory.h"
 #include "cli/command.h"
+#include "cli/embed.h"
 #include "contracts/config.h"
 #include "harness/harness.h"
 #include "mcp/serve_stdio.h"
@@ -175,6 +176,57 @@ private:
 [[nodiscard]] mcp::ServedCall served_complete(const RootContext& context, ServedModels& models,
                                               std::vector<ServedBackend> backends,
                                               std::ostream& narration);
+
+// 58d: the refreshes the config lists, after `complete`.
+inline constexpr std::string_view kGraphUpdateCall = "graph_update";
+inline constexpr std::string_view kCollectionRefreshCall = "collection_refresh";
+
+/// The served `graph_update` (58d) on `graphs` -- the named graphs whose
+/// `mcp_serve:` lists `update` and that have source trees -- narrated on
+/// `narration`. A call takes `graph`, one of `graphs`, and nothing else: it
+/// runs `graph update`'s own core (`update_graph`) over the trees the config
+/// records, with no model, its answer the command's stdout and notes as a
+/// merged pipe shows them. At the call the config is read again and the
+/// graph must still list `update`; a build of it already running refuses
+/// the call at once. A refusal is an error result in the CLI's words.
+[[nodiscard]] mcp::ServedCall served_graph_update(const RootContext& context,
+                                                  std::vector<std::string> graphs,
+                                                  std::ostream& narration);
+
+/// `graph_update`'s description (58d), the contract a host's model reads:
+/// what one call is, which graphs it may name, its size, and why it is
+/// offered.
+[[nodiscard]] std::string graph_update_description(const std::vector<std::string>& graphs);
+
+/// The served `collection_refresh` (58d) on `collections` -- those whose
+/// `mcp_serve:` lists `ingest` and whose embedder is local and unmetered --
+/// through `models`, the server's providers, narrated on `narration`. A call
+/// takes `collection`, one of `collections`, and nothing else: it runs the
+/// ingest's own core over exactly the files the collection's store records
+/// (`refresh_collection`). At the call the config is read again, the
+/// collection must still list `ingest`, and its embedder is asked again.
+[[nodiscard]] mcp::ServedCall served_collection_refresh(const RootContext& context,
+                                                        ServedModels& models,
+                                                        std::vector<std::string> collections,
+                                                        std::ostream& narration);
+
+/// `collection_refresh`'s description (58d).
+[[nodiscard]] std::string collection_refresh_description(
+    const std::vector<std::string>& collections);
+
+/// The entries the config lists a refresh under (58d): each named graph
+/// listing `update` that has source trees, in the config's order, and each
+/// collection listing `ingest` whose embedder `probe` says is local and
+/// unmetered, by name; `left_out` says why each other listing is not served,
+/// on the server's stderr.
+struct RefreshableEntries {
+    std::vector<std::string> graphs{};
+    std::vector<std::string> collections{};
+    std::vector<std::string> left_out{};
+};
+
+[[nodiscard]] RefreshableEntries refreshable_entries(const harness::Config& config,
+                                                     const CollectionEmbedderProbe& probe);
 
 /// The most the introduction may run to (58a), in bytes -- never fewer than
 /// its characters -- and how many names each of its lists shows before the

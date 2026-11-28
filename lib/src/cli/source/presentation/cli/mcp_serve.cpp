@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -13,6 +14,7 @@
 #include <limits>
 #include <optional>
 #include <span>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -25,11 +27,13 @@
 #include "agentloop/reporter.h"
 #include "cli/check.h"
 #include "cli/complete.h"
+#include "cli/embed.h"
 #include "cli/graph.h"
 #include "cli/graph_artifacts.h"
 #include "cli/helpers.h"
 #include "cli/knowledge.h"
 #include "cli/models.h"
+#include "cli/notes.h"
 #include "cli/permissions.h"
 #include "cli/suite_residency.h"
 #include "cli/train.h"
@@ -719,6 +723,250 @@ mcp::ServedCall served_complete(const RootContext& context, ServedModels& models
     return call;
 }
 
+namespace {
+
+/// The listed names, as a refusal or a description says them.
+[[nodiscard]] std::string listed(const std::vector<std::string>& names) {
+    std::string out;
+    for (const std::string& name : names) {
+        out += (out.empty() ? "" : ", ") + name;
+    }
+    return out;
+}
+
+/// A refresh takes its entry alone (58d): any other argument -- a path above
+/// all -- is refused by name, never ignored, so no host can widen one.
+[[nodiscard]] std::optional<std::string> stray_argument(const nlohmann::json& args,
+                                                        std::string_view only,
+                                                        std::string_view tool,
+                                                        std::string_view records) {
+    if (!args.is_object()) {
+        return std::nullopt;
+    }
+    for (const auto& [key, value] : args.items()) {
+        if (key != only) {
+            return "'" + key + "' is not an argument " + std::string{tool} +
+                   " takes -- it refreshes only what " + std::string{records} +
+                   " records, and takes the " + std::string{only} + " alone";
+        }
+    }
+    return std::nullopt;
+}
+
+/// The one argument a refresh takes: a string, one of `listed_names`.
+[[nodiscard]] nlohmann::json refresh_schema(std::string_view key, std::string_view what,
+                                            const std::vector<std::string>& listed_names) {
+    return {{"type", "object"},
+            {"properties",
+             {{std::string{key},
+               {{"type", "string"}, {"enum", listed_names}, {"description", std::string{what}}}}}},
+            {"required", nlohmann::json::array({std::string{key}})},
+            {"additionalProperties", false}};
+}
+
+}  // namespace
+
+std::string graph_update_description(const std::vector<std::string>& graphs) {
+    return "Refresh one of Apogee's code graphs: re-parse the source trees its config records, "
+           "where their files changed, and re-link it -- tree-sitter, no model, no network, and "
+           "no path taken from the host. One call is what `apogee graph update <graph>` runs, "
+           "and answers with that command's report. graph may name: " +
+           listed(graphs) +
+           ". A call's size is its trees' own: every changed file is parsed. Offered because "
+           "Apogee's config lists update under these graphs' mcp_serve.";
+}
+
+mcp::ServedCall served_graph_update(const RootContext& context, std::vector<std::string> graphs,
+                                    std::ostream& narration) {
+    mcp::ServedCall call{
+        .name = std::string{kGraphUpdateCall},
+        .description = graph_update_description(graphs),
+        .input_schema =
+            refresh_schema("graph", "The graph to refresh: one of those this tool names", graphs),
+        .answer = {},
+    };
+    call.answer = [&context, graphs = std::move(graphs),
+                   &narration](const nlohmann::json& args) -> mcp::ToolCallResult {
+        if (const std::optional<std::string> stray =
+                stray_argument(args, "graph", kGraphUpdateCall, "the config");
+            stray.has_value()) {
+            return refused(*stray);
+        }
+        const std::string graph = string_argument(args, "graph");
+        if (graph.empty()) {
+            return refused("graph is required: one of " + listed(graphs));
+        }
+        if (std::ranges::find(graphs, graph) == graphs.end()) {
+            return refused("'" + graph + "' is not a graph " + std::string{kGraphUpdateCall} +
+                           " refreshes here -- it may name " + listed(graphs));
+        }
+        // Consent is the config's, read again at the call (54b's rule).
+        try {
+            const harness::Config now =
+                harness::load_config(harness::resolve_config_path(context.config_path));
+            const harness::NamedGraphConfig* entry = now.find_graph(graph);
+            if (entry == nullptr || std::ranges::find(entry->mcp_serve, harness::kServedUpdate) ==
+                                        entry->mcp_serve.end()) {
+                return refused("'" + graph +
+                               "' no longer lists update under mcp_serve -- the config changed "
+                               "since this server started, and nothing was run");
+            }
+        } catch (const std::exception& e) {
+            return refused(e.what());
+        }
+        // The command's own core, quiet; its notes in the answer, where a
+        // merged pipe shows them; a build already running refused at once.
+        std::ostringstream text;
+        GraphUpdateOutcome outcome;
+        Narrator narrator{narration};
+        try {
+            const NoteCapture notes{text};
+            outcome = update_graph(context,
+                                   GraphUpdateRequest{.name = graph,
+                                                      .force = false,
+                                                      .quiet = true,
+                                                      .show_skipped = false,
+                                                      .lock_wait = std::chrono::milliseconds{0}},
+                                   text);
+        } catch (const GraphFailure& e) {
+            narrator.say("update on '" + graph + "' failed: " + e.what());
+            return refused(e.what());
+        } catch (const GraphRefusal& e) {
+            return refused(e.what());
+        }
+        narrator.say("update on '" + graph + "': " + std::to_string(outcome.parsed) +
+                     " file(s) re-parsed, " + std::to_string(outcome.unchanged) + " unchanged" +
+                     (outcome.removed > 0 ? ", " + std::to_string(outcome.removed) + " forgotten"
+                                          : std::string{}) +
+                     (outcome.cancelled ? ", interrupted" : ""));
+        return answered_text(text.str());
+    };
+    return call;
+}
+
+std::string collection_refresh_description(const std::vector<std::string>& collections) {
+    return "Refresh one of Apogee's document collections: re-ingest exactly the files its store "
+           "records, each from the folder it was ingested from -- never a new file or folder, "
+           "and no path taken from the host -- embedding them through the collection's own "
+           "embedder, local and unmetered by its provider's word, so a call spends this "
+           "machine's time, never money. One call is the ingest `apogee embed ingest` runs, and "
+           "answers with its report. collection may name: " +
+           listed(collections) +
+           ". A call's size is its files' own: every one is read and embedded again. Offered "
+           "because Apogee's config lists ingest under these collections' mcp_serve.";
+}
+
+mcp::ServedCall served_collection_refresh(const RootContext& context, ServedModels& models,
+                                          std::vector<std::string> collections,
+                                          std::ostream& narration) {
+    mcp::ServedCall call{
+        .name = std::string{kCollectionRefreshCall},
+        .description = collection_refresh_description(collections),
+        .input_schema = refresh_schema(
+            "collection", "The collection to refresh: one of those this tool names", collections),
+        .answer = {},
+    };
+    call.answer = [&context, &models, collections = std::move(collections),
+                   &narration](const nlohmann::json& args) -> mcp::ToolCallResult {
+        if (const std::optional<std::string> stray =
+                stray_argument(args, "collection", kCollectionRefreshCall, "the collection");
+            stray.has_value()) {
+            return refused(*stray);
+        }
+        const std::string collection = string_argument(args, "collection");
+        if (collection.empty()) {
+            return refused("collection is required: one of " + listed(collections));
+        }
+        if (std::ranges::find(collections, collection) == collections.end()) {
+            return refused("'" + collection + "' is not a collection " +
+                           std::string{kCollectionRefreshCall} + " refreshes here -- it may name " +
+                           listed(collections));
+        }
+        // Consent is the config's, read again at the call, and the embedder
+        // that would run is asked again (54b's three doors).
+        harness::Config now;
+        try {
+            now = harness::load_config(harness::resolve_config_path(context.config_path));
+        } catch (const std::exception& e) {
+            return refused(e.what());
+        }
+        const harness::EmbeddingConfig* entry = now.find_embedding(collection);
+        if (entry == nullptr ||
+            std::ranges::find(entry->mcp_serve, harness::kServedIngest) == entry->mcp_serve.end()) {
+            return refused("'" + collection +
+                           "' no longer lists ingest under mcp_serve -- the config changed since "
+                           "this server started, and nothing was run");
+        }
+        (void)models.ready();
+        const CollectionEmbedderAnswer answer =
+            collection_embedder_answer(models.harness(), now, collection);
+        if (!answer.eligible()) {
+            return refused(harness::mcp_serve_collection_ineligible(
+                collection, answer.embedder, answer.metered, answer.unknown));
+        }
+        std::ostringstream text;
+        CollectionRefreshOutcome outcome;
+        Narrator narrator{narration};
+        try {
+            const NoteCapture notes{text};
+            outcome = refresh_collection(context, collection, &models.harness(), text);
+        } catch (const IngestRefusal& e) {
+            return refused(e.what());
+        }
+        narrator.say("ingest on '" + collection + "': " + std::to_string(outcome.files) +
+                     " source(s) re-ingested" +
+                     (outcome.skipped > 0 ? ", " + std::to_string(outcome.skipped) + " skipped"
+                                          : std::string{}) +
+                     (outcome.model.empty() ? std::string{", as text alone"}
+                                            : ", embedded by " + outcome.model));
+        return answered_text(text.str());
+    };
+    return call;
+}
+
+RefreshableEntries refreshable_entries(const harness::Config& config,
+                                       const CollectionEmbedderProbe& probe) {
+    RefreshableEntries out;
+    for (const auto& [name, graph] : config.graphs) {
+        if (std::ranges::find(graph.mcp_serve, harness::kServedUpdate) == graph.mcp_serve.end()) {
+            continue;
+        }
+        if (harness::name_leaves_folder(name)) {
+            out.left_out.push_back("graph '" + name +
+                                   "' lists update, but its name is not a plain graph name");
+        } else if (!graph_updatable(graph)) {
+            out.left_out.push_back("graph '" + name +
+                                   "' lists update, but has no source trees to re-parse");
+        } else {
+            out.graphs.push_back(name);
+        }
+    }
+    for (const std::string& name : config.embedding_names()) {
+        const harness::EmbeddingConfig& entry = *config.find_embedding(name);
+        if (std::ranges::find(entry.mcp_serve, harness::kServedIngest) == entry.mcp_serve.end()) {
+            continue;
+        }
+        if (harness::name_leaves_folder(name)) {
+            out.left_out.push_back("collection '" + name +
+                                   "' lists ingest, but its name is not a plain collection name");
+            continue;
+        }
+        // The embedder's own word, never a type list; with no probe nothing
+        // can be told, and unknown is billed.
+        const CollectionEmbedderAnswer answer =
+            probe ? probe(config, name)
+                  : CollectionEmbedderAnswer{
+                        .embedder = {}, .metered = true, .unknown = "nothing here can build it"};
+        if (!answer.eligible()) {
+            out.left_out.push_back(harness::mcp_serve_collection_ineligible(
+                name, answer.embedder, answer.metered, answer.unknown));
+            continue;
+        }
+        out.collections.push_back(name);
+    }
+    return out;
+}
+
 ServerInventory read_server_inventory(const RootContext& context, ServedSetup setup,
                                       std::vector<ServedBackend> backends,
                                       const std::vector<mcp::ServedTool>& tools) {
@@ -873,15 +1121,37 @@ namespace {
             kinds += (kinds.empty() ? "" : ", ") + std::string{kind};
         }
     }
+    // The refreshes the person listed (58d) are the only writes, and the
+    // text says so; with none served it is the read-only face's, unchanged.
+    const bool updates = serves(inventory, kGraphUpdateCall);
+    const bool refreshes = serves(inventory, kCollectionRefreshCall);
     std::string out =
         "Apogee is the person's local AI harness: their models, and the material they have "
         "indexed with it -- document collections, knowledge graphs and decision records -- on "
-        "this machine. This server is Apogee's read-only face";
+        "this machine. This server is Apogee's ";
+    out += updates || refreshes ? "face for another host" : "read-only face";
     out += kinds.empty() ? std::string{": "}
                          : ", with two kinds of tool: native reads (" + kinds + ") and ";
     out +=
         "Apogee's own reads (models, training, the install check, graphs, knowledge records), "
-        "each answering with what its command prints. Nothing it serves writes.";
+        "each answering with what its command prints.";
+    if (!updates && !refreshes) {
+        out += " Nothing it serves writes.";
+    } else {
+        std::string calls;
+        if (updates) {
+            calls += "graph_update re-parses a listed code graph's source trees, with no model";
+        }
+        if (refreshes) {
+            calls += std::string{calls.empty() ? "" : "; "} +
+                     "collection_refresh re-ingests the files a listed collection records, "
+                     "through its local embedder";
+        }
+        out +=
+            " Its only writes are the refreshes the person's config lists, each over what "
+            "Apogee already records and never a new path: " +
+            calls + ".";
+    }
     if (!inventory.backends.empty() && serves(inventory, harness::kServedComplete)) {
         out += " One call runs a model: complete, on a local model the person's config lists.";
     }
@@ -896,11 +1166,13 @@ namespace {
         std::vector<std::string_view> tools{};
     };
 
-    const std::array<Use, 4> uses{{
+    const std::array<Use, 5> uses{{
         {"their indexed documents and decisions", {"search_documents", "knowledge_query"}},
         {"how code in an indexed project connects", {"graph_query", "graph_path"}},
         {"what models exist and where they stand", {"models_status"}},
         {"a bounded side task for a local model", {harness::kServedComplete}},
+        {"a graph or collection gone stale since the person listed it",
+         {kGraphUpdateCall, kCollectionRefreshCall}},
     }};
     std::string lines;
     for (const Use& use : uses) {
@@ -1048,9 +1320,24 @@ int serve_mcp(const RootContext& context, std::istream& in, std::ostream& out, s
     for (const std::string& line : callable.left_out) {
         err << "apogee mcp serve: " << line << "; it is not served\n";
     }
+    std::vector<mcp::ServedCall> calls;
     if (!callable.backends.empty()) {
-        std::vector<mcp::ServedCall> calls;
         calls.push_back(served_complete(context, models, callable.backends, err));
+    }
+    // The refreshes the config lists (58d), after complete: later growth
+    // appends. Both profiles keep them -- a refresh is Apogee's own material.
+    const RefreshableEntries refreshable =
+        refreshable_entries(config, collection_embedder_probe(config_path));
+    for (const std::string& line : refreshable.left_out) {
+        err << "apogee mcp serve: " << line << "; it is not served\n";
+    }
+    if (!refreshable.graphs.empty()) {
+        calls.push_back(served_graph_update(context, refreshable.graphs, err));
+    }
+    if (!refreshable.collections.empty()) {
+        calls.push_back(served_collection_refresh(context, models, refreshable.collections, err));
+    }
+    if (!calls.empty()) {
         served = mcp::with_calls(std::move(served), std::move(calls));
     }
     err.flush();

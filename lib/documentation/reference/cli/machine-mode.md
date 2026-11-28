@@ -1470,6 +1470,9 @@ and since 58b `list_graphs`, `graph_stats`, `knowledge_list`,
 these same documents, byte for byte, less the newline that ends the
 command's stdout; and `graph_report` with the Markdown `graph report` prints
 the same way ([tools.md](tools.md#apogee-as-an-mcp-server-apogee-mcp-serve)).
+The refreshes a config lists (58d), `graph_update` and `collection_refresh`,
+are calls, not reads: they answer with `graph update`'s and the ingest's
+text, never a document here ([tools.md](tools.md#refreshing-what-you-list-graph_update-and-collection_refresh)).
 
 - **`models list`**: one object per row the table shows — `backend`,
   `backend_type`, `model`, `roles`, `source`, `architecture`, `profile`,

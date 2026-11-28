@@ -2,8 +2,12 @@
 
 #include <nlohmann/json_fwd.hpp>
 
+#include <chrono>
+#include <cstdint>
+#include <iosfwd>
 #include <map>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -15,6 +19,7 @@
 #include "embedstore/store.h"
 #include "graph/build.h"
 #include "operations/graph_members.h"
+#include "operations/graph_sources.h"
 
 /// `apogee graph` -- build and inspect the knowledge graph over a collection
 /// or a named multi-collection graph.
@@ -86,6 +91,10 @@ struct GraphBuildRequest {
     /// The run already said why the collection cannot be registered -- an
     /// ingest's `--graph` -- so the build does not say it again (CLI-M46).
     bool registration_said = false;
+    /// `--mcp-serve` (58d): the refresh `apogee mcp serve` may run on the
+    /// named graph, as typed (`update`, or `""` to take it back), recorded on
+    /// its entry before it builds; nullopt leaves the entry's as it is.
+    std::optional<std::string> mcp_serve{};
 };
 
 void run_graph_build(const RootContext& context, const GraphBuildRequest& request);
@@ -119,6 +128,43 @@ public:
 /// `GraphRefusal` for a config that will not load.
 [[nodiscard]] nlohmann::json graph_list_document(const RootContext& context);
 [[nodiscard]] std::string graph_list_text(const nlohmann::json& document);
+
+/// A graph build that failed past a refusal (a tree that could not be
+/// parsed): the command says it as a backend error, exit 2.
+class GraphFailure : public GraphRefusal {
+public:
+    using GraphRefusal::GraphRefusal;
+};
+
+/// What `graph update NAME` runs (27k), and since 58d `mcp serve`'s
+/// `graph_update` too: one core, its stdout on the stream it is handed.
+struct GraphUpdateRequest {
+    std::string name{};
+    bool force = false;
+    /// No progress at all: no busy line, no per-file line.
+    bool quiet = false;
+    bool show_skipped = false;
+    /// How long a build of the graph already running is waited for before
+    /// the update refuses: the command's 2 s, a served call's none (58d).
+    std::chrono::milliseconds lock_wait = kGraphBuildLockWait;
+};
+
+/// What an update did, for a caller that narrates it (58d).
+struct GraphUpdateOutcome {
+    std::int64_t parsed = 0;
+    std::int64_t unchanged = 0;
+    std::int64_t removed = 0;
+    bool cancelled = false;
+};
+
+/// The named graph `request.name`'s source trees -- the config's `sources`,
+/// read at the call -- re-parsed where they changed, with no model: the
+/// command's stdout on `out`, its notes through `say_note`. Throws
+/// `GraphRefusal` in the command's words (a config that will not load, a
+/// name that is no named graph or has no trees, a build already running)
+/// and `GraphFailure` for a parse that failed.
+GraphUpdateOutcome update_graph(const RootContext& context, const GraphUpdateRequest& request,
+                                std::ostream& out);
 
 /// Whether `graph update` refreshes `graph`: it has source trees to re-parse
 /// (27k). The verb's refusal and its completion both ask this.

@@ -1938,6 +1938,18 @@ Config parse_config(std::string_view content, std::string_view origin) {
                 collection.backend = scalar(node["backend"], origin, where + ".backend");
                 collection.retriever = scalar(node["retriever"], origin, where + ".retriever");
                 collection.rerank = scalar(node["rerank"], origin, where + ".rerank");
+                // The refresh a host may run (58d), each name once.
+                for (std::string& call :
+                     string_list(node["mcp_serve"], origin, where + ".mcp_serve", false)) {
+                    if (std::ranges::find(collection.mcp_serve, call) ==
+                        collection.mcp_serve.end()) {
+                        collection.mcp_serve.push_back(std::move(call));
+                    }
+                }
+                if (const std::string refusal = mcp_serve_collection_refusal(collection.mcp_serve);
+                    !refusal.empty()) {
+                    fail(origin, where + ".mcp_serve: " + refusal);
+                }
                 if (const YAML::Node graph = node["graph"]; graph.IsDefined() && !graph.IsNull()) {
                     if (!graph.IsMap()) {
                         fail(origin, where + ".graph: expected a mapping");
@@ -2221,6 +2233,17 @@ Config parse_config(std::string_view content, std::string_view origin) {
                         fail(origin, where + ".max_entities: must be at least 1");
                     }
                     graph.max_entities = static_cast<int>(*max_entities);
+                }
+                // The refresh a host may run (58d), each name once.
+                for (std::string& call :
+                     string_list(node["mcp_serve"], origin, where + ".mcp_serve", false)) {
+                    if (std::ranges::find(graph.mcp_serve, call) == graph.mcp_serve.end()) {
+                        graph.mcp_serve.push_back(std::move(call));
+                    }
+                }
+                if (const std::string refusal = mcp_serve_graph_refusal(graph.mcp_serve);
+                    !refusal.empty()) {
+                    fail(origin, where + ".mcp_serve: " + refusal);
                 }
             }
             if (config.find_graph(name) != nullptr) {

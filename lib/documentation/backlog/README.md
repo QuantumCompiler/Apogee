@@ -6,23 +6,19 @@ The work queue, seen one release at a time. This page is the **overview**: what 
 
 The branch is `v0.2.2`; the last published release is [v0.2.1](https://github.com/QuantumCompiler/Apogee/releases/tag/v0.2.1), released 2026-11-26.
 
-**Still to build: 4 items.**
-- **The CLI:** 2. Track 58, Claude aware of Apogee: the MCP server refreshes what you list; it serves graphs and knowledge records since 58b shipped, introduces itself since 58a shipped, and offers a lighter set to coding hosts since 58c shipped, all 2026-11-28. Track 64, self-update: `apogee update`.
+**Still to build: 3 items.**
+- **The CLI:** 1. Track 64, self-update: `apogee update`. Track 58, Claude aware of Apogee, is complete: the MCP server serves graphs and knowledge records since 58b shipped, introduces itself since 58a shipped, offers a lighter set to coding hosts since 58c shipped, and refreshes what you list since 58d shipped, all 2026-11-28.
 - **The mod:** 2. Track 2, Claude aware of Apogee: Apogee as a Claude Code plugin, and graphs and knowledge records in the desktop mod.
 - **The Apple apps:** none in this release; their next is v0.2.4.
 - **The design:** none planned yet.
 
 Outside the release, no maintenance item is waiting: the last, the CLI's M62, shipped 2026-11-28 (2026-11-26, M48 split into M48 and M61 on 2026-11-27, M48, M49, M50, M51, M52, M53, M54, M55, M56, M57, M58 and M59 shipped 2026-11-27, M62 specced 2026-11-27, M60, M61 and M62 shipped 2026-11-28); the Apple apps have none.
 
-**Can start today** (nothing gates them): [CLI 58d](cli/v0.2.2/mcp-serve-opt-in-refresh.md), [CLI 64a](cli/v0.2.2/apogee-update.md), [mod 2a](mod/v0.2.2/claude-code-plugin.md) and [mod 2b](mod/v0.2.2/mod-graphs-and-knowledge.md) (2a since CLI 58c shipped and 2b since CLI 58b shipped, both 2026-11-28); no maintenance item is left.
+**Can start today** (nothing gates them): [CLI 64a](cli/v0.2.2/apogee-update.md), [mod 2a](mod/v0.2.2/claude-code-plugin.md) and [mod 2b](mod/v0.2.2/mod-graphs-and-knowledge.md) (2a since CLI 58c shipped and 2b since CLI 58b shipped, both 2026-11-28); no maintenance item is left.
 
 ### The CLI ([queue](cli/README.md#v022))
 
-**Track 58, Claude aware of Apogee:** `apogee mcp serve` answers with 28 read-only tools since 58b added the graph and knowledge reads ([shipped 2026-11-28](../assistant/cli/MILESTONES.md#2026-11-28--mcp-serve-graphs-and-knowledge-backlog-item-58b-the-server-serves-graphs-and-knowledge-records)) and says what it is and what your setup holds since 58a ([shipped 2026-11-28](../assistant/cli/MILESTONES.md#2026-11-28--mcp-serve-introduces-itself-backlog-item-58a-the-server-introduces-itself)), so a host such as Claude Code knows when to use it. A coding host registers `mcp serve --profile knowledge` since 58c ([shipped 2026-11-28](../assistant/cli/MILESTONES.md#2026-11-28--mcp-serve-coding-host-profile-backlog-item-58c-a-lighter-tool-set-for-coding-hosts)): the same server without the file and git tools it has, 20 tools. Still to come: calls that refresh what you list.
-
-| # | Item | Waits on |
-|---|---|---|
-| 58d | [Claude can refresh what you list](cli/v0.2.2/mcp-serve-opt-in-refresh.md) | — |
+**Track 58, Claude aware of Apogee:** `apogee mcp serve` answers with 28 read-only tools since 58b added the graph and knowledge reads ([shipped 2026-11-28](../assistant/cli/MILESTONES.md#2026-11-28--mcp-serve-graphs-and-knowledge-backlog-item-58b-the-server-serves-graphs-and-knowledge-records)) and says what it is and what your setup holds since 58a ([shipped 2026-11-28](../assistant/cli/MILESTONES.md#2026-11-28--mcp-serve-introduces-itself-backlog-item-58a-the-server-introduces-itself)), so a host such as Claude Code knows when to use it. A coding host registers `mcp serve --profile knowledge` since 58c ([shipped 2026-11-28](../assistant/cli/MILESTONES.md#2026-11-28--mcp-serve-coding-host-profile-backlog-item-58c-a-lighter-tool-set-for-coding-hosts)): the same server without the file and git tools it has, 20 tools. Since 58d ([shipped 2026-11-28](../assistant/cli/MILESTONES.md#2026-11-28--mcp-serve-opt-in-refresh-backlog-item-58d-the-server-refreshes-what-the-person-lists)) a host refreshes what you list: `graph_update` re-parses a code graph listing `update`, with no model, and `collection_refresh` re-ingests the files a collection listing `ingest` records, through its local embedder -- neither ever reading a new path. The track is complete.
 
 **Track 64, self-update:** `apogee update`, the third install path beside the two installers, with a once-a-day notice, on by default on a terminal (your call, 2026-11-26).
 

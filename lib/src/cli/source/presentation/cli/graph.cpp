@@ -28,6 +28,7 @@
 #include "contracts/config.h"
 #include "contracts/config_edit.h"
 #include "contracts/errors.h"
+#include "contracts/mcp_serve.h"
 #include "contracts/paths.h"
 #include "contracts/suggested_command.h"
 #include "embedstore/store.h"
@@ -58,6 +59,41 @@ namespace {
 [[noreturn]] void fail_backend(const std::string& message) {
     std::cerr << "apogee graph: " << message << "\n";
     throw CLI::RuntimeError(kBackendError);
+}
+
+/// `--mcp-serve`'s value (58d) as the names it lists: comma-separated, each
+/// trimmed, `""` none -- the table's question is asked of them after.
+[[nodiscard]] std::vector<std::string> served_call_list(std::string_view value) {
+    std::vector<std::string> names;
+    std::size_t start = 0;
+    while (start <= value.size()) {
+        const std::size_t comma = value.find(',', start);
+        std::string_view word = value.substr(
+            start, comma == std::string_view::npos ? std::string_view::npos : comma - start);
+        while (!word.empty() && word.front() == ' ') {
+            word.remove_prefix(1);
+        }
+        while (!word.empty() && word.back() == ' ') {
+            word.remove_suffix(1);
+        }
+        if (!word.empty() && std::ranges::find(names, word) == names.end()) {
+            names.emplace_back(word);
+        }
+        if (comma == std::string_view::npos) {
+            break;
+        }
+        start = comma + 1;
+    }
+    return names;
+}
+
+/// The names, as `--mcp-serve` takes them back.
+[[nodiscard]] std::string joined_calls(const std::vector<std::string>& names) {
+    std::string out;
+    for (const std::string& name : names) {
+        out += (out.empty() ? "" : ",") + name;
+    }
+    return out;
 }
 
 /// Why `name` cannot name a graph or collection, in the command's words;
@@ -668,6 +704,7 @@ struct BuildFlags {
     int limit = 0;
     bool quiet = false;
     bool show_skipped = false;
+    std::string mcp_serve;
 };
 
 struct UpdateFlags {
@@ -761,7 +798,7 @@ struct DedupeFlags {
 
 /// The skipped files, grouped by why, each named -- up to ten per reason
 /// unless `all`, the rest counted with the flag that names them.
-void print_skipped(const graph::SourceBuildResult& result, bool all) {
+void print_skipped(std::ostream& out, const graph::SourceBuildResult& result, bool all) {
     if (result.skipped.empty()) {
         return;
     }
@@ -769,23 +806,23 @@ void print_skipped(const graph::SourceBuildResult& result, bool all) {
     for (const graph::SkippedFile& file : result.skipped) {
         by_reason[file.reason].push_back(file.member + "/" + file.file);
     }
-    std::cout << "  Skipped:          " << result.skipped.size()
-              << " file(s) -- named, never parsed:\n";
+    out << "  Skipped:          " << result.skipped.size() << " file(s) -- named, never parsed:\n";
     constexpr std::size_t kNamed = 10;
     for (const auto& [reason, files] : by_reason) {
-        std::cout << "    " << reason << ": " << files.size() << "\n";
+        out << "    " << reason << ": " << files.size() << "\n";
         for (std::size_t i = 0; i < files.size(); ++i) {
             if (!all && i == kNamed) {
-                std::cout << "      ... and " << files.size() - kNamed
-                          << " more (--show-skipped names every one)\n";
+                out << "      ... and " << files.size() - kNamed
+                    << " more (--show-skipped names every one)\n";
                 break;
             }
-            std::cout << "      " << files[i] << "\n";
+            out << "      " << files[i] << "\n";
         }
     }
 }
 
-void print_code_summary(const std::string& name, const GraphSourceBuild& build, bool show_skipped) {
+void print_code_summary(std::ostream& out, const std::string& name, const GraphSourceBuild& build,
+                        bool show_skipped) {
     const graph::SourceBuildResult& result = build.result;
     // Notes, not the summary (CLI-M58): one stderr line each.
     for (const std::string& missing : build.missing) {
@@ -799,75 +836,76 @@ void print_code_summary(const std::string& name, const GraphSourceBuild& build, 
                               "tracks or does not ignore is read.");
     }
     if (result.cancelled) {
-        std::cout << "Code graph for \"" << name << "\" interrupted after " << result.files_parsed
-                  << " parsed file(s); they are cached, and the next build or update links "
-                     "them.\n";
+        out << "Code graph for \"" << name << "\" interrupted after " << result.files_parsed
+            << " parsed file(s); they are cached, and the next build or update links "
+               "them.\n";
         return;
     }
     std::string languages;
     for (const auto& [language, count] : result.files_by_language) {
         languages += (languages.empty() ? "" : ", ") + language + " " + std::to_string(count);
     }
-    std::cout << (result.dry_run ? "Dry run -- code graph for \"" : "Code graph for \"") << name
-              << "\" (no model):\n";
-    std::cout << "  Files used:       " << result.files_used;
+    out << (result.dry_run ? "Dry run -- code graph for \"" : "Code graph for \"") << name
+        << "\" (no model):\n";
+    out << "  Files used:       " << result.files_used;
     if (!languages.empty()) {
-        std::cout << " (" << languages << ")";
+        out << " (" << languages << ")";
     }
-    std::cout << " -- " << result.files_parsed << " parsed, " << result.files_unchanged
-              << " unchanged since the last build\n";
+    out << " -- " << result.files_parsed << " parsed, " << result.files_unchanged
+        << " unchanged since the last build\n";
     if (result.files_removed > 0) {
-        std::cout << "  Files forgotten:  " << result.files_removed << "\n";
+        out << "  Files forgotten:  " << result.files_removed << "\n";
     }
     for (const auto& [directory, count] : result.excluded) {
-        std::cout << "  Excluded:         " << directory << " (" << count
-                  << " file(s); vendored or build output)\n";
+        out << "  Excluded:         " << directory << " (" << count
+            << " file(s); vendored or build output)\n";
     }
     if (!result.partial.empty()) {
-        std::cout << "  Partial:          " << result.partial.size()
-                  << " file(s) parsed around a syntax error -- what parsed is kept:\n";
+        out << "  Partial:          " << result.partial.size()
+            << " file(s) parsed around a syntax error -- what parsed is kept:\n";
         for (const std::string& file : result.partial) {
-            std::cout << "      " << file << "\n";
+            out << "      " << file << "\n";
         }
     }
     if (!result.mended.empty()) {
-        std::cout << "  Mended:           " << result.mended.size()
-                  << " file(s) used with bytes that are not UTF-8:\n";
+        out << "  Mended:           " << result.mended.size()
+            << " file(s) used with bytes that are not UTF-8:\n";
         for (const graph::MendedFile& file : result.mended) {
-            std::cout << "      " << file.member << "/" << file.file << ": "
-                      << graph::mended_reason(file) << "\n";
+            out << "      " << file.member << "/" << file.file << ": " << graph::mended_reason(file)
+                << "\n";
         }
     }
     const graph::ResolveCounts& counts = result.counts;
-    std::cout << "  References:       " << counts.resolved() << " resolved, " << counts.unresolved()
-              << " unresolved (calls " << counts.calls_resolved << "/" << counts.calls << ", types "
-              << counts.types_resolved << "/" << counts.types << ", imports "
-              << counts.imports_resolved << "/" << counts.imports << ", bases "
-              << counts.inherits_resolved << "/" << counts.inherits
-              << ") -- an unresolved one is a name node, never a guess\n";
+    out << "  References:       " << counts.resolved() << " resolved, " << counts.unresolved()
+        << " unresolved (calls " << counts.calls_resolved << "/" << counts.calls << ", types "
+        << counts.types_resolved << "/" << counts.types << ", imports " << counts.imports_resolved
+        << "/" << counts.imports << ", bases " << counts.inherits_resolved << "/" << counts.inherits
+        << ") -- an unresolved one is a name node, never a guess\n";
     if (result.dry_run) {
-        std::cout << "  Would store:      " << result.nodes << " code node(s), " << result.edges
-                  << " edge(s) -- nothing was stored.\n";
+        out << "  Would store:      " << result.nodes << " code node(s), " << result.edges
+            << " edge(s) -- nothing was stored.\n";
     } else {
-        std::cout << "  Code graph:       " << result.nodes << " node(s), " << result.edges
-                  << " edge(s) (nodes +" << result.sync.nodes_added << " ~"
-                  << result.sync.nodes_changed << " -" << result.sync.nodes_removed << "; edges +"
-                  << result.sync.edges_added << " -" << result.sync.edges_removed << ")\n";
+        out << "  Code graph:       " << result.nodes << " node(s), " << result.edges
+            << " edge(s) (nodes +" << result.sync.nodes_added << " ~" << result.sync.nodes_changed
+            << " -" << result.sync.nodes_removed << "; edges +" << result.sync.edges_added << " -"
+            << result.sync.edges_removed << ")\n";
     }
-    print_skipped(result, show_skipped);
+    print_skipped(out, result, show_skipped);
 }
 
 /// Parses a named graph's source trees into `store` -- the model-free half
-/// of a build, and all of an update. Nothing here builds a provider.
-void build_code(embedstore::Store& store, const Target& target,
-                const harness::NamedGraphConfig& named, bool force, bool dry_run, bool quiet,
-                bool show_skipped, bool update) {
+/// of a build, and all of an update -- its summary on `out`. Nothing here
+/// builds a provider. A build that fails throws `GraphFailure`.
+graph::SourceBuildResult build_code(std::ostream& out, embedstore::Store& store,
+                                    const Target& target, const harness::NamedGraphConfig& named,
+                                    bool force, bool dry_run, bool quiet, bool show_skipped,
+                                    bool update) {
     std::string labels;
     for (const std::string& source : named.sources) {
         labels += (labels.empty() ? "" : ", ") + source_member_label(source);
     }
-    std::cout << (update ? "Updating" : "Parsing") << " the code of \"" << target.name
-              << "\" from [" << labels << "] -- tree-sitter, no model...\n";
+    out << (update ? "Updating" : "Parsing") << " the code of \"" << target.name << "\" from ["
+        << labels << "] -- tree-sitter, no model...\n";
     GraphSourceBuild build;
     {
         BusyLine busy{std::cerr, "parsing", busy_options(quiet)};
@@ -891,13 +929,14 @@ void build_code(embedstore::Store& store, const Target& target,
             build = build_graph_sources(store, named, options);
         } catch (const std::exception& e) {
             busy.finish();
-            fail_backend(std::string{"code graph build failed: "} + e.what());
+            throw GraphFailure(std::string{"code graph build failed: "} + e.what());
         }
     }
     if (!dry_run && !build.result.cancelled) {
         store.set_graph_meta(embedstore::kGraphMetaGraphName, target.name);
     }
-    print_code_summary(target.name, build, show_skipped);
+    print_code_summary(out, target.name, build, show_skipped);
+    return build.result;
 }
 
 /// `--source` / `--lang`: the named graph `request.name`, with the trees and
@@ -909,8 +948,28 @@ void build_code(embedstore::Store& store, const Target& target,
     const std::string& name = request.name;
     require_plain_name(name);
     const harness::NamedGraphConfig* existing = config.find_graph(name);
-    if (existing == nullptr &&
-        (config.find_embedding(name) != nullptr || file_exists(collection_path(name)))) {
+    const bool collection = existing == nullptr && (config.find_embedding(name) != nullptr ||
+                                                    file_exists(collection_path(name)));
+    // `--mcp-serve` (58d): the refresh a host may run, the graph's own word.
+    std::optional<std::vector<std::string>> listing;
+    if (request.mcp_serve.has_value()) {
+        if (collection && request.sources.empty()) {
+            fail_user(
+                "'" + name +
+                "' is a collection -- a named graph lists update; a collection lists "
+                "ingest, written by '" +
+                harness::render({.verbs = {"embed", "ingest"},
+                                 .parts = {harness::operand(name), harness::placeholder("<path>"),
+                                           harness::option("--mcp-serve", "ingest")}}) +
+                "'");
+        }
+        listing = served_call_list(*request.mcp_serve);
+        if (const std::string refusal = harness::mcp_serve_graph_refusal(*listing);
+            !refusal.empty()) {
+            fail_user("--mcp-serve: " + refusal);
+        }
+    }
+    if (collection) {
         fail_user(
             "'" + name +
             "' is a collection -- a source tree builds into a named graph. Name one with "
@@ -953,7 +1012,17 @@ void build_code(embedstore::Store& store, const Target& target,
             changed = true;
         }
     }
-    if (entry.sources.empty()) {
+    bool listing_changed = false;
+    if (listing.has_value()) {
+        if (!listing->empty() && entry.sources.empty()) {
+            fail_user("graph '" + name +
+                      "' has no source trees -- update re-parses them; add one with --source "
+                      "<dir>");
+        }
+        listing_changed = *listing != entry.mcp_serve;
+        entry.mcp_serve = *listing;
+    }
+    if (entry.sources.empty() && (existing == nullptr || !request.languages.empty())) {
         fail_user("graph '" + name +
                   "' has no source trees -- --lang applies to them; add one "
                   "with --source <dir>");
@@ -965,10 +1034,14 @@ void build_code(embedstore::Store& store, const Target& target,
     if (!validation.error.empty()) {
         fail_user(validation.error);
     }
-    if (changed && !request.dry_run) {
+    if ((changed || listing_changed) && !request.dry_run) {
         try {
+            // A new tree or grammar writes the entry whole, carrying the
+            // listing; a listing alone is its one line (58d).
             harness::edit_config_file(config_path, [&](std::string_view content) {
-                return harness::append_graph(content, name, entry, existing != nullptr);
+                return changed ? harness::append_graph(content, name, entry, existing != nullptr)
+                               : harness::set_graph_mcp_serve(content, name,
+                                                              joined_calls(entry.mcp_serve));
             });
         } catch (const std::exception& e) {
             fail_backend("could not record graph '" + name + "' in " + config_path.string() + ": " +
@@ -980,6 +1053,16 @@ void build_code(embedstore::Store& store, const Target& target,
         for (const std::string& source : added) {
             std::cout << "graph '" << name << "' parses source tree '"
                       << source_member_label(source) << "' (" << source << ")\n";
+        }
+        if (listing_changed) {
+            std::cout << "graph '" << name << "' "
+                      << (entry.mcp_serve.empty()
+                              ? "lists nothing under mcp_serve -- mcp serve offers no "
+                                "graph_update on it"
+                              : "lists " + joined_calls(entry.mcp_serve) +
+                                    " under mcp_serve -- mcp serve offers graph_update on "
+                                    "it, re-parsing these trees with no model")
+                      << "\n";
         }
     }
     return entry;
@@ -1089,8 +1172,12 @@ void build_named(const harness::Config& config, const std::filesystem::path& con
 
     // The code first: free, local, and the half that needs no backend.
     if (!named.sources.empty()) {
-        build_code(store, target, named, request.force, request.dry_run, request.quiet,
-                   request.show_skipped, false);
+        try {
+            (void)build_code(std::cout, store, target, named, request.force, request.dry_run,
+                             request.quiet, request.show_skipped, false);
+        } catch (const GraphFailure& e) {
+            fail_backend(e.what());
+        }
         if (named.collections.empty()) {
             return;
         }
@@ -1143,37 +1230,19 @@ void build_named(const harness::Config& config, const std::filesystem::path& con
 
 /// `graph update`: a named graph's source trees, re-parsed where their
 /// content changed and re-linked whole -- never a model call, never a
-/// provider built.
+/// provider built. The command, over `update_graph`.
 void run_graph_update(const RootContext& context, const UpdateFlags& flags) {
-    std::filesystem::path config_path;
-    const harness::Config config = load_config_strict(context, config_path);
-    const Target target = resolve_target(config, flags.name);
-    if (target.named == nullptr) {
-        fail_user("'" + target.name +
-                  "' is not a named graph -- `graph update` refreshes a named graph's source "
-                  "trees; a collection's graph is rebuilt with `" +
-                  graph_command("build", target.name) + "`");
-    }
-    const harness::NamedGraphConfig& named = *target.named;
-    if (!graph_updatable(named)) {
-        fail_user("graph '" + target.name + "' has no source trees -- add one with `" +
-                  source_build_command(target.name) + "`; its collections are extracted by `" +
-                  graph_command("build", target.name) + "`");
-    }
-    // The build lock, as every build of a named graph holds it (57t).
-    std::string refusal;
-    const std::optional<platform::FileLock> lock =
-        lock_graph_build(target.db_path, target.name, refusal);
-    if (!lock.has_value()) {
-        fail_user(refusal);
-    }
-    embedstore::Store store{target.db_path};
-    build_code(store, target, named, flags.force, false, flags.quiet, flags.show_skipped, true);
-    if (!named.collections.empty()) {
-        std::cout << "Its collections [" << join(named.collections) << "] are left as they are: `"
-                  << graph_command("build", target.name)
-                  << "` extracts them, a model call per stale chunk -- `update` never makes "
-                     "one.\n";
+    try {
+        (void)update_graph(context,
+                           GraphUpdateRequest{.name = flags.name,
+                                              .force = flags.force,
+                                              .quiet = flags.quiet,
+                                              .show_skipped = flags.show_skipped},
+                           std::cout);
+    } catch (const GraphFailure& e) {
+        fail_backend(e.what());
+    } catch (const GraphRefusal& e) {
+        fail_user(e.what());
     }
 }
 
@@ -1483,6 +1552,54 @@ void print_stats(std::ostream& out, const StatsRead& read) {
 
 }  // namespace
 
+GraphUpdateOutcome update_graph(const RootContext& context, const GraphUpdateRequest& request,
+                                std::ostream& out) {
+    std::filesystem::path config_path;
+    harness::Config config;
+    try {
+        config_path = harness::resolve_config_path(context.config_path);
+        config = harness::load_config(config_path);
+    } catch (const harness::ConfigError& e) {
+        throw GraphRefusal(e.what());
+    }
+    if (const std::string problem = name_problem(request.name); !problem.empty()) {
+        throw GraphRefusal(problem);
+    }
+    const Target target = resolve_target(config, request.name);
+    if (target.named == nullptr) {
+        throw GraphRefusal("'" + target.name +
+                           "' is not a named graph -- `graph update` refreshes a named graph's "
+                           "source trees; a collection's graph is rebuilt with `" +
+                           graph_command("build", target.name) + "`");
+    }
+    const harness::NamedGraphConfig& named = *target.named;
+    if (!graph_updatable(named)) {
+        throw GraphRefusal("graph '" + target.name + "' has no source trees -- add one with `" +
+                           source_build_command(target.name) +
+                           "`; its collections are extracted by `" +
+                           graph_command("build", target.name) + "`");
+    }
+    // The build lock, as every build of a named graph holds it (57t).
+    std::string refusal;
+    const std::optional<platform::FileLock> lock =
+        lock_graph_build(target.db_path, target.name, refusal, request.lock_wait);
+    if (!lock.has_value()) {
+        throw GraphRefusal(refusal);
+    }
+    embedstore::Store store{target.db_path};
+    const graph::SourceBuildResult result = build_code(
+        out, store, target, named, request.force, false, request.quiet, request.show_skipped, true);
+    if (!named.collections.empty()) {
+        out << "Its collections [" << join(named.collections) << "] are left as they are: `"
+            << graph_command("build", target.name)
+            << "` extracts them, a model call per stale chunk -- `update` never makes one.\n";
+    }
+    return GraphUpdateOutcome{.parsed = result.files_parsed,
+                              .unchanged = result.files_unchanged,
+                              .removed = result.files_removed,
+                              .cancelled = result.cancelled};
+}
+
 bool graph_updatable(const harness::NamedGraphConfig& graph) noexcept {
     return !graph.sources.empty();
 }
@@ -1553,7 +1670,7 @@ void run_graph_build(const RootContext& context, const GraphBuildRequest& reques
     // `--source`/`--lang` (27k) shape the named graph before it builds: the
     // entry written (and re-read), or -- in a dry run -- held in memory.
     std::optional<harness::NamedGraphConfig> pending;
-    if (!request.sources.empty() || !request.languages.empty()) {
+    if (!request.sources.empty() || !request.languages.empty() || request.mcp_serve.has_value()) {
         pending = register_sources(config, config_path, request);
         if (!request.dry_run) {
             config = load_config_strict(context, config_path);
@@ -1624,7 +1741,15 @@ void GraphCommand::bind(CLI::App& root, const RootContext& context) {
     build->add_flag("--force", b->force, "Re-extract every source, stale or not");
     build->add_option("--limit", b->limit, "Stop after N chunks (0 = no limit)");
     build->add_flag("-q,--quiet", b->quiet, "No progress: no busy line, no per-chunk lines");
-    build->callback([&context, b]() {
+    CLI::Option* mcp_serve =
+        build
+            ->add_option("--mcp-serve", b->mcp_serve,
+                         "The refresh 'apogee mcp serve' may run on this named graph for another "
+                         "MCP host: update -- consent for a host to re-parse its recorded source "
+                         "trees, with no model (recorded on the graph's entry; \"\" takes it "
+                         "back)")
+            ->type_name(word_list_value(harness::mcp_serve_graph_names()));
+    build->callback([&context, b, mcp_serve]() {
         if (!b->name.empty() && !b->graph.empty() && b->name != b->graph) {
             fail_user("NAME '" + b->name + "' and --graph '" + b->graph +
                       "' name two graphs -- give one");
@@ -1633,15 +1758,20 @@ void GraphCommand::bind(CLI::App& root, const RootContext& context) {
         if (name.empty()) {
             fail_user("which graph? -- give NAME, or --graph <name> with --source <dir>");
         }
-        run_graph_build(context, GraphBuildRequest{.name = name,
-                                                   .model = b->model,
-                                                   .dry_run = b->dry_run,
-                                                   .force = b->force,
-                                                   .limit = b->limit,
-                                                   .quiet = b->quiet,
-                                                   .sources = b->sources,
-                                                   .languages = b->languages,
-                                                   .show_skipped = b->show_skipped});
+        run_graph_build(
+            context, GraphBuildRequest{.name = name,
+                                       .model = b->model,
+                                       .dry_run = b->dry_run,
+                                       .force = b->force,
+                                       .limit = b->limit,
+                                       .quiet = b->quiet,
+                                       .sources = b->sources,
+                                       .languages = b->languages,
+                                       .show_skipped = b->show_skipped,
+                                       .registration_said = false,
+                                       .mcp_serve = mcp_serve->count() > 0
+                                                        ? std::optional<std::string>{b->mcp_serve}
+                                                        : std::nullopt});
     });
 
     // ---- update --------------------------------------------------------------

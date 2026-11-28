@@ -385,7 +385,7 @@ json`, in [machine-mode.md](machine-mode.md)), and the admin plane's `POST
 |---|---|
 | `code-exec` | The code-execution server below: `run_python` and `write_input`, registered as `code`. It needs the server seeded (`apogee check --fix`) and a Python: the training environment's, else `python3` on PATH. |
 | `xcode` | Xcode's own tools -- build, run, tests, previews, documentation search, the issue navigator, file reads and writes (`BuildProject`, `GetBuildLog`, `RunAllTests`, `XcodeRead`, `XcodeListWindows` and the rest, as Xcode lists them) -- served by Xcode 26.3 or later through `xcrun mcpbridge`, registered as `xcode` with `xcrun`'s absolute path. It lists everywhere and registers on macOS only (`Xcode runs on macOS only` elsewhere). Its note says what Apogee cannot see: Xcode must be running with the project open, its Settings › Intelligence › Model Context Protocol › "Allow External Agents to Use Xcode Tools" on, and the first connection asks you in Xcode to allow the binary -- asked again after every install or update, since Xcode approves an agent by its code signature and hash and Apogee's macOS builds are ad-hoc signed. What the bridge does with Xcode closed is not yet measured (the first live run records it); either way a server that does not answer is skipped at a run's start, never fatal. `apogee check`'s `Xcode` section says whether this Mac's Xcode has the bridge. `apogee bootstrap` never registers it: that is yours to do, once Xcode is set. |
-| `self` | Apogee's own read-only tools (files, git, notes, document search, graph navigation) and its status reads -- and `complete`, where you list it on a local backend -- served on stdio by [`apogee mcp serve`](#apogee-as-an-mcp-server-apogee-mcp-serve) **for another MCP host**: a desktop assistant or an editor takes the entry the listing prints. Since 58c the listing prints two: the full one, and a coding host's (`mcp serve --profile knowledge`, [below](#a-lighter-set-for-a-coding-host---profile-knowledge)), the same tools without the file and git reads a host such as Claude Code already has. It is never registered into Apogee, which already has these tools natively, so `--from self` is refused with that reason. |
+| `self` | Apogee's own read-only tools (files, git, notes, document search, graph navigation) and its status reads -- and `complete`, where you list it on a local backend, and since 58d `graph_update` and `collection_refresh`, where you list `update` on a named graph or `ingest` on a local collection -- served on stdio by [`apogee mcp serve`](#apogee-as-an-mcp-server-apogee-mcp-serve) **for another MCP host**: a desktop assistant or an editor takes the entry the listing prints. Since 58c the listing prints two: the full one, and a coding host's (`mcp serve --profile knowledge`, [below](#a-lighter-set-for-a-coding-host---profile-knowledge)), the same tools without the file and git reads a host such as Claude Code already has. It is never registered into Apogee, which already has these tools natively, so `--from self` is refused with that reason. |
 
 Web search is not a preset. It stays yours: point Apogee at a SearXNG
 instance you run, as [*Web search through SearXNG*](#web-search-through-searxng)
@@ -472,12 +472,15 @@ under the knowledge profile, [below](#a-lighter-set-for-a-coding-host---profile-
 same.
 
 **What it serves.** Two kinds of tool, every one read-only
-(`readOnlyHint: true`), and a third you switch on yourself. Nothing writes,
-and nothing asks a question, since a server has nobody to ask. A model
-generates text only where your config lists it ([*Calling a local model:
-`complete`*](#calling-a-local-model-complete), below). The only other model
-calls are `search_documents` and, since 58b, `knowledge_query` embedding a
-query (below):
+(`readOnlyHint: true`), and the calls you switch on yourself. Nothing asks a
+question, since a server has nobody to ask, and nothing writes but the
+refreshes your config lists, each over what Apogee already records
+([*Refreshing what you list*](#refreshing-what-you-list-graph_update-and-collection_refresh),
+since 58d). A model generates text only where your config lists it
+([*Calling a local model: `complete`*](#calling-a-local-model-complete),
+below). The only other model calls are `search_documents` and, since 58b,
+`knowledge_query` embedding a query (below), and a listed collection's
+refresh embedding its files through its local embedder:
 
 - **The native read-only tools**: `read_file`, `list_directory`,
   `search_files`, `grep_files`, the git reads (`git_status`, `git_log`,
@@ -579,7 +582,9 @@ the collection reads, the four graph tools, all eleven reads above and
   answering the same. A tool it leaves out is no tool there: a call to
   `read_file` answers `Error: no such tool 'read_file'`.
 - **The reads and the calls are always kept.** Only native toolsets are left
-  out. Under `knowledge` the `shell` toolset counts as left out too, though
+  out: `complete`, `graph_update` and `collection_refresh` are served under
+  either profile wherever your config lists them, since what they run on is
+  Apogee's own (58d). Under `knowledge` the `shell` toolset counts as left out too, though
   it serves nothing under either profile, since `run_command` writes.
 - **`tools.disabled` still holds.** A profile's toolsets are left out on top
   of the ones your config switches off, never instead of them.
@@ -618,10 +623,19 @@ what Apogee holds before it calls anything. They hold three parts:
 - **Which tool answers what**, for your own material only: your indexed
   documents and decisions (`search_documents`, `knowledge_query`), how code
   in an indexed project connects (`graph_query`, `graph_path`), what models
-  exist and where they stand (`models_status`), and a bounded side task for a
-  local model (`complete`, only where offered). Each line names only tools
+  exist and where they stand (`models_status`), a bounded side task for a
+  local model (`complete`, only where offered), and since 58d a graph or
+  collection gone stale since you listed it (`graph_update`,
+  `collection_refresh`, only where offered). Each line names only tools
   the server lists. Nothing tells the host's model to prefer Apogee over its
   own tools in general.
+- **What writes, said truthfully.** With no refresh served, the first part
+  calls the server Apogee's read-only face and says nothing it serves writes.
+  Since 58d, once a refresh is served it says instead that the server's only
+  writes are the refreshes your config lists, over what Apogee already
+  records and never a new path, and what each served one does: a code
+  graph's trees re-parsed with no model, a collection's recorded files
+  re-ingested through its local embedder.
 
 For example, over a home with one ingested README and one code graph:
 
@@ -717,8 +731,91 @@ A refusal is an error result in the CLI's words after `Error: `: a backend
 the tool does not name, a bound out of range, a listing taken back, or the
 backend's own failure.
 
-`complete` is the one call there is. Each further one would be a deliberate
-listing of its own, with its own rules.
+`complete` is the one call a backend may list. Each further one is a
+deliberate listing of its own, with its own rules: since 58d a named graph
+may list `update` and a collection `ingest`, below.
+
+### Refreshing what you list: `graph_update` and `collection_refresh`
+
+A code graph goes stale as the project changes, and a collection as its
+documents do. Since 58d a host can refresh the ones you list, so an
+assistant working in the very project a graph describes can fix a stale
+graph itself. Each is off until you list it, entry by entry, with the verb
+that writes the entry, through the one config editor (`--mcp-serve ""` takes
+it back):
+
+```sh
+apogee graph build shop --source ./src --mcp-serve update   # a named graph: update
+apogee embed ingest notes ./docs --mcp-serve ingest          # a collection: ingest
+```
+
+which writes one line on the entry, `"mcp_serve": ["update"]` or
+`"mcp_serve": ["ingest"]`. Each verb then runs as it always does: `graph
+build` builds (the code with no model, changed files only), `embed ingest`
+ingests. A graph lists `update` alone and a collection `ingest` alone; any
+other word is refused before a byte is written, and so is `update` on a
+graph with no source tree, or on a collection.
+
+| Tool | Offered where | One call runs | Takes |
+|---|---|---|---|
+| `graph_update` | a named graph lists `update` and has source trees | `apogee graph update <graph>`'s core: the trees the config records re-parsed where files changed and re-linked -- tree-sitter, no model, no network | `graph` (required): one of the listed graphs |
+| `collection_refresh` | a collection lists `ingest` and its embedder is local and unmetered | the ingest's own core over exactly the files the collection's store records, each from the folder it was ingested from, embedded through the collection's embedder | `collection` (required): one of the listed collections |
+
+The rules:
+
+- **Absent until listed.** With nothing listed, neither is in `tools/list`,
+  and a call answers `Error: no such tool 'graph_update'`. Both come after
+  `complete` when it is listed: later growth appends. Both are calls
+  (`readOnlyHint: false`), served under either profile.
+- **Refresh, never widen.** Neither takes a path from the host. The schema
+  holds one argument, its `enum` the listed names, `additionalProperties:
+  false`, and any other argument -- a `path` above all -- is refused by name,
+  never ignored. `graph_update` reads the trees your config's `sources`
+  record. `collection_refresh` reads exactly the files the store records
+  (57s records each source's folder): a file new in an ingested folder, or
+  beside one you ingested on its own, is never read -- `embed ingest` adds
+  it. A recorded file no longer there is skipped and named, and left in the
+  collection; a source with no folder recorded (stored before 57s, or a
+  knowledge record) is skipped and named. Nothing is deleted.
+- **Model initiative never spends.** `graph_update` calls no model, so any
+  listed graph may serve it. `collection_refresh` embeds, so only a
+  collection whose embedder -- its `backend:`, else the embedding role -- is
+  local and unmetered by its own provider's word may list `ingest`, asked at
+  three doors: `embed ingest --mcp-serve ingest` asks before the first byte
+  and refuses a billed embedder, `'notes' cannot serve ingest: its embedder
+  'paid' bills each call -- ...`, with nothing ingested or edited, and asks
+  again of the text it writes; the server asks at its start, leaving out a
+  listing written by hand on a billed collection and saying so on its
+  stderr; and each call asks again. An embedder that cannot be asked counts
+  as billed. A collection pinned `"retriever": "lexical"` embeds nothing, so
+  it may list `ingest`, and its refresh makes no model call.
+- **Read again at each call.** The config is read when a call arrives: a
+  listing taken back since the server started is refused with that reason,
+  and nothing runs.
+- **One at a time.** A build or update of the graph already running refuses
+  the call at once, `another build or a delete of "shop" is running`, and a
+  refresh of the collection already running does the same: refused, never
+  queued. (A CLI `embed ingest` of the same collection is not held off by
+  that lock; SQLite orders the two runs' writes.)
+- **The answer is the command's.** A call answers with what the command
+  prints, quiet: `graph update <graph> --quiet`'s report, or the ingest's
+  outcome lines (`3 file(s), 3 chunk(s), 3 vector(s) [mock-space] (3
+  replaced)`), its notes in the house voice where a merged pipe shows them,
+  less the final newline. Nothing reaches the server's stdout but the
+  protocol.
+- **Narrated on stderr**, the stream a host captures: `update on 'shop': 1
+  file(s) re-parsed, 1 unchanged`, `ingest on 'notes': 3 source(s)
+  re-ingested, embedded by mock-space`.
+- **Bounded by its entry.** One call refreshes one graph or one collection,
+  and runs to its end: there is no MCP cancellation. Its size is the
+  sources' own, said in its description -- every changed file parsed, every
+  recorded file read and embedded again.
+
+A graph build that extracts with a model (`graph build` over a collection)
+is never served. Neither the admin plane's graph routes nor its collection
+routes write or show a listing: a `PUT /v1/admin/graphs/{id}` replaces an
+entry whole and so takes its listing back, as `config add-graph --force`
+does.
 
 ## Running code: the code-execution server
 

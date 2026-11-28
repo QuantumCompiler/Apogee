@@ -1202,7 +1202,11 @@ configured.
 Replaces the entry in place, under the same rules as `POST`; a body `name`,
 when present, must match the path (`400` otherwise). `200 {"data": {…}}`;
 `404` when not configured. The graph's database is untouched -- the next
-build converges on the new membership.
+build converges on the new membership. An entry's `mcp_serve` (58d, the
+refresh `apogee mcp serve` may run on it) is no field of these routes: a
+`PUT` writes the entry whole from its body and so takes a listing back, as
+`config add-graph --force` does, and only `apogee graph build <name>
+--mcp-serve update` writes one ([tools.md](tools.md#refreshing-what-you-list-graph_update-and-collection_refresh)).
 
 ### `DELETE /v1/admin/graphs/{id}`
 

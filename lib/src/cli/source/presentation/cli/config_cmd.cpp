@@ -398,6 +398,9 @@ std::optional<std::string> lookup(const Config& config, std::string_view key, bo
             if (!collection->rerank.empty()) {
                 out += "rerank: " + collection->rerank + "\n";
             }
+            if (!collection->mcp_serve.empty()) {
+                out += "mcp_serve: " + one_per_line(collection->mcp_serve) + "\n";
+            }
             if (!out.empty()) {
                 out.pop_back();
             }
@@ -415,6 +418,10 @@ std::optional<std::string> lookup(const Config& config, std::string_view key, bo
         }
         if (field == "description") {
             return render(collection->description);
+        }
+        if (field == "mcp_serve") {
+            // The refresh a host may run on it (58d), one per line.
+            return one_per_line(collection->mcp_serve);
         }
         if (field == "backend") {
             return render(collection->backend);
@@ -1657,7 +1664,8 @@ std::vector<std::string> config_keys(const harness::Config& config) {
     }
     for (const std::string& name : config.embedding_names()) {
         entry("embeddings", name,
-              {"chunk_size", "chunk_overlap", "description", "backend", "retriever", "rerank"});
+              {"chunk_size", "chunk_overlap", "description", "backend", "retriever", "rerank",
+               "mcp_serve"});
     }
     append_suite_keys(config, keys);
     return keys;

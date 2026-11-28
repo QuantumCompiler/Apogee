@@ -1,5 +1,6 @@
 #pragma once
 
+#include <iosfwd>
 #include <string>
 #include <string_view>
 
@@ -39,7 +40,31 @@ namespace apogee::commands {
 [[nodiscard]] std::string house_voice(std::string_view verb);
 
 /// Says `text` as exactly one stderr line, `apogee <verb>: <text>\n` -- or,
-/// while a job stream is open, as one `notice` of `text` alone.
+/// while a job stream is open, as one `notice` of `text` alone, or while a
+/// `NoteCapture` is open, as that line in its sink.
 void say_note(std::string_view verb, std::string_view text);
+
+/// **A served call's notes travel in its result** (58d): while one is alive
+/// on this thread, `say_note` writes its line -- `apogee <verb>: <text>`, as
+/// stderr would carry it -- into `sink` and nowhere else, so the text a
+/// served refresh answers with holds the command's notes where a merged
+/// pipe shows them, and the server's own stdout, the JSON-RPC channel, and
+/// its stderr carry none of them. Scoped: the one before it is back when it
+/// ends.
+class NoteCapture {
+public:
+    explicit NoteCapture(std::ostream& sink) noexcept;
+    ~NoteCapture();
+    NoteCapture(const NoteCapture&) = delete;
+    NoteCapture& operator=(const NoteCapture&) = delete;
+    NoteCapture(NoteCapture&&) = delete;
+    NoteCapture& operator=(NoteCapture&&) = delete;
+
+    /// The sink a note goes to now, or nullptr.
+    [[nodiscard]] static std::ostream* current() noexcept;
+
+private:
+    std::ostream* previous_ = nullptr;
+};
 
 }  // namespace apogee::commands
