@@ -109,6 +109,14 @@ endmacro()
 # the in-box copy is the tool alone, so a Windows BUILD takes MSYS2's
 # `curl-winssl` package (curl on Schannel, the OS trust store) and links it
 # statically, which is what lets the executable ship by itself.
+#
+# zlib on MinGW is pinned to its static archive first (below), because the
+# first search for zlib -- curl's own CURLConfig.cmake may make it -- caches
+# its answer for every later one.
+if(MINGW)
+    set(ZLIB_USE_STATIC_LIBS ON)
+    find_library(ZLIB_LIBRARY NAMES libz.a libzs.a)
+endif()
 find_package(CURL REQUIRED)
 
 # zlib: found, never fetched -- the inflater libcurl already links (64a).
@@ -118,12 +126,34 @@ find_package(CURL REQUIRED)
 # is built against on every target rather than a library of its own: the
 # SDK's on macOS, the system's on Linux (zlib1g, beside libcurl4), and on
 # MSYS2 the zlib package curl-winssl depends on. On MinGW it is taken static,
-# as curl is, so the executable still ships alone: FindZLIB would otherwise
-# hand the link the DLL's import library.
-if(MINGW)
-    set(ZLIB_USE_STATIC_LIBS ON)
-endif()
+# as curl is, so the executable still ships alone. Setting ZLIB_USE_STATIC_LIBS
+# here, after curl, was not enough: the v0.2.2 pull request's build
+# (2026-11-29) found `ucrt64/lib/libz.dll.a`, the DLL's import library, and
+# its apogee.exe needed zlib1.dll to start, so packaging could not run it.
 find_package(ZLIB REQUIRED)
+if(MINGW)
+    # Whichever search made ZLIB::ZLIB, an import library in it is refused
+    # here rather than shipped.
+    set(_apogee_zlib_files ${ZLIB_LIBRARIES})
+    foreach(_apogee_zlib_property IMPORTED_LOCATION IMPORTED_LOCATION_RELEASE
+                                  IMPORTED_LOCATION_DEBUG)
+        get_target_property(_apogee_zlib_file ZLIB::ZLIB ${_apogee_zlib_property})
+        if(_apogee_zlib_file)
+            list(APPEND _apogee_zlib_files "${_apogee_zlib_file}")
+        endif()
+    endforeach()
+    list(REMOVE_DUPLICATES _apogee_zlib_files)
+    foreach(_apogee_zlib_file IN LISTS _apogee_zlib_files)
+        if(_apogee_zlib_file MATCHES "\\.dll\\.a$")
+            message(FATAL_ERROR
+                "zlib resolved to ${_apogee_zlib_file}, a DLL's import library: apogee.exe "
+                "would need zlib1.dll to start. Install the static archive (MSYS2's zlib "
+                "package holds libz.a), configure a fresh build directory, or pass "
+                "-DZLIB_LIBRARY=<path to libz.a>.")
+        endif()
+    endforeach()
+    message(STATUS "Apogee: zlib on MinGW links ${_apogee_zlib_files}")
+endif()
 
 # The two adjustments below set properties on curl's imported target, and
 # CURL::libcurl is not always that target: curl's own CURLConfig.cmake (a curl
