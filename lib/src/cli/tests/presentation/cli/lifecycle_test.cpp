@@ -248,6 +248,45 @@ backends:
     CHECK(completion_candidates(request, config, commands()).empty());
 }
 
+TEST_CASE("after -m, a fetched Gemini roster offers its ids, and past the colon its aliases too",
+          "[commands][completion][pins][M63]") {
+    // M63: the CLI's own ids bare on their sole owner, the carried aliases
+    // beside them -- from the cache, never fetched.
+    const apogee::testing::TempDir home{"m63-pins-" + std::to_string(std::random_device{}())};
+    const apogee::testing::EnvGuard guard{"APOGEE_HOME", home.path().string()};
+    apogee::backends::RosterCache cache;
+    cache.rosters["gemini-cli"] = apogee::backends::ProviderRoster{
+        {{"gemini-2.5-pro", "Gemini 2.5 Pro"}, {"gemini-2.5-flash", "Gemini 2.5 Flash"}},
+        "2026-12-01"};
+    REQUIRE(apogee::backends::save_roster_cache(cache).empty());
+    const apogee::harness::Config config = apogee::harness::parse_config(R"(
+backends:
+  gemini:
+    type: gemini-cli
+)",
+                                                                         "test");
+    CompletionRequest request;
+    request.words = {"complete", "-m"};
+    request.current = "gemini-2.5-";
+    CHECK(completion_candidates(request, config, commands()) ==
+          std::vector<std::string>{"gemini-2.5-flash", "gemini-2.5-pro"});
+    request.current = "fla";
+    CHECK(completion_candidates(request, config, commands()) ==
+          std::vector<std::string>{"flash", "flash-lite"});
+    request.current = "gemini:";
+    CHECK(completion_candidates(request, config, commands()) ==
+          std::vector<std::string>{"gemini:flash", "gemini:flash-lite", "gemini:gemini-2.5-flash",
+                                   "gemini:gemini-2.5-pro", "gemini:pro"});
+    // The offer is a contract (ADR 0007): each final candidate resolves.
+    for (const std::string word : {"gemini-2.5-", "fla", "gemini:"}) {
+        request.current = word;
+        for (const std::string& candidate : completion_candidates(request, config, commands())) {
+            INFO(candidate);
+            CHECK(apogee::commands::resolve_session_model(config, candidate).backend == "gemini");
+        }
+    }
+}
+
 TEST_CASE("config verbs taking a backend complete to backend names", "[commands][completion]") {
     // Through the real registry: what makes these complete is the type the
     // command declares on its positional, not a list in the protocol.

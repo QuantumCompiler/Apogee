@@ -1501,7 +1501,11 @@ text, never a document here ([tools.md](tools.md#refreshing-what-you-list-graph_
   `backend_type`, `model`, `roles`, `source`, `architecture`, `profile`,
   `state`, `verified`, and `note`, `format`, `quant`, `window` where the row has
   them — the very object each line of `--output-format stream-json` carries
-  (which stays, a row per line). A snapshot a conversion consumed is folded as
+  (which stays, a row per line). A model an entry runs from its type's roster
+  says its own provenance: `source` `roster` with `verified` `fetched <date>`,
+  or `built in` with `reviewed <date>` for a list Apogee carries -- since
+  CLI-M63 both under a Gemini CLI entry, its fetched ids first and the CLI's
+  aliases after them. A snapshot a conversion consumed is folded as
   the table folds it, and `folded` counts them. Since 49a a stored diffusion
   pipeline is a row of its own (`format` and `group` `pipeline`, `state`
   `pipeline` or `cannot load`, `architecture` its pipeline class) carrying two
@@ -1824,7 +1828,7 @@ text, never a document here ([tools.md](tools.md#refreshing-what-you-list-graph_
   ignores the manifest, its detail naming the code page in use -- with no
   `remedy`, the fix being a newer Windows rather than a command. Never
   `fail`. macOS and Linux have no such row.
-- **`providers scan`** (since 37b): a row per provider in the knowledge table, as the human scan prints them -- `provider` (`claude`), `type` (`claude-cli`), `label` (`Claude CLI`), `tier` (`credentials found`, `verified 2026-10-06`, `not found`), `backend` (which configured backends reach it, `not registered` when it could be, else empty) and `evidence`, a line each. It is the explicit scan, so it may start a vendor's binary for its version as the human scan does. With `--register`, what registering did is the document's `registration` and the rosters it fetched its `rosters`, a line each; with `--refresh`, the rosters re-fetched are `rosters` too.
+- **`providers scan`** (since 37b): a row per provider in the knowledge table, as the human scan prints them -- `provider` (`claude`), `type` (`claude-cli`), `label` (`Claude CLI`), `tier` (`credentials found`, `verified 2026-10-06`, `not found`), `backend` (which configured backends reach it, `not registered` when it could be, else empty) and `evidence`, a line each. It is the explicit scan, so it may start a vendor's binary for its version as the human scan does. With `--register`, what registering did is the document's `registration` and the rosters it fetched its `rosters`, a line each; with `--refresh`, the rosters re-fetched are `rosters` too. A fetch may run a vendor CLI: Codex's `codex debug models`, and since CLI-M63 the Gemini CLI's `gemini --version` and, at 0.70.0 or later, `gemini models list --output-format json`; an older Gemini CLI's line says it lists no models before 0.70.0 and that its aliases stand.
 - **`providers register <id>`** (since M33): one provider the last scan found, registered by the pass `scan --register` runs -- the core the shell's Providers view runs on `r` -- over the provider cache, never a scan of its own. Its document is `object` (`provider.registration`), `provider` (the id), and `scan --register`'s `registration` and `rosters`, a line each: `registered claude (claude-cli)`, `models.default set to 'claude' (none was set)` when the config set none, or `claude: already registered as 'claude' -- nothing written`; when it registers, the rosters of the configured types not yet fetched are fetched on this word, as M13 rules and `scan --register` does. An id the knowledge table does not hold, a machine never scanned, or no config file is refused on stderr, exit `1`, nothing written; no key passes through it -- keys stay `apogee auth add`'s.
 - **`knowledge list`** and **`knowledge info`** (since 37c): the records the
   human list counts, newest first and kept to `--status`/`--discipline` as it

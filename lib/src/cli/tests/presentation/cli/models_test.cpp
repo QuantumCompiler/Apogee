@@ -1509,6 +1509,86 @@ backends:
           std::string::npos);
 }
 
+TEST_CASE(
+    "a fetched Gemini roster lists its ids, then the CLI's aliases, each row said as what it is",
+    "[commands][models][aliases][M63]") {
+    // M63: the CLI's own list leads, and the aliases it leaves out follow,
+    // in the table, the JSON and `models info` -- read beside a roster cache
+    // written by hand, nothing fetched.
+    const apogee::testing::TempDir home{"m63-rows-" + std::to_string(std::random_device{}())};
+    const apogee::testing::EnvGuard guard{"APOGEE_HOME", home.path().string()};
+    apogee::backends::RosterCache cache;
+    cache.rosters["gemini-cli"] = apogee::backends::ProviderRoster{
+        {{"gemini-2.5-pro", "Gemini 2.5 Pro"}, {"gemini-2.5-flash", "Gemini 2.5 Flash"}},
+        "2026-12-01"};
+    REQUIRE(apogee::backends::save_roster_cache(cache).empty());
+    const std::string reviewed =
+        apogee::backends::built_in_rosters().roster_for("gemini-cli")->fetched_at;
+    const Config config = apogee::harness::parse_config(R"(
+backends:
+  gemini:
+    type: gemini-cli
+  zeta:
+    type: mock
+)",
+                                                        "test");
+    const std::vector<ModelRow> rows = build_model_rows(config);
+    std::vector<std::string> gemini;
+    for (const ModelRow& row : rows) {
+        if (row.backend.starts_with("gemini")) {
+            gemini.push_back(row.backend + " | " + row.provenance + " | " + row.verified);
+        }
+    }
+    CHECK(gemini == std::vector<std::string>{
+                        "gemini | - | -",
+                        "gemini:gemini-2.5-flash | roster | fetched 2026-12-01",
+                        "gemini:gemini-2.5-pro | roster | fetched 2026-12-01",
+                        "gemini:flash | built in | reviewed " + reviewed,
+                        "gemini:flash-lite | built in | reviewed " + reviewed,
+                        "gemini:pro | built in | reviewed " + reviewed,
+                    });
+
+    // The table says the same, in the same order.
+    const std::string table = render_model_table(rows);
+    CHECK(table.find("gemini:gemini-2.5-pro") < table.find("gemini:flash "));
+    CHECK(table.find("gemini:flash-lite") < table.find("gemini:pro "));
+    // And the JSON listing carries the same rows, each with its own source.
+    std::vector<std::string> listed;
+    std::istringstream lines{render_model_jsonl(rows)};
+    for (std::string line; std::getline(lines, line);) {
+        const nlohmann::json row = nlohmann::json::parse(line);
+        if (row["backend"].get<std::string>().starts_with("gemini:")) {
+            listed.push_back(row["model"].get<std::string>() + " | " +
+                             row["source"].get<std::string>() + " | " +
+                             row["verified"].get<std::string>());
+        }
+    }
+    CHECK(listed == std::vector<std::string>{
+                        "gemini-2.5-flash | roster | fetched 2026-12-01",
+                        "gemini-2.5-pro | roster | fetched 2026-12-01",
+                        "flash | built in | reviewed " + reviewed,
+                        "flash-lite | built in | reviewed " + reviewed,
+                        "pro | built in | reviewed " + reviewed,
+                    });
+
+    // `models info` names each one's own list: the carried alias, the
+    // fetched id, and each bare on its sole owner.
+    for (const char* name : {"gemini:flash", "flash"}) {
+        INFO(name);
+        const std::string info = render_model_info(config, name);
+        CHECK(info.find("backend:      gemini (gemini-cli)\n") != std::string::npos);
+        CHECK(info.find("listed:       built into apogee (Gemini CLI's flash alias), reviewed " +
+                        reviewed + "\n") != std::string::npos);
+    }
+    for (const char* name : {"gemini:gemini-2.5-pro", "gemini-2.5-pro"}) {
+        INFO(name);
+        const std::string info = render_model_info(config, name);
+        CHECK(info.find("listed:       gemini-cli's roster, fetched 2026-12-01\n") !=
+              std::string::npos);
+        CHECK(info.find("runs with:    /model gemini:gemini-2.5-pro") != std::string::npos);
+    }
+}
+
 TEST_CASE("the listing is a cloud section by provider and a local one by format, from the rows",
           "[commands][models][listing][sections]") {
     // 36: tables appear for what the rows hold, in a fixed order, each

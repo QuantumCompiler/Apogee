@@ -1,10 +1,20 @@
 #include "backends/gemini_cli.h"
 
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
 #include <array>
+#include <charconv>
+#include <chrono>
+#include <cstddef>
 #include <iomanip>
+#include <optional>
 #include <random>
 #include <sstream>
+#include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 #include "backends/gemini_cli_events.h"
 #include "backends/provider_status.h"
@@ -79,6 +89,45 @@ namespace {
         out += text;
     }
     return out;
+}
+
+/// The most of a child's stderr a failure carries: the family's 8 KiB tail.
+constexpr std::size_t kStderrTail = 8192;
+
+/// The most digits a version's part is read with, so it fits an int.
+constexpr std::size_t kMostDigits = 9;
+
+[[nodiscard]] bool is_digit(char c) noexcept {
+    return c >= '0' && c <= '9';
+}
+
+[[nodiscard]] bool is_letter(char c) noexcept {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+
+/// `output`'s first line, without its line end or the blanks around it.
+[[nodiscard]] std::string_view first_line(std::string_view output) noexcept {
+    output = output.substr(0, output.find('\n'));
+    const auto blank = [](char c) { return c == ' ' || c == '\t' || c == '\r'; };
+    while (!output.empty() && blank(output.front())) {
+        output.remove_prefix(1);
+    }
+    while (!output.empty() && blank(output.back())) {
+        output.remove_suffix(1);
+    }
+    return output;
+}
+
+/// A version line said back in a sentence: quoted when it is short and
+/// plain, so a child's bytes never reach the line unread.
+[[nodiscard]] std::string said_as(std::string_view line) {
+    constexpr std::size_t kLongest = 40;
+    if (line.empty()) {
+        return "it printed none";
+    }
+    const bool plain = line.size() <= kLongest &&
+                       std::ranges::all_of(line, [](char c) { return c >= ' ' && c <= '~'; });
+    return plain ? "'" + std::string{line} + "'" : std::string{"a line it printed"};
 }
 
 }  // namespace
@@ -405,6 +454,215 @@ harness::ChatResponse GeminiCliProvider::stream_chat(const harness::ChatRequest&
     response.usage.prompt_tokens = outcome.input_tokens;
     response.usage.completion_tokens = outcome.output_tokens;
     return response;
+}
+
+std::string GeminiCliProvider::run_bounded(std::vector<std::string> arguments,
+                                           std::chrono::milliseconds bound,
+                                           std::string_view command, std::string_view too_late,
+                                           const harness::CancellationToken& cancellation) {
+    cancellation.throw_if_cancelled();
+    platform::ChildCommand child_command;
+    child_command.program = options_.binary;
+    child_command.arguments = std::move(arguments);
+
+    ++spawns_;
+    std::string error;
+    std::unique_ptr<platform::ChildProcess> child = spawner_(child_command, error);
+    if (child == nullptr) {
+        throw harness::ProviderError(options_.backend_name,
+                                     error.empty() ? "could not start the Gemini CLI" : error);
+    }
+    // Nothing is asked on stdin: a closed one stops the CLI waiting for it.
+    child->close_stdin();
+
+    // Captured, never inherited: the tail is folded into a failure and
+    // written nowhere -- this CLI says [STARTUP] lines there on every run.
+    std::string diagnostics;
+    std::string piece;
+    const auto keep_tail = [&child, &diagnostics, &piece] {
+        while (child->read_stderr(piece, std::chrono::milliseconds{0}) ==
+               platform::ReadStatus::Data) {
+            diagnostics += piece;
+            if (diagnostics.size() > kStderrTail) {
+                diagnostics.erase(0, diagnostics.size() - kStderrTail);
+            }
+        }
+    };
+
+    std::string output;
+    std::string chunk;
+    const auto deadline = std::chrono::steady_clock::now() + bound;
+    for (;;) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+            child->terminate();
+            throw harness::ProviderError(options_.backend_name, std::string{too_late});
+        }
+        if (cancellation.stop_requested()) {
+            child->terminate();
+            cancellation.throw_if_cancelled();
+        }
+        const platform::ReadStatus status =
+            child->read_stdout(chunk, std::chrono::milliseconds{200});
+        if (status == platform::ReadStatus::Data) {
+            output += chunk;
+            continue;
+        }
+        keep_tail();
+        if (status == platform::ReadStatus::Timeout) {
+            continue;
+        }
+        break;
+    }
+    keep_tail();
+
+    const std::optional<int> status = child->wait_for_exit(std::chrono::seconds{5});
+    if (!status.has_value()) {
+        child->terminate();  // its output is whole; a child that lingers is not waited on
+    } else if (*status != 0) {
+        throw harness::ProviderError(options_.backend_name,
+                                     "'" + std::string{command} + "' exited with status " +
+                                         std::to_string(*status) +
+                                         (diagnostics.empty() ? "" : ": " + diagnostics));
+    }
+    return output;
+}
+
+std::vector<harness::ModelInfo> GeminiCliProvider::list_catalog(
+    const harness::CancellationToken& cancellation) {
+    // The version decides before anything else is asked: an older CLI never
+    // hears `models list`, which nobody measured it reading.
+    const std::string said =
+        run_bounded({"--version"}, options_.version_timeout, "gemini --version",
+                    "the Gemini CLI did not say its version in time", cancellation);
+    const std::string floor{kGeminiCliListsFrom};
+    const std::optional<Version> version = parse_version(said);
+    if (!version.has_value()) {
+        throw harness::ProviderError(
+            options_.backend_name,
+            "this Gemini CLI said no version Apogee can read (" + said_as(first_line(said)) +
+                "), and a Gemini CLI lists no models before " + floor + " -- its aliases stand");
+    }
+    if (!lists_models(*version)) {
+        throw harness::ProviderError(options_.backend_name, "this Gemini CLI is " +
+                                                                std::string{first_line(said)} +
+                                                                ", which lists no models before " +
+                                                                floor + " -- its aliases stand");
+    }
+    const std::string listed =
+        run_bounded(catalog_arguments(), options_.catalog_timeout, "gemini models list",
+                    "the Gemini CLI did not list its models in time", cancellation);
+    return parse_catalog(options_.backend_name, listed);
+}
+
+std::optional<GeminiCliProvider::Version> GeminiCliProvider::parse_version(
+    std::string_view output) {
+    std::string_view line = first_line(output);
+    if (line.starts_with('v')) {
+        line.remove_prefix(1);
+    }
+    Version version;
+    std::size_t at = 0;
+    for (std::size_t part = 0; part < version.number.size(); ++part) {
+        if (part > 0) {
+            if (at >= line.size() || line[at] != '.') {
+                return std::nullopt;
+            }
+            ++at;
+        }
+        const std::size_t start = at;
+        while (at < line.size() && is_digit(line[at])) {
+            ++at;
+        }
+        if (at == start || at - start > kMostDigits) {
+            return std::nullopt;
+        }
+        // At most nine digits: it always fits, so the result needs no check.
+        (void)std::from_chars(line.data() + start, line.data() + at, version.number.at(part));
+    }
+    // A pre-release, then a build, each one or more of [0-9A-Za-z.-].
+    const auto tag = [&line, &at] {
+        const std::size_t start = at;
+        while (at < line.size() &&
+               (is_digit(line[at]) || is_letter(line[at]) || line[at] == '.' || line[at] == '-')) {
+            ++at;
+        }
+        return at > start;
+    };
+    if (at < line.size() && line[at] == '-') {
+        ++at;
+        if (!tag()) {
+            return std::nullopt;
+        }
+        version.prerelease = true;
+    }
+    if (at < line.size() && line[at] == '+') {
+        ++at;
+        if (!tag()) {
+            return std::nullopt;
+        }
+    }
+    if (at != line.size()) {
+        return std::nullopt;
+    }
+    return version;
+}
+
+bool GeminiCliProvider::lists_models(const Version& version) {
+    static const Version floor = parse_version(kGeminiCliListsFrom).value_or(Version{});
+    if (version.number != floor.number) {
+        return version.number > floor.number;
+    }
+    return !version.prerelease;
+}
+
+std::vector<std::string> GeminiCliProvider::catalog_arguments() {
+    return {"models", "list", "--output-format", "json"};
+}
+
+std::vector<harness::ModelInfo> GeminiCliProvider::parse_catalog(std::string_view backend_name,
+                                                                 std::string_view document) {
+    const std::string backend{backend_name};
+    const auto refuse = [&backend]() {
+        return harness::ProviderError(backend,
+                                      "'gemini models list' printed no list Apogee can read -- "
+                                      "the CLI's output may have changed shape");
+    };
+    const nlohmann::json parsed = nlohmann::json::parse(document, nullptr, false);
+    if (parsed.is_discarded() || !parsed.is_array()) {
+        throw refuse();
+    }
+    const auto text = [](const nlohmann::json& entry, const char* field) {
+        const auto found = entry.find(field);
+        return found != entry.end() && found->is_string() ? found->get<std::string>()
+                                                          : std::string{};
+    };
+    std::vector<harness::ModelInfo> out;
+    for (const nlohmann::json& entry : parsed) {
+        if (!entry.is_object()) {
+            throw refuse();
+        }
+        const std::string id = text(entry, "modelId");
+        if (id.empty()) {
+            throw refuse();
+        }
+        // `auto` is the CLI choosing for itself: the entry with no `--model`.
+        if (id == "auto" || text(entry, "id") == "auto") {
+            continue;
+        }
+        harness::ModelInfo info;
+        info.id = id;
+        info.name = text(entry, "displayName");
+        if (info.name.empty()) {
+            info.name = text(entry, "name");
+        }
+        if (info.name.empty()) {
+            info.name = id;
+        }
+        info.provider = "gemini-cli";
+        info.backend = backend;
+        out.push_back(std::move(info));
+    }
+    return out;
 }
 
 std::vector<harness::ModelInfo> GeminiCliProvider::list_models(

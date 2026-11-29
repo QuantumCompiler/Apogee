@@ -24,6 +24,11 @@ namespace apogee::backends {
 struct RosterModel {
     std::string id;    ///< the vendor's id, verbatim -- what `-m` takes
     std::string name;  ///< the vendor's display name, else the id
+    /// Carried in the binary rather than fetched (35): every row of a
+    /// built-in roster, and the carried rows a fetched roster keeps beside
+    /// its ids (M63). Held in memory only, never saved, so the cache stays
+    /// schema 1.
+    bool built_in{};
 
     bool operator==(const RosterModel&) const = default;
 };
@@ -37,7 +42,15 @@ struct ProviderRoster {
     std::string fetched_at;
     /// Carried in the binary rather than fetched (35): a CLI that prints no
     /// list of its own. Never written to the cache.
-    bool built_in = false;
+    bool built_in{};
+    /// For a fetched roster that keeps carried rows beside its ids (M63):
+    /// the day their list was last checked against its source (ADR 0009).
+    /// Empty otherwise, and never saved.
+    std::string reviewed_at{};
+
+    /// The day `model`, one of these rows, was last checked: a fetched id's
+    /// fetch, a carried row's review.
+    [[nodiscard]] const std::string& date_of(const RosterModel& model) const noexcept;
 
     bool operator==(const ProviderRoster&) const = default;
 };
@@ -57,16 +70,20 @@ struct RosterCache {
 /// thrown -- the caller says it and moves on.
 [[nodiscard]] std::string save_roster_cache(const RosterCache& cache);
 
-/// The rosters Apogee carries for the vendor CLIs that print no model list
-/// (35, the user's call, relaxing M13's "nothing hardwired" for these two):
-/// Claude Code's is Anthropic's published model ids, its Gemini sibling's the
-/// CLI's own aliases. Each is `built_in`, with no fetch date.
+/// The rosters Apogee carries for the vendor CLIs (35, the user's call,
+/// relaxing M13's "nothing hardwired" for these two): Claude Code's is
+/// Anthropic's published model ids, since that CLI prints no list; its Gemini
+/// sibling's the CLI's own aliases, which its listing leaves out (M63). Each
+/// is `built_in`, every row too, with its reviewed date in `fetched_at`.
 [[nodiscard]] RosterCache built_in_rosters();
 
 /// Every roster a model name is read from (35): the cache's, and each built-in
-/// one whose type the cache has none for -- a fetched roster always wins.
-/// What completion, resolution, the listings and `/models` read; only a fetch
-/// reads and writes the cache itself (`load_roster_cache`).
+/// one whose type the cache has none for. A fetched roster wins whole, with
+/// one exception (M63): the Gemini CLI's carried aliases stay beside its
+/// fetched ids, each the fetch does not list appended after them, `built_in`
+/// and dated by their review (`date_of`). What completion, resolution, the
+/// listings and `/models` read; only a fetch reads and writes the cache itself
+/// (`load_roster_cache`), and `save_roster_cache` keeps no carried row.
 [[nodiscard]] RosterCache known_rosters();
 
 }  // namespace apogee::backends

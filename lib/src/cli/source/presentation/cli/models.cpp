@@ -858,10 +858,11 @@ std::vector<ModelRow> build_model_rows(const harness::Config& config,
 
     // Every model a configured entry runs beyond its own (M13, 35): each
     // configured type's roster -- fetched, or carried for a CLI that prints
-    // none -- as a row under its owner, named as it is selected
-    // (`<owner>:<id>`), so it sorts beside the entry. The owner is the type's
-    // first entry by key, as a bare id resolves. Zero network here: fetching
-    // is registration's and --refresh's, never a listing's.
+    // none, or both for the Gemini CLI (M63) -- as a row under its owner,
+    // named as it is selected (`<owner>:<id>`), so it sorts beside the entry,
+    // each row said as what it is. The owner is the type's first entry by
+    // key, as a bare id resolves. Zero network here: fetching is
+    // registration's and --refresh's, never a listing's.
     for (const auto& [type, roster] : backends::known_rosters().rosters) {
         const auto owner =
             std::ranges::find_if(config.backends, [&wanted = type](const auto& entry) {
@@ -875,11 +876,11 @@ std::vector<ModelRow> build_model_rows(const harness::Config& config,
             row.backend = owner->first + ":" + model.id;
             row.type = type;
             row.model = model.id;
-            row.provenance = roster.built_in ? "built in" : "roster";
+            row.provenance = model.built_in ? "built in" : "roster";
             row.architecture = "-";
             row.profile = "-";
             row.state = "-";
-            row.verified = (roster.built_in ? "reviewed " : "fetched ") + roster.fetched_at;
+            row.verified = (model.built_in ? "reviewed " : "fetched ") + roster.date_of(model);
             row.roster = true;
             rows.push_back(std::move(row));
         }
@@ -887,6 +888,21 @@ std::vector<ModelRow> build_model_rows(const harness::Config& config,
 
     std::ranges::sort(rows,
                       [](const ModelRow& a, const ModelRow& b) { return a.backend < b.backend; });
+    // Under one entry, the fetched ids lead and the carried rows follow
+    // (M63: a Gemini CLI's aliases after its own list), each by name.
+    for (auto run = rows.begin(); run != rows.end();) {
+        if (!run->roster) {
+            ++run;
+            continue;
+        }
+        const std::string type = run->type;
+        const auto end = std::find_if(run, rows.end(), [&type](const ModelRow& row) {
+            return !row.roster || row.type != type;
+        });
+        std::stable_partition(run, end,
+                              [](const ModelRow& row) { return row.provenance == "roster"; });
+        run = end;
+    }
     return rows;
 }
 
@@ -1839,9 +1855,11 @@ namespace {
         const backends::ProviderRoster* roster = rosters.roster_for(type)) {
         for (const backends::RosterModel& model : roster->models) {
             if (model.id == pin.pinned) {
-                listed = roster->built_in ? "built into apogee (" + model.name + "), reviewed " +
-                                                roster->fetched_at
-                                          : type + "'s roster, fetched " + roster->fetched_at;
+                // Each row's own list (M63): a carried alias beside a fetch is
+                // still the binary's.
+                listed = model.built_in ? "built into apogee (" + model.name + "), reviewed " +
+                                              roster->date_of(model)
+                                        : type + "'s roster, fetched " + roster->date_of(model);
                 break;
             }
         }

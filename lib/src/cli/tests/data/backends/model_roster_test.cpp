@@ -1,6 +1,7 @@
 #include "backends/model_roster.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <filesystem>
@@ -26,6 +27,25 @@ struct RosterHome {
     apogee::testing::TempDir dir{"roster-" + std::to_string(std::random_device{}())};
     apogee::testing::EnvGuard guard{"APOGEE_HOME", dir.path().string()};
 };
+
+[[nodiscard]] std::vector<std::string> ids_of(const ProviderRoster& roster) {
+    std::vector<std::string> ids;
+    for (const RosterModel& model : roster.models) {
+        ids.push_back(model.id);
+    }
+    return ids;
+}
+
+/// The ids of `roster`'s rows carried in the binary.
+[[nodiscard]] std::vector<std::string> carried_of(const ProviderRoster& roster) {
+    std::vector<std::string> ids;
+    for (const RosterModel& model : roster.models) {
+        if (model.built_in) {
+            ids.push_back(model.id);
+        }
+    }
+    return ids;
+}
 
 }  // namespace
 
@@ -111,4 +131,93 @@ TEST_CASE("the CLIs that print no list are read from the binary, never saved, an
     REQUIRE(live != nullptr);
     CHECK_FALSE(live->built_in);
     CHECK(live->models.size() == 1);
+}
+
+// --- M63: the Gemini CLI lists its own models, and keeps its aliases ----------
+
+TEST_CASE(
+    "a fetched Gemini roster keeps the CLI's aliases after its ids, each row said as what it is",
+    "[backends][roster][aliases][M63]") {
+    const RosterHome home;
+    const std::string reviewed =
+        apogee::backends::built_in_rosters().roster_for("gemini-cli")->fetched_at;
+
+    // No fetch yet: the aliases are the whole list, as an older CLI's is.
+    {
+        const RosterCache known = apogee::backends::known_rosters();
+        const ProviderRoster* gemini = known.roster_for("gemini-cli");
+        REQUIRE(gemini != nullptr);
+        CHECK(gemini->built_in);
+        CHECK(ids_of(*gemini) == std::vector<std::string>{"pro", "flash", "flash-lite"});
+        CHECK(carried_of(*gemini) == ids_of(*gemini));
+        CHECK(gemini->date_of(gemini->models.front()) == reviewed);
+    }
+
+    // A fetch: its ids first, as the CLI listed them, then each alias it
+    // does not list -- `flash`, listed here, is the fetch's row, never twice.
+    RosterCache fetched;
+    fetched.rosters["gemini-cli"] = ProviderRoster{
+        {RosterModel{"gemini-2.5-pro", "Gemini 2.5 Pro"}, RosterModel{"flash", "Flash, as listed"},
+         RosterModel{"gemini-2.5-flash", "Gemini 2.5 Flash"}},
+        "2026-12-01"};
+    REQUIRE(save_roster_cache(fetched).empty());
+    const RosterCache known = apogee::backends::known_rosters();
+    const ProviderRoster* gemini = known.roster_for("gemini-cli");
+    REQUIRE(gemini != nullptr);
+    CHECK_FALSE(gemini->built_in);
+    CHECK(gemini->fetched_at == "2026-12-01");
+    CHECK(ids_of(*gemini) == std::vector<std::string>{"gemini-2.5-pro", "flash", "gemini-2.5-flash",
+                                                      "pro", "flash-lite"});
+    CHECK(carried_of(*gemini) == std::vector<std::string>{"pro", "flash-lite"});
+    // Each row's own date: a fetched id its fetch, a carried alias its review.
+    CHECK(gemini->date_of(gemini->models[0]) == "2026-12-01");
+    CHECK(gemini->models[1].name == "Flash, as listed");
+    CHECK(gemini->date_of(gemini->models[1]) == "2026-12-01");
+    CHECK(gemini->date_of(gemini->models[3]) == reviewed);
+    CHECK(gemini->models[3].name == "Gemini CLI's pro alias");
+
+    // Saved, the merge writes only the fetched ids: schema 1, `id` and
+    // `name` per row, no flag of its own.
+    REQUIRE(save_roster_cache(known).empty());
+    std::ifstream in{apogee::harness::roster_cache_path(), std::ios::binary};
+    const nlohmann::json file = nlohmann::json::parse(in);
+    CHECK(file["schema"] == 1);
+    CHECK(file["rosters"].size() == 1);
+    const nlohmann::json& rows = file["rosters"]["gemini-cli"]["models"];
+    REQUIRE(rows.size() == 3);
+    for (const nlohmann::json& row : rows) {
+        CHECK(row.size() == 2);
+        CHECK(row.contains("id"));
+        CHECK(row.contains("name"));
+    }
+    CHECK(rows[2]["id"] == "gemini-2.5-flash");
+    const RosterCache read = load_roster_cache();
+    CHECK(read.rosters.size() == 1);
+    REQUIRE(read.roster_for("gemini-cli") != nullptr);
+    CHECK(*read.roster_for("gemini-cli") == *fetched.roster_for("gemini-cli"));
+}
+
+TEST_CASE(
+    "Claude Code's carried list is untouched by another type's fetch, and its own replaces it",
+    "[backends][roster][aliases][M63]") {
+    const RosterHome home;
+    const ProviderRoster carried = *apogee::backends::built_in_rosters().roster_for("claude-cli");
+    RosterCache fetched;
+    fetched.rosters["gemini-cli"] =
+        ProviderRoster{{RosterModel{"gemini-2.5-pro", "Gemini 2.5 Pro"}}, "2026-12-01"};
+    REQUIRE(save_roster_cache(fetched).empty());
+    const RosterCache beside = apogee::backends::known_rosters();
+    REQUIRE(beside.roster_for("claude-cli") != nullptr);
+    CHECK(*beside.roster_for("claude-cli") == carried);
+    CHECK(carried_of(carried) == ids_of(carried));
+
+    // A fetch of Claude Code's own replaces its list whole: no carried row is
+    // kept beside it, as before.
+    fetched.rosters["claude-cli"] =
+        ProviderRoster{{RosterModel{"claude-next", "Next"}}, "2026-12-01"};
+    REQUIRE(save_roster_cache(fetched).empty());
+    const RosterCache replaced = apogee::backends::known_rosters();
+    REQUIRE(replaced.roster_for("claude-cli") != nullptr);
+    CHECK(ids_of(*replaced.roster_for("claude-cli")) == std::vector<std::string>{"claude-next"});
+    CHECK(carried_of(*replaced.roster_for("claude-cli")).empty());
 }

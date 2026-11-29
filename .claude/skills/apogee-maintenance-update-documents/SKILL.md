@@ -47,7 +47,7 @@ Work through the system in this order (read `CLAUDE.md` (`lib/documentation/assi
 10. **The carried model lists** (ADR 0009 (`lib/documentation/adrs/<app>/built-in-model-lists.md`)) — check them whenever the diff touches a backend (`source/data/backends/`), the rosters, completion or model selection, or whenever a vendor has shipped, renamed or retired a model since a list's `…Reviewed` date.
     - Read `built_in_rosters()`'s tables in `model_roster.cpp` against their sources, as the DEVELOPER.md recipe (`lib/documentation/assistant/<app>/DEVELOPER.md#updating-a-carried-model-list`) names them.
     - A stale list is a finding, fixed in this branch by that recipe: rows, reviewed date, the roster test, a MILESTONES line.
-    - A CLI that has gained a list command means its carried list goes and `CatalogListing` comes, in this branch.
+    - A CLI that has gained a list command means its carried list goes and `CatalogListing` comes, in this branch -- unless its list leaves out words the CLI still takes, which then stay beside the fetch (ADR 0009's note of 2026-11-28: the Gemini CLI's aliases). Read each vendor's releases since the reviewed date, not only the installed CLI.
     - Carry each list's reviewed date into the report.
 
 ## 3. Mechanical validation

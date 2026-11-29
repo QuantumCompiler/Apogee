@@ -2,6 +2,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <array>
 #include <exception>
 #include <filesystem>
@@ -62,18 +63,25 @@ constexpr std::array kClaudeCodeModels{
     BuiltInModel{"claude-haiku-4-5", "Claude Haiku 4.5"},
 };
 
-/// The Gemini CLI prints no model list either; it has aliases it maps to its
-/// current models itself (`GEMINI_MODEL_ALIAS_*`, Gemini CLI 0.46.0). `auto`
-/// is the CLI with no `--model` at all -- the entry as configured -- so it is
-/// not listed. Gemini CLI 0.67.0 and later print their models (`gemini
-/// models list`, ADR 0009's rule 3): CLI-M63 queues the listing; until it
-/// ships these aliases stay, reviewed 2026-11-28.
+/// The Gemini CLI's own aliases, words it maps to its current models itself
+/// (`GEMINI_MODEL_ALIAS_*`: Gemini CLI 0.46.0, installed, and the upstream
+/// source, read 2026-11-28). `auto` is the CLI with no `--model` at all --
+/// the entry as configured -- so it is not listed. Since M63 a Gemini CLI at
+/// 0.70.0 or later lists its models (`gemini models list`, fetched by
+/// `backends/gemini_cli`), and that list leaves these words out, so they stay
+/// beside a fetched roster, after its ids, and stay an older CLI's whole list
+/// (ADR 0009's note of 2026-11-28: rule 3 keeps a carried list only so).
 constexpr std::string_view kGeminiCliReviewed{"2026-11-28"};
 constexpr std::array kGeminiCliModels{
     BuiltInModel{"pro", "Gemini CLI's pro alias"},
     BuiltInModel{"flash", "Gemini CLI's flash alias"},
     BuiltInModel{"flash-lite", "Gemini CLI's flash-lite alias"},
 };
+
+/// The types whose carried rows stay beside a fetched roster (M63): the
+/// Gemini CLI's alone, since its listing leaves out the aliases it still
+/// takes. Any other type's fetched roster replaces its carried list whole.
+constexpr std::array<std::string_view, 1> kKeptBesideAFetch{"gemini-cli"};
 
 template <std::size_t N>
 [[nodiscard]] ProviderRoster built_in(const std::array<BuiltInModel, N>& models,
@@ -82,12 +90,28 @@ template <std::size_t N>
     roster.built_in = true;
     roster.fetched_at = std::string{reviewed};
     for (const BuiltInModel& model : models) {
-        roster.models.push_back(RosterModel{std::string{model.id}, std::string{model.name}});
+        roster.models.push_back(RosterModel{
+            .id = std::string{model.id}, .name = std::string{model.name}, .built_in = true});
     }
     return roster;
 }
 
+/// `fetched` with each of `carried`'s rows it does not list appended after
+/// its own, marked as carried and dated by their review.
+void keep_beside(ProviderRoster& fetched, ProviderRoster carried) {
+    fetched.reviewed_at = std::move(carried.fetched_at);
+    for (RosterModel& model : carried.models) {
+        if (std::ranges::find(fetched.models, model.id, &RosterModel::id) == fetched.models.end()) {
+            fetched.models.push_back(std::move(model));
+        }
+    }
+}
+
 }  // namespace
+
+const std::string& ProviderRoster::date_of(const RosterModel& model) const noexcept {
+    return model.built_in && !built_in && !reviewed_at.empty() ? reviewed_at : fetched_at;
+}
 
 const ProviderRoster* RosterCache::roster_for(std::string_view type) const noexcept {
     const auto found = rosters.find(std::string{type});
@@ -152,6 +176,9 @@ std::string save_roster_cache(const RosterCache& cache) {
             }
             json models = json::array();
             for (const RosterModel& model : roster.models) {
+                if (model.built_in) {
+                    continue;  // a carried row kept beside the fetch (M63)
+                }
                 models.push_back(json{{"id", model.id}, {"name", model.name}});
             }
             rosters[type] = json{{"fetched_at", roster.fetched_at}, {"models", std::move(models)}};
@@ -177,7 +204,13 @@ RosterCache built_in_rosters() {
 RosterCache known_rosters() {
     RosterCache known = load_roster_cache();
     for (auto& [type, roster] : built_in_rosters().rosters) {
-        known.rosters.try_emplace(type, std::move(roster));  // a fetched one wins
+        const auto fetched = known.rosters.find(type);
+        if (fetched == known.rosters.end()) {
+            known.rosters.emplace(type, std::move(roster));
+        } else if (std::ranges::find(kKeptBesideAFetch, type) != kKeptBesideAFetch.end()) {
+            keep_beside(fetched->second, std::move(roster));  // M63: the aliases stay
+        }
+        // Otherwise a fetched roster wins whole.
     }
     return known;
 }

@@ -672,6 +672,34 @@ backends:
     CHECK_FALSE(sources.backend_rosters.contains("local-ollama"));
 }
 
+TEST_CASE("/model gemini: offers the fetched ids and the CLI's aliases beside them",
+          "[chat][completer][pins][M63]") {
+    // M63: one completer for the REPL and the TUI, reading `known_rosters()`.
+    const apogee::testing::TempDir home{"m63-model-" + std::to_string(std::random_device{}())};
+    const apogee::testing::EnvGuard guard{"APOGEE_HOME", home.path().string()};
+    const apogee::harness::Config config = apogee::harness::parse_config(R"(
+backends:
+  gemini:
+    type: gemini-cli
+)",
+                                                                         "test");
+    apogee::backends::RosterCache cache;
+    cache.rosters["gemini-cli"] = apogee::backends::ProviderRoster{
+        {{"gemini-2.5-pro", "Gemini 2.5 Pro"}, {"gemini-2.5-flash", "Gemini 2.5 Flash"}},
+        "2026-12-01"};
+    REQUIRE(apogee::backends::save_roster_cache(cache).empty());
+    const ChatCompletionSources sources =
+        apogee::commands::chat_completion_sources(config, "/work");
+    // Offered as every completion offers, by name.
+    CHECK(texts(suggest_chat_input("/model gemini:", sources)) ==
+          std::vector<std::string>{"gemini:flash", "gemini:flash-lite", "gemini:gemini-2.5-flash",
+                                   "gemini:gemini-2.5-pro", "gemini:pro"});
+    CHECK(texts(suggest_chat_input("/model gemini-2.5-", sources)) ==
+          std::vector<std::string>{"gemini-2.5-flash", "gemini-2.5-pro"});
+    CHECK(texts(suggest_chat_input("/model flash", sources)) ==
+          std::vector<std::string>{"flash", "flash-lite"});
+}
+
 TEST_CASE("/model's rows carry their menu groups in the shell, never on the terminal",
           "[chat][completer][roster][menu]") {
     // 45b: configured, then each roster with the day it was fetched, then

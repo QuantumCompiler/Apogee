@@ -8,6 +8,8 @@
 #include <vector>
 
 #include "backends/model_roster.h"
+#include "platform/child_process.h"
+#include "platform/platform.h"
 #include "support/cli_home.h"
 
 /// Roster model switching (33): `/model` takes what `-m` takes -- a vendor
@@ -212,4 +214,68 @@ TEST_CASE("/model <backend>:<model> pins any model on the named entry, and -m ta
     CHECK(has(launched.out, "M[custom-z]<hi>\n"));
     CHECK(home.home.config_text() == home.config);
     CHECK(fresh.home.config_text() == fresh.config);
+}
+
+TEST_CASE("a chat on a Gemini alias resumes on it beside the CLI's fetched list",
+          "[chat][roster][aliases][M63]") {
+    // M63, item 35's promise kept: with the Gemini CLI's own ids fetched, its
+    // aliases still resolve bare, and a chat saved on one reopens on it --
+    // over a fake `gemini` that answers with the model it was handed.
+    if (!apogee::platform::supports_child_processes() ||
+        apogee::platform::host_target().starts_with("windows")) {
+        SKIP("the fake gemini is a POSIX script, and this platform runs none");
+    }
+    CliHome home{std::string{}};
+    const std::filesystem::path fake = home.home() / "fake-gemini";
+    const std::filesystem::path log = home.home() / "models.log";
+    std::ofstream{fake} << "#!/bin/sh\n"
+                           "model=''; prev=''\n"
+                           "for arg in \"$@\"; do [ \"$prev\" = --model ] && model=\"$arg\"; "
+                           "prev=\"$arg\"; done\n"
+                           "printf '%s\\n' \"$model\" >> '"
+                        << log.string()
+                        << "'\n"
+                           "printf '%s\\n' "
+                           "'{\"type\":\"init\",\"session_id\":\"s\",\"model\":\"auto\"}' "
+                           "\"{\\\"type\\\":\\\"message\\\",\\\"role\\\":\\\"assistant\\\","
+                           "\\\"content\\\":\\\"G[$model]\\\",\\\"delta\\\":true}\" "
+                           "'{\"type\":\"result\",\"status\":\"success\",\"stats\":{}}'\n";
+    std::filesystem::permissions(fake, std::filesystem::perms::owner_all);
+    const std::string config =
+        "backends:\n  gem:\n    type: gemini-cli\n    binary: " + fake.generic_string() +
+        "\nmodels:\n  default: gem\nmemory:\n  recall: false\n";
+    std::ofstream{home.config_path(), std::ios::binary | std::ios::trunc} << config;
+    apogee::backends::RosterCache cache;
+    cache.rosters["gemini-cli"] = apogee::backends::ProviderRoster{
+        {{"gemini-2.5-pro", "Gemini 2.5 Pro"}, {"gemini-2.5-flash", "Gemini 2.5 Flash"}},
+        "2026-12-01"};
+    REQUIRE(apogee::backends::save_roster_cache(cache).empty());
+
+    const auto run = [&home](const std::vector<std::string>& args, const std::string& input) {
+        const std::istringstream fed{input};
+        std::streambuf* old_in = std::cin.rdbuf(fed.rdbuf());
+        Home::Run ran;
+        ran.code = home.run(args, &ran.out, &ran.err);
+        std::cin.rdbuf(old_in);
+        std::cin.clear();
+        return ran;
+    };
+    const Home::Run launched = run({"chat", "-m", "flash"}, "hello\n");
+    INFO(launched.err);
+    REQUIRE(launched.code == 0);
+    CHECK(has_line(launched.err, "model 'flash' -- gemini-cli's roster, on backend 'gem'"));
+    CHECK(has(launched.out, "G[flash]"));
+
+    const Home::Run resumed = run({"chat", "-c"}, "/model\nagain\n");
+    INFO(resumed.err);
+    REQUIRE(resumed.code == 0);
+    CHECK(has_line(resumed.err, "model 'flash' -- gemini-cli's roster, on backend 'gem'"));
+    CHECK(has_line(resumed.err, "gem (flash)"));
+    CHECK(has(resumed.out, "G[flash]"));
+
+    // A fetched id is pinned the same way.
+    const Home::Run fetched = run({"chat", "-m", "gemini-2.5-pro"}, "hi\n");
+    REQUIRE(fetched.code == 0);
+    CHECK(has(fetched.out, "G[gemini-2.5-pro]"));
+    CHECK(home.config_text() == config);
 }

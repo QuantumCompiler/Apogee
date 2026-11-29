@@ -436,6 +436,47 @@ backends:
     CHECK_FALSE(harness.can_list_catalog("root"));
 }
 
+TEST_CASE("the Gemini CLI's model list is a capability the Harness finds, as Codex's is",
+          "[backends][gemini][catalog][M63]") {
+    // M63: `fetch_rosters` asks every built entry through `catalog_for`; the
+    // Gemini backend answers by asking its CLI's version, then its list.
+    Harness harness{config_from(R"(
+models:
+  default: gem
+backends:
+  gem:
+    type: gemini-cli
+  root:
+    type: mock
+)")};
+    auto spawner = std::make_shared<apogee::testing::FakeSpawner>();
+    spawner->stdout_scripts = {
+        "0.71.1\n", R"([{"modelId": "gemini-2.5-pro", "displayName": "Gemini 2.5 Pro"}])"};
+    apogee::backends::GeminiCliProvider::Options options;
+    options.backend_name = "gem";
+    harness.register_provider(
+        "gem", std::make_shared<apogee::backends::GeminiCliProvider>(
+                   std::move(options),
+                   [spawner](const apogee::platform::ChildCommand& command, std::string& error) {
+                       return (*spawner)(command, error);
+                   },
+                   [] { return std::string{"id"}; }));
+    apogee::backends::MockProvider::Options mock_options;
+    mock_options.backend_name = "root";
+    harness.register_provider(
+        "root", std::make_shared<apogee::backends::MockProvider>(std::move(mock_options)));
+    harness.use_default_router();
+
+    REQUIRE(harness.can_list_catalog("gem"));
+    apogee::harness::CatalogListing* catalog = harness.catalog_for("gem");
+    REQUIRE(catalog != nullptr);
+    const auto models = catalog->list_catalog({});
+    REQUIRE(models.size() == 1);
+    CHECK(models.front().id == "gemini-2.5-pro");
+    CHECK(spawner->commands.size() == 2);
+    CHECK_FALSE(harness.can_list_catalog("root"));
+}
+
 // --- 28c: the verified record, passively ---------------------------------------
 
 namespace {

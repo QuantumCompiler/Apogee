@@ -14,9 +14,9 @@ The branch is `v0.2.2`; the last published release is [v0.2.1](https://github.co
 - **The Apple apps:** none in this release; their next is v0.2.4.
 - **The design:** none planned yet.
 
-Outside the release, 2 maintenance items can be picked up any time: the CLI's M63 and M64, both specced 2026-11-28 from v0.2.2's pre-merge docs pass (M62, the last before them, shipped 2026-11-28); the Apple apps have none. Neither waits on another item, and neither waits on a decision from you.
+Outside the release, 1 maintenance item can be picked up any time: the CLI's M64, specced 2026-11-28 from v0.2.2's pre-merge docs pass with M63, which shipped the same day (M62, the last before them, shipped 2026-11-28 too); the Apple apps have none. It waits on no other item, and on no decision from you.
 
-**Can start today** (nothing gates them): no item of the release is left, so only the maintenance items below that wait on nothing: the CLI's M63 and M64.
+**Can start today** (nothing gates them): no item of the release is left, so only the maintenance item below that waits on nothing: the CLI's M64.
 
 ### The build order
 
@@ -51,7 +51,6 @@ Maintenance items aren't tied to a release; any one can be picked up by name.
 
 | Product | # | Item | Status | Waits on |
 |---|---|---|---|---|
-| CLI | M63 | [The Gemini CLI's models are read from the CLI where it lists them](cli/maintenance/the-gemini-cli-lists-its-own-models.md) | 🟢 | — |
 | CLI | M64 | [`--mcp-serve` offers only what its verb takes](cli/maintenance/mcp-serve-offers-what-its-verb-takes.md) | 🟢 | — |
 
 ## Later releases
