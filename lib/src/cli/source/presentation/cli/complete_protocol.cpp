@@ -392,10 +392,23 @@ std::vector<std::string> model_candidates(const ModelShelves& shelves, std::stri
 
 namespace {
 
+/// The row `id` of `roster`, or null.
+[[nodiscard]] const backends::RosterModel* roster_row(const backends::ProviderRoster& roster,
+                                                      std::string_view id) {
+    const auto found = std::ranges::find(roster.models, id, &backends::RosterModel::id);
+    return found == roster.models.end() ? nullptr : &*found;
+}
+
 /// A roster's heading: whose it is, and the day it was fetched -- or, for a
-/// list carried in the binary, the day it was checked (ADR 0009).
+/// list carried in the binary, the day it was checked (ADR 0009). A carried
+/// row a fetched roster keeps beside its ids (M63) is headed by the list it
+/// came from and its review, as `models list` says it, never by the fetch.
 [[nodiscard]] std::string roster_heading(std::string_view type,
-                                         const backends::ProviderRoster& roster) {
+                                         const backends::ProviderRoster& roster,
+                                         const backends::RosterModel* row = nullptr) {
+    if (row != nullptr && row->built_in && !roster.built_in) {
+        return std::string{type} + "'s built-in list · reviewed " + roster.date_of(*row);
+    }
     return std::string{type} + "'s roster · " + (roster.built_in ? "reviewed " : "fetched ") +
            roster.fetched_at;
 }
@@ -435,7 +448,9 @@ std::vector<CandidateNote> model_notes(const harness::Config& config,
             const harness::BackendConfig* owner = config.find_backend(candidate.substr(0, colon));
             const std::string type{harness::to_string(owner->type)};
             if (const backends::ProviderRoster* roster = rosters.roster_for(type)) {
-                note.group = roster_heading(type, *roster);
+                const std::string_view pinned = std::string_view{candidate}.substr(colon + 1);
+                note.group = roster_heading(type, *roster,
+                                            pinned.empty() ? nullptr : roster_row(*roster, pinned));
                 note.description =
                     colon + 1 == candidate.size()
                         ? std::to_string(roster->models.size()) + " models"
@@ -451,7 +466,7 @@ std::vector<CandidateNote> model_notes(const harness::Config& config,
                 if (configured && std::ranges::any_of(roster.models, [&candidate](const auto& m) {
                         return m.id == candidate;
                     })) {
-                    note.group = roster_heading(type, roster);
+                    note.group = roster_heading(type, roster, roster_row(roster, candidate));
                     note.description = roster_name(roster, candidate);
                     break;
                 }

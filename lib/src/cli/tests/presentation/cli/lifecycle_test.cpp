@@ -287,6 +287,43 @@ backends:
     }
 }
 
+TEST_CASE(
+    "a fetched Gemini roster's notes say each row's own source: its ids fetched, its "
+    "aliases built in",
+    "[commands][completion][pins][M63]") {
+    // M63 keeps the carried aliases beside the fetched ids; a menu note says
+    // where its row came from, as `models list` does -- never the fetch's
+    // date over an alias it never fetched (v0.2.2's second docs pass).
+    const apogee::testing::TempDir home{"m63-notes-" + std::to_string(std::random_device{}())};
+    const apogee::testing::EnvGuard guard{"APOGEE_HOME", home.path().string()};
+    apogee::backends::RosterCache cache;
+    cache.rosters["gemini-cli"] = apogee::backends::ProviderRoster{
+        {{"gemini-2.5-pro", "Gemini 2.5 Pro"}, {"gemini-2.5-flash", "Gemini 2.5 Flash"}},
+        "2026-12-01"};
+    REQUIRE(apogee::backends::save_roster_cache(cache).empty());
+    const apogee::backends::RosterCache known = apogee::backends::known_rosters();
+    const apogee::backends::ProviderRoster* merged = known.roster_for("gemini-cli");
+    REQUIRE(merged != nullptr);
+    REQUIRE_FALSE(merged->reviewed_at.empty());
+    const apogee::harness::Config config = apogee::harness::parse_config(R"(
+backends:
+  gemini:
+    type: gemini-cli
+)",
+                                                                         "test");
+    const std::string fetched = "gemini-cli's roster · fetched 2026-12-01";
+    const std::string carried = "gemini-cli's built-in list · reviewed " + merged->reviewed_at;
+    const std::vector<apogee::commands::CandidateNote> notes = apogee::commands::model_notes(
+        config, {"gemini-2.5-pro", "flash", "gemini:gemini-2.5-pro", "gemini:flash", "gemini:"});
+    REQUIRE(notes.size() == 5);
+    CHECK(notes[0].group == fetched);
+    CHECK(notes[1].group == carried);
+    CHECK(notes[2].group == fetched);
+    CHECK(notes[3].group == carried);
+    CHECK(notes[4].group == fetched);  // the shelf is the fetched roster
+    CHECK(notes[4].description == "5 models");
+}
+
 TEST_CASE("config verbs taking a backend complete to backend names", "[commands][completion]") {
     // Through the real registry: what makes these complete is the type the
     // command declares on its positional, not a list in the protocol.

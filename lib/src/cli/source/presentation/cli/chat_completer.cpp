@@ -894,12 +894,22 @@ ChatCompletionSources chat_completion_sources(const harness::Config& config,
             })) {
             continue;
         }
+        // A carried row a fetched roster keeps beside its ids (M63) is
+        // described, and headed, by the list it came from and its review.
+        const std::string fetched_key = type + "'s roster";
+        const std::string carried_key = type + "'s built-in list";
+        const auto key_of = [&](const backends::RosterModel& model) -> const std::string& {
+            return model.built_in && !roster.built_in ? carried_key : fetched_key;
+        };
         for (const backends::RosterModel& model : roster.models) {
-            sources.roster_models.push_back({model.id, type + "'s roster"});
+            sources.roster_models.push_back({model.id, key_of(model)});
         }
-        sources.roster_headings[type + "'s roster"] = type + "'s roster · " +
-                                                      (roster.built_in ? "reviewed " : "fetched ") +
-                                                      roster.fetched_at;
+        sources.roster_headings[fetched_key] =
+            fetched_key + " · " + (roster.built_in ? "reviewed " : "fetched ") + roster.fetched_at;
+        if (!roster.built_in && !roster.reviewed_at.empty()) {
+            sources.roster_headings[carried_key] =
+                carried_key + " · reviewed " + roster.reviewed_at;
+        }
         // Each entry of the type, for `<backend>:` (34).
         for (const auto& [name, entry] : config.backends) {
             if (harness::to_string(entry.type) != type) {
@@ -907,7 +917,7 @@ ChatCompletionSources chat_completion_sources(const harness::Config& config,
             }
             std::vector<NamedChoice>& models = sources.backend_rosters[name];
             for (const backends::RosterModel& model : roster.models) {
-                models.push_back({model.id, type + "'s roster"});
+                models.push_back({model.id, key_of(model)});
             }
         }
     }
