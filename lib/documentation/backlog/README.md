@@ -14,9 +14,9 @@ The branch is `v0.2.2`; the last published release is [v0.2.1](https://github.co
 - **The Apple apps:** none in this release; their next is v0.2.4.
 - **The design:** none planned yet.
 
-Outside the release, no maintenance item is waiting: the last, the CLI's M64, shipped 2026-11-28 ([Milestone N](../assistant/cli/MILESTONES.md#2026-11-28--mcp-serve-offers-what-its-verb-takes-maintenance-item-m64---mcp-serve-offers-only-what-its-verb-takes-for-the-entry-on-the-line)), specced the same day from v0.2.2's pre-merge docs pass with M63, which shipped 2026-11-28 too (as did M62, the last before them); the Apple apps have none.
+Outside the release, 2 maintenance items can be picked up any time: the CLI's M65 and M66, both specced 2026-11-29 from v0.2.2's [pull-request run](../assistant/cli/MILESTONES.md#2026-11-29--v022s-pull-request-run-one-rendering-fix-and-the-tests-held-to-every-build) (M64, the last before them, shipped 2026-11-28); the Apple apps have none. Neither waits on another item, and neither waits on a decision from you.
 
-**Can start today** (nothing gates them): no item of the release is left, and no maintenance item is left.
+**Can start today** (nothing gates them): no item of the release is left, so only the maintenance items below that wait on nothing: the CLI's M65 and M66.
 
 ### The build order
 
@@ -51,6 +51,8 @@ Maintenance items aren't tied to a release; any one can be picked up by name.
 
 | Product | # | Item | Status | Waits on |
 |---|---|---|---|---|
+| CLI | M65 | [A Windows scaffold fits its paths before any file](cli/maintenance/a-windows-scaffold-fits-its-paths-before-any-file.md) | 🟢 | — |
+| CLI | M66 | [`graph build` finds a listed tree however it is spelled](cli/maintenance/graph-build-finds-a-listed-tree-however-it-is-spelled.md) | 🟢 | — |
 
 ## Later releases
 
