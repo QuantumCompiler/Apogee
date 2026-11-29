@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <optional>
@@ -142,6 +143,11 @@ struct Completion {
 /// them: `models convert <model> --from <TAB>` offers that model's ids.
 struct CompletionContext {
     const harness::Config* config = nullptr;
+    /// The file `config` was loaded from -- empty when none was, a config
+    /// that would not load among them -- for a kind that asks of it as its
+    /// verb asks: `--mcp-serve`'s, judging the entry an edit would leave and
+    /// building the one provider it names with the install's keys (CLI-M64).
+    std::filesystem::path config_path{};
     /// The positionals given so far to the command in play, in order.
     std::vector<std::string> positionals;
     /// The value each flag was given, by the spelling used -- the last one
@@ -201,10 +207,13 @@ inline constexpr const char* kCompletionProtocolVar = "APOGEE_COMPLETION_PROTOCO
 /// whole protocol is testable without a config file or a parser.
 ///
 /// Names come from `sources`; without one, a name kind says what it wants, as
-/// free text does.
+/// free text does. `config_path` is the file `config` was loaded from, for
+/// the kinds that ask of it (`CompletionContext::config_path`); empty, none
+/// is read.
 [[nodiscard]] Completion complete_words(const CompletionRequest& request,
                                         const harness::Config& config, const CommandSpec& root,
-                                        const CompletionSources& sources = {});
+                                        const CompletionSources& sources = {},
+                                        const std::filesystem::path& config_path = {});
 
 /// `complete_words(...).candidates`.
 [[nodiscard]] std::vector<std::string> completion_candidates(const CompletionRequest& request,

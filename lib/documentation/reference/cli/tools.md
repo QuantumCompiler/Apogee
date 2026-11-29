@@ -707,7 +707,9 @@ to run that model. The rules:
   entry exactly as the edit writes it, so an edit that moves the entry's
   type or path under a listing is asked again, whatever else the same call
   changes. A listing written by hand on a backend that bills is left out
-  when the server starts, and said on its stderr.
+  when the server starts, and said on its stderr. Tab offers `complete`
+  only where the provider says so, of the entry as the line's other flags
+  leave it, and otherwise offers nothing and says why.
 - **Bounded.** A call generates at most 1024 tokens, or the backend's own
   `max_tokens` when that is lower. A host's `max_tokens` argument asks for
   fewer, never more, and a reply that reaches its bound ends there.
@@ -760,7 +762,11 @@ which writes one line on the entry, `"mcp_serve": ["update"]` or
 build` builds (the code with no model, changed files only), `embed ingest`
 ingests. A graph lists `update` alone and a collection `ingest` alone; any
 other word is refused before a byte is written, and so is `update` on a
-graph with no source tree, or on a collection.
+graph with no source tree, or on a collection. Tab offers each word only
+where its verb takes it for the entry the line names -- `update` on a named
+graph with a source tree (or a `--source` on the line), `ingest` on a
+collection whose embedder may serve it -- and otherwise offers nothing and
+says the verb's reason; a line that names no entry yet is offered the word.
 
 | Tool | Offered where | One call runs | Takes |
 |---|---|---|---|

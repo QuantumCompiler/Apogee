@@ -2006,12 +2006,24 @@ TEST_CASE("graph build --mcp-serve lists update through the one editor, and refu
     CHECK(home.run({"graph", "build", "talk", "--mcp-serve", "update", "-q"}, &out, &err) == 1);
     CHECK_THAT(err, ContainsSubstring("graph 'talk' has no source trees -- update re-parses them"));
     CHECK(config_text(home) == before);
-    // Completion offers the table's word (ADR 0007).
+    // Completion offers what the verb takes for the entry the line names
+    // (ADR 0007; CLI-M64): a line naming none yet gets the table's word, a
+    // graph with a tree `update`, and a collection or a graph with no tree
+    // nothing -- nor `notes` `ingest`, whose embedder (`local`) cannot be
+    // asked.
     REQUIRE(home.run({"__complete", "graph", "build", "--mcp-serve", ""}, &out, &err) == 0);
     CHECK(out == "update\n");
+    REQUIRE(home.run({"__complete", "graph", "build", "shop", "--mcp-serve", ""}, &out, &err) == 0);
+    CHECK(out == "update\n");
+    for (const std::string graph : {"notes", "talk"}) {
+        INFO(graph);
+        REQUIRE(home.run({"__complete", "graph", "build", graph, "--mcp-serve", ""}, &out, &err) ==
+                0);
+        CHECK(out.empty());
+    }
     REQUIRE(home.run({"__complete", "embed", "ingest", "notes", "x", "--mcp-serve", ""}, &out,
                      &err) == 0);
-    CHECK(out == "ingest\n");
+    CHECK(out.empty());
 }
 
 TEST_CASE("a listed collection's refresh re-ingests the files its store records, and no other",

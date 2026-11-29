@@ -75,6 +75,29 @@ struct BackendFieldsOutcome {
                                                       const std::vector<BackendFieldEdit>& edits,
                                                       const MeteredProbe& metered = {});
 
+/// The rule `set_backend_fields` asks of the text it writes (54b), for a
+/// caller with no text to write -- Tab's `config set-backend --mcp-serve`
+/// offer (CLI-M64, `SERVED_BACKEND_CALL`): why entry `name`, as `config`
+/// holds it, may not list `tools` under `mcp_serve:`, its provider asked
+/// through `metered` -- `harness::mcp_serve_ineligible`'s words, without the
+/// edit's `(nothing was edited)` -- or empty when it may, and when `tools` is
+/// empty. A null probe tells nothing, and unknown is metered.
+[[nodiscard]] std::string backend_serve_refusal(const harness::Config& config,
+                                                std::string_view name,
+                                                const std::vector<std::string>& tools,
+                                                const MeteredProbe& metered);
+
+/// The config `text` would be read as once `edits` are applied to backend
+/// `name` -- each field's own transform (`harness::set_backend_field`), as
+/// `set_backend_fields` writes them, then the loader's reading
+/// (`parse_edited_config`) -- for a caller asking of the entry an edit would
+/// leave before any is made: Tab's `--mcp-serve` offer (CLI-M64). An adapter
+/// set is written as given, unpinned, and a drafter as typed: a pin hashes
+/// the base's weights and a drafter's handle is resolved by pairing, neither
+/// within a keystroke's budget. Throws as the transforms and the loader do.
+[[nodiscard]] harness::Config backend_as_edited(std::string_view text, std::string_view name,
+                                                const std::vector<BackendFieldEdit>& edits);
+
 /// **The kind decides the role** (55d): why entry `name` may not run what it
 /// names, or empty when it may. An `mlx` entry over an MLX directory is held
 /// to the directory's kind through the one predicate the backend ladder asks

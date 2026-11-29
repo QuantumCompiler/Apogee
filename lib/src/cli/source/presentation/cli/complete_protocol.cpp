@@ -541,7 +541,8 @@ std::optional<harness::RootFlag> typed_root_flag(const std::vector<std::string>&
 }
 
 Completion complete_words(const CompletionRequest& request, const harness::Config& config,
-                          const CommandSpec& root, const CompletionSources& sources) {
+                          const CommandSpec& root, const CompletionSources& sources,
+                          const std::filesystem::path& config_path) {
     // Walk the words the way the parser will: descend on a subcommand's name,
     // step over a flag and the value it consumes, count everything else as a
     // positional of the command in play -- keeping what each was, for a list
@@ -549,6 +550,7 @@ Completion complete_words(const CompletionRequest& request, const harness::Confi
     const CommandSpec* node = &root;
     CompletionContext context;
     context.config = &config;
+    context.config_path = config_path;
     const ValueSpec* pending = nullptr;
     std::string pending_flag;
     for (const std::string& word : request.words) {
@@ -699,8 +701,12 @@ void CompleteProtocolCommand::bind(CLI::App& root, const RootContext& context) {
         const harness::RootFlagScope typed_root{typed_root_flag(request.words, tree)};
 
         harness::Config config;
+        std::filesystem::path config_path;
         try {
-            config = harness::load_config(harness::resolve_config_path(context.config_path));
+            const std::filesystem::path resolved =
+                harness::resolve_config_path(context.config_path);
+            config = harness::load_config(resolved);
+            config_path = resolved;  // only a config that loaded is asked of again
         } catch (const std::exception&) {
             // Silent. A broken or absent config makes completion unhelpful; it
             // must never print a diagnostic into the user's command line.
@@ -711,7 +717,8 @@ void CompleteProtocolCommand::bind(CLI::App& root, const RootContext& context) {
         const char* protocol = std::getenv(kCompletionProtocolVar);
         const bool directives = protocol != nullptr && std::string_view{protocol} == "2";
         std::cout << render_completion(
-            complete_words(request, config, tree, default_completion_sources()), directives);
+            complete_words(request, config, tree, default_completion_sources(), config_path),
+            directives);
     });
 }
 

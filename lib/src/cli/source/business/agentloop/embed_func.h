@@ -48,4 +48,12 @@ struct Embedder {
                                                        std::string_view collection_backend,
                                                        std::string& reason);
 
+/// The backend entry `resolve_embedder` asks the Harness about -- the
+/// collection's `backend:` pin, else the embedding role -- or empty when none
+/// is configured: for a caller that builds only the provider a collection
+/// embeds through (CLI-M64, Tab's `--mcp-serve` offer and the consent's
+/// probe).
+[[nodiscard]] std::string embedder_backend_key(const harness::Config& config,
+                                               std::string_view collection_backend);
+
 }  // namespace apogee::agentloop

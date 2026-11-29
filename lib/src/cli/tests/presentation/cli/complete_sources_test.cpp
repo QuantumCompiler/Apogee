@@ -4,10 +4,12 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <optional>
 #include <random>
@@ -15,13 +17,17 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
+#include "agentloop/graph_context.h"
 #include "agentloop/retriever.h"
+#include "backends/factory.h"
 #include "cli/chat_session.h"
 #include "cli/command.h"
 #include "cli/config_cmd.h"
 #include "cli/embed.h"
+#include "cli/graph.h"
 #include "cli/helpers.h"
 #include "cli/models_pull.h"
 #include "cli/permissions.h"
@@ -32,12 +38,16 @@
 #include "contracts/config.h"
 #include "contracts/config_edit.h"
 #include "contracts/layout.h"
+#include "contracts/mcp_serve.h"
 #include "embedstore/store.h"
+#include "harness/harness.h"
 #include "knowledge/record.h"
 #include "logger/session.h"
 #include "machine/json_reporter.h"
 #include "models/quantize.h"
 #include "modelstore/store.h"
+#include "operations/backend_fields.h"
+#include "operations/collections.h"
 #include "platform/child_process.h"
 #include "platform/pid_lock.h"
 #include "secrets/resolve.h"
@@ -1706,4 +1716,541 @@ TEST_CASE("chats complete newest first, the store by format then name, the rest 
     std::vector<std::string> names{"qwen", "Llama", "glm", "Gemma", "alpha"};
     c::order_names(names);
     CHECK(names == std::vector<std::string>{"alpha", "Gemma", "glm", "Llama", "qwen"});
+}
+
+// ---- CLI-M64: --mcp-serve offers only what its verb takes -------------------
+
+namespace {
+
+/// CLI-M64's home, the docs pass's probes of 2026-11-28 widened: a mock that
+/// chats (`local`, the default) and one whose script bills (`billed`); an
+/// embedder that bills nothing (`embed`) and one that bills (`paid`); an
+/// `openai` entry with a test key in the environment, built and never sent;
+/// a llamacpp entry with no model file (`nopath`, which cannot be built) and
+/// one whose file is not there (`gguf`, built without reading it);
+/// collections under no pin (`notes`), pinned lexical (`pinned`) and on
+/// their own embedder (`own`); a named graph with a source tree (`shop`)
+/// and one over a collection alone (`talk`). `embedder` is the embedding
+/// role, none when empty -- so `notes` falls back to `local`, which cannot
+/// embed.
+struct ServedHome {
+    Home home;
+    std::filesystem::path path = home.home / "config" / "config.yaml";
+    std::filesystem::path paid = home.home / "paid.json";
+    std::filesystem::path project = home.home / "project";
+    std::filesystem::path docs = home.home / "docs";
+    apogee::testing::EnvGuard key{"APOGEE_M64_OPENAI_KEY", "sk-test-m64-never-sent"};
+    apogee::harness::Config config;
+
+    ServedHome() {
+        write_file(paid, R"({"metered": true, "turns": [{"text": "paid"}]})");
+        write_file(project / "app.py", "def checkout():\n    return 5\n");
+        write_file(docs / "paint.md", "The painter mixed ultramarine pigment with oil.\n");
+        write({});
+    }
+
+    void write(std::string_view embedder) {
+        std::string yaml = "models:\n  default: local\n";
+        if (!embedder.empty()) {
+            yaml += "  default_embedding: " + std::string{embedder} + "\n";
+        }
+        yaml +=
+            "backends:\n"
+            "  local:\n    type: mock\n    model: mock-1\n"
+            "  embed:\n    type: mock\n    embedding_model: mock-space\n"
+            "  paid:\n    type: mock\n    embedding_model: paid-space\n    model_path: " +
+            paid.string() +
+            "\n"
+            "  billed:\n    type: mock\n    model: mock-2\n    model_path: " +
+            paid.string() +
+            "\n"
+            "  cloud:\n    type: openai\n    model: gpt-4o\n"
+            "    api_key: ${APOGEE_M64_OPENAI_KEY}\n"
+            "  nopath:\n    type: llamacpp\n"
+            "  gguf:\n    type: llamacpp\n    model_path: " +
+            (home.home / "models" / "absent.gguf").string() +
+            "\n"
+            "embeddings:\n"
+            "  notes:\n    chunk_size: 512\n"
+            "  pinned:\n    retriever: lexical\n"
+            "  own:\n    backend: embed\n"
+            "graphs:\n"
+            "  shop:\n    sources:\n      - " +
+            project.string() +
+            "\n"
+            "  talk:\n    collections: [notes]\n";
+        write_file(path, yaml);
+        config = apogee::harness::parse_config(yaml, path.string());
+    }
+
+    /// What Tab says after `words` -- the real `__complete` verb, run in
+    /// process against this config as a stub asks it (the directive
+    /// protocol, the cursor at a fresh word).
+    struct Tab {
+        std::vector<std::string> candidates;
+        std::string hint;
+    };
+
+    [[nodiscard]] Tab tab(std::vector<std::string> words) const {
+        const apogee::testing::EnvGuard protocol{"APOGEE_COMPLETION_PROTOCOL", "2"};
+        words.insert(words.begin(), {"--config", path.string(), "__complete"});
+        words.emplace_back("");
+        std::string said;
+        REQUIRE(run_apogee(words, &said) == 0);
+        Tab got;
+        std::istringstream lines{said};
+        std::string directive;
+        std::getline(lines, directive);
+        if (directive.starts_with(":hint ")) {
+            got.hint = directive.substr(6);
+        } else {
+            REQUIRE(directive == ":values");
+            for (std::string line; std::getline(lines, line);) {
+                got.candidates.push_back(line);
+            }
+        }
+        return got;
+    }
+
+    /// `apogee --config <this config> <args>`.
+    int run(std::vector<std::string> args, std::string* said) const {
+        args.insert(args.begin(), {"--config", path.string()});
+        return run_apogee(args, said);
+    }
+
+    [[nodiscard]] std::string text() const {
+        std::ifstream in{path, std::ios::binary};
+        return {std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
+    }
+};
+
+/// `words` joined, for a case's INFO.
+[[nodiscard]] std::string joined_line(const std::vector<std::string>& words) {
+    std::string out;
+    for (const std::string& word : words) {
+        out += (out.empty() ? "" : " ") + (word.empty() ? std::string{"\"\""} : word);
+    }
+    return out;
+}
+
+/// `line` with `@source` and `@paid` -- anywhere in a word -- as `served`'s
+/// project folder and billed script.
+[[nodiscard]] std::vector<std::string> placed(std::vector<std::string> line,
+                                              const ServedHome& served) {
+    for (std::string& word : line) {
+        for (const auto& [token, path] :
+             {std::pair<std::string, std::string>{"@source", served.project.string()},
+              std::pair<std::string, std::string>{"@paid", served.paid.string()}}) {
+            if (const std::size_t at = word.find(token); at != std::string::npos) {
+                word.replace(at, token.size(), path);
+            }
+        }
+    }
+    return line;
+}
+
+/// The hint for a kind whose offer is empty ends with the source's `none`.
+void check_hint_says(const std::string& hint, const std::string& none) {
+    INFO(hint);
+    CHECK(hint.ends_with(" -- " + none));
+}
+
+}  // namespace
+
+TEST_CASE("graph build --mcp-serve offers update only where the verb lists it",
+          "[commands][completion][sources][mcp-serve][graph][CLI-M64]") {
+    // `graph build notes --mcp-serve <TAB>` offered `update` on a collection,
+    // and the verb refused it (the docs pass's probe, 2026-11-28). Now the
+    // offer is the verb's own rules, `graph_build_refusal`, over the name
+    // the line gives and whether it gives `--source` -- each case held three
+    // ways: the offer and its hint; the rule called directly; and each value
+    // run as the verb, the one left out refused with nothing written, the
+    // one offered taken.
+    struct Case {
+        std::vector<std::string> line;
+        std::string name{};
+        bool offered = false;
+        std::string says{};
+    };
+
+    const std::vector<Case> cases{
+        // A collection lists ingest, through embed ingest.
+        {.line = {"notes"}, .name = "notes", .says = "'notes' is a collection -- a named graph"},
+        {.line = {"--graph", "notes"},
+         .name = "notes",
+         .says = "'notes' is a collection -- a named graph"},
+        {.line = {"notes", "--source", "@source"},
+         .name = "notes",
+         .says = "'notes' is a collection -- a source tree builds into a named graph"},
+        // A named graph with a source tree lists update.
+        {.line = {"shop"}, .name = "shop", .offered = true},
+        // A graph with no tree, or a name nothing holds, needs --source.
+        {.line = {"talk"},
+         .name = "talk",
+         .says = "graph 'talk' has no source trees -- update re-parses them"},
+        {.line = {"talk", "--source", "@source"}, .name = "talk", .offered = true},
+        {.line = {"fresh"},
+         .name = "fresh",
+         .says = "graph 'fresh' has no source trees -- update re-parses them"},
+        {.line = {"--graph", "fresh", "--source", "@source"}, .name = "fresh", .offered = true},
+        // A line naming no graph yet: the table's word, as before.
+        {.line = {}, .offered = true},
+        {.line = {"--source", "@source"}, .offered = true},
+    };
+    for (const Case& listed : cases) {
+        INFO("graph build " << joined_line(listed.line) << " --mcp-serve <TAB>");
+        const ServedHome served;  // a home of its own: nothing a case writes reaches the next
+        const Case each{.line = placed(listed.line, served),
+                        .name = listed.name,
+                        .offered = listed.offered,
+                        .says = listed.says};
+        std::vector<std::string> words{"graph", "build"};
+        words.insert(words.end(), each.line.begin(), each.line.end());
+        words.emplace_back("--mcp-serve");
+        const ServedHome::Tab got = served.tab(words);
+        CHECK(got.candidates ==
+              (each.offered ? std::vector<std::string>{"update"} : std::vector<std::string>{}));
+
+        // The verb's own rule, called directly, says the same.
+        const bool sources = std::ranges::find(each.line, "--source") != each.line.end();
+        const std::string refused =
+            each.name.empty() ? std::string{}
+                              : c::graph_build_refusal(served.config, each.name, sources,
+                                                       std::vector<std::string>{"update"});
+        CHECK(refused.empty() == each.offered);
+        if (!each.offered) {
+            CHECK(refused.starts_with(each.says));
+            check_hint_says(got.hint, refused);
+        }
+
+        // The verb: what was left out is refused in the hint's words, with
+        // nothing written; what was offered runs (a line naming no graph yet
+        // runs once it names one).
+        std::vector<std::string> args{"graph", "build"};
+        args.insert(args.end(), each.line.begin(), each.line.end());
+        args.insert(args.end(), {"--mcp-serve", "update", "-q"});
+        if (each.name.empty()) {
+            args.emplace_back("shop");
+        }
+        const std::string before = served.text();
+        std::string said;
+        const int code = served.run(args, &said);
+        INFO(said);
+        if (each.offered) {
+            CHECK(code == 0);
+            CHECK(served.text().find("mcp_serve: [update]") != std::string::npos);
+        } else {
+            CHECK(code == 1);
+            CHECK(said.find(refused) != std::string::npos);
+            CHECK(served.text() == before);
+            CHECK_FALSE(std::filesystem::exists(apogee::agentloop::graph_db_path(each.name)));
+        }
+    }
+}
+
+TEST_CASE("embed ingest --mcp-serve offers ingest only where the collection's embedder may serve",
+          "[commands][completion][sources][mcp-serve][embed][CLI-M64]") {
+    // `embed ingest notes <dir> --mcp-serve <TAB>` offered `ingest` where the
+    // collection's embedder could not be asked, and the verb refused it
+    // (2026-11-28). Now the offer asks the verb's own question of the
+    // collection as the run leaves it: the write `embed ingest` plans
+    // (`ingest_write`, through `plan_collection_write`), then its embedder's
+    // word through `collection_embedder_probe` (`ingest_embedder_answer`).
+    struct Case {
+        std::vector<std::string> line;
+        std::string embedder{};
+        bool offered = false;
+        std::string says{};
+    };
+
+    const std::vector<Case> cases{
+        // No embedder can be asked: `local`, the role's fallback, cannot embed.
+        {.line = {"notes"},
+         .says = "whether its embedder bills each call could not be asked (backend 'local' "
+                 "cannot embed)"},
+        // One local and unmetered by its word; one that bills.
+        {.line = {"notes"}, .embedder = "embed", .offered = true},
+        {.line = {"notes"}, .embedder = "paid", .says = "its embedder 'paid' bills each call"},
+        // Pinned lexical, it embeds nothing; on its own embedder, the role
+        // does not reach it.
+        {.line = {"pinned"}, .offered = true},
+        {.line = {"own"}, .embedder = "paid", .offered = true},
+        // A new name: the entry the registration would write, under the role.
+        {.line = {"fresh"}, .embedder = "embed", .offered = true},
+        {.line = {"fresh"}, .embedder = "paid", .says = "its embedder 'paid' bills each call"},
+        {.line = {"fresh"}, .says = "could not be asked (backend 'local' cannot embed)"},
+        // The run's chunking shapes the entry, never its embedder.
+        {.line = {"fresh", "--chunk-size", "256"}, .embedder = "embed", .offered = true},
+        // `--retriever lexical` is this run's flag and no part of the entry
+        // the served refresh runs under, so the verb asks the entry's
+        // embedder all the same (ruled 2026-11-28; the ticket assumed the
+        // flag shaped a new entry).
+        {.line = {"fresh", "--retriever", "lexical"},
+         .says = "could not be asked (backend 'local' cannot embed)"},
+        // A name the read rule refuses: the plan's own words.
+        {.line = {"../out"}, .says = "'../out' is not a plain collection name"},
+    };
+    for (const Case& each : cases) {
+        INFO("embed ingest " << joined_line(each.line) << " <dir> --mcp-serve <TAB>, "
+                             << (each.embedder.empty() ? "no embedding role"
+                                                       : "embedding role " + each.embedder));
+        ServedHome served;  // a home of its own: no store a case writes reaches the next
+        served.write(each.embedder);
+        const std::string& name = each.line.front();
+        std::vector<std::string> words{"embed", "ingest", name, served.docs.string()};
+        words.insert(words.end(), each.line.begin() + 1, each.line.end());
+        words.emplace_back("--mcp-serve");
+        const ServedHome::Tab got = served.tab(words);
+        CHECK(got.candidates ==
+              (each.offered ? std::vector<std::string>{"ingest"} : std::vector<std::string>{}));
+
+        // The verb's own question, asked directly: the plan, then the
+        // embedder's word on the collection as the run leaves it.
+        const auto size = std::ranges::find(each.line, "--chunk-size");
+        const c::CollectionWrite write = c::ingest_write(
+            name, &served.config, served.path,
+            c::ingest_chunking(served.config.find_embedding(name),
+                               size == each.line.end()
+                                   ? std::nullopt
+                                   : std::optional<std::size_t>{std::stoul(*(size + 1))},
+                               std::nullopt));
+        const c::CollectionWritePlan plan = c::plan_collection_write(write);
+        std::string refused = plan.refused() ? plan.words : std::string{};
+        if (refused.empty()) {
+            const c::CollectionEmbedderAnswer answer = c::ingest_embedder_answer(
+                served.config, write, c::collection_embedder_probe(served.path));
+            if (!answer.eligible()) {
+                refused = apogee::harness::mcp_serve_collection_ineligible(
+                    name, answer.embedder, answer.metered, answer.unknown);
+            }
+        }
+        CHECK(refused.empty() == each.offered);
+        if (!each.offered) {
+            CHECK(refused.find(each.says) != std::string::npos);
+            check_hint_says(got.hint, refused);
+        }
+
+        // The verb: left out, refused in the hint's words with nothing
+        // ingested or edited; offered, taken and listed.
+        std::vector<std::string> args{"embed", "ingest", name, served.docs.string()};
+        args.insert(args.end(), each.line.begin() + 1, each.line.end());
+        args.insert(args.end(), {"--mcp-serve", "ingest", "-q"});
+        const std::string before = served.text();
+        const bool stored = name != "../out" && std::filesystem::exists(c::collection_path(name));
+        std::string said;
+        const int code = served.run(args, &said);
+        INFO(said);
+        if (each.offered) {
+            CHECK(code == 0);
+            CHECK(said.find("lists ingest under mcp_serve") != std::string::npos);
+        } else {
+            CHECK(code == 1);
+            CHECK(said.find(refused) != std::string::npos);
+            CHECK(served.text() == before);
+            if (name != "../out") {
+                CHECK(std::filesystem::exists(c::collection_path(name)) == stored);
+            }
+        }
+    }
+
+    // A line naming no collection yet offers the table's word.
+    const ServedHome served;
+    CHECK(served.tab({"embed", "ingest", "--mcp-serve"}).candidates ==
+          std::vector<std::string>{"ingest"});
+}
+
+TEST_CASE(
+    "config set-backend --mcp-serve offers complete only where the entry's provider may serve",
+    "[commands][completion][sources][mcp-serve][set-backend][CLI-M64]") {
+    // `config set-backend paid --mcp-serve <TAB>` offered `complete` on an
+    // OpenAI backend, and 54b's spend rule refused it (2026-11-28). Now the
+    // offer is that rule, `backend_serve_refusal`, asked of the entry as the
+    // line's field flags before the cursor leave it (`backend_as_edited`),
+    // its one provider built through `provider_metered_probe`.
+    struct Case {
+        std::vector<std::string> line;
+        bool offered = false;
+        std::string says{};
+        std::string verb_says{};
+    };
+
+    const std::vector<Case> cases{
+        // A mock that bills nothing, and one whose script bills.
+        {.line = {"local"}, .offered = true},
+        {.line = {"billed"},
+         .says = "'billed' cannot serve complete: its provider bills each call"},
+        // A cloud API bills; a provider that cannot be built cannot say.
+        {.line = {"cloud"}, .says = "'cloud' cannot serve complete: its provider bills each call"},
+        {.line = {"nopath"},
+         .says = "whether its provider bills each call could not be asked (nopath: no model_path "
+                 "configured"},
+        // A llama.cpp entry is built without its weights: a file that is not
+        // there is no reason to refuse.
+        {.line = {"gguf"}, .offered = true},
+        // A name the config does not hold: the rule cannot ask it.
+        {.line = {"nobody"},
+         .says = "could not be asked (no backend of that name is configured)",
+         .verb_says = "no backend named 'nobody'"},
+        // The entry as the line's other flags leave it.
+        {.line = {"local", "--model-path", "@paid"},
+         .says = "'local' cannot serve complete: its provider bills each call"},
+        {.line = {"local", "--model-path=@paid"},
+         .says = "'local' cannot serve complete: its provider bills each call"},
+        {.line = {"billed", "--model-path", ""}, .offered = true},
+        {.line = {"gguf", "--type", "mock", "--model-path", ""}, .offered = true},
+        {.line = {"local", "--type", "llamacpp"},
+         .says = "could not be asked (local: no model_path configured"},
+        // A line naming no backend yet: the table's word, as before.
+        {.line = {}, .offered = true},
+    };
+    for (const Case& listed : cases) {
+        INFO("config set-backend " << joined_line(listed.line) << " --mcp-serve <TAB>");
+        const ServedHome served;  // a home of its own: no edit a case lands reaches the next
+        const Case each{.line = placed(listed.line, served),
+                        .offered = listed.offered,
+                        .says = listed.says,
+                        .verb_says = listed.verb_says};
+        std::vector<std::string> words{"config", "set-backend"};
+        words.insert(words.end(), each.line.begin(), each.line.end());
+        words.emplace_back("--mcp-serve");
+        const ServedHome::Tab got = served.tab(words);
+        CHECK(got.candidates ==
+              (each.offered ? std::vector<std::string>{"complete"} : std::vector<std::string>{}));
+        if (each.line.empty()) {
+            continue;  // nothing to run until a backend is named
+        }
+
+        // The rule `set_backend_fields` refuses by, asked directly of the
+        // entry the edit would leave.
+        const std::string& name = each.line.front();
+        std::vector<c::BackendFieldEdit> edits;
+        for (std::size_t i = 1; i < each.line.size(); ++i) {
+            std::string flag = each.line[i];
+            std::string value;
+            if (const std::size_t equals = flag.find('='); equals != std::string::npos) {
+                value = flag.substr(equals + 1);
+                flag.resize(equals);
+            } else {
+                value = each.line[++i];
+            }
+            std::string field = flag.substr(2);
+            std::ranges::replace(field, '-', '_');
+            edits.push_back({.field = field, .value = value});
+        }
+        const std::string refused =
+            c::backend_serve_refusal(c::backend_as_edited(served.text(), name, edits), name,
+                                     {"complete"}, c::provider_metered_probe(served.path));
+        CHECK(refused.empty() == each.offered);
+        if (!each.offered) {
+            CHECK(refused.find(each.says) != std::string::npos);
+            check_hint_says(got.hint, refused);
+        }
+
+        // The verb: left out, refused with nothing edited; offered, written.
+        std::vector<std::string> args{"config", "set-backend"};
+        args.insert(args.end(), each.line.begin(), each.line.end());
+        args.insert(args.end(), {"--mcp-serve", "complete"});
+        const std::string before = served.text();
+        std::string said;
+        const int code = served.run(args, &said);
+        INFO(said);
+        if (each.offered) {
+            CHECK(code == 0);
+            CHECK(served.text().find("mcp_serve: [complete]") != std::string::npos);
+        } else {
+            CHECK(code == 1);
+            CHECK(said.find(each.verb_says.empty() ? refused + " (nothing was edited)"
+                                                   : each.verb_says) != std::string::npos);
+            CHECK(served.text() == before);
+        }
+    }
+}
+
+TEST_CASE("the --mcp-serve offers build one provider, run none, and read no weights",
+          "[commands][completion][sources][mcp-serve][CLI-M64]") {
+    // The per-keystroke budget (ADR 0007, the ticket's default): the offer
+    // reads the config and builds at most the one provider the line names --
+    // never runs it, reads no weights, sends nothing.
+    ServedHome served;
+    // A llama.cpp entry over weights that are not there is still offered:
+    // its construction never opens them.
+    CHECK(served.tab({"config", "set-backend", "gguf", "--mcp-serve"}).candidates ==
+          std::vector<std::string>{"complete"});
+    // The collection's probe asks only its embedder's provider, and answers
+    // as a build of every backend would.
+    for (const std::string embedder : {"", "embed", "paid", "cloud", "nopath"}) {
+        served.write(embedder);
+        for (const std::string name : {"notes", "pinned", "own", "fresh"}) {
+            INFO(name << " under the role " << embedder);
+            apogee::harness::Config planned = served.config;
+            if (planned.find_embedding(name) == nullptr) {
+                planned.embeddings.emplace(name, apogee::harness::EmbeddingConfig{});
+            }
+            apogee::harness::Harness every{planned};
+            apogee::backends::BuildOptions options;
+            options.config_path = served.path;
+            (void)apogee::backends::build_providers(every, options);
+            const c::CollectionEmbedderAnswer whole =
+                c::collection_embedder_answer(every, planned, name);
+            const c::CollectionEmbedderAnswer one =
+                c::collection_embedder_probe(served.path)(planned, name);
+            CHECK(one.embedder == whole.embedder);
+            CHECK(one.metered == whole.metered);
+            CHECK(one.unknown == whole.unknown);
+        }
+    }
+#ifndef _WIN32
+    // A vendor CLI is built -- its binary found -- and never started: its
+    // stand-in records a start, and none is recorded, for the backend's
+    // offer or for a collection embedding through it.
+    served.write({});
+    const std::filesystem::path started = served.home.home / "started";
+    const std::filesystem::path binary = served.home.home / "bin" / "claude";
+    write_file(binary, "#!/bin/sh\necho started >> '" + started.string() + "'\n");
+    std::filesystem::permissions(binary, std::filesystem::perms::owner_all);
+    std::string yaml = served.text();
+    const std::string marker = "embeddings:\n";
+    yaml.insert(yaml.find(marker),
+                "  vendor:\n    type: claude-cli\n    binary: " + binary.string() + "\n");
+    yaml.insert(yaml.find(marker) + marker.size(), "  coded:\n    backend: vendor\n");
+    write_file(served.path, yaml);
+    const ServedHome::Tab backend = served.tab({"config", "set-backend", "vendor", "--mcp-serve"});
+    CHECK(backend.candidates.empty());
+    INFO(backend.hint);
+    CHECK(backend.hint.find("'vendor' cannot serve complete") != std::string::npos);
+    const ServedHome::Tab collection =
+        served.tab({"embed", "ingest", "coded", served.docs.string(), "--mcp-serve"});
+    CHECK(collection.candidates.empty());
+    CHECK_FALSE(std::filesystem::exists(started));
+#endif
+}
+
+TEST_CASE("the --mcp-serve flags declare their kinds, shown in --help",
+          "[commands][completion][sources][names][mcp-serve][CLI-M64]") {
+    const c::CommandSpec tree = c::specs_from_app(c::RootCommand{c::default_registry()}.app());
+    const auto flag_of = [&](const std::vector<std::string>& path) {
+        const c::CommandSpec* at = &tree;
+        for (const std::string& name : path) {
+            const auto next = std::ranges::find(at->subcommands, name, &c::CommandSpec::name);
+            REQUIRE(next != at->subcommands.end());
+            at = &*next;
+        }
+        const auto value = at->values.find("--mcp-serve");
+        REQUIRE(value != at->values.end());
+        return value->second;
+    };
+    CHECK(flag_of({"graph", "build"}).source == c::kServedGraphCallValue);
+    CHECK(flag_of({"embed", "ingest"}).source == c::kServedCollectionCallValue);
+    CHECK(flag_of({"config", "set-backend"}).source == c::kServedBackendCallValue);
+    for (const std::vector<std::string>& path : std::vector<std::vector<std::string>>{
+             {"graph", "build"}, {"embed", "ingest"}, {"config", "set-backend"}}) {
+        INFO(joined_line(path));
+        CHECK(flag_of(path).list);  // a comma list, as the table's was
+        std::string said;
+        std::vector<std::string> args = path;
+        args.emplace_back("--help");
+        REQUIRE(run_apogee(args, &said) == 0);
+        CHECK(said.find("--mcp-serve " + flag_of(path).type) != std::string::npos);
+        CHECK(said.find("--mcp-serve TEXT") == std::string::npos);
+    }
 }

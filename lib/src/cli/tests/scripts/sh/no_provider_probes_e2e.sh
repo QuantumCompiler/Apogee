@@ -6,10 +6,11 @@
 # `ollama` on PATH, each logging that it ran, a `claude-cli` and a
 # `gemini-cli` backend configured beside the default mock, and then the paths
 # a person waits on -- complete, a piped chat, machine mode, `models list`
-# and a completion -- run. Not one fake may have run: above all not the
-# Gemini CLI's listing (M63), `gemini --version` then `gemini models list`,
-# which only a roster fetch runs. A plain `providers scan` then runs the
-# detector's own version probe (28a) and no listing.
+# and completions, `set-backend --mcp-serve`'s among them (CLI-M64: it builds
+# the line's one provider, never runs it) -- run. Not one fake may have run:
+# above all not the Gemini CLI's listing (M63), `gemini --version` then
+# `gemini models list`, which only a roster fetch runs. A plain `providers
+# scan` then runs the detector's own version probe (28a) and no listing.
 #
 # POSIX only.
 
@@ -74,6 +75,16 @@ grep -q '^ *gemini:flash ' "$WORK_DIR/models.txt" \
     || fail "completion failed: $(cat "$WORK_DIR/offered.txt")"
 "$APOGEE_BIN" __complete complete -m "gemini:" </dev/null >>"$WORK_DIR/offered.txt" 2>&1 \
     || fail "completion after the colon failed: $(cat "$WORK_DIR/offered.txt")"
+# `--mcp-serve`'s offer builds the one provider the line names to read its
+# word on billing (CLI-M64): a vendor CLI's is built -- its binary found --
+# and never run, so it offers nothing and starts nothing.
+for backend in claude gemini; do
+    "$APOGEE_BIN" __complete config set-backend "$backend" --mcp-serve "" </dev/null \
+        >"$WORK_DIR/served.txt" 2>&1 \
+        || fail "the --mcp-serve completion on $backend failed: $(cat "$WORK_DIR/served.txt")"
+    [ -s "$WORK_DIR/served.txt" ] \
+        && fail "--mcp-serve offered a vendor CLI's backend a call: $(cat "$WORK_DIR/served.txt")"
+done
 
 # The listing's two argv shapes, named (M63), then any run at all.
 grep -q '^gemini --version' "$LOG" 2>/dev/null \

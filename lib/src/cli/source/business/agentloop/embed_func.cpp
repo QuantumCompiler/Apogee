@@ -5,13 +5,18 @@
 
 namespace apogee::agentloop {
 
-std::optional<Embedder> resolve_embedder(const harness::Harness& harness,
-                                         const harness::Config& config,
-                                         std::string_view collection_backend, std::string& reason) {
+std::string embedder_backend_key(const harness::Config& config,
+                                 std::string_view collection_backend) {
     harness::RoleRequest request;
     request.role = harness::ModelRole::Embedding;
     request.entry_backend = collection_backend;
-    const std::string key = harness::resolve_backend_key(config, request);
+    return harness::resolve_backend_key(config, request);
+}
+
+std::optional<Embedder> resolve_embedder(const harness::Harness& harness,
+                                         const harness::Config& config,
+                                         std::string_view collection_backend, std::string& reason) {
+    const std::string key = embedder_backend_key(config, collection_backend);
     if (key.empty()) {
         reason =
             "no embedding backend is configured (set `default_embedding` under `models:`, or a "

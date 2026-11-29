@@ -429,9 +429,71 @@ CollectionEmbedderAnswer collection_embedder_answer(const harness::Harness& harn
 CollectionEmbedderProbe collection_embedder_probe(std::filesystem::path config_path) {
     return [config_path = std::move(config_path)](const harness::Config& config,
                                                   std::string_view name) {
-        const Providers providers{config, config_path};
-        return collection_embedder_answer(providers.harness, config, name);
+        // Only the provider the collection embeds through is built (CLI-M64):
+        // the answer is that provider's alone, and Tab asks it within a
+        // keystroke's budget -- built, never run, so no weights are read and
+        // nothing is sent.
+        harness::Harness harness{config};
+        const harness::EmbeddingConfig* entry = config.find_embedding(name);
+        const std::string key =
+            agentloop::embedder_backend_key(config, entry != nullptr ? entry->backend : "");
+        if (const auto backend = config.backends.find(key); backend != config.backends.end()) {
+            backends::BuildOptions options;
+            options.config_path = config_path;
+            std::string reason;
+            std::shared_ptr<harness::LLMProvider> provider = backends::make_provider(
+                backend->first, harness::backend_as_run(config, backend->first), reason, options);
+            if (provider != nullptr) {
+                harness.register_provider(backend->first, std::move(provider));
+            } else {
+                harness.note_skipped(backend->first,
+                                     reason.empty() ? "could not be constructed" : reason);
+            }
+        }
+        harness.use_default_router();
+        return collection_embedder_answer(harness, config, name);
     };
+}
+
+embedstore::ChunkOptions ingest_chunking(const harness::EmbeddingConfig* registered,
+                                         std::optional<std::size_t> size,
+                                         std::optional<std::size_t> overlap) {
+    embedstore::ChunkOptions chunking;
+    if (size.has_value()) {
+        chunking.size = *size;
+    } else if (registered != nullptr && registered->chunk_size.value_or(0) > 0) {
+        chunking.size = static_cast<std::size_t>(*registered->chunk_size);
+    }
+    if (overlap.has_value()) {
+        chunking.overlap = *overlap;
+    } else if (registered != nullptr && registered->chunk_overlap.value_or(-1) >= 0) {
+        chunking.overlap = static_cast<std::size_t>(*registered->chunk_overlap);
+    }
+    return chunking;
+}
+
+CollectionWrite ingest_write(const std::string& name, const harness::Config* config,
+                             const std::filesystem::path& config_path,
+                             const embedstore::ChunkOptions& chunking) {
+    CollectionWrite write;
+    write.name = name;
+    write.config = config;
+    write.config_path = config != nullptr ? config_path : std::filesystem::path{};
+    write.entry =
+        harness::EmbeddingConfig{.chunk_size = static_cast<std::int64_t>(chunking.size),
+                                 .chunk_overlap = static_cast<std::int64_t>(chunking.overlap),
+                                 .description = {}};
+    return write;
+}
+
+CollectionEmbedderAnswer ingest_embedder_answer(const harness::Config& config,
+                                                const CollectionWrite& write,
+                                                const CollectionEmbedderProbe& probe) {
+    harness::Config planned = config;
+    if (planned.find_embedding(write.name) == nullptr) {
+        planned.embeddings.emplace(write.name, write.entry);
+    }
+    return probe(planned, write.name);
 }
 
 CollectionRefreshOutcome refresh_collection(const RootContext& context, const std::string& name,
@@ -550,7 +612,7 @@ void EmbedCommand::bind(CLI::App& root, const RootContext& context) {
                          "MCP host: ingest -- consent for a host to re-ingest the files it "
                          "records, given only where its embedder is local and unmetered "
                          "(recorded on the collection's entry; \"\" takes it back)")
-            ->type_name(word_list_value(harness::mcp_serve_collection_names()));
+            ->type_name(kServedCollectionCallValue);
     ingest->callback([&context, in_collection, in_path, in_size, in_overlap, in_retriever, in_graph,
                       in_quiet, in_verbose, size_option, overlap_option, in_mcp_serve,
                       mcp_serve_option]() {
@@ -584,29 +646,18 @@ void EmbedCommand::bind(CLI::App& root, const RootContext& context) {
         // re-typing that on every ingest is how corpora end up chunked
         // inconsistently -- so the entry remembers, and the flag overrides for
         // one run without rewriting what the user put in the file.
-        embedstore::ChunkOptions chunking{.size = *in_size, .overlap = *in_overlap};
-        if (size_option->count() == 0 && registered != nullptr &&
-            registered->chunk_size.value_or(0) > 0) {
-            chunking.size = static_cast<std::size_t>(*registered->chunk_size);
-        }
-        if (overlap_option->count() == 0 && registered != nullptr &&
-            registered->chunk_overlap.value_or(-1) >= 0) {
-            chunking.overlap = static_cast<std::size_t>(*registered->chunk_overlap);
-        }
+        const embedstore::ChunkOptions chunking = ingest_chunking(
+            registered,
+            size_option->count() > 0 ? std::optional<std::size_t>{*in_size} : std::nullopt,
+            overlap_option->count() > 0 ? std::optional<std::size_t>{*in_overlap} : std::nullopt);
 
         // The plan before the first byte, model call or embedding (CLI-M46):
         // a new name the config cannot hold is refused here, by the create
         // rule and a dry run of the registration below -- never written and
         // then half-registered. A store already on disk, or a name the config
         // refers to, goes ahead and says once what it cannot keep.
-        CollectionWrite write;
-        write.name = *in_collection;
-        write.config = config.has_value() ? &*config : nullptr;
-        write.config_path = config.has_value() ? config_path : std::filesystem::path{};
-        write.entry =
-            harness::EmbeddingConfig{.chunk_size = static_cast<std::int64_t>(chunking.size),
-                                     .chunk_overlap = static_cast<std::int64_t>(chunking.overlap),
-                                     .description = {}};
+        const CollectionWrite write = ingest_write(
+            *in_collection, config.has_value() ? &*config : nullptr, config_path, chunking);
         const CollectionWritePlan plan = plan_collection_write(write);
         if (plan.refused()) {
             fail(plan.words);
@@ -627,12 +678,9 @@ void EmbedCommand::bind(CLI::App& root, const RootContext& context) {
                 fail("--mcp-serve: " + refusal + " (nothing was ingested or edited)");
             }
             if (!listing->empty()) {
-                harness::Config planned = *config;
-                if (planned.find_embedding(*in_collection) == nullptr) {
-                    planned.embeddings.emplace(*in_collection, write.entry);
-                }
+                // The one question Tab asks of the line too (CLI-M64).
                 const CollectionEmbedderAnswer answer =
-                    collection_embedder_probe(config_path)(planned, *in_collection);
+                    ingest_embedder_answer(*config, write, collection_embedder_probe(config_path));
                 if (!answer.eligible()) {
                     fail(harness::mcp_serve_collection_ineligible(*in_collection, answer.embedder,
                                                                   answer.metered, answer.unknown) +

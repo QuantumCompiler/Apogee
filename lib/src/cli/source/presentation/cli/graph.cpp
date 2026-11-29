@@ -946,40 +946,19 @@ graph::SourceBuildResult build_code(std::ostream& out, embedstore::Store& store,
                                                          const std::filesystem::path& config_path,
                                                          const GraphBuildRequest& request) {
     const std::string& name = request.name;
-    require_plain_name(name);
-    const harness::NamedGraphConfig* existing = config.find_graph(name);
-    const bool collection = existing == nullptr && (config.find_embedding(name) != nullptr ||
-                                                    file_exists(collection_path(name)));
     // `--mcp-serve` (58d): the refresh a host may run, the graph's own word.
     std::optional<std::vector<std::string>> listing;
     if (request.mcp_serve.has_value()) {
-        if (collection && request.sources.empty()) {
-            fail_user(
-                "'" + name +
-                "' is a collection -- a named graph lists update; a collection lists "
-                "ingest, written by '" +
-                harness::render({.verbs = {"embed", "ingest"},
-                                 .parts = {harness::operand(name), harness::placeholder("<path>"),
-                                           harness::option("--mcp-serve", "ingest")}}) +
-                "'");
-        }
         listing = served_call_list(*request.mcp_serve);
-        if (const std::string refusal = harness::mcp_serve_graph_refusal(*listing);
-            !refusal.empty()) {
-            fail_user("--mcp-serve: " + refusal);
-        }
     }
-    if (collection) {
-        fail_user(
-            "'" + name +
-            "' is a collection -- a source tree builds into a named graph. Name one with "
-            "--graph <name>; it may list '" +
-            name + "' as a member: " +
-            harness::render(
-                {.verbs = {"config", "add-graph"},
-                 .parts = {harness::placeholder("<name>"), harness::option("--collections", name),
-                           harness::option_placeholder("--sources", "<dir>", true)}}));
+    // The name, the collection and the source-tree rules, before a byte --
+    // the one function Tab's `--mcp-serve` offer asks too (CLI-M64).
+    if (const std::string refusal =
+            graph_build_refusal(config, name, !request.sources.empty(), listing);
+        !refusal.empty()) {
+        fail_user(refusal);
     }
+    const harness::NamedGraphConfig* existing = config.find_graph(name);
     harness::NamedGraphConfig entry = existing != nullptr ? *existing : harness::NamedGraphConfig{};
     bool changed = existing == nullptr;
     std::vector<std::string> added;
@@ -1014,11 +993,6 @@ graph::SourceBuildResult build_code(std::ostream& out, embedstore::Store& store,
     }
     bool listing_changed = false;
     if (listing.has_value()) {
-        if (!listing->empty() && entry.sources.empty()) {
-            fail_user("graph '" + name +
-                      "' has no source trees -- update re-parses them; add one with --source "
-                      "<dir>");
-        }
         listing_changed = *listing != entry.mcp_serve;
         entry.mcp_serve = *listing;
     }
@@ -1552,6 +1526,52 @@ void print_stats(std::ostream& out, const StatsRead& read) {
 
 }  // namespace
 
+std::string graph_build_refusal(const harness::Config& config, const std::string& name,
+                                bool sources,
+                                const std::optional<std::vector<std::string>>& listing) {
+    if (std::string problem = name_problem(name); !problem.empty()) {
+        return problem;  // never joined to the collections folder (CLI-M45)
+    }
+    const harness::NamedGraphConfig* existing = config.find_graph(name);
+    const bool collection = existing == nullptr && (config.find_embedding(name) != nullptr ||
+                                                    file_exists(collection_path(name)));
+    if (listing.has_value()) {
+        if (collection && !sources) {
+            return "'" + name +
+                   "' is a collection -- a named graph lists update; a collection lists "
+                   "ingest, written by '" +
+                   harness::render(
+                       {.verbs = {"embed", "ingest"},
+                        .parts = {harness::operand(name), harness::placeholder("<path>"),
+                                  harness::option("--mcp-serve", "ingest")}}) +
+                   "'";
+        }
+        if (const std::string refusal = harness::mcp_serve_graph_refusal(*listing);
+            !refusal.empty()) {
+            return "--mcp-serve: " + refusal;
+        }
+    }
+    if (collection) {
+        return "'" + name +
+               "' is a collection -- a source tree builds into a named graph. Name one with "
+               "--graph <name>; it may list '" +
+               name + "' as a member: " +
+               harness::render(
+                   {.verbs = {"config", "add-graph"},
+                    .parts = {harness::placeholder("<name>"),
+                              harness::option("--collections", name),
+                              harness::option_placeholder("--sources", "<dir>", true)}});
+    }
+    // A listing on a graph left with no tree: a `--source` that is no
+    // directory is refused for that reason, later, by the verb.
+    if (listing.has_value() && !listing->empty() && !sources &&
+        (existing == nullptr || existing->sources.empty())) {
+        return "graph '" + name +
+               "' has no source trees -- update re-parses them; add one with --source <dir>";
+    }
+    return {};
+}
+
 GraphUpdateOutcome update_graph(const RootContext& context, const GraphUpdateRequest& request,
                                 std::ostream& out) {
     std::filesystem::path config_path;
@@ -1748,7 +1768,7 @@ void GraphCommand::bind(CLI::App& root, const RootContext& context) {
                          "MCP host: update -- consent for a host to re-parse its recorded source "
                          "trees, with no model (recorded on the graph's entry; \"\" takes it "
                          "back)")
-            ->type_name(word_list_value(harness::mcp_serve_graph_names()));
+            ->type_name(kServedGraphCallValue);
     build->callback([&context, b, mcp_serve]() {
         if (!b->name.empty() && !b->graph.empty() && b->name != b->graph) {
             fail_user("NAME '" + b->name + "' and --graph '" + b->graph +

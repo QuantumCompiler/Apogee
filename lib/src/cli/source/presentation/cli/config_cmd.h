@@ -52,6 +52,11 @@ struct WrittenDefaults {
 [[nodiscard]] std::string remove_backend(const std::filesystem::path& path,
                                          const std::string& name);
 
+/// The flag `config set-backend` spells backend field `field` with (46b):
+/// `--` and the field, each `_` a `-` (`model_path` is `--model-path`) --
+/// what the verb binds, and what Tab reads a line's edits by (CLI-M64).
+[[nodiscard]] std::string set_backend_flag(std::string_view field);
+
 /// `apogee config` -- inspect and edit the config file.
 ///
 /// Every mutating subcommand routes through harness/config_edit.h rather than

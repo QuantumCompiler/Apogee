@@ -99,6 +99,21 @@ struct GraphBuildRequest {
 
 void run_graph_build(const RootContext& context, const GraphBuildRequest& request);
 
+/// Why `graph build <name>` refuses before it shapes the named graph's
+/// entry, or empty when it goes on: the rules `register_sources` applies
+/// before a tree is read (58d), carved out so Tab's `--mcp-serve` offer asks
+/// the same (CLI-M64, `SERVED_GRAPH_CALL`). In the verb's order: a name the
+/// read rule refuses; a collection's name with a listing and no `--source`,
+/// pointing at `embed ingest ... --mcp-serve ingest`; a word a graph's table
+/// does not hold; a collection's name with `--source` (a source tree builds
+/// into a named graph); and a listing on a graph that would have no source
+/// tree (`update` re-parses them). `sources` is whether `--source` is given
+/// -- whether each names a directory is the verb's own later check -- and
+/// `listing` the names `--mcp-serve` gives, nullopt without one.
+[[nodiscard]] std::string graph_build_refusal(
+    const harness::Config& config, const std::string& name, bool sources,
+    const std::optional<std::vector<std::string>>& listing);
+
 /// A refusal a carved graph read throws, in the command's words: the command
 /// prints it as its user error, a view shows it.
 class GraphRefusal : public std::runtime_error {

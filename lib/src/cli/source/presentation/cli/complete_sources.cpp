@@ -1,13 +1,19 @@
 #include "cli/complete_sources.h"
 
 #include <algorithm>
+#include <charconv>
+#include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <filesystem>
 #include <initializer_list>
+#include <map>
 #include <optional>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -26,8 +32,11 @@
 #include "contracts/assets.h"
 #include "contracts/cancellation.h"
 #include "contracts/collection_name.h"
+#include "contracts/config.h"
+#include "contracts/config_edit.h"
 #include "contracts/host.h"
 #include "contracts/layout.h"
+#include "contracts/mcp_serve.h"
 #include "contracts/paths.h"
 #include "contracts/review_skill.h"
 #include "knowledge/store.h"
@@ -39,6 +48,8 @@
 #include "modelstore/snapshot.h"
 #include "modelstore/store.h"
 #include "modelstore/voice_info.h"
+#include "operations/backend_fields.h"
+#include "operations/collections.h"
 #include "operations/knowledge_core.h"
 #include "operations/renames.h"
 #include "platform/child_process.h"
@@ -519,6 +530,135 @@ void drop_misread_names(std::vector<std::string>& names, const CompletionContext
                name.find_first_of("\r\n") != std::string::npos ||
                (!context.options_ended && name.starts_with('-'));
     });
+}
+
+/// A table of words a kind of entry's `mcp_serve:` may list, as names.
+[[nodiscard]] std::vector<std::string> table_words(std::span<const std::string_view> words) {
+    return {words.begin(), words.end()};
+}
+
+/// The number the line gave `spelling`, or none -- a word that is not one is
+/// the parser's to refuse.
+[[nodiscard]] std::optional<std::size_t> count_flag(const CompletionContext& context,
+                                                    std::string_view spelling) {
+    const auto given = context.flags.find(std::string{spelling});
+    if (given == context.flags.end()) {
+        return std::nullopt;
+    }
+    std::size_t value = 0;
+    const std::string& text = given->second;
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (error != std::errc{} || end != text.data() + text.size()) {
+        return std::nullopt;
+    }
+    return value;
+}
+
+/// What `graph build --mcp-serve` takes (`SERVED_GRAPH_CALL`, CLI-M64):
+/// `update` for the graph the line names -- the first positional, else
+/// `--graph` -- where the verb's own rules leave it (`graph_build_refusal`,
+/// with whether `--source` is on the line), else nothing and those rules'
+/// words. A line naming no graph yet offers the table's word: the verb
+/// judges the graph the line goes on to name.
+[[nodiscard]] NameList served_graph_calls(const CompletionContext& context,
+                                          const harness::Config& config) {
+    NameList list;
+    const std::string name = !context.positionals.empty() ? context.positionals.front()
+                                                          : flag_value(context, {"--graph"});
+    if (name.empty()) {
+        list.names = table_words(harness::mcp_serve_graph_names());
+        return list;
+    }
+    list.none = graph_build_refusal(config, name, context.flags.contains("--source"),
+                                    std::vector<std::string>{std::string{harness::kServedUpdate}});
+    if (list.none.empty()) {
+        list.names.emplace_back(harness::kServedUpdate);
+    }
+    return list;
+}
+
+/// What `embed ingest --mcp-serve` takes (`SERVED_COLLECTION_CALL`,
+/// CLI-M64): `ingest` for the collection the line names, as the run would
+/// leave it -- the write the verb plans (`ingest_write` with the line's
+/// chunking, through `plan_collection_write`), then the embedder's own word
+/// on that entry (`ingest_embedder_answer`, `collection_embedder_probe`,
+/// which builds that one provider). A plan the verb refuses says its words;
+/// an embedder that bills, or cannot be asked, says the rule's. A line
+/// naming no collection yet offers the table's word.
+[[nodiscard]] NameList served_collection_calls(const CompletionContext& context,
+                                               const harness::Config& config) {
+    NameList list;
+    if (context.positionals.empty()) {
+        list.names = table_words(harness::mcp_serve_collection_names());
+        return list;
+    }
+    const std::string& name = context.positionals.front();
+    const CollectionWrite write = ingest_write(
+        name, &config, context.config_path,
+        ingest_chunking(config.find_embedding(name), count_flag(context, "--chunk-size"),
+                        count_flag(context, "--chunk-overlap")));
+    if (const CollectionWritePlan plan = plan_collection_write(write); plan.refused()) {
+        list.none = plan.words;
+        return list;
+    }
+    const CollectionEmbedderAnswer answer =
+        ingest_embedder_answer(config, write, collection_embedder_probe(context.config_path));
+    if (answer.eligible()) {
+        list.names.emplace_back(harness::kServedIngest);
+    } else {
+        list.none = harness::mcp_serve_collection_ineligible(name, answer.embedder, answer.metered,
+                                                             answer.unknown);
+    }
+    return list;
+}
+
+/// What `config set-backend --mcp-serve` takes (`SERVED_BACKEND_CALL`,
+/// CLI-M64): `complete` for the backend the line names, as the line's other
+/// field flags before the cursor would leave its entry (`backend_as_edited`,
+/// over the file's text, in the verb's order), where 54b's rule
+/// (`backend_serve_refusal`) leaves it -- its one provider built through
+/// `provider_metered_probe` -- else nothing and the rule's words. An entry
+/// the line's edits leave unreadable cannot be asked, and unknown counts as
+/// billed. A line naming no backend yet offers the table's word.
+[[nodiscard]] NameList served_backend_calls(const CompletionContext& context,
+                                            const harness::Config& config) {
+    NameList list;
+    if (context.positionals.empty()) {
+        list.names = table_words(harness::mcp_serve_tool_names());
+        return list;
+    }
+    const std::string& name = context.positionals.front();
+    const std::vector<std::string> calls{std::string{harness::kServedComplete}};
+    try {
+        // The fields the line sets, keyed as the verb keys them -- so
+        // applied in its order -- the listing itself left out: it is the
+        // word under the cursor.
+        std::map<std::string, std::string> fields;
+        for (const std::string_view field : harness::backend_editable_fields()) {
+            const auto given = context.flags.find(set_backend_flag(field));
+            if (field != "mcp_serve" && given != context.flags.end()) {
+                fields.emplace(field, given->second);
+            }
+        }
+        std::vector<BackendFieldEdit> edits;
+        for (const auto& [field, value] : fields) {
+            edits.push_back({.field = field, .value = value});
+        }
+        const harness::Config judged =
+            edits.empty() || context.config_path.empty()
+                ? config
+                : backend_as_edited(
+                      harness::read_config_file(harness::config_edit_target(context.config_path)),
+                      name, edits);
+        list.none =
+            backend_serve_refusal(judged, name, calls, provider_metered_probe(context.config_path));
+    } catch (const std::exception& e) {
+        list.none = harness::mcp_serve_ineligible(name, calls, true, e.what());
+    }
+    if (list.none.empty()) {
+        list.names = calls;
+    }
+    return list;
 }
 
 [[nodiscard]] std::vector<std::string> kit_names() {
@@ -1014,6 +1154,12 @@ NameList list_names(std::string_view kind, const CompletionContext& context) {
                         ? "no allowed hosts yet -- 'apogee config add-allowed-host'"
                         : "no entry to offer -- each one left is empty, and 'apogee check' "
                           "names it";
+    } else if (kind == kServedGraphCallValue) {
+        list = served_graph_calls(context, config);
+    } else if (kind == kServedCollectionCallValue) {
+        list = served_collection_calls(context, config);
+    } else if (kind == kServedBackendCallValue) {
+        list = served_backend_calls(context, config);
     } else if (kind == kProviderValue) {
         // What the last scan found to register (M33), read from the provider
         // cache -- never a scan -- each with what the scan's row says of it.

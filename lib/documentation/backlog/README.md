@@ -14,9 +14,9 @@ The branch is `v0.2.2`; the last published release is [v0.2.1](https://github.co
 - **The Apple apps:** none in this release; their next is v0.2.4.
 - **The design:** none planned yet.
 
-Outside the release, 1 maintenance item can be picked up any time: the CLI's M64, specced 2026-11-28 from v0.2.2's pre-merge docs pass with M63, which shipped the same day (M62, the last before them, shipped 2026-11-28 too); the Apple apps have none. It waits on no other item, and on no decision from you.
+Outside the release, no maintenance item is waiting: the last, the CLI's M64, shipped 2026-11-28 ([Milestone N](../assistant/cli/MILESTONES.md#2026-11-28--mcp-serve-offers-what-its-verb-takes-maintenance-item-m64---mcp-serve-offers-only-what-its-verb-takes-for-the-entry-on-the-line)), specced the same day from v0.2.2's pre-merge docs pass with M63, which shipped 2026-11-28 too (as did M62, the last before them); the Apple apps have none.
 
-**Can start today** (nothing gates them): no item of the release is left, so only the maintenance item below that waits on nothing: the CLI's M64.
+**Can start today** (nothing gates them): no item of the release is left, and no maintenance item is left.
 
 ### The build order
 
@@ -51,7 +51,6 @@ Maintenance items aren't tied to a release; any one can be picked up by name.
 
 | Product | # | Item | Status | Waits on |
 |---|---|---|---|---|
-| CLI | M64 | [`--mcp-serve` offers only what its verb takes](cli/maintenance/mcp-serve-offers-what-its-verb-takes.md) | 🟢 | — |
 
 ## Later releases
 

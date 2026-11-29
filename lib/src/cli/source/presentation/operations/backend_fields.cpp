@@ -296,17 +296,11 @@ namespace {
                                         const MeteredProbe& metered) {
     const harness::Config edited = harness::parse_edited_config(text);
     const harness::BackendConfig* entry = edited.find_backend(name);
-    if (entry == nullptr || entry->mcp_serve.empty()) {
+    if (entry == nullptr) {
         return {};
     }
-    const MeteredAnswer answer =
-        metered ? metered(edited, name)
-                : MeteredAnswer{.metered = true, .unknown = "nothing here can build its provider"};
-    if (!answer.metered && answer.unknown.empty()) {
-        return {};
-    }
-    return harness::mcp_serve_ineligible(name, entry->mcp_serve, answer.metered, answer.unknown) +
-           " (nothing was edited)";
+    const std::string refused = backend_serve_refusal(edited, name, entry->mcp_serve, metered);
+    return refused.empty() ? refused : refused + " (nothing was edited)";
 }
 
 /// Each `models:` role pointer (`models_role_fields()`, in its order) and
@@ -322,6 +316,30 @@ constexpr std::array<std::pair<std::string_view, std::string harness::ModelsConf
     }};
 
 }  // namespace
+
+std::string backend_serve_refusal(const harness::Config& config, std::string_view name,
+                                  const std::vector<std::string>& tools,
+                                  const MeteredProbe& metered) {
+    if (tools.empty()) {
+        return {};
+    }
+    const MeteredAnswer answer =
+        metered ? metered(config, name)
+                : MeteredAnswer{.metered = true, .unknown = "nothing here can build its provider"};
+    if (!answer.metered && answer.unknown.empty()) {
+        return {};
+    }
+    return harness::mcp_serve_ineligible(name, tools, answer.metered, answer.unknown);
+}
+
+harness::Config backend_as_edited(std::string_view text, std::string_view name,
+                                  const std::vector<BackendFieldEdit>& edits) {
+    std::string edited{text};
+    for (const BackendFieldEdit& edit : edits) {
+        edited = harness::set_backend_field(edited, name, edit.field, edit.value);
+    }
+    return harness::parse_edited_config(edited);
+}
 
 std::string adapters_take_off(std::string_view name, const std::vector<BackendFieldEdit>& edits) {
     return with_adapters(name, edits, "");

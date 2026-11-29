@@ -2,6 +2,7 @@
 
 #include <nlohmann/json_fwd.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -138,11 +139,37 @@ struct CollectionEmbedderAnswer {
                                                                   const harness::Config& config,
                                                                   std::string_view name);
 
-/// The same, building the config's providers for each question: what the
-/// writer asks at write and the server at its start.
+/// The same, building for each question only the provider the collection
+/// embeds through (`agentloop::embedder_backend_key`, CLI-M64): what the
+/// writer asks at write, the server at its start, and Tab of the line.
 using CollectionEmbedderProbe =
     std::function<CollectionEmbedderAnswer(const harness::Config& config, std::string_view name)>;
 [[nodiscard]] CollectionEmbedderProbe collection_embedder_probe(std::filesystem::path config_path);
+
+/// The chunking `embed ingest` runs with, and its registration records:
+/// `size` and `overlap` as the line gives them, else the collection's own
+/// entry's (`registered`), else `ChunkOptions`' defaults -- so a corpus keeps
+/// the chunking its entry remembers.
+[[nodiscard]] embedstore::ChunkOptions ingest_chunking(const harness::EmbeddingConfig* registered,
+                                                       std::optional<std::size_t> size,
+                                                       std::optional<std::size_t> overlap);
+
+/// The write `embed ingest` plans before its first byte (CLI-M46) for
+/// collection `name`: the entry its registration would add carries
+/// `chunking`, and a null `config` (one that would not load) edits nothing.
+/// The verb plans it through `plan_collection_write`, and so does Tab's
+/// `--mcp-serve` offer (CLI-M64).
+[[nodiscard]] CollectionWrite ingest_write(const std::string& name, const harness::Config* config,
+                                           const std::filesystem::path& config_path,
+                                           const embedstore::ChunkOptions& chunking);
+
+/// What `embed ingest --mcp-serve ingest` asks before its first byte (58d),
+/// and Tab asks of the line (CLI-M64, `SERVED_COLLECTION_CALL`): the answer
+/// for `write.name` as the run leaves it -- its entry in `config`, or
+/// `write.entry` where the config has none -- through `probe`.
+[[nodiscard]] CollectionEmbedderAnswer ingest_embedder_answer(const harness::Config& config,
+                                                              const CollectionWrite& write,
+                                                              const CollectionEmbedderProbe& probe);
 
 /// What a collection's refresh did, for a caller that narrates it.
 struct CollectionRefreshOutcome {

@@ -191,13 +191,31 @@ inline constexpr const char* kToolOrWebsiteValue = "TOOL_OR_WEBSITE";
 /// CLI-M40): a host by its canonical name, once for every spelling, and a
 /// malformed entry as written.
 inline constexpr const char* kAllowedHostValue = "ALLOWED_HOST";
+/// What `graph build --mcp-serve` takes for the graph the line names
+/// (CLI-M64): `update`, where `graph_build_refusal` -- the collection and
+/// source-tree rules the verb refuses a listing by -- leaves it; with none
+/// left, that refusal is the hint. A line naming no graph yet offers the
+/// table's word. A comma list.
+inline constexpr const char* kServedGraphCallValue = "SERVED_GRAPH_CALL,...";
+/// What `embed ingest --mcp-serve` takes for the collection the line names
+/// (CLI-M64): `ingest`, where the collection as the run leaves it -- its
+/// entry, or the one the registration would write -- has an embedder local
+/// and unmetered by its own word (`collection_embedder_probe`); with none
+/// left, the rule's words are the hint. A comma list.
+inline constexpr const char* kServedCollectionCallValue = "SERVED_COLLECTION_CALL,...";
+/// What `config set-backend --mcp-serve` takes for the backend the line
+/// names (CLI-M64): `complete`, where the entry as the line's field flags
+/// before the cursor leave it has a provider local and unmetered by its own
+/// word (`backend_serve_refusal`); with none left, the rule's words are the
+/// hint. A comma list.
+inline constexpr const char* kServedBackendCallValue = "SERVED_BACKEND_CALL,...";
 /// A provider the last scan found to register (M33): `providers register`'s
 /// argument, read from the provider cache, never a scan.
 inline constexpr const char* kProviderValue = "PROVIDER";
 
 /// Every name kind above, for the protocol to recognise and a test to hold
 /// each to a source.
-inline constexpr std::array<std::string_view, 56> kNameValues{kCollectionValue,
+inline constexpr std::array<std::string_view, 59> kNameValues{kCollectionValue,
                                                               kCollectionListValue,
                                                               kGraphValue,
                                                               kNamedGraphValue,
@@ -240,6 +258,9 @@ inline constexpr std::array<std::string_view, 56> kNameValues{kCollectionValue,
                                                               kTaskGrantToolValue,
                                                               kToolOrWebsiteValue,
                                                               kAllowedHostValue,
+                                                              kServedGraphCallValue,
+                                                              kServedCollectionCallValue,
+                                                              kServedBackendCallValue,
                                                               kProviderValue,
                                                               kSymphonyValue,
                                                               kSymphonyNameValue,

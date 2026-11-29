@@ -28,7 +28,6 @@
 #include "contracts/host.h"
 #include "contracts/jsonc.h"
 #include "contracts/layout.h"
-#include "contracts/mcp_serve.h"
 #include "contracts/paths.h"
 #include "contracts/server_tools.h"
 #include "contracts/suggested_command.h"
@@ -1115,6 +1114,16 @@ void bind_delete_backend(CLI::App& parent, const RootContext& context) {
     });
 }
 
+}  // namespace
+
+std::string set_backend_flag(std::string_view field) {
+    std::string spelling = "--" + std::string{field};
+    std::ranges::replace(spelling, '_', '-');
+    return spelling;
+}
+
+namespace {
+
 /// One `set-backend` flag (46b): a field, how it is typed for completion,
 /// and what it says.
 struct FieldFlag {
@@ -1154,9 +1163,6 @@ void bind_set_backend(CLI::App& parent, const RootContext& context) {
     // A comma-separated list of the vendors' server-side tools (47a): the
     // loader refuses a name the entry's vendor does not run.
     static const std::string kServerToolsType = word_list_value(harness::server_tool_names());
-    // The model calls `apogee mcp serve` may make on the entry (54b): the
-    // editor asks the entry's provider whether it may serve one.
-    static const std::string kMcpServeType = word_list_value(harness::mcp_serve_tool_names());
     // One flag per editable field, spelled as `add-backend` spells it.
     const std::vector<FieldFlag> flags{
         {"type", "", "Backend type", types},
@@ -1188,7 +1194,10 @@ void bind_set_backend(CLI::App& parent, const RootContext& context) {
          "The vendor's own server-side tools this entry may run, comma-separated: "
          "web_search, code_execution -- consent for that vendor to search or run code "
          "under your key, where the host gate cannot see"},
-        {"mcp_serve", kMcpServeType,
+        // The model calls `apogee mcp serve` may make on the entry (54b): the
+        // editor asks the entry's provider whether it may serve one, and Tab
+        // asks it the same of the entry the line leaves (CLI-M64).
+        {"mcp_serve", kServedBackendCallValue,
          "The model calls 'apogee mcp serve' may make on this entry for another MCP host, "
          "comma-separated: complete -- consent for a host to run this model, given only where "
          "its provider says it is local and unmetered"},
@@ -1205,10 +1214,8 @@ void bind_set_backend(CLI::App& parent, const RootContext& context) {
         {"draft_block_size", "INT",
          "Tokens a drafting round proposes, plus one (2-16; unset: the drafter's own)"}};
     for (const FieldFlag& flag : flags) {
-        std::string spelling = "--" + std::string{flag.field};
-        std::ranges::replace(spelling, '_', '-');
         CLI::Option* option = cmd->add_option_function<std::string>(
-            spelling,
+            set_backend_flag(flag.field),
             [values, field = std::string{flag.field}](const std::string& value) {
                 (*values)[field] = value;
             },
