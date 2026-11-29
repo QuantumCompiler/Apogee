@@ -13,8 +13,21 @@ import { shownCommand } from '../commands/plan'
 /** The binary as discovery found it. */
 export type FoundBinary = Extract<ApogeeBinary, { kind: 'found' }>
 
-/** A document read, with what it lacked; or why there is none: the run, or what it answered. */
-export type Read<T> = { kind: 'read'; value: T; missing: string[] } | { kind: 'failed'; stage: 'run' | 'document'; reason: string }
+/**
+ * A document read, with what it lacked; or why there is none: the run, or
+ * what it answered, with its exit status where it exited non-zero.
+ */
+export type Read<T> = { kind: 'read'; value: T; missing: string[] } | { kind: 'failed'; stage: 'run' | 'document'; reason: string; exitCode?: number }
+
+/**
+ * The exit statuses with which the binary's own argument parser (CLI11)
+ * refuses words it does not know: 106, a subcommand it lacks (RequiredError:
+ * `graph` with no `list`), and 109, an argument it lacks (ExtrasError:
+ * `knowledge query` with no `--output-format`), as the macOS app reads 109
+ * (DocumentOrText.swift). A read's words are fixed, its one free word after
+ * `--`, so a binary that has the read never answers it so.
+ */
+export const REFUSED_WORDS_EXIT_CODES: readonly number[] = [106, 109]
 
 /** What discovery found this session; undefined before it has looked. */
 export async function sessionBinary($: EngineInterface): Promise<ApogeeBinary | undefined> {
@@ -44,11 +57,16 @@ export async function readDocument<T>(
   if (ran.exitCode !== 0) {
     const said = lastLine(ran.stderr)
 
-    return { kind: 'failed', stage: 'document', reason: `exited with status ${ran.exitCode}${said === undefined ? '' : `: ${said}`}` }
+    return { kind: 'failed', stage: 'document', reason: `exited with status ${ran.exitCode}${said === undefined ? '' : `: ${said}`}`, exitCode: ran.exitCode }
   }
   const cut = ran.isTruncated ? ' (its output passed 4 MiB and was cut)' : ''
 
   return { kind: 'failed', stage: 'document', reason: `${decoded.reason}${cut}` }
+}
+
+/** Whether a read failed because the binary predates it: no document, and its parser refused the read's words. */
+export function isOlderBinary<T>(read: Read<T>): boolean {
+  return read.kind === 'failed' && read.exitCode !== undefined && REFUSED_WORDS_EXIT_CODES.includes(read.exitCode)
 }
 
 /** Why a read gave no document, with the command as typed: it could not run, or answered none; undefined for a read. */

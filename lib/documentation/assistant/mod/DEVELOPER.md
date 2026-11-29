@@ -6,7 +6,7 @@ The architecture reference for the Claude plugin. The contributor entry point is
 
 ## Layout
 
-As built by the scaffold (1a, 2026-11-21) and grown by the tools, slash commands and status line (1b, 2026-11-21), the pane (1c, 2026-11-21) and the pipeline (1d, 2026-11-21; [MILESTONES](MILESTONES.md#milestone-a--the-mod-is-born)), with the Claude Code plugin beside them (2a, 2026-11-28; [below](#the-claude-code-plugin-2a)), per [ADR 0001](../../adrs/mod/layer-enforcement.md) (four layers, dependencies down; a package is a folder `src/<layer>/<package>/`, its tests at `tests/<layer>/<package>/`):
+As built by the scaffold (1a, 2026-11-21) and grown by the tools, slash commands and status line (1b, 2026-11-21), the pane (1c, 2026-11-21) and the pipeline (1d, 2026-11-21; [MILESTONES](MILESTONES.md#milestone-a--the-mod-is-born)), with the Claude Code plugin beside them (2a, 2026-11-28; [below](#the-claude-code-plugin-2a)) and the graphs and knowledge records in the commands and the pane (2b, 2026-11-28; [below](#graphs-and-knowledge-records-2b)), per [ADR 0001](../../adrs/mod/layer-enforcement.md) (four layers, dependencies down; a package is a folder `src/<layer>/<package>/`, its tests at `tests/<layer>/<package>/`):
 
 ```
 lib/src/mod/
@@ -29,12 +29,15 @@ lib/src/mod/
   src/infrastructure/runner/          the process runner: runBinary (process.run), superviseBinary (process.spawn)
   src/infrastructure/timer/           $.clock wrapped: now, after, every
   src/data/documents/                 the documents, tolerant: check, models list|status, train status, train
-                                      versions, the MCP server's frames, config get's one value
+                                      versions, graph list (graphs.ts), knowledge list|query (knowledge.ts),
+                                      the MCP server's frames, config get's one value
   src/data/state/                     the atoms: binary (binary-1), tools (tools-2), jobs (jobs-1), status (status-1),
-                                      pane (pane-1)
+                                      pane (pane-2)
   src/business/binary/                findBinary: the answer kept, the absence said once a session
-  src/business/client/                the session's binary; readDocument, a command's document through the runner
-  src/business/commands/              the /apogee set: plan (argv per word), reads, the confirmed actions
+  src/business/client/                the session's binary; readDocument, a command's document through the runner;
+                                      isOlderBinary, a read the binary's parser refused (exit status 106 or 109)
+  src/business/commands/              the /apogee set: plan (argv per word, the knowledge query's question after --),
+                                      reads, the confirmed actions
   src/business/served/                apogee mcp serve, one exchange a run: listServed, callServed
   src/business/surfaces/              what the session start offers: the served tools, apogee_complete's offer;
                                       keepRegistered, what the engine took
@@ -44,11 +47,12 @@ lib/src/mod/
                                       from its start, begun from a timer), the lost jobs
   src/business/status/                the status line's reads and its poll
   src/business/pane/                  the pane's reads (serialized, kept), its visibility-scoped poll, and what it
-                                      offers: Promote's runs and backends, Roll back's ledgers
+                                      offers: Promote's runs and backends, Roll back's ledgers, the newest records
   src/presentation/notices/           the not-installed toast
   src/presentation/session/           the session start, in order
-  src/presentation/commands/          /apogee: registered, its documents formatted; confirm.ts, the one shown-command
-                                      confirmation, shared with the pane
+  src/presentation/commands/          /apogee: registered, its documents formatted (a graph's and a record's words
+                                      shared with the pane), an older binary said with its update; confirm.ts,
+                                      the one shown-command confirmation, shared with the pane
   src/presentation/tools/             the served tools, apogee_complete and apogee_job: registered, answered
   src/presentation/status/            the status line's words
   src/presentation/pane/              the pane: opened and looked at (open.ts), its words (words.ts), its drawing
@@ -95,7 +99,7 @@ Set up at `session.start`, awaited, after discovery: `/apogee` is registered wha
 
 | Tool | What answers it |
 |---|---|
-| Every tool `apogee mcp serve` lists but `complete` (22 since the CLI's 54a, in v0.2.1: the native reads and the five status reads), by its own name, description and schema | One run of `<binary> mcp serve` a call: the handshake (`initialize`, `notifications/initialized`) and one `tools/call` on its stdin, the reply read back from its stdout (the CLI's own client's way, `lib/src/cli/tests/scripts/py/mcp_serve_client.py`), within 120 s. The server's error result is the call's error, in its words. |
+| Every tool `apogee mcp serve` lists but `complete` (22 since the CLI's 54a, in v0.2.1: the native reads and the five status reads; 28 since its 58b, the six graph and knowledge reads after them), by its own name, description and schema | One run of `<binary> mcp serve` a call: the handshake (`initialize`, `notifications/initialized`) and one `tools/call` on its stdin, the reply read back from its stdout (the CLI's own client's way, `lib/src/cli/tests/scripts/py/mcp_serve_client.py`), within 120 s. The server's error result is the call's error, in its words. |
 | `apogee_complete` (`prompt`, `backend`, `max_tokens`), offered only for a local, unmetered backend and saying so | Where the listing names the served `complete` (the person's config lists it under a backend's `mcp_serve:`): that tool, its backends its schema's `enum`, each at the bound the server's description says (`<name> (at most N tokens)`; the schema's `maximum` is only the widest), a bound left out never sent so the server holds each backend to its own. Otherwise the configured `llamacpp` and `mlx` backends of `models list` that chat (no `kind`, or `chat` or `vision`), only where `models status` names no active suite and a utility model that is unset or local and unmetered (the one-shot calls those, the served `complete` never does). Each is held to 1024 tokens a call, or its entry's own `max_tokens` when lower (`config get backends.<name>.max_tokens`): `<binary> complete -m <backend> -n <bound> --rag "" -- <prompt>` (retrieval off as the served complete has it; the prompt after `--`). A call runs within ten minutes on either path. With neither, it is not registered and `/apogee` says why. |
 | `apogee_job` (`id`) | The job kept in `apogee.jobs`: still running and for how long, its answer or what it printed, why it failed, or lost (a copy of the mod that is gone left it running). Runs nothing. |
 
@@ -109,6 +113,8 @@ The listing is read once a session start (10 s); the names the mod registered ar
 | `/apogee check` | `check --output-format json` | every row by section with its status and remedy, and the counts (the report is read whatever the exit status) |
 | `/apogee models` | `models list --output-format json` | each backend and stored model by section, with its type, model, state and note |
 | `/apogee train status` | `train status --output-format json` | what runs, the newest pipeline, the cycle, each active version, the recent runs |
+| `/apogee graphs` (or `graph list`) | `graph list --output-format json` | every graph, a line each: its name, kind (`named` or `collection`) and size, or `not built`, or `unreadable: <why>`, and its last build (2b, [below](#graphs-and-knowledge-records-2b)) |
+| `/apogee knowledge <question>` | `knowledge query --top-k 5 --rerank off --output-format json -- <question>` | the collection, the question and the retriever that ran, the search's notes, then the records best first: id, branch, discipline, capture time and score, the why and the decision under each (2b) |
 | `/apogee promote <run> --as <backend>` | `train promote <run> --as <backend>`, after the yes | what it printed, or its status and last words |
 | `/apogee rollback <backend>` | `train rollback <backend>`, after the yes | the same |
 | `/apogee pane` | nothing itself: opens the pane (below), which reads | `Apogee's pane is open.`, or why it is not drawn yet or could not be opened |
@@ -131,14 +137,34 @@ A field a document lacked is said under what is shown. Promote and rollback ask 
 | Backends and models | `models status`, `models list` | the roles, `field: value`; the rows by section (`backend · type · model · state`, an MLX row's kind beside its type), each note under its row |
 | Training | `train status` | what runs, the newest pipeline, the cycle (the lines `/apogee train status` says: a history it could not read as `Cycle: history unreadable -- <path>: <reason>`, a dead pass's lock as `stopped -- cycle.lock is left; remove <path> to run again`, said once as the cycle's state or on a `Cycle lock:` line of its own); the recent runs, each with its gate where gated, **Promote** on a `complete` one |
 | Version ledger | `train versions` | the document as-is: each ledger and its active version, **Roll back** where a version below it is listed; each version with every field it carries |
+| Knowledge (2b) | `graph list`, `knowledge list` | **Graphs**: every graph in `/apogee graphs`' words. **Newest records**: the first five `knowledge list` lists (newest first), each with its branch, discipline and capture time and its intent dim under it, then how many more. No button of its own |
 
 Each document not read yet is `Reading <document>…`; one that failed is the command and why; one that failed after a good read keeps it, `Shown as read <age> ago; the latest read failed: …`; a field it lacked is `<document> lacked: <fields>`. Empty is said: `No backends configured and no models stored.`, `No backend is configured.`, `Nothing trained yet: no runs, no pipeline, no cycle.` (only when the document names no cycle history, readable or not, and no lock), `No version promoted yet.` As a widget (the desktop app's minimized form) it is one line, `Apogee: <what runs> · <each active version>`, with no buttons: a document not read yet is `training unread` or `ledger unread`, one that failed with no good read before it is `training read failed` or `ledger read failed`, and a good read kept past a later failure carries its age, `(read 10 min ago; the latest read failed)`.
 
 **Its buttons.** **Promote** opens a pick of the configured `llamacpp` and `mlx` backends `models list` names, each once, and **Cancel**; a backend not listed is `/apogee promote <run> --as <backend>`, said under the pick. With no `models list` to pick from, the pick says which: `models list is still being read, so no backend can be picked yet` or `models list gave no document, so no backend can be picked`, never that it names none; a good read kept past a later failure still offers its backends. A backend picked, or **Roll back**, asks as `/apogee` does (`src/presentation/commands/confirm.ts`, shared): `$.ui.ask` with the exact command, `Run it` or `Cancel`, the argv `plan.ts`'s `promotePlan` and `rollbackPlan` make. Only `Run it` runs it, supervised, as a job from its start; its answer is toasted, and its end too.
 
-**Its reads** (`src/business/pane/`): all four documents when it opens (begun from a `$.clock` timer, outside the command's dispatch), on Read again, and after every confirmed command ends while it is open, the pane's and `/apogee`'s alike (read back, never mirrored). Every read of the pane waits for the one before it. **The poll**: `train status` every 15 s, one read-only run, only while the pane is shown: before each tick's read `$.ui.panes()` must list it open, placed and the tab in front. A hidden tick reads nothing; a closed pane ends the poll; a read still running is not started twice; one poll a copy. A session start resumes a pane the engine kept open across a reload. The state is `apogee.pane` (shape `pane-1`): each document as last read, and the run whose backend is being picked.
+**Its reads** (`src/business/pane/`): all six documents (1c's four, and since 2b `graph list` and `knowledge list`) when it opens (begun from a `$.clock` timer, outside the command's dispatch), on Read again, and after every confirmed command ends while it is open, the pane's and `/apogee`'s alike (read back, never mirrored). Every read of the pane waits for the one before it. **The poll**: `train status` every 15 s, one read-only run, only while the pane is shown: before each tick's read `$.ui.panes()` must list it open, placed and the tab in front. A hidden tick reads nothing; a closed pane ends the poll; a read still running is not started twice; one poll a copy. A session start resumes a pane the engine kept open across a reload. The state is `apogee.pane` (shape `pane-2` since 2b): each document as last read (and whether the latest attempt was one the binary is too old for), and the run whose backend is being picked.
 
 **Its tests** loop over `terminal` and `desktop` (`tests/support/pane.ts`'s `SURFACES`, as reference.md advises), the machine answering `$.ui.open` and `$.ui.panes()`; a test hides the pane by its row or closes it by emptying the list.
+
+## Graphs and knowledge records (2b)
+
+The CLI's 58b serves the graphs and the knowledge records; 2b (2026-11-28) shows them to the person. Claude needed nothing new: 1b's registration takes every tool the server lists but `complete`, so a binary with 58b gives a session `list_graphs`, `graph_stats`, `graph_report`, `knowledge_list`, `knowledge_info` and `knowledge_query` by their own names (28 served tools, held to a recording of the branch build by `tests/presentation/tools/tools.test.ts`).
+
+**The documents** (`src/data/documents/graphs.ts`, `knowledge.ts`):
+- `graph list`: each row's name, kind, `built`, nodes, edges, `last_build` (null is none) and a store's `error`. Its `collections` and `sources` are not read.
+- `knowledge list`: the collection and its records, newest first.
+- `knowledge query`: the records best first with their scores, the retriever, `reranked` and the notes.
+
+A record is read for its id, intent, decision, status (its branch), discipline, link, timestamp and `supersedes`, never its provenance or `raw_ref`. `graph stats` is not read: each `graph list` row is the stats read itself.
+
+**The two words.** `/apogee graphs` and `/apogee knowledge <question>` are in the set's table above. The question is every word after `knowledge`, one space between them, passed after `--`. The query never reranks, as the served `knowledge_query` never does (a rerank is a generation call), and keeps the CLI's default branch, `shipped`. A record's date is its `timestamp`, whole, said `captured <timestamp>`. With nothing that answers: `No record answers it.` With no graph: `No graph yet: none is configured, and no collection holds one.` With no question: the usage, and nothing runs.
+
+**An older binary.** A read that exits 106 (CLI11's RequiredError: `graph` with no `list`) or 109 (its ExtrasError: `knowledge query` with no `--output-format`) with no document is one the binary predates (`isOlderBinary`, `src/business/client/client.ts`; the macOS app's 109 rule, `DocumentOrText.swift`). The two commands and the pane's Knowledge section then say so: `Apogee 0.2.1 at <path> is too old to list graphs: graph list --output-format json came with Apogee 0.2.2, and this binary refused it. Update it with: <its channel's install>`. The install named is the README's one-liner on release (never `apogee update`, which a binary that old does not have), `make -C lib/src/cli install MODE=dev` on dev and `MODE=test` on test, by the channel the binary reported, else the place it was found. Every other read keeps its own failure words. Any failure that is no refusal of the words, such as no config or no record ever captured, is said in the CLI's words.
+
+**In the pane**, the Knowledge section comes last (the table above). Its two documents are read with the others (at the open, on Read again, after a confirmed command) and never polled. On a binary too old for `graph list`, the Graphs half says so while the records, 37c's long-served `knowledge list`, are still drawn. The section has no refresh button: refreshing a graph or a collection is the CLI's (58d serves it to Claude where the person lists it).
+
+**The recordings** (`tests/support/recorded.ts`, the block after 1b's) are the branch build's documents. Its comment says how they were taken: `env -i` and throwaway homes under the session scratchpad, mock backends, a code graph, a collection's graph, an unbuilt named graph, one whose store is no database, and six captured records. They are `graph list`'s three, `knowledge list`'s, two `knowledge query`s, the refusal where no record was ever captured, and the server's 28-tool listing and a `list_graphs` call. An older binary's two refusals are hand-made in `tests/support/handmade.ts` in CLI11's shape, since only the branch build is run. Record them again from the branch build the same way when the CLI changes a document.
 
 ## The Claude Code plugin (2a)
 
@@ -182,7 +208,8 @@ Install one of the two at a time: the release plugin and the dev variant are bot
 - The `--output-format json` documents (models list|status, train status, train versions, check, …) — measured live by the mod spike (2026-10-21); `train versions` is the ledger shape http-api.md's `GET /v1/admin/training/versions` documents, read by the pane since 1c; the tests read the recordings (`lib/src/darwin/tests/business/reads/Fixtures/`, copied into `tests/support/recorded.ts`).
 - `train promote <run> --as <backend>` and `train rollback <backend>` — text out, no `--yes` and no question of their own (`train.cpp`).
 - Machine mode, for anything session-grade later.
-- `apogee mcp serve` (the hidden `__mcp-tools` its alias) — the MCP server, reached one exchange a run (above): 22 read-only tools since the CLI's 54a, the spike's 17 plus the five status reads (`models_list`, `models_status`, `train_status`, `train_versions`, `check`), each answering with its command's JSON document byte for byte; since the CLI's 54b also `complete`, the one tool not read-only, listed only where the person's config lists it under a local backend's `mcp_serve:` (absent otherwise -- the mod's fallback is the CLI path); the registration JSON printed by `apogee mcp presets`.
+- `graph list` and `knowledge query` with `--output-format json` (the CLI's 58b) and `knowledge list --output-format json` (37c) — the graph and knowledge documents 2b reads ([above](#graphs-and-knowledge-records-2b)), recorded from the branch build into `tests/support/recorded.ts`.
+- `apogee mcp serve` (the hidden `__mcp-tools` its alias) — the MCP server, reached one exchange a run (above): 22 read-only tools since the CLI's 54a, the spike's 17 plus the five status reads (`models_list`, `models_status`, `train_status`, `train_versions`, `check`), and 28 since its 58b, with `list_graphs`, `graph_stats`, `graph_report`, `knowledge_list`, `knowledge_info` and `knowledge_query` after them, each answering with its command's JSON document byte for byte (`graph_report` its Markdown); since the CLI's 54b also `complete`, the one tool not read-only, listed only where the person's config lists it under a local backend's `mcp_serve:` (absent otherwise -- the mod's fallback is the CLI path); the registration JSON printed by `apogee mcp presets`.
 
 ## Build & test
 

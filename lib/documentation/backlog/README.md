@@ -8,15 +8,15 @@ The branch is `v0.2.2`; the last published release is [v0.2.1](https://github.co
 
 **Being built now:** nothing. No item in any queue is marked in progress (🚧).
 
-**Still to build: 1 item.**
+**Still to build: nothing.** Every item planned for v0.2.2, in every product, has shipped.
 - **The CLI:** nothing left to build. Track 58, Claude aware of Apogee, is complete: the MCP server serves graphs and knowledge records since 58b shipped, introduces itself since 58a shipped, offers a lighter set to coding hosts since 58c shipped, and refreshes what you list since 58d shipped. Track 64, self-update, is complete since `apogee update` (64a) shipped. All 2026-11-28.
-- **The mod:** 1. Track 2, Claude aware of Apogee: graphs and knowledge records in the desktop mod. Apogee as a Claude Code plugin, 2a, shipped 2026-11-28.
+- **The mod:** nothing left to build. Track 2, Claude aware of Apogee, is complete: Apogee as a Claude Code plugin since 2a shipped, and the desktop mod's graphs and knowledge records since 2b shipped, both 2026-11-28.
 - **The Apple apps:** none in this release; their next is v0.2.4.
 - **The design:** none planned yet.
 
 Outside the release, no maintenance item is waiting: the last, the CLI's M62, shipped 2026-11-28 (2026-11-26, M48 split into M48 and M61 on 2026-11-27, M48, M49, M50, M51, M52, M53, M54, M55, M56, M57, M58 and M59 shipped 2026-11-27, M62 specced 2026-11-27, M60, M61 and M62 shipped 2026-11-28); the Apple apps have none.
 
-**Can start today** (nothing gates it): [mod 2b](mod/v0.2.2/mod-graphs-and-knowledge.md) (since CLI 58b shipped, 2026-11-28); no maintenance item is left.
+**Can start today:** nothing; no item of the release and no maintenance item is left.
 
 ### The build order
 
@@ -24,7 +24,8 @@ Every item planned for this release, across every product, in the order the work
 
 | Step | Product | # | Item | Status | Waits on |
 |---|---|---|---|---|---|
-| 1 | Mod | 2b | [The desktop mod shows graphs and knowledge records](mod/v0.2.2/mod-graphs-and-knowledge.md) | 🟢 | — |
+
+Nothing of v0.2.2 is left to build in any product: the mod's 2b, the last, shipped 2026-11-28 ([Milestone B](../assistant/mod/MILESTONES.md#2026-11-28--mod-graphs-and-knowledge-backlog-item-2b-the-desktop-mod-shows-graphs-and-knowledge-records)).
 
 Maintenance items are outside this order: they belong to no release (see [Any time: maintenance](#any-time-maintenance)).
 
@@ -36,11 +37,7 @@ Maintenance items are outside this order: they belong to no release (see [Any ti
 
 ### The mod ([queue](mod/README.md#v022))
 
-**Track 2, Claude aware of Apogee:** the server reaches Claude through both hosts. In Claude Code since 2a ([shipped 2026-11-28](../assistant/mod/MILESTONES.md#2026-11-28--claude-code-plugin-backlog-item-2a-apogee-as-a-claude-code-plugin-from-this-repositorys-marketplace)): `/plugin marketplace add QuantumCompiler/Apogee`, then `/plugin install apogee@apogee`, installs Apogee's plugin, which registers `apogee mcp serve --profile knowledge` and a skill saying when to use it. Your first live install, on `apogee-dev` through the plugin's dev variant, is still to come.
-
-| # | Item | Status | Waits on |
-|---|---|---|---|
-| 2b | [The desktop mod shows graphs and knowledge records](mod/v0.2.2/mod-graphs-and-knowledge.md) | 🟢 | — |
+**Track 2, Claude aware of Apogee:** the server reaches Claude through both hosts. In Claude Code since 2a ([shipped 2026-11-28](../assistant/mod/MILESTONES.md#2026-11-28--claude-code-plugin-backlog-item-2a-apogee-as-a-claude-code-plugin-from-this-repositorys-marketplace)): `/plugin marketplace add QuantumCompiler/Apogee`, then `/plugin install apogee@apogee`, installs Apogee's plugin, which registers `apogee mcp serve --profile knowledge` and a skill saying when to use it. Your first live install, on `apogee-dev` through the plugin's dev variant, is still to come. In the desktop app since 2b ([shipped 2026-11-28](../assistant/mod/MILESTONES.md#2026-11-28--mod-graphs-and-knowledge-backlog-item-2b-the-desktop-mod-shows-graphs-and-knowledge-records)): `/apogee graphs` lists every graph with its kind and size, `/apogee knowledge <question>` shows the five records that best answer it with their branch and date, and the pane's Knowledge section shows the graphs and the five newest records, each over the CLI's own documents and saying, on a binary without 58b, that it is too old and how to update it. Your live look in the desktop app is still to come. The track is complete, and nothing is left to build in the mod's table.
 
 **One step is yours, still open from v0.2.1.** The merge ruleset that makes CI gate merges into `stable` is not in force yet (`required-checks.py --verify`, 2026-11-26: "there is no 'Stable: CI must pass' ruleset"). `lib/scripts/required-checks.py --pr 12 --apply` creates it from v0.2.1's pull request, the mod's two jobs, `what changed (mod)` and `build mod`, among its required checks ([the ROADMAP line](../assistant/cli/ROADMAP.md#v021--the-mods-cli-siblings-track-54-apogee-in-xcode-track-56-and-the-second-bug-sweep-track-57-released-2026-11-26--release-notes)).
 

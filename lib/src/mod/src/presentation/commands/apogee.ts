@@ -17,8 +17,8 @@ import { binaryText, readText, toolsText, usageText } from './render'
 export async function registerApogee($: EngineInterface): Promise<void> {
   await $.command.register({
     name: 'apogee',
-    description: "Apogee on this machine: the install check, the models, training's status, the pane; promote and rollback ask first",
-    argumentHint: 'check | models | train status | promote <run> --as <backend> | rollback <backend> | pane',
+    description: "Apogee on this machine: the install check, the models, training's status, the graphs and knowledge records, the pane; promote and rollback ask first",
+    argumentHint: 'check | models | train status | graphs | knowledge <question> | promote <run> --as <backend> | rollback <backend> | pane',
   })
 }
 
@@ -43,7 +43,7 @@ export async function answerApogee($: EngineInterface, args: string, discovery: 
     return { text: `${plan.reason}.\n\n${usageText()}` }
   }
   if (plan.kind === 'read') {
-    return { text: readText(await runRead($, binary, plan.read), shownCommand(binary.path, plan.args)) }
+    return { text: readText(await runRead($, binary, plan), binary, shownCommand(binary.path, plan.args)) }
   }
 
   return { text: await confirmAndRun($, binary, plan.action, plan.args) }

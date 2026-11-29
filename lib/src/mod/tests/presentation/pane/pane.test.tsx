@@ -10,6 +10,8 @@ import { MODELS_LIST_EMPTY_HANDMADE, TRAIN_VERSIONS_EMPTY_HANDMADE, TRAIN_VERSIO
 import { INSTALL_HINT } from '../../../src/infrastructure/discovery/discovery'
 import { BIN, DEV_VERSION, RELEASE_VERSION, START, machine } from '../../support/machine'
 import {
+  GRAPH_LIST,
+  KNOWLEDGE_LIST,
   MODELS_LIST_ADAPTERS,
   MODELS_STATUS_CHAT,
   TRAIN_STATUS_CYCLE_STALE_LOCK,
@@ -27,9 +29,16 @@ const RECORDED = paneReads({
   roles: { stdout: MODELS_STATUS_CHAT },
   training: { stdout: TRAIN_STATUS_PIPELINE_RUNNING },
   ledger: { stdout: TRAIN_VERSIONS_ADAPTERS },
+  graphs: { stdout: GRAPH_LIST },
+  knowledge: { stdout: KNOWLEDGE_LIST },
 })
 
-test('/apogee pane opens the pane, and reads its four documents at once', async ($, on) => {
+/** The lines of the section headed `heading`, to the next section's heading (or the pane's end). */
+function sectionOf(drawn: readonly string[], heading: string, next?: string): string[] {
+  return drawn.slice(drawn.indexOf(heading), next === undefined ? undefined : drawn.indexOf(next))
+}
+
+test('/apogee pane opens the pane, and reads its documents at once', async ($, on) => {
   const made = machine(on, FOUND, undefined, { script: either(served(), RECORDED) })
   await $.session.start(START)
   await made.clock.settle()
@@ -44,7 +53,7 @@ test('/apogee pane opens the pane, and reads its four documents at once', async 
   expect(made.runs.find(run => run.argv.slice(1).join(' ') === TRAIN_VERSIONS)?.init).toEqual({ timeoutMs: 30_000 })
 })
 
-test('the pane shows backends and models, training and the ledger from the documents, on every surface', async ($, on) => {
+test('the pane shows backends and models, training, the ledger and the knowledge from the documents, on every surface', async ($, on) => {
   const made = machine(on, FOUND, undefined, { script: either(served(), RECORDED) })
   await $.session.start(START)
   await apogee($, 'pane')
@@ -88,6 +97,23 @@ test('the pane shows backends and models, training and the ledger from the docum
       'tuned · active v1',
       'v1 (active) · run 20261026-065637 · promoted 2026-10-26T06:56:37Z · eval 1.00, passed',
       'gguf /Users/someone/.apogee/models/tiny/gguf/cf368ccf9b45/tuned-v1.gguf',
+      'Knowledge',
+      'Graphs',
+      'shop · named · 6 nodes, 6 edges · last built 2026-11-29T01:02:10Z',
+      'idle · named · not built',
+      'notes · collection · 2 nodes, 1 edge · last built 2026-11-29T01:02:10Z',
+      'Newest records',
+      'kr-20261129T010216Z-5e2e91 · shipped · ux · captured 2026-11-29T01:02:16.556804Z',
+      'We dropped the cancel button because testers kept mistaking it for back.',
+      'kr-20261129T010215Z-a6d9ef · shipped · ux · captured 2026-11-29T01:02:15.393720Z',
+      'A cancel button beside back confused testers, so checkout keeps back alone.',
+      'kr-20261129T010214Z-bf5644 · shipped · product · captured 2026-11-29T01:02:14.226859Z',
+      'We price in cents so no total is ever rounded twice.',
+      'kr-20261129T010213Z-b9ae78 · shipped · eng · captured 2026-11-29T01:02:13.076461Z',
+      'Atlas is the only writer because the warehouse cannot ingest raw feeds.',
+      'kr-20261129T010211Z-87fb0a · rejected · ux · captured 2026-11-29T01:02:11.913985Z',
+      'We tried a second checkout page and testers got lost between the two.',
+      '1 more record in knowledge: /apogee knowledge <question> finds the ones that answer it.',
     ])
     expect(await buttons(ui)).toEqual([
       { key: 'reread', label: 'Read again' },
@@ -112,7 +138,7 @@ test('the ledger lists the versions document as-is: each ledger in its order, ea
     const ui = await mountPane($, surface)
     const drawn = await lines(ui)
 
-    expect(drawn.slice(drawn.indexOf('Version ledger'))).toEqual([
+    expect(sectionOf(drawn, 'Version ledger', 'Knowledge')).toEqual([
       'Version ledger',
       'tuned · active v2',
       'v1 · run 20261026-065637 · promoted 2026-10-26T06:56:37Z · eval 1.00, passed',
@@ -146,7 +172,7 @@ test('nothing trained, an empty ledger and no backends are each said in plain wo
     const drawn = await lines(ui)
 
     expect(drawn).toContain('No backends configured and no models stored.')
-    expect(drawn.slice(drawn.indexOf('Training'))).toEqual(['Training', 'Nothing trained yet: no runs, no pipeline, no cycle.', 'Version ledger', 'No version promoted yet.'])
+    expect(sectionOf(drawn, 'Training', 'Knowledge')).toEqual(['Training', 'Nothing trained yet: no runs, no pipeline, no cycle.', 'Version ledger', 'No version promoted yet.'])
     expect((await buttons(ui)).map(button => button.key)).toEqual(['reread'])
     await ui.unmount()
   }
@@ -277,7 +303,7 @@ test('a document that failed says which command and why; the others are drawn', 
       `${BIN}/apogee models status --output-format json answered no document: exited with status 1: error: config unreadable`,
       expect.stringMatching(new RegExp(`^${BIN}/apogee models list --output-format json could not run: .*permission denied`)),
     ])
-    expect(drawn.slice(drawn.indexOf('Version ledger'))).toEqual(['Version ledger', `${BIN}/apogee train versions --output-format json answered no document: not a JSON document: "not json"`])
+    expect(sectionOf(drawn, 'Version ledger', 'Knowledge')).toEqual(['Version ledger', `${BIN}/apogee train versions --output-format json answered no document: not a JSON document: "not json"`])
     expect(drawn).toContain('Nothing trained yet: no runs, no pipeline, no cycle.')
     await ui.unmount()
   }
@@ -342,7 +368,7 @@ test('a field a document lacked is said under its section', async ($, on) => {
     const drawn = await lines(ui)
 
     expect(drawn).toContain('models list lacked: data[0].state')
-    expect(drawn.slice(drawn.indexOf('Version ledger'))).toEqual(['Version ledger', 'q4 · active v1', 'v1 (active) · run r1 · promoted ', 'gguf /g', 'train versions lacked: data[0].versions[0].promoted_at'])
+    expect(sectionOf(drawn, 'Version ledger', 'Knowledge')).toEqual(['Version ledger', 'q4 · active v1', 'v1 (active) · run r1 · promoted ', 'gguf /g', 'train versions lacked: data[0].versions[0].promoted_at'])
     await ui.unmount()
   }
 })
@@ -379,7 +405,14 @@ test('before the documents are read, each section says it is reading', async ($,
   for (const surface of SURFACES) {
     const ui = await mountPane($, surface)
 
-    expect((await lines(ui)).filter(line => line.startsWith('Reading'))).toEqual(['Reading models status…', 'Reading models list…', 'Reading train status…', 'Reading train versions…'])
+    expect((await lines(ui)).filter(line => line.startsWith('Reading'))).toEqual([
+      'Reading models status…',
+      'Reading models list…',
+      'Reading train status…',
+      'Reading train versions…',
+      'Reading graph list…',
+      'Reading knowledge list…',
+    ])
     await ui.unmount()
   }
 })

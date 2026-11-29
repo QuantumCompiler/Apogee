@@ -165,3 +165,37 @@ export const TRAIN_VERSIONS_EMPTY_HANDMADE = '{"data":[],"object":"list"}\n'
 
 /** `models list --output-format json` with nothing configured and nothing stored: the recorded shape (models-list-adapters.json), data `[]`. */
 export const MODELS_LIST_EMPTY_HANDMADE = '{"data":[],"folded":0,"object":"list"}\n'
+
+/**
+ * `apogee graph list --output-format json` on a binary from before the CLI's
+ * 58b, hand-made: its `graph` requires a subcommand and has no `list`
+ * (graph.cpp at v0.2.1: `require_subcommand(1)`), so CLI11 refuses with its
+ * RequiredError, exit status 106, "A subcommand is required" (CLI/Error.hpp,
+ * `RequiredError::Subcommand`), printed through `app_->exit` as root.cpp
+ * prints every usage error, its help line after it as recorded at
+ * lib/src/darwin/tests/business/reads/Fixtures/graph-dedupe-json-refused-older.err.
+ */
+export const GRAPH_LIST_REFUSED_OLDER_HANDMADE = { exitCode: 106, stderr: 'A subcommand is required\nRun with --help for more information.\n' }
+
+/**
+ * `apogee knowledge query --top-k 5 --rerank off --output-format json --
+ * 'cancel button'` on a binary from before the CLI's 58b, hand-made: its
+ * `knowledge query` takes `--top-k` and `--rerank` but no `--output-format`
+ * (knowledge.cpp at v0.2.1), so CLI11 refuses with its ExtrasError, exit
+ * status 109, naming in reverse the words left over (the flag, and the
+ * question once TEXT holds `json`), then the help line and root.cpp's line
+ * naming the reads that take the flag, the two as recorded at
+ * lib/src/darwin/tests/business/reads/Fixtures/graph-dedupe-json-refused-older.err.
+ */
+export const KNOWLEDGE_QUERY_REFUSED_OLDER_HANDMADE = {
+  exitCode: 109,
+  stderr: 'The following arguments were not expected: cancel button --output-format\nRun with --help for more information.\n' + "apogee: --output-format json is taken by: agents list, auth list, check, chats list, chats show, datasets kits, datasets list, datasets info, embed list, embed info, graph stats, graph show, graph path, graph explain, graph neighbors, graph query, graph report, knowledge list, knowledge info, mcp list, mcp presets, models list, models info, models status, providers scan, review mr, review sweep, review targets, review skills list, review skills show, video generate, video compose, voice say, bootstrap, symphonies list, symphonies show, symphonies play, system, task status, task list, task recipes, task recipes show, train versions, train status, train pipeline status, train regime list, train regime show, train cycle status\n",
+}
+
+/**
+ * `apogee knowledge list --output-format json` over a store whose every
+ * record was deleted, hand-made in knowledge_list_document's shape
+ * (knowledge.cpp: `object`, `db`, `data`), as the recorded KNOWLEDGE_LIST
+ * writes it with no record in it.
+ */
+export const KNOWLEDGE_LIST_EMPTY_HANDMADE = '{"data":[],"db":"knowledge","object":"list"}\n'

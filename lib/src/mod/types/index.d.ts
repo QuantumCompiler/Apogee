@@ -216,6 +216,50 @@ export type ApogeeLedger = { backend: string; activeVersion?: number; versions: 
 export type ApogeeTrainVersions = { ledgers: ApogeeLedger[] }
 
 /**
+ * One graph `graph list` names (the CLI's 58b): a named graph of the config
+ * or a collection's own, whether it is built, its size, and when a build last
+ * extracted or parsed a source.
+ */
+export type ApogeeGraphRow = {
+  name: string
+  /** `named` or `collection`: which of graph_query's `graph` and `collection` takes the name. */
+  kind: string
+  isBuilt?: boolean
+  nodes?: number
+  edges?: number
+  /** RFC 3339 UTC; absent when no build has stamped one. */
+  lastBuild?: string
+  /** Why its store could not be read, where it could not. */
+  error?: string
+}
+
+/** `graph list`: every graph, named graphs first, in the document's order. */
+export type ApogeeGraphList = { graphs: ApogeeGraphRow[] }
+
+/** One knowledge record, as `knowledge list` and `knowledge query` carry it: the why, what was chosen, its branch, and when. */
+export type ApogeeKnowledgeRecord = {
+  /** `kr-<UTC timestamp>-<6 hex>`. */
+  id: string
+  /** The why, in the participants' words. */
+  intent: string
+  /** What was chosen. */
+  decision: string
+  /** Its branch: `shipped`, `rejected` or `superseded`. */
+  status: string
+  /** `program`, `product`, `project`, `ux` or `eng`; '' where none was said. */
+  discipline: string
+  /** The artifact it produced (a ticket, a commit); '' for none. */
+  link: string
+  /** When it was captured, RFC 3339 UTC, as the document gives it. */
+  timestamp: string
+  /** The record it replaces, where it replaces one. */
+  supersedes?: string
+}
+
+/** `knowledge list`: the collection read and its records, newest first, as the CLI lists them. */
+export type ApogeeKnowledgeList = { db: string; records: ApogeeKnowledgeRecord[] }
+
+/**
  * One document the pane shows, as last read: the last good read and what it
  * lacked, when, and why the latest attempt failed when it did (the last good
  * read is kept beside it, its age said).
@@ -225,6 +269,8 @@ export type ApogeePaneRead<T> = {
   missing: string[]
   readAt?: number
   failure?: string
+  /** The latest attempt failed because the binary predates the read: its own parser refused the read's words. */
+  isOlderBinary?: true
   attemptAt?: number
 }
 
@@ -237,6 +283,10 @@ export type ApogeePaneState = {
   roles?: ApogeePaneRead<ApogeeModelsStatus>
   training?: ApogeePaneRead<ApogeeTrainStatus>
   ledger?: ApogeePaneRead<ApogeeTrainVersions>
+  /** The Knowledge section's graphs (`graph list`, since 2b). */
+  graphs?: ApogeePaneRead<ApogeeGraphList>
+  /** The Knowledge section's records (`knowledge list`, since 2b). */
+  knowledge?: ApogeePaneRead<ApogeeKnowledgeList>
   /** The run Promote was pressed on, its backend still to pick. */
   promoting?: string
 }
