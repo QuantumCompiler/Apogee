@@ -21,6 +21,7 @@ include(Catch)
 
 add_library(apogee_tests_infrastructure OBJECT
     infrastructure/platform/platform_test.cpp
+    infrastructure/platform/replace_binary_test.cpp
     infrastructure/platform/pid_lock_test.cpp
     infrastructure/platform/file_lock_test.cpp
     infrastructure/platform/child_process_test.cpp
@@ -178,6 +179,13 @@ add_library(apogee_tests_business OBJECT
     business/models/quantize_test.cpp
     business/models/source_ollama_test.cpp
     business/models/source_hf_test.cpp
+    business/releases/release_test.cpp
+    business/releases/host_test.cpp
+    business/releases/unpack_test.cpp
+    business/releases/stage_test.cpp
+    business/releases/notifier_test.cpp
+    support/archive_builder.h
+    support/archive_builder.cpp
     business/agentloop/rag_test.cpp
     business/agentloop/retrieval_test.cpp
     business/agentloop/rerank_test.cpp
@@ -293,8 +301,10 @@ add_library(apogee_tests_business OBJECT
     support/fake_mcp_server.cpp
     support/fake_mcp_server.h
 )
+# zlib for the release archives the update's tests build (support/archive_builder,
+# 64a): the inflater's own library, deflating what it inflates.
 target_link_libraries(apogee_tests_business PRIVATE apogee_business apogee_data
-                      apogee_infrastructure Catch2::Catch2)
+                      apogee_infrastructure Catch2::Catch2 ZLIB::ZLIB)
 
 add_library(apogee_tests_presentation OBJECT
     presentation/cli/registry_test.cpp
@@ -375,6 +385,8 @@ add_library(apogee_tests_presentation OBJECT
     presentation/cli/check_test.cpp
     presentation/cli/lifecycle_test.cpp
     presentation/cli/reset_test.cpp
+    presentation/cli/update_cmd_test.cpp
+    presentation/cli/update_notice_test.cpp
     presentation/machine/machine_mode_test.cpp
     presentation/views/line_reader_test.cpp
     presentation/cli/chat_attachments_test.cpp
@@ -1355,3 +1367,15 @@ add_test(NAME cli.config_lifecycle
         -DAPOGEE_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/config-e2e-home
         -P "${CMAKE_CURRENT_SOURCE_DIR}/scripts/cmake/config_e2e.cmake"
 )
+
+# The update notifier is off for every case here (64a): each script, the PTY
+# checks among them, runs the release-channel `apogee` -- at a pseudo-terminal
+# too -- and the notifier is the one automatic network read Apogee makes.
+# Beside the scripts' scratch homes and the suite's own guard
+# (support/hermetic_home.cpp), the variable rides in every case's
+# environment, so no test can look a release up whatever it starts.
+get_property(apogee_registered_tests DIRECTORY PROPERTY TESTS)
+if(apogee_registered_tests)
+    set_property(TEST ${apogee_registered_tests} APPEND PROPERTY ENVIRONMENT
+                 "APOGEE_NO_UPDATE_CHECK=1")
+endif()

@@ -81,6 +81,12 @@ struct HttpResponse {
     /// Empty when there was none.
     std::string content_type;
 
+    /// GitHub's rate-limit headers, as sent (64a): `x-ratelimit-remaining`
+    /// (`0` when the anonymous limit is spent) and `x-ratelimit-reset` (the
+    /// epoch second it lifts). Empty when there were none.
+    std::string rate_limit_remaining;
+    std::string rate_limit_reset;
+
     /// The body passed `HttpRequest::max_body_bytes` and the transfer was
     /// stopped there; `body` holds what arrived before it.
     bool body_limit_exceeded = false;

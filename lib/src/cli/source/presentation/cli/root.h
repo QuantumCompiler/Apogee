@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -15,6 +16,10 @@ class Option;
 namespace apogee::harness {
 class RootFlagScope;
 }  // namespace apogee::harness
+
+namespace apogee::releases {
+class ReleaseHost;
+}  // namespace apogee::releases
 
 namespace apogee::commands {
 
@@ -57,6 +62,11 @@ public:
     /// (`platform::ConsoleScope`, 57j).
     [[nodiscard]] int run(int argc, const char* const* argv);
 
+    /// The host the update notifier looks the latest release up on, once
+    /// every gate after a command is open (64a): GitHub's (`notice_host`) by
+    /// default; a test's stand-in proves none is ever made under the suite.
+    void set_update_host(std::function<std::unique_ptr<releases::ReleaseHost>()> host);
+
 private:
     /// Runs once parsing completes and before any command: puts the root flag
     /// in force for this run -- or refuses one that disagrees with
@@ -81,6 +91,8 @@ private:
     std::unique_ptr<harness::RootFlagScope> root_scope_;
     CommandRegistry registry_;
     ShellEntry shell_;
+    /// The update notifier's host (64a), `notice_host` unless a test sets one.
+    std::function<std::unique_ptr<releases::ReleaseHost>()> update_host_;
     std::unique_ptr<CLI::App> app_;
     /// Owned by `app_`, and read for what THIS parse was given: a bound value
     /// keeps an earlier parse's answer when a later one omits the flag.

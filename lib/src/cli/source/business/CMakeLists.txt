@@ -210,6 +210,24 @@ if(APOGEE_ENABLE_LLAMA)
     target_compile_definitions(apogee_business_models PRIVATE APOGEE_ENABLE_LLAMA=1)
 endif()
 
+# Releases (64a): `apogee update`'s lookup, staging and unpacking, and the
+# notifier's rules. The archive is unpacked in the binary through the zlib
+# libcurl already links on every target (cmake/ApogeeDependencies.cmake), so
+# no new dependency joins the build for it.
+apogee_add_module(releases
+    releases/release.h
+    releases/release.cpp
+    releases/host.h
+    releases/host.cpp
+    releases/unpack.h
+    releases/unpack.cpp
+    releases/stage.h
+    releases/stage.cpp
+    releases/notifier.h
+    releases/notifier.cpp
+)
+target_link_libraries(apogee_business_releases PRIVATE nlohmann_json::nlohmann_json ZLIB::ZLIB)
+
 apogee_add_module(training
     training/python_env.h
     training/python_env.cpp

@@ -244,6 +244,10 @@ apogee_add_module(cli
     cli/complete_sources.cpp
     cli/uninstall.h
     cli/uninstall.cpp
+    cli/update_cmd.h
+    cli/update_cmd.cpp
+    cli/update_notice.h
+    cli/update_notice.cpp
     cli/reset.h
     cli/reset.cpp
     cli/check.cpp

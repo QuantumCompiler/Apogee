@@ -1061,6 +1061,19 @@ TEST_CASE("a flag that takes no value leaves the next word to the line",
     CHECK(contains(complete_line({"uninstall", "-y"}, "--"), "--keep-data"));
     // A positional after a flag is still that positional.
     CHECK(complete_full({"models", "pull", "--safetensors"}).hint.starts_with("ref "));
+    // `update`'s flags (64a), every one; the parity gate's hidden host none.
+    const std::vector<std::string> update = complete_line({"update"}, "--");
+    for (const char* flag : {"--check", "--version", "--yes", "--minimal", "--output-format"}) {
+        INFO(flag);
+        CHECK(contains(update, flag));
+    }
+    CHECK_FALSE(contains(update, "--release-folder"));
+    CHECK(complete_line({"update", "--output-format"}) == std::vector<std::string>{"text", "json"});
+    // A release is typed: no list is fetched to offer one.
+    const apogee::commands::Completion version = complete_full({"update", "--version"});
+    CHECK(version.candidates.empty());
+    CHECK_FALSE(version.files);
+    CHECK(version.hint.starts_with("--version TAG"));
 }
 
 namespace {
@@ -1365,7 +1378,10 @@ const std::vector<std::string> kFreeText{
     // What to say (50a).
     "voice say text",
     // What a composed video is about (50c), and how to edit it (50d).
-    "video compose brief", "video compose --edit"};
+    "video compose brief", "video compose --edit",
+    // A release to install (64a): its tag, typed -- offering the published
+    // ones would be a network read, which completion never makes (ADR 0007).
+    "update --version"};
 
 /// The type names CLI11 gives a number: an untagged value of any other type
 /// is free text.

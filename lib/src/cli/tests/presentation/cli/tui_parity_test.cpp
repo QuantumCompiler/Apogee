@@ -90,7 +90,7 @@ TEST_CASE("the table is today's truth: the views, no backfill left, the exec lin
               "graph list") != std::string_view::npos);
     CHECK(kind("complete") == ShellSurfaceKind::RunnerCovered);
     CHECK(kind("analyze") == ShellSurfaceKind::RunnerCovered);
-    for (const char* carved : {"serve", "uninstall", "reset", "acp"}) {
+    for (const char* carved : {"serve", "uninstall", "update", "reset", "acp"}) {
         INFO(carved);
         CHECK(kind(carved) == ShellSurfaceKind::CarvedOut);
     }
@@ -108,6 +108,13 @@ TEST_CASE("the table is today's truth: the views, no backfill left, the exec lin
     CHECK(std::string_view{apogee::commands::find_shell_surface("acp")->detail}.find(
               "acp registration") != std::string_view::npos);
     CHECK(apogee::commands::find_shell_surface("nonsense") == nullptr);
+    // `update` (64a) replaces the binary the shell is, and ends with a check
+    // and a bootstrap of the install the shell stands on: refused in its
+    // words, its flags with it.
+    CHECK(std::string_view{apogee::commands::find_shell_surface("update")->detail} ==
+          "replaces the running binary");
+    CHECK(apogee::commands::exec_refusal({"update", "--check"})
+              .starts_with("refused: 'update' -- replaces the binary the running shell is"));
 
     // The exec line's refusals: the doors, the `$EDITOR` verbs, the three.
     std::vector<std::string_view> refused;
@@ -116,8 +123,8 @@ TEST_CASE("the table is today's truth: the views, no backfill left, the exec lin
         CHECK_FALSE(refusal.reason.empty());
     }
     CHECK(refused == std::vector<std::string_view>{"chat", "execute", "tui", "agents edit",
-                                                   "symphonies edit", "reset", "uninstall", "serve",
-                                                   "acp"});
+                                                   "symphonies edit", "reset", "uninstall",
+                                                   "update", "serve", "acp"});
 }
 
 TEST_CASE("every view names its door; a door missing, unsaid or misplaced is named",

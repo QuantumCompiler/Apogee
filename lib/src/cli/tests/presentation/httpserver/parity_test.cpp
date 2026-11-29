@@ -166,6 +166,9 @@ const std::map<std::string, Classification>& table() {
                    "host-local by nature, as providers scan is, and what it writes a remote "
                    "client writes through the add-backend twin")},
         {"uninstall", carve_out("removes the binary and the data directory; host-local")},
+        {"update",
+         carve_out("replaces the host's own binary from a release, then repairs the host's "
+                   "install (64a); host-local, like uninstall")},
         {"reset",
          carve_out("resets the data directory to a fresh install; host-local, like uninstall -- "
                    "served, it would delete the server's own state under it")},

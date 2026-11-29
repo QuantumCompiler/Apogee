@@ -26,6 +26,11 @@
 /// its models (`ollama_models_here`), so `OLLAMA_MODELS` names an empty
 /// directory of the run's own -- a developer's pulled models never decide
 /// what a test registers.
+///
+/// And the update notifier is off for the run (64a): `APOGEE_NO_UPDATE_CHECK`
+/// set, beside the program-name gate (the suite is never the channel's
+/// `apogee`), so no command a test runs at a terminal -- the suite under a
+/// pseudo-terminal included -- can look a release up.
 namespace {
 
 class HermeticHome final : public Catch::EventListenerBase {
@@ -39,9 +44,12 @@ public:
         guard_ = std::make_unique<apogee::testing::EnvGuard>("APOGEE_HOME", home_->path().string());
         ollama_ = std::make_unique<apogee::testing::EnvGuard>(
             "OLLAMA_MODELS", (home_->path() / "ollama-models").string());
+        no_update_check_ =
+            std::make_unique<apogee::testing::EnvGuard>("APOGEE_NO_UPDATE_CHECK", "1");
     }
 
     void testRunEnded(const Catch::TestRunStats& /*stats*/) override {
+        no_update_check_.reset();
         ollama_.reset();
         guard_.reset();
         home_.reset();
@@ -51,6 +59,7 @@ private:
     std::unique_ptr<apogee::testing::TempDir> home_;
     std::unique_ptr<apogee::testing::EnvGuard> guard_;
     std::unique_ptr<apogee::testing::EnvGuard> ollama_;
+    std::unique_ptr<apogee::testing::EnvGuard> no_update_check_;
 };
 
 }  // namespace

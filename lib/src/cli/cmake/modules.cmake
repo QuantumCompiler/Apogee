@@ -26,8 +26,8 @@ set(APOGEE_LAYERS infrastructure data business presentation)
 
 set(APOGEE_LAYER_infrastructure platform events ansi version)
 set(APOGEE_LAYER_data contracts transport modelstore logger secrets embedstore backends)
-set(APOGEE_LAYER_business harness agent agentloop knowledge graph tools mcp models training
-                          tasks symphony scaffold forge review video)
+set(APOGEE_LAYER_business harness agent agentloop knowledge graph tools mcp models releases
+                          training tasks symphony scaffold forge review video)
 set(APOGEE_LAYER_presentation markdown render views machine operations httpserver tui acp cli)
 
 # ---- Infrastructure ---------------------------------------------------------
@@ -54,6 +54,7 @@ set(APOGEE_LINKS_graph agentloop contracts embedstore harness knowledge)
 set(APOGEE_LINKS_tools agent agentloop contracts embedstore graph harness platform)
 set(APOGEE_LINKS_mcp agent contracts events platform transport)
 set(APOGEE_LINKS_models contracts modelstore platform transport)
+set(APOGEE_LINKS_releases contracts models platform transport)
 set(APOGEE_LINKS_training contracts platform transport)
 set(APOGEE_LINKS_tasks agent agentloop contracts logger platform)
 set(APOGEE_LINKS_symphony agent agentloop contracts harness)
@@ -76,8 +77,8 @@ set(APOGEE_LINKS_tui agentloop ansi contracts markdown operations platform views
 set(APOGEE_LINKS_acp platform version)
 set(APOGEE_LINKS_cli acp agent agentloop ansi backends contracts embedstore events forge graph
                      harness httpserver knowledge logger machine mcp models modelstore operations
-                     platform render review scaffold secrets symphony tasks tools training
-                     transport tui version video views)
+                     platform releases render review scaffold secrets symphony tasks tools
+                     training transport tui version video views)
 
 # ---- The index both enforcers read ------------------------------------------
 # APOGEE_MODULES (every module, lowest layer first), APOGEE_MODULE_LAYER_<m>

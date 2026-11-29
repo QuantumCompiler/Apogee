@@ -202,6 +202,13 @@ struct LayoutEntry {
 /// delete -- the next load reads the weights again.
 [[nodiscard]] std::filesystem::path weight_hash_cache_path();
 
+/// `cache/update-check.json` -- the update notifier's last check (64a): when
+/// it looked and the latest release it saw. A file like the provider cache:
+/// written by the notifier only where `cache/` already is, never seeded,
+/// safe to delete -- the next check after it looks again -- and taken by
+/// `reset` and `uninstall` with the rest of the tree.
+[[nodiscard]] std::filesystem::path update_check_path();
+
 /// What `seed_data_directory()` did.
 struct SeedResult {
     /// Directories -- and bundled asset files -- that did not exist and were

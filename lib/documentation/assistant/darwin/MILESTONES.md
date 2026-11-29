@@ -1427,6 +1427,21 @@ The convert sheet wrote `-t 8bit --register-with 4bit`, where since the CLI's M1
 
 **For the user:** the installed `apogee` predates M20, so until it is reinstalled (`make install`) the app offers both conversions as before, and the CLI's own refusal answers.
 
+### 2026-11-28 — `update` is a carve-out, as the shell's row is (from CLI-64a)
+
+**Why.** The CLI's 64a adds `apogee update`, which replaces the running binary and repairs the install it stands on, and carves it out of the full-screen shell (`tui_parity.cpp`'s `kRefusals`). The app's parity table is held to that set (`ParityTests.refusalSetIsTheExecLines` reads it) and to the binary's command words, so the day the CLI gained `update` the app's suite would fail until it was classified.
+
+- [x] **The row.** `ParityTable` gains `CommandPlace("update", .carvedOut(...))` after `uninstall`: "replaces the binary the app runs and repairs the install it stands on -- the app never updates the binary it runs; run it at a prompt, with the app closed". The console refuses it by that reason, as every carve-out.
+- [x] **The words.** `tests/presentation/shell/Fixtures/command-words.txt` refreshed by `scripts/refresh-parity-fixture.sh` against the branch's build-tree binary (`apogee 0.2.2`, `7d252ec1`) under `env -i` with a scratch home: 31 words, `update` the new one.
+
+Decisions (2026-11-28), for veto: **a carve-out, not a place.** The app drives the binary it found and never replaces it, as it never uninstalls it; the person updates at a prompt.
+
+**Verified.** Red first: with the fixture refreshed and no row, five `ParityTests` cases failed on `update` (the places law, the refusal set read from `tui_parity.cpp`, the law's teeth). With the row, the census pinned at five carve-outs and the refusal order at `… reset, uninstall, update`, the `PresentationShellTests` bundle passed whole.
+
+The whole suite, on the same tree with only the real-binary pass skipped (it runs the installed binary): **1,400 of 1,400** passed by the result bundle's count, no Swift warning.
+
+**Not done.** CI's macOS row, which runs on the release pull request.
+
 ## Milestone D — MLX kinds in the app
 
 **Goal.** The app follows the CLI's MLX-for-every-kind track (its 53e–53m, from the 2026-10-21 spike the user asked for). That track makes MLX directories of six kinds (`chat`, `vision`, `embedding`, `drafter`, `video`, `voice`), and adds an MLX engine for clips and voice, and drafters for Gemma 4. The app shows what each set is and offers only what runs it, and its sheets say which engine and converter a run uses. ADR 0003's parity holds: what the CLI does, the app does.

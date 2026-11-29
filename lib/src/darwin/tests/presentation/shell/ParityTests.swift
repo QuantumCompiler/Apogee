@@ -38,7 +38,7 @@ struct ParityTests {
         #expect(count { if case .screen = $0 { true } else { false } } == 24)
         #expect(count { if case .queued = $0 { true } else { false } } == 0)
         #expect(count { $0 == .console } == 2)
-        #expect(count { if case .carvedOut = $0 { true } else { false } } == 4)
+        #expect(count { if case .carvedOut = $0 { true } else { false } } == 5)
         #expect(count { $0 == .plumbing } == 3)
     }
 
@@ -152,7 +152,7 @@ struct ParityTests {
         // tui_parity.cpp's kRefusals as a set, in the app's own order: the
         // doors, the $EDITOR verbs, then the carve-outs in the table's rows.
         #expect(ParityTable.refusals.map { $0.words.joined(separator: " ") }
-            == ["chat", "execute", "tui", "agents edit", "symphonies edit", "serve", "acp", "reset", "uninstall"])
+            == ["chat", "execute", "tui", "agents edit", "symphonies edit", "serve", "acp", "reset", "uninstall", "update"])
         for place in ParityTable.places {
             guard case .carvedOut(let reason) = place.kind else { continue }
             #expect(ParityTable.refusal(of: [place.command])?.reason == reason, "\(place.command)")

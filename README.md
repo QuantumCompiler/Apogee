@@ -26,6 +26,8 @@ irm https://raw.githubusercontent.com/QuantumCompiler/Apogee/stable/lib/scripts/
 
 For a release other than the latest, name it, as `0.2.0` or `v0.2.0`: `curl … | APOGEE_VERSION=0.2.0 bash` on macOS and Linux, and `& ([scriptblock]::Create((irm <the same URL>))) -Version 0.2.0` in PowerShell.
 
+**Upgrading:** `apogee update` brings an install to the latest release (or the one `--version` names) — this platform's archive, checked against the sha256 GitHub publishes for it, put in place of the binary, then the new binary's `apogee check --fix` and `apogee bootstrap`, as the one-liners end. `apogee update --check` says whether one is out and changes nothing. Once a day, at a terminal, Apogee says when a newer release is out — one line on stderr, a request for the release document that sends nothing of yours, and the only network read it makes on its own; `apogee config set update.check false` or `APOGEE_NO_UPDATE_CHECK=1` turns it off.
+
 Prefer to do it by hand? Take your platform's archive from the [releases page](https://github.com/QuantumCompiler/Apogee/releases) — `apogee-<target>.tar.gz` for macOS and Linux, `apogee-<target>.zip` for Windows, each holding the binary, the completion stubs and `machine-schema.json` (the machine-mode protocol as a JSON Schema, for front-end authors) — then run `apogee check --fix` once, and `apogee bootstrap`.
 
 **Tab completion in macOS's own `/bin/bash`:** the installers put bash's stub where bash-completion v2 looks, and bash-completion v2 does not load on bash 3.2, so add `source ~/.local/share/bash-completion/completions/apogee` to your `~/.bash_profile`.
@@ -76,7 +78,7 @@ Run `apogee` with nothing after it at a terminal and it opens a full-screen shel
 - **Model suites and symphonies** — a named set of models, one per role, admitted and loaded as a set; the chat model consulting a smaller member and members checking each other's work, on local models only; and symphonies — named, staged multi-model prompt processes, chainable — played from `apogee execute` or, opt-in, offered to its model as tools.
 - **Model operations** — `apogee models pull|convert|quantize|list|info|status`: one directory per model, per format, per set of weights named by the weights' own hash, so nothing ever overwrites an earlier download or fine-tune.
 - **Training and distillation** — dataset preparation, teacher distillation, LoRA/QLoRA runs with an eval-gated train → promote → rollback lifecycle producing versioned GGUFs (or, with `--target mlx`, MLX model directories), in a Python environment Apogee owns.
-- **One install contract** — every install path produces the identical on-disk layout, `apogee check` validates it, and secrets live `0600` beside the config: never logged, never returned over HTTP.
+- **One install contract** — every install path produces the identical on-disk layout (the two installers and `apogee update`, which checks a release's archive against its published sha256 before it replaces anything), `apogee check` validates it, and secrets live `0600` beside the config: never logged, never returned over HTTP.
 
 ## This repository
 

@@ -29,6 +29,16 @@
 #         contents -- and the channel's uninstall takes its own root and
 #         nothing of the release install's, whatever flag is on the line.
 #
+# Path D (64a): the third install path, `apogee update` -- a scratch prefix
+#         holding the build under test as the installed binary, updated BY
+#         that binary from a release archive packed here as package.sh packs
+#         one, served by a folder standing in for GitHub (the hidden
+#         `--release-folder`). The tree it leaves -- the new binary's own
+#         `check --fix` -- is path A's. A planted archive whose digest
+#         differs leaves the installed binary byte for byte. Nothing here
+#         reaches the network: the host is a folder, and every proxy variable
+#         points at a closed local port besides.
+#
 # POSIX only: `install.ps1` has no runner job any more (CI is the builds
 # alone, user decision 2026-09-19); the guarantee it shares -- the binary,
 # not a script, owns the layout -- is what `cli.install_is_ours_only` and
@@ -318,8 +328,158 @@ if [ -n "$CHANNEL_BIN" ]; then
         printf '%s\n' "$said" >&2
         exit 1
     fi
+    # Its update is its source's (64a): refused naming `make install
+    # MODE=<channel>`, before any release is looked up -- the folder named
+    # does not even exist.
+    if env -u APOGEE_HOME HOME="$user" "$CHANNEL_BIN" update --release-folder "$WORK/no-host" \
+            </dev/null >"$WORK/channel-update.txt" 2>&1 ||
+        ! grep -qF "install MODE=$channel" "$WORK/channel-update.txt"; then
+        echo "INSTALL PARITY: the $channel build's update is not refused naming its own way:" >&2
+        cat "$WORK/channel-update.txt" >&2
+        exit 1
+    fi
     echo "install parity: the $channel channel seeds the same tree at $(root_name "$channel")," \
          "and its uninstall takes only its own - OK"
 fi
+
+# --- Path D: an update, from the previous release's archive (64a) -----------
+# Everything in the work directory: the prefix, the home its stubs sit in, the
+# root the new binary seeds, the folder standing in for GitHub, and the
+# temporary folder the staging falls back to -- never a real install, and,
+# with the proxies on a closed port, never the network.
+up="$WORK/update"
+mkdir -p "$up/prefix/bin" "$up/home" "$up/tmp" "$up/stage/completions" "$up/host/releases"
+installed="$up/prefix/bin/apogee"
+cp "$APOGEE_BIN" "$installed"
+COMPLETIONS="$(cd "$(dirname "$0")/../../../completions" && pwd)"
+case "$(uname -s)" in
+    Darwin) os=macos ;;
+    *) os=linux ;;
+esac
+case "$(uname -m)" in
+    arm64 | aarch64) arch=arm64 ;;
+    *) arch=x64 ;;
+esac
+archive="apogee-$os-$arch.tar.gz"
+sha256_of() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | cut -d' ' -f1
+    else
+        shasum -a 256 "$1" | cut -d' ' -f1
+    fi
+}
+# publish <tag> <digest-or-empty>: the folder's latest release, with this
+# target's archive (already packed under download/<tag>/) and its digest.
+publish() {
+    local file="$up/host/download/$1/$archive" digest="$2"
+    [ -n "$digest" ] || digest="$(sha256_of "$file")"
+    printf '{"tag_name":"%s","draft":false,"assets":[{"name":"%s","size":%s,"digest":"sha256:%s","browser_download_url":"https://github.com/QuantumCompiler/Apogee/releases/download/%s/%s"}]}\n' \
+        "$1" "$archive" "$(wc -c <"$file" | tr -d ' ')" "$digest" "$1" "$archive" \
+        >"$up/host/releases/latest"
+}
+# The archive as package.sh packs it: the binary, the four stubs.
+cp "$APOGEE_BIN" "$up/stage/apogee"
+cp "$COMPLETIONS"/* "$up/stage/completions/"
+mkdir -p "$up/host/download/v99.0.0"
+tar -czf "$up/host/download/v99.0.0/$archive" -C "$up/stage" .
+publish v99.0.0 ""
+# An older install's bash stub, where install.sh puts it; no other shell's.
+stub="$up/home/.local/share/bash-completion/completions/apogee"
+mkdir -p "$(dirname "$stub")"
+echo "# the older release's stub" >"$stub"
+
+offline_update() {  # offline_update <out-file> <args...>
+    local out="$1"
+    shift
+    env -u APOGEE_CONFIG HOME="$up/home" APOGEE_HOME="$WORK/d" TMPDIR="$up/tmp" \
+        APOGEE_MINIMAL_INSTALL=1 APOGEE_NO_UPDATE_CHECK=1 \
+        https_proxy=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 \
+        http_proxy=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 \
+        ALL_PROXY=http://127.0.0.1:9 all_proxy=http://127.0.0.1:9 no_proxy= NO_PROXY= \
+        "$installed" update --release-folder "$up/host" "$@" </dev/null >"$out" 2>&1
+}
+
+# The interlock before any replacement: the binary under test says the root
+# it would seed is the work directory's.
+said="$(env HOME="$up/home" APOGEE_HOME="$WORK/d" "$installed" version </dev/null)"
+if ! printf '%s\n' "$said" | grep -qF "root: $WORK/d"; then
+    echo "INSTALL PARITY: the update's binary does not run over the work directory's root:" >&2
+    printf '%s\n' "$said" >&2
+    exit 1
+fi
+
+if ! offline_update "$up/said.txt"; then
+    echo "INSTALL PARITY: 'apogee update' from the previous release's archive failed:" >&2
+    cat "$up/said.txt" >&2
+    exit 1
+fi
+for line in "to 99.0.0, the latest release:" \
+            "checked its sha256: $(sha256_of "$up/host/download/v99.0.0/$archive")" \
+            "installed $installed" "refreshed $stub" \
+            "bootstrap skipped: a minimal install (APOGEE_MINIMAL_INSTALL)" \
+            "Apogee 99.0.0 is installed."; do
+    if ! grep -qF "$line" "$up/said.txt"; then
+        echo "INSTALL PARITY: the update did not say '$line':" >&2
+        cat "$up/said.txt" >&2
+        exit 1
+    fi
+done
+# The binary is the archive's, whole and executable, and nothing is left
+# beside it; the stub an installer put down is the release's; no other
+# shell's was made; the staging is gone.
+if ! cmp -s "$installed" "$up/stage/apogee" || [ ! -x "$installed" ]; then
+    echo "INSTALL PARITY: the updated binary is not the archive's, executable" >&2
+    exit 1
+fi
+if [ "$(ls -A "$up/prefix/bin")" != "apogee" ]; then
+    echo "INSTALL PARITY: the update left something beside the binary:" >&2
+    ls -A "$up/prefix/bin" >&2
+    exit 1
+fi
+if ! cmp -s "$stub" "$COMPLETIONS/apogee.bash"; then
+    echo "INSTALL PARITY: the update did not refresh the installed bash stub" >&2
+    exit 1
+fi
+for absent in "$up/home/.config/fish" "$up/home/.zfunc" "$up/home/.local/share/zsh"; do
+    if [ -e "$absent" ]; then
+        echo "INSTALL PARITY: the update made $absent, a stub for a shell that had none" >&2
+        exit 1
+    fi
+done
+if [ -n "$(ls -A "$up/tmp")" ]; then
+    echo "INSTALL PARITY: the update left its staging behind:" >&2
+    ls -A "$up/tmp" >&2
+    exit 1
+fi
+# The tree is a fresh install's: the new binary's own check --fix made it.
+same_tree "$WORK/d" "the update's install"
+
+# A planted archive whose digest differs: refused, naming both values, and the
+# installed binary byte for byte as it was -- though the archive holds another.
+cp "$installed" "$up/before"
+mkdir -p "$up/tampered/completions" "$up/host/download/v99.0.1"
+printf '#!/bin/sh\necho tampered\n' >"$up/tampered/apogee"
+tar -czf "$up/host/download/v99.0.1/$archive" -C "$up/tampered" .
+publish v99.0.1 "$(printf '%064d' 0)"
+if offline_update "$up/refused.txt"; then
+    echo "INSTALL PARITY: an archive whose digest differs was installed:" >&2
+    cat "$up/refused.txt" >&2
+    exit 1
+fi
+if ! grep -qF "but the release publishes $(printf '%064d' 0) -- nothing was replaced" \
+        "$up/refused.txt" ||
+    ! grep -qF "$archive's sha256 is $(sha256_of "$up/host/download/v99.0.1/$archive")" \
+        "$up/refused.txt"; then
+    echo "INSTALL PARITY: the digest refusal does not name the archive and both values:" >&2
+    cat "$up/refused.txt" >&2
+    exit 1
+fi
+if ! cmp -s "$installed" "$up/before" || [ "$(ls -A "$up/prefix/bin")" != "apogee" ] ||
+    [ -n "$(ls -A "$up/tmp")" ]; then
+    echo "INSTALL PARITY: a refused update changed the installed binary or left staging" >&2
+    exit 1
+fi
+echo "install parity: an update from the previous release's archive leaves a fresh install's" \
+     "tree, and a digest that differs leaves the binary as it was - OK"
 
 echo "install parity: $count directories, identical across both paths - OK"

@@ -36,6 +36,8 @@ backends::HttpResponse FakeTransport::send(const backends::HttpRequest& request,
     response.retry_after = reply.retry_after;
     response.location = reply.location;
     response.content_type = reply.content_type;
+    response.rate_limit_remaining = reply.rate_limit_remaining;
+    response.rate_limit_reset = reply.rate_limit_reset;
 
     // The real transport's cap: the transfer stops once the body passes
     // `max_body_bytes`, whatever the status, and says so rather than failing.

@@ -4060,6 +4060,9 @@ std::vector<SettableScalar> settable_scalars() {
         {.key = "training.python",
          .kind = ScalarKind::Text,
          .about = "the Python a new training environment is made from (M19)"},
+        {.key = "update.check",
+         .kind = ScalarKind::Boolean,
+         .about = "say once a day, at a terminal, when a newer release is out (64a)"},
     };
 }
 

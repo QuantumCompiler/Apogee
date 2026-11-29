@@ -2419,6 +2419,13 @@ Config parse_config(std::string_view content, std::string_view origin) {
         config.memory.recall = boolean(memory["recall"], origin, "memory.recall", true);
     }
 
+    if (const YAML::Node update = root["update"]; update.IsDefined() && !update.IsNull()) {
+        if (!update.IsMap()) {
+            fail(origin, "update: expected a mapping");
+        }
+        config.update.check = boolean(update["check"], origin, "update.check", true);
+    }
+
     // The method an attach takes when nothing on the line says (27p). A word
     // outside the set is refused naming it -- never read as the default.
     if (const YAML::Node attachments = root["attachments"];

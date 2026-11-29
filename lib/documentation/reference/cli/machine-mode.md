@@ -1275,6 +1275,29 @@ typed -- `brew install ffmpeg-full && brew unlink ffmpeg; brew link --force
 ffmpeg-full` on a Mac with Homebrew whose ffmpeg cannot burn captions, null
 where it is skipped.
 
+Since 64a whether an update is out is one too -- `update --check`'s, which
+looks the latest release up and changes nothing:
+
+```bash
+apogee update --check --output-format json   # {"object":"apogee.update",…}
+```
+
+It is `channel` (the build's: `release`, `dev` or `test`), `installed` (this
+binary's version), `latest` (the latest release's version, as its tag names
+it), `tag` (`v0.2.2`) and `update_available` (whether `latest` is newer than
+`installed`). The lookup is GitHub's anonymous release API, so a refusal --
+no network, no release, the anonymous rate limit spent and when to try again
+-- prints no document, one line on stderr, exit `1`. An update itself has no
+document: `update --output-format json` without `--check` is refused, since
+an update narrates its steps and runs the new binary's `check --fix` and
+`bootstrap`, whose own output it passes on.
+
+The update notifier (64a) -- once a day, at a terminal of the release
+channel, one stderr line when a newer release is out -- never speaks to a
+driver: it is silent off a terminal, under any `--output-format` but `text`,
+under `--input-format`, and in `serve`, `mcp serve` and `acp`, and
+`APOGEE_NO_UPDATE_CHECK=1` or `config set update.check false` turns it off.
+
 Since 50c a composed video is a document too -- its project, kept beside the
 video as `<video>.json` from the first step and printed when the run ends:
 

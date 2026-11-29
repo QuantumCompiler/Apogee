@@ -8,15 +8,15 @@ The branch is `v0.2.2`; the last published release is [v0.2.1](https://github.co
 
 **Being built now:** nothing. No item in any queue is marked in progress (🚧).
 
-**Still to build: 3 items.**
-- **The CLI:** 1. Track 64, self-update: `apogee update`. Track 58, Claude aware of Apogee, is complete: the MCP server serves graphs and knowledge records since 58b shipped, introduces itself since 58a shipped, offers a lighter set to coding hosts since 58c shipped, and refreshes what you list since 58d shipped, all 2026-11-28.
+**Still to build: 2 items.**
+- **The CLI:** nothing left to build. Track 58, Claude aware of Apogee, is complete: the MCP server serves graphs and knowledge records since 58b shipped, introduces itself since 58a shipped, offers a lighter set to coding hosts since 58c shipped, and refreshes what you list since 58d shipped. Track 64, self-update, is complete since `apogee update` (64a) shipped. All 2026-11-28.
 - **The mod:** 2. Track 2, Claude aware of Apogee: Apogee as a Claude Code plugin, and graphs and knowledge records in the desktop mod.
 - **The Apple apps:** none in this release; their next is v0.2.4.
 - **The design:** none planned yet.
 
 Outside the release, no maintenance item is waiting: the last, the CLI's M62, shipped 2026-11-28 (2026-11-26, M48 split into M48 and M61 on 2026-11-27, M48, M49, M50, M51, M52, M53, M54, M55, M56, M57, M58 and M59 shipped 2026-11-27, M62 specced 2026-11-27, M60, M61 and M62 shipped 2026-11-28); the Apple apps have none.
 
-**Can start today** (nothing gates them): [CLI 64a](cli/v0.2.2/apogee-update.md), [mod 2a](mod/v0.2.2/claude-code-plugin.md) and [mod 2b](mod/v0.2.2/mod-graphs-and-knowledge.md) (2a since CLI 58c shipped and 2b since CLI 58b shipped, both 2026-11-28); no maintenance item is left.
+**Can start today** (nothing gates them): [mod 2a](mod/v0.2.2/claude-code-plugin.md) and [mod 2b](mod/v0.2.2/mod-graphs-and-knowledge.md) (2a since CLI 58c shipped and 2b since CLI 58b shipped, both 2026-11-28); no maintenance item is left.
 
 ### The build order
 
@@ -24,7 +24,6 @@ Every item planned for this release, across every product, in the order the work
 
 | Step | Product | # | Item | Status | Waits on |
 |---|---|---|---|---|---|
-| 1 | CLI | 64a | [`apogee update` brings the installed binary to the latest release](cli/v0.2.2/apogee-update.md) | 🟢 | — |
 | 1 | Mod | 2a | [Apogee as a Claude Code plugin](mod/v0.2.2/claude-code-plugin.md) | 🟢 | — |
 | 1 | Mod | 2b | [The desktop mod shows graphs and knowledge records](mod/v0.2.2/mod-graphs-and-knowledge.md) | 🟢 | — |
 
@@ -34,11 +33,7 @@ Maintenance items are outside this order: they belong to no release (see [Any ti
 
 **Track 58, Claude aware of Apogee:** `apogee mcp serve` answers with 28 read-only tools since 58b added the graph and knowledge reads ([shipped 2026-11-28](../assistant/cli/MILESTONES.md#2026-11-28--mcp-serve-graphs-and-knowledge-backlog-item-58b-the-server-serves-graphs-and-knowledge-records)) and says what it is and what your setup holds since 58a ([shipped 2026-11-28](../assistant/cli/MILESTONES.md#2026-11-28--mcp-serve-introduces-itself-backlog-item-58a-the-server-introduces-itself)), so a host such as Claude Code knows when to use it. A coding host registers `mcp serve --profile knowledge` since 58c ([shipped 2026-11-28](../assistant/cli/MILESTONES.md#2026-11-28--mcp-serve-coding-host-profile-backlog-item-58c-a-lighter-tool-set-for-coding-hosts)): the same server without the file and git tools it has, 20 tools. Since 58d ([shipped 2026-11-28](../assistant/cli/MILESTONES.md#2026-11-28--mcp-serve-opt-in-refresh-backlog-item-58d-the-server-refreshes-what-the-person-lists)) a host refreshes what you list: `graph_update` re-parses a code graph listing `update`, with no model, and `collection_refresh` re-ingests the files a collection listing `ingest` records, through its local embedder -- neither ever reading a new path. The track is complete.
 
-**Track 64, self-update:** `apogee update`, the third install path beside the two installers, with a once-a-day notice, on by default on a terminal (your call, 2026-11-26).
-
-| # | Item | Status | Waits on |
-|---|---|---|---|
-| 64a | [`apogee update` brings the installed binary to the latest release](cli/v0.2.2/apogee-update.md) | 🟢 | — |
+**Track 64, self-update:** `apogee update` is the third install path beside the two installers since 64a ([shipped 2026-11-28](../assistant/cli/MILESTONES.md#2026-11-28--apogee-update-backlog-item-64a-the-installed-binary-brought-to-the-latest-release)): this platform's archive from the latest release, checked against the sha256 GitHub publishes, put in place of the binary, then the new binary's `check --fix` and `bootstrap`; `update --check` says whether one is out; and a once-a-day notice at a terminal, on by default (your call, 2026-11-26), off with `config set update.check false` or `APOGEE_NO_UPDATE_CHECK=1`. The track is complete, and nothing is left to build in the CLI's table.
 
 ### The mod ([queue](mod/README.md#v022))
 

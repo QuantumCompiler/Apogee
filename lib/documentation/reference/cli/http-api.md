@@ -1605,7 +1605,9 @@ and `serve --tools` names each such tool on startup (`-- runs unasked:`).
 The twin of `apogee config set <key> <value>` (52e). `{id}` is one of the
 plain scalars the CLI moves — `memory.recall`, `knowledge.auto_capture`,
 `ui.markdown`, `ui.thinking_display`, `attachments.graph`,
-`tools.search.provider`, `tools.search.url`, `tools.search.results` — and the
+`tools.search.provider`, `tools.search.url`, `tools.search.results`,
+`training.python` and, since 64a, `update.check` (the update notifier's
+switch) — and the
 body `{"value": …}`: a string, or a boolean or a whole number, which is the
 CLI's text (`false`, `7`). The same transform writes both, so the bytes are
 identical: the line replaced in place keeping its comment, else inserted into

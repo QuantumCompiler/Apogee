@@ -202,6 +202,7 @@ const std::vector<FixedRead>& fixed_reads() {
          [](const Config& c) { return one_per_line(c.tools.allowed_hosts); }},
         // What `config set` moves (52e), each read back as it is written.
         {"memory.recall", [](const Config& c) { return flag_word(c.memory.recall); }},
+        {"update.check", [](const Config& c) { return flag_word(c.update.check); }},
         {"knowledge.auto_capture",
          [](const Config& c) { return flag_word(c.knowledge.auto_capture); }},
         {"ui.markdown", [](const Config& c) { return flag_word(c.ui.markdown); }},

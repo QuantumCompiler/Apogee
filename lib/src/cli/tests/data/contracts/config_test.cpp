@@ -1117,6 +1117,15 @@ TEST_CASE("memory.recall is on unless the config turns it off", "[config][recall
     CHECK_THROWS_AS(load_text("memory: yes\n"), ConfigError);
 }
 
+TEST_CASE("update.check is on unless the config turns it off", "[config][update][64a]") {
+    // The notifier is on by default (the user's call, 2026-11-26).
+    CHECK(load_text("backends:\n  x:\n    type: mock\n").update.check);
+    CHECK(load_text("update: {}\n").update.check);
+    CHECK_FALSE(load_text("update:\n  check: false\n").update.check);
+    CHECK_THROWS_AS(load_text("update:\n  check: sometimes\n"), ConfigError);
+    CHECK_THROWS_AS(load_text("update: yes\n"), ConfigError);
+}
+
 TEST_CASE("attachments.graph is a method word, unset unless the config says one",
           "[config][attachments]") {
     using apogee::harness::AttachmentGraphMethod;

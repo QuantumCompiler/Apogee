@@ -934,6 +934,18 @@ struct MemoryConfig {
     bool recall = true;
 };
 
+/// The `update:` section (64a): the update notifier's switch, moved by
+/// `config set update.check false` (or the environment's
+/// `APOGEE_NO_UPDATE_CHECK=1`).
+struct UpdateConfig {
+    /// Whether, on an interactive terminal of the release channel, a command
+    /// ends by saying -- at most once a day -- that a newer release is out.
+    /// On by default (the user's call, 2026-11-26): the one automatic network
+    /// read Apogee makes, the release document's request, sending nothing of
+    /// the person's.
+    bool check = true;
+};
+
 /// Optional search roots that pre-populate path prompts. All optional; a
 /// missing value means "no default", not an error.
 struct PathsConfig {
@@ -1213,6 +1225,7 @@ struct Config {
     ToolsConfig tools;
     KnowledgeConfig knowledge;
     MemoryConfig memory;
+    UpdateConfig update;
     AttachmentsConfig attachments;
     UiConfig ui;
     TrainingConfig training;

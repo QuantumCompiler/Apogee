@@ -2538,6 +2538,13 @@ TEST_CASE("config set moves each allow-listed scalar in place, comments kept, as
                      "\n# Recall across chats.\nmemory:\n  recall: false   # on by default\n");
     CHECK_FALSE(apogee::harness::parse_config(off, "<test>").memory.recall);
 
+    // The notifier's switch (64a): a section of its own, appended, then moved.
+    const std::string quiet = set_scalar(kCommented, "update.check", "false");
+    CHECK(quiet.starts_with(kCommented));
+    CHECK_FALSE(apogee::harness::parse_config(quiet, "<test>").update.check);
+    CHECK(apogee::harness::parse_config(set_scalar(quiet, "update.check", "true"), "<test>")
+              .update.check);
+
     // A nested key: its block added at the end of its section, then moved in
     // place; its peers written beside it.
     std::string search = set_scalar(kCommented, "tools.search.url", "http://127.0.0.1:8888");

@@ -76,6 +76,8 @@ struct HeaderContext {
     std::string retry_after;
     std::string location;
     std::string content_type;
+    std::string rate_limit_remaining;
+    std::string rate_limit_reset;
 };
 
 /// The value of `line` when it is the header `field` (lowercase, colon
@@ -117,6 +119,10 @@ std::size_t header_callback(char* data, std::size_t size, std::size_t nmemb, voi
         context->location = std::string{*target};
     } else if (const auto type = header_value(line, "content-type:"); type.has_value()) {
         context->content_type = std::string{*type};
+    } else if (const auto left = header_value(line, "x-ratelimit-remaining:"); left.has_value()) {
+        context->rate_limit_remaining = std::string{*left};
+    } else if (const auto reset = header_value(line, "x-ratelimit-reset:"); reset.has_value()) {
+        context->rate_limit_reset = std::string{*reset};
     }
     return length;
 }
@@ -270,6 +276,8 @@ HttpResponse CurlTransport::send(const HttpRequest& request, const BodySink& sin
     }
     response.location = std::move(headers.location);
     response.content_type = std::move(headers.content_type);
+    response.rate_limit_remaining = std::move(headers.rate_limit_remaining);
+    response.rate_limit_reset = std::move(headers.rate_limit_reset);
     response.body_limit_exceeded = write.limit_exceeded;
     return response;
 }

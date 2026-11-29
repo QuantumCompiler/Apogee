@@ -15,7 +15,9 @@
 #include <utility>
 #include <vector>
 
+#include "cli/helpers.h"
 #include "cli/interrupt.h"
+#include "cli/update_notice.h"
 #include "cli/version_command.h"
 #include "contracts/paths.h"
 #include "contracts/suggested_command.h"
@@ -89,6 +91,7 @@ public:
 RootCommand::RootCommand(CommandRegistry registry, ShellEntry shell)
     : registry_{std::move(registry)},
       shell_{std::move(shell)},
+      update_host_{notice_host},
       app_{std::make_unique<CLI::App>(kDescription, "apogee")} {
     // Set before any subcommand exists: each takes its parent's formatter.
     app_->formatter(std::make_shared<StableHelpFormatter>());
@@ -306,6 +309,12 @@ int RootCommand::run(int argc, const char* const* argv) {
         // cancel SIGTERM caused reported as 143 (57g), whichever command
         // threw it.
         const int code = InterruptScope::exit_code(app_->exit(e));
+        // A command that ran and failed still ends as a command does (64a);
+        // a usage error, a help, a version or a stop is no command's end.
+        if (dynamic_cast<const CLI::RuntimeError*>(&e) != nullptr && code != kCancelled &&
+            code != kTerminated) {
+            after_command(*app_, argc, argv, update_host_);
+        }
         // A JSON face asked of a command that has none (28h): the refusal
         // names the commands that take one -- read from the parser itself,
         // so a new read joins the list the day it gains the flag.
@@ -321,7 +330,12 @@ int RootCommand::run(int argc, const char* const* argv) {
         return code;
     }
 
+    after_command(*app_, argc, argv, update_host_);
     return 0;
+}
+
+void RootCommand::set_update_host(std::function<std::unique_ptr<releases::ReleaseHost>()> host) {
+    update_host_ = std::move(host);
 }
 
 }  // namespace apogee::commands

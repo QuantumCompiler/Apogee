@@ -25,6 +25,7 @@ task
 train
 tui
 uninstall
+update
 version
 video
 voice

@@ -143,6 +143,10 @@ std::filesystem::path weight_hash_cache_path() {
     return cache_dir() / "weight-hashes.json";
 }
 
+std::filesystem::path update_check_path() {
+    return cache_dir() / "update-check.json";
+}
+
 std::filesystem::path training_dir() {
     return apogee_home() / "training";
 }

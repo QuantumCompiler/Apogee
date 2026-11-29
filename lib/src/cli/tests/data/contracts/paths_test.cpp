@@ -425,6 +425,9 @@ TEST_CASE("a root flag in force re-roots every layout row", "[paths][channels][c
         INFO(row.string());
         CHECK(under(row, apogee_home()));
     }
+    // The update notifier's record (64a) is a file of cache/, re-rooted with it.
+    CHECK(apogee::harness::update_check_path() ==
+          apogee::harness::cache_dir() / "update-check.json");
 }
 
 TEST_CASE("a channel flag in force roots the run at that channel's directory",

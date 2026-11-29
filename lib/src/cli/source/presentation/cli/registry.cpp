@@ -35,6 +35,7 @@
 #include "cli/train.h"
 #include "cli/tui_cmd.h"
 #include "cli/uninstall.h"
+#include "cli/update_cmd.h"
 #include "cli/version_command.h"
 #include "cli/video_cmd.h"
 #include "cli/voice_cmd.h"
@@ -111,6 +112,7 @@ CommandRegistry default_registry(ShellEntry shell) {
     registry.add(std::make_unique<TaskCommand>());
     registry.add(std::make_unique<TuiCommand>(std::move(shell)));
     registry.add(std::make_unique<UninstallCommand>());
+    registry.add(std::make_unique<UpdateCommand>());
     registry.add(std::make_unique<VersionCommand>());
     // Hidden: the shell-completion protocol, not a user-facing command.
     registry.add(std::make_unique<CompleteProtocolCommand>());

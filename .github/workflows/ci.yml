@@ -449,9 +449,11 @@ jobs:
       - uses: actions/checkout@v5
         if: needs.changes.outputs.cli == 'true'
 
-      - name: Install libcurl headers (Linux)
+      # zlib1g-dev: `apogee update` inflates its archive through the zlib
+      # libcurl already links (64a); named, never left to the runner image.
+      - name: Install libcurl and zlib headers (Linux)
         if: needs.changes.outputs.cli == 'true' && runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev
+        run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev zlib1g-dev
 
       - name: Set up the MinGW-w64 toolchain in MSYS2 (Windows)
         if: needs.changes.outputs.cli == 'true' && runner.os == 'Windows'
@@ -533,9 +535,11 @@ jobs:
       # Either way: the package action and the scripts live in the checkout.
       - uses: actions/checkout@v5
 
-      - name: Install libcurl headers (Linux)
+      # zlib1g-dev: `apogee update` inflates its archive through the zlib
+      # libcurl already links (64a); named, never left to the runner image.
+      - name: Install libcurl and zlib headers (Linux)
         if: needs.changes.outputs.cli == 'true' && runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev
+        run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev zlib1g-dev
 
       # `pacboy` prefixes each name for the environment: toolchain:p is
       # mingw-w64-ucrt-x86_64-toolchain in UCRT64 and

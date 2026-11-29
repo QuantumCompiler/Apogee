@@ -1,0 +1,60 @@
+{
+  "url": "https://api.github.com/repos/QuantumCompiler/Apogee/releases/0",
+  "html_url": "https://github.com/QuantumCompiler/Apogee/releases/tag/v0.2.1",
+  "tag_name": "v0.2.1",
+  "target_commitish": "stable",
+  "name": "v0.2.1",
+  "draft": false,
+  "prerelease": false,
+  "published_at": "2026-11-26T21:00:00Z",
+  "assets": [
+    {
+      "name": "apogee-macos-arm64.tar.gz",
+      "content_type": "application/gzip",
+      "state": "uploaded",
+      "size": 14444313,
+      "digest": "sha256:a1f20d9891b2ca36be527ed53a08d2fb34f190729c62b3765f65eb6e4ddf2079",
+      "browser_download_url": "https://github.com/QuantumCompiler/Apogee/releases/download/v0.2.1/apogee-macos-arm64.tar.gz"
+    },
+    {
+      "name": "apogee-windows-x64.zip",
+      "content_type": "application/zip",
+      "state": "uploaded",
+      "size": 18253241,
+      "digest": "sha256:d36256690a20eb0ae3f510ac8d259fcc42d7647e806e29a786cbe41f679f6dda",
+      "browser_download_url": "https://github.com/QuantumCompiler/Apogee/releases/download/v0.2.1/apogee-windows-x64.zip"
+    },
+    {
+      "name": "apogee-windows-arm64.zip",
+      "content_type": "application/zip",
+      "state": "uploaded",
+      "size": 13657021,
+      "digest": "sha256:104868d74a0b320490e0d5c26b4dc2770844454f72e94f41727b4779780255bd",
+      "browser_download_url": "https://github.com/QuantumCompiler/Apogee/releases/download/v0.2.1/apogee-windows-arm64.zip"
+    },
+    {
+      "name": "apogee-linux-x64.tar.gz",
+      "content_type": "application/gzip",
+      "state": "uploaded",
+      "size": 308966596,
+      "digest": "sha256:23cfda11ddc7e7b51f8e5119bcb5b781a273785aea75e071df6865c25f83611a",
+      "browser_download_url": "https://github.com/QuantumCompiler/Apogee/releases/download/v0.2.1/apogee-linux-x64.tar.gz"
+    },
+    {
+      "name": "apogee-linux-arm64.tar.gz",
+      "content_type": "application/gzip",
+      "state": "uploaded",
+      "size": 297568016,
+      "digest": "sha256:dbde0e4416e2419394e4915c3066ac98345694883afe614ab25cefc3f75e14b8",
+      "browser_download_url": "https://github.com/QuantumCompiler/Apogee/releases/download/v0.2.1/apogee-linux-arm64.tar.gz"
+    },
+    {
+      "name": "apogee-gui-darwin.zip",
+      "content_type": "application/zip",
+      "state": "uploaded",
+      "size": 6142430,
+      "digest": "sha256:5b212d36c113a09debec09f9ef1a7d0c2f6fbb7c1660d433249180f61af08e14",
+      "browser_download_url": "https://github.com/QuantumCompiler/Apogee/releases/download/v0.2.1/apogee-gui-darwin.zip"
+    }
+  ]
+}

@@ -111,6 +111,20 @@ endmacro()
 # statically, which is what lets the executable ship by itself.
 find_package(CURL REQUIRED)
 
+# zlib: found, never fetched -- the inflater libcurl already links (64a).
+#
+# `apogee update` unpacks a release archive in the binary -- the `.tar.gz`'s
+# gzip stream and a `.zip`'s deflated entry -- and takes the zlib curl itself
+# is built against on every target rather than a library of its own: the
+# SDK's on macOS, the system's on Linux (zlib1g, beside libcurl4), and on
+# MSYS2 the zlib package curl-winssl depends on. On MinGW it is taken static,
+# as curl is, so the executable still ships alone: FindZLIB would otherwise
+# hand the link the DLL's import library.
+if(MINGW)
+    set(ZLIB_USE_STATIC_LIBS ON)
+endif()
+find_package(ZLIB REQUIRED)
+
 # The two adjustments below set properties on curl's imported target, and
 # CURL::libcurl is not always that target: curl's own CURLConfig.cmake (a curl
 # built with CMake, which some packagers ship) makes it an ALIAS of
