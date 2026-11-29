@@ -81,6 +81,9 @@ TEST_CASE("the CLIs that print no list are read from the binary, never saved, an
           "claude-haiku-5-5", "claude-fable-5", "claude-opus-5"}) {
         CHECK(std::find(ids.begin(), ids.end(), id) != ids.end());
     }
+    // Deprecated 2026-11-23, left with v0.2.2 by the user's call: no new
+    // choice lands on a model that retires 2027-01-22.
+    CHECK(std::find(ids.begin(), ids.end(), "claude-opus-4-5") == ids.end());
     CHECK(claude->models.front().name == "Claude Fable 5.2");
     const ProviderRoster* gemini = known.roster_for("gemini-cli");
     REQUIRE(gemini != nullptr);

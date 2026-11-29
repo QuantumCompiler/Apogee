@@ -1318,7 +1318,7 @@ int serve_mcp(const RootContext& context, std::istream& in, std::ostream& out, s
     const CallableBackends callable =
         complete_backends(config, provider_metered_probe(config_path));
     for (const std::string& line : callable.left_out) {
-        err << "apogee mcp serve: " << line << "; it is not served\n";
+        err << house_voice("mcp serve") << line << "; it is not served\n";
     }
     std::vector<mcp::ServedCall> calls;
     if (!callable.backends.empty()) {
@@ -1329,7 +1329,7 @@ int serve_mcp(const RootContext& context, std::istream& in, std::ostream& out, s
     const RefreshableEntries refreshable =
         refreshable_entries(config, collection_embedder_probe(config_path));
     for (const std::string& line : refreshable.left_out) {
-        err << "apogee mcp serve: " << line << "; it is not served\n";
+        err << house_voice("mcp serve") << line << "; it is not served\n";
     }
     if (!refreshable.graphs.empty()) {
         calls.push_back(served_graph_update(context, refreshable.graphs, err));

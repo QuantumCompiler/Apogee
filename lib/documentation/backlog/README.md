@@ -14,9 +14,9 @@ The branch is `v0.2.2`; the last published release is [v0.2.1](https://github.co
 - **The Apple apps:** none in this release; their next is v0.2.4.
 - **The design:** none planned yet.
 
-Outside the release, no maintenance item is waiting: the last, the CLI's M62, shipped 2026-11-28 (2026-11-26, M48 split into M48 and M61 on 2026-11-27, M48, M49, M50, M51, M52, M53, M54, M55, M56, M57, M58 and M59 shipped 2026-11-27, M62 specced 2026-11-27, M60, M61 and M62 shipped 2026-11-28); the Apple apps have none.
+Outside the release, 2 maintenance items can be picked up any time: the CLI's M63 and M64, both specced 2026-11-28 from v0.2.2's pre-merge docs pass (M62, the last before them, shipped 2026-11-28); the Apple apps have none. Neither waits on another item, and neither waits on a decision from you.
 
-**Can start today:** nothing; no item of the release and no maintenance item is left.
+**Can start today** (nothing gates them): no item of the release is left, so only the maintenance items below that wait on nothing: the CLI's M63 and M64.
 
 ### The build order
 
@@ -29,17 +29,17 @@ Nothing of v0.2.2 is left to build in any product: the mod's 2b, the last, shipp
 
 Maintenance items are outside this order: they belong to no release (see [Any time: maintenance](#any-time-maintenance)).
 
-### The CLI ([queue](cli/README.md#v022))
+### The CLI ([queue](cli/README.md#index))
 
 **Track 58, Claude aware of Apogee:** `apogee mcp serve` answers with 28 read-only tools since 58b added the graph and knowledge reads ([shipped 2026-11-28](../assistant/cli/MILESTONES.md#2026-11-28--mcp-serve-graphs-and-knowledge-backlog-item-58b-the-server-serves-graphs-and-knowledge-records)) and says what it is and what your setup holds since 58a ([shipped 2026-11-28](../assistant/cli/MILESTONES.md#2026-11-28--mcp-serve-introduces-itself-backlog-item-58a-the-server-introduces-itself)), so a host such as Claude Code knows when to use it. A coding host registers `mcp serve --profile knowledge` since 58c ([shipped 2026-11-28](../assistant/cli/MILESTONES.md#2026-11-28--mcp-serve-coding-host-profile-backlog-item-58c-a-lighter-tool-set-for-coding-hosts)): the same server without the file and git tools it has, 20 tools. Since 58d ([shipped 2026-11-28](../assistant/cli/MILESTONES.md#2026-11-28--mcp-serve-opt-in-refresh-backlog-item-58d-the-server-refreshes-what-the-person-lists)) a host refreshes what you list: `graph_update` re-parses a code graph listing `update`, with no model, and `collection_refresh` re-ingests the files a collection listing `ingest` records, through its local embedder -- neither ever reading a new path. The track is complete.
 
-**Track 64, self-update:** `apogee update` is the third install path beside the two installers since 64a ([shipped 2026-11-28](../assistant/cli/MILESTONES.md#2026-11-28--apogee-update-backlog-item-64a-the-installed-binary-brought-to-the-latest-release)): this platform's archive from the latest release, checked against the sha256 GitHub publishes, put in place of the binary, then the new binary's `check --fix` and `bootstrap`; `update --check` says whether one is out; and a once-a-day notice at a terminal, on by default (your call, 2026-11-26), off with `config set update.check false` or `APOGEE_NO_UPDATE_CHECK=1`. The track is complete, and nothing is left to build in the CLI's table.
+**Track 64, self-update:** `apogee update` is the third install path beside the two installers since 64a ([shipped 2026-11-28](../assistant/cli/MILESTONES.md#2026-11-28--apogee-update-backlog-item-64a-the-installed-binary-brought-to-the-latest-release)): this platform's archive from the latest release, checked against the sha256 GitHub publishes, put in place of the binary, then the new binary's `check --fix` and `bootstrap`; `update --check` says whether one is out; and a once-a-day notice at a terminal, on by default (your call, 2026-11-26), off with `config set update.check false` or `APOGEE_NO_UPDATE_CHECK=1`. The track is complete. With it the CLI's v0.2.2 table is retired (the pre-merge docs pass, 2026-11-28): tracks 58 and 64 are recorded in [Milestone W](../assistant/cli/MILESTONES.md#milestone-w--the-mcp-client) and [Milestone K](../assistant/cli/MILESTONES.md#milestone-k--the-install-contract).
 
-### The mod ([queue](mod/README.md#v022))
+### The mod ([queue](mod/README.md#index))
 
-**Track 2, Claude aware of Apogee:** the server reaches Claude through both hosts. In Claude Code since 2a ([shipped 2026-11-28](../assistant/mod/MILESTONES.md#2026-11-28--claude-code-plugin-backlog-item-2a-apogee-as-a-claude-code-plugin-from-this-repositorys-marketplace)): `/plugin marketplace add QuantumCompiler/Apogee`, then `/plugin install apogee@apogee`, installs Apogee's plugin, which registers `apogee mcp serve --profile knowledge` and a skill saying when to use it. Your first live install, on `apogee-dev` through the plugin's dev variant, is still to come. In the desktop app since 2b ([shipped 2026-11-28](../assistant/mod/MILESTONES.md#2026-11-28--mod-graphs-and-knowledge-backlog-item-2b-the-desktop-mod-shows-graphs-and-knowledge-records)): `/apogee graphs` lists every graph with its kind and size, `/apogee knowledge <question>` shows the five records that best answer it with their branch and date, and the pane's Knowledge section shows the graphs and the five newest records, each over the CLI's own documents and saying, on a binary without 58b, that it is too old and how to update it. Your live look in the desktop app is still to come. The track is complete, and nothing is left to build in the mod's table.
+**Track 2, Claude aware of Apogee:** the server reaches Claude through both hosts. In Claude Code since 2a ([shipped 2026-11-28](../assistant/mod/MILESTONES.md#2026-11-28--claude-code-plugin-backlog-item-2a-apogee-as-a-claude-code-plugin-from-this-repositorys-marketplace)): `/plugin marketplace add QuantumCompiler/Apogee`, then `/plugin install apogee@apogee`, installs Apogee's plugin, which registers `apogee mcp serve --profile knowledge` and a skill saying when to use it. Your first live install, on `apogee-dev` through the plugin's dev variant, is still to come. In the desktop app since 2b ([shipped 2026-11-28](../assistant/mod/MILESTONES.md#2026-11-28--mod-graphs-and-knowledge-backlog-item-2b-the-desktop-mod-shows-graphs-and-knowledge-records)): `/apogee graphs` lists every graph with its kind and size, `/apogee knowledge <question>` shows the five records that best answer it with their branch and date, and the pane's Knowledge section shows the graphs and the five newest records, each over the CLI's own documents and saying, on a binary without 58b, that it is too old and how to update it. Your live look in the desktop app is still to come. The track is complete, and nothing is left to build in the mod's table. With 2b the track is complete and the mod's v0.2.2 table is retired (the pre-merge docs pass, 2026-11-28); its record is [Milestone B](../assistant/mod/MILESTONES.md#milestone-b--claude-aware-of-apogee).
 
-**One step is yours, still open from v0.2.1.** The merge ruleset that makes CI gate merges into `stable` is not in force yet (`required-checks.py --verify`, 2026-11-26: "there is no 'Stable: CI must pass' ruleset"). `lib/scripts/required-checks.py --pr 12 --apply` creates it from v0.2.1's pull request, the mod's two jobs, `what changed (mod)` and `build mod`, among its required checks ([the ROADMAP line](../assistant/cli/ROADMAP.md#v021--the-mods-cli-siblings-track-54-apogee-in-xcode-track-56-and-the-second-bug-sweep-track-57-released-2026-11-26--release-notes)).
+**One step is yours, still open from v0.2.1.** The merge ruleset that makes CI gate merges into `stable` is not in force yet (`required-checks.py --verify`, 2026-11-26 and again 2026-11-28 at v0.2.2's pre-merge docs pass: "there is no 'Stable: CI must pass' ruleset"). `lib/scripts/required-checks.py --pr 12 --apply` creates it from v0.2.1's pull request, the mod's two jobs, `what changed (mod)` and `build mod`, among its required checks ([the ROADMAP line](../assistant/cli/ROADMAP.md#v021--the-mods-cli-siblings-track-54-apogee-in-xcode-track-56-and-the-second-bug-sweep-track-57-released-2026-11-26--release-notes)).
 
 ### Ties to later releases
 
@@ -51,6 +51,8 @@ Maintenance items aren't tied to a release; any one can be picked up by name.
 
 | Product | # | Item | Status | Waits on |
 |---|---|---|---|---|
+| CLI | M63 | [The Gemini CLI's models are read from the CLI where it lists them](cli/maintenance/the-gemini-cli-lists-its-own-models.md) | 🟢 | — |
+| CLI | M64 | [`--mcp-serve` offers only what its verb takes](cli/maintenance/mcp-serve-offers-what-its-verb-takes.md) | 🟢 | — |
 
 ## Later releases
 

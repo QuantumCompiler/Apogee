@@ -39,12 +39,13 @@ struct BuiltInModel {
 
 /// Claude Code prints no model list, so Apogee carries Anthropic's: every
 /// model its models overview listed as current or still available on
-/// 2026-11-22 (platform.claude.com/docs/en/models/overview), by Claude API
-/// id -- the 4.6 generation and later dateless, the 4.5 models by the aliases
-/// the API keeps for their dated snapshots. A new model is a row here, a
-/// retired one a deletion; the CLI hands any id to the API, which is the
-/// judge.
-constexpr std::string_view kClaudeCodeReviewed{"2026-11-22"};
+/// 2026-11-28 (platform.claude.com/docs/en/models/overview), by Claude API
+/// id -- the 4.6 generation and later dateless, Haiku 4.5 by the alias the
+/// API keeps for its dated snapshot. A new model is a row here, a retired
+/// one a deletion; the CLI hands any id to the API, which is the judge.
+/// Opus 4.5, deprecated 2026-11-23 (it retires 2027-01-22), left with
+/// v0.2.2 by the user's call, so no new choice lands on it.
+constexpr std::string_view kClaudeCodeReviewed{"2026-11-28"};
 constexpr std::array kClaudeCodeModels{
     BuiltInModel{"claude-fable-5-2", "Claude Fable 5.2"},
     BuiltInModel{"claude-fable-5-1", "Claude Fable 5.1"},
@@ -58,15 +59,16 @@ constexpr std::array kClaudeCodeModels{
     BuiltInModel{"claude-opus-4-7", "Claude Opus 4.7"},
     BuiltInModel{"claude-opus-4-6", "Claude Opus 4.6"},
     BuiltInModel{"claude-sonnet-4-6", "Claude Sonnet 4.6"},
-    BuiltInModel{"claude-opus-4-5", "Claude Opus 4.5"},
     BuiltInModel{"claude-haiku-4-5", "Claude Haiku 4.5"},
 };
 
 /// The Gemini CLI prints no model list either; it has aliases it maps to its
 /// current models itself (`GEMINI_MODEL_ALIAS_*`, Gemini CLI 0.46.0). `auto`
 /// is the CLI with no `--model` at all -- the entry as configured -- so it is
-/// not listed.
-constexpr std::string_view kGeminiCliReviewed{"2026-11-22"};
+/// not listed. Gemini CLI 0.67.0 and later print their models (`gemini
+/// models list`, ADR 0009's rule 3): CLI-M63 queues the listing; until it
+/// ships these aliases stay, reviewed 2026-11-28.
+constexpr std::string_view kGeminiCliReviewed{"2026-11-28"};
 constexpr std::array kGeminiCliModels{
     BuiltInModel{"pro", "Gemini CLI's pro alias"},
     BuiltInModel{"flash", "Gemini CLI's flash alias"},

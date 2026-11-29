@@ -220,7 +220,7 @@ npm ci                                   # TypeScript 6.0.3 into node_modules/, 
 npm run check                            # the six below, in order; exit 0 when the mod is sound
 npm run typecheck                        # tsc -p . (against vendor/claude-code, no engine needed)
 npm run layering                         # the layering check over the tree: "layering: N files and M imports hold ADR 0001"
-npm run test:node                        # node --test "tests/**/*.test.mjs": the check's planted violations, the pipeline's proofs
+npm run test:node                        # node --test "tests/**/*.test.mjs": the check's planted violations, the pipeline's proofs, the Claude Code plugin's check
 npm run validate                         # claude plugin validate --strict .
 npm run validate:claude-code             # the same over claude-code/, claude-code/dev and the root marketplace
 npm run test:plugin                      # claude plugin test .: every tests/**/*.test.ts(x), hermetic

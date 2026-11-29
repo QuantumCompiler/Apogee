@@ -570,8 +570,8 @@ own permissions. Since 58c, `--profile` chooses what the server serves:
 
 | Profile | Native toolsets served | Left out | Tools |
 |---|---|---|---|
-| `all` (the default) | `fs`, `git`, `notes`, `rag`, `graph` | none | 28, and `complete` where listed (24 on the Windows build, which serves no git read) |
-| `knowledge` | `notes`, `rag`, `graph` | `fs` and `git`: `read_file`, `list_directory`, `search_files`, `grep_files`, `git_status`, `git_log`, `git_diff`, `git_show` | 20, and `complete` where listed, on every build |
+| `all` (the default) | `fs`, `git`, `notes`, `rag`, `graph` | none | 28, and `complete`, `graph_update` and `collection_refresh` where listed (24 on the Windows build, which serves no git read) |
+| `knowledge` | `notes`, `rag`, `graph` | `fs` and `git`: `read_file`, `list_directory`, `search_files`, `grep_files`, `git_status`, `git_log`, `git_diff`, `git_show` | 20, and `complete`, `graph_update` and `collection_refresh` where listed, on every build |
 
 In Claude Code, Apogee's plugin registers `apogee mcp serve --profile
 knowledge` for you, with a skill saying when to use it (the mod's 2a,
@@ -580,7 +580,8 @@ lines).
 
 Under `knowledge` the server serves the notes reads, `search_documents` and
 the collection reads, the four graph tools, all eleven reads above and
-`complete` where your config lists it. The rules:
+`complete`, `graph_update` and `collection_refresh` where your config lists
+them. The rules:
 
 - **A profile only leaves out whole toolsets.** Every tool it keeps is the
   full set's own: the same name, description and schema, in the same place,

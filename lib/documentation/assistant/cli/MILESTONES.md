@@ -3017,7 +3017,7 @@ The specced premise of class 1, that the scripts enumerate what they remove, was
 
 **Not done:**
 - **The first real update is the user's**: `apogee update` from the release this ships in to the one after it. No test or probe ran one against `~/.local/bin`, `~/.apogee` or `~/.apogee-dev`, and none looked a release up on GitHub.
-- **The local Windows rehearsal needs zlib** (ruled above): `cross-windows.sh`'s curl prefix holds none, so `make pr-ci`'s cross-build of this tree fails until it gains a static zlib.
+- **The local Windows rehearsal's zlib, written but not run** (the pre-merge docs pass, 2026-11-28, the user's call): `cross-windows.sh` now builds a static zlib (`v1.3.1`, `libzlibstatic.a`) into its prefix after its curl; the user's next `make pr-ci` is its first run, since the script clones and builds from GitHub.
 - **CI has not run this**, nor `make pr-ci` or the whole-tree `make lint`; the Windows cases (the aside replacement, the `.zip` path in a real run) run on CI's Windows rows only.
 - **No live notifier**: it was driven over seams and its gates, never at a real terminal against GitHub.
 - **The next release's notes** drop "No self-update yet" when they are drafted.
@@ -7096,6 +7096,8 @@ Both are "serve the reads the CLI already has": one seam, `status_reads`, and on
 - **Scans.** Homebrew clang-format 22 over the 22 changed C++ files: `--dry-run --Werror` clean. The MinGW scan over the 14 changed `.cpp` files: 0 with errors, 0 warnings of ours.
 - **The gate**, run on the final tree (2026-11-28, from 15:18), `lib/scripts/cicd.sh --app cli --test`, with nothing else running: exit 0. **4,875 ctest cases**, 4,871 passed and the same four skipped by platform as 58c's run -- sixteen more than its 4,859 -- in 727 s.
 
+- **Revised 2026-11-28, at v0.2.2's pre-merge docs pass:** `mcp serve`'s start-up lines for a listing it leaves out (54b's calls and these refreshes) take the shared prefix, `house_voice("mcp serve")`, instead of a hand-written `apogee mcp serve: `, so the house voice's literal stays in one place (the notes invariant's Code Style rule). They still go to the server's own stderr stream, which `say_note` (writing `std::cerr`) cannot reach in the tests' injected server.
+
 **Not done:**
 - **CI has not run this**, nor `make pr-ci` or the whole-tree `make lint`.
 - **No live pass in a real MCP host**, and no check on `apogee-dev`: list a graph with `apogee-dev graph build <name> --mcp-serve update`, register `apogee-dev mcp serve` (an entry `apogee-dev mcp presets` prints) in Claude Code, and ask it to refresh the graph after an edit. This run drove no host; the external clients, the in-process server and the probe stand in.
@@ -9662,6 +9664,12 @@ Both `...Reviewed` dates moved to 2026-10-19.
 - The installed Gemini CLI, still 0.46.0, aliases `pro`, `flash` and `flash-lite` beside `auto`.
 
 Both `...Reviewed` dates moved to 2026-11-22, and the roster test names `claude-fable-5-2` and holds it first (it failed on the old list before the row went in). Not done: the recipe's one-turn proof, `apogee complete -m claude-fable-5-2 "Reply with OK"`, spends a turn on the user's subscription, so it is the user's.
+
+**Reviewed 2026-11-28, at v0.2.2's pre-merge docs pass**, since that branch touched the backends (58's served reads, M58's metered mock embedder seam in `factory.cpp`, the adapters) and completion (M36's kinds, M37–M42's stubs). Claude Code's list lost one row, and the Gemini CLI's rows are unchanged but its vendor now lists its models:
+- Anthropic's deprecations page has **Claude Opus 4.5** (`claude-opus-4-5`) deprecated on 2026-11-23, retiring 2027-01-22 with its alias, `claude-opus-5-5` its recommended successor. By the recipe a still-available model stays until it retires; **the user's call (2026-11-28) drops it now**, so v0.2.2 offers no new choice a model about to go. 13 ids are carried; the other 13 rows are Active, and Haiku 4.5 is Active (legacy) with no deprecation notice yet. Sonnet 4.5 (retiring 2026-11-30) and the Mythos models (verification required; Mythos 5.2 now prints `claude-mythos-5-2`) stay out. Claude Code still prints no model list (its changelog read through 2.1.332).
+- The Gemini CLI's aliases are still `pro`, `flash` and `flash-lite` beside `auto` (the installed 0.46.0 and upstream `main`). But Gemini CLI 0.67.0 (2026-11-04) added `gemini models list` (PR #29880), so ADR 0009's rule 3 now applies: the carried list goes and `CatalogListing` comes. It lists real model ids, not these aliases, behind the CLI's login refresh. By the user's call it is queued as **CLI-M63**, and the aliases stay until it ships. The recipe's source, the installed CLI's constants, missed it because the installed CLI predates it.
+
+Both `...Reviewed` dates moved to 2026-11-28, and the roster test pins `claude-opus-4-5` out of the carried list (written with the change, not watched failing first: it is one row of data).
 
 ### 2026-10-10 — `models-list-sections` (backlog item 36): cloud by provider, local by format
 

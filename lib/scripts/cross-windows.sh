@@ -16,13 +16,16 @@
 # ninja and pkg-config. The runner's libcurl is MSYS2's, which a Mac has no
 # copy of, so a static libcurl with Schannel is built here once, from curl's
 # source at a pinned tag, into $APOGEE_CROSS_DIR (default
-# ~/.cache/apogee/cross/windows-x64), and kept.
+# ~/.cache/apogee/cross/windows-x64), and kept -- and a static zlib beside it
+# (64a: `apogee update` inflates its archive through zlib, which the runner
+# gets from MSYS2's package and Homebrew's MinGW ships none of).
 #
 # Exit status: the build's, or 3 when the toolchain is missing -- pr-ci.sh
 # reports that as skipped, saying how to install it.
 set -euo pipefail
 
 CURL_TAG="curl-8_11_1"
+ZLIB_TAG="v1.3.1"
 TRIPLE="x86_64-w64-mingw32"
 
 log() { printf '[cross-windows] %s\n' "$*"; }
@@ -101,6 +104,23 @@ if [ ! -f "$prefix/lib/libcurl.a" ] || [ "$(cat "$prefix/.tag" 2>/dev/null)" != 
     cmake --build "$dir/curl-build" -j "$JOBS" >>"$dir/curl.log" 2>&1 || die "building curl failed (see $dir/curl.log)"
     cmake --install "$dir/curl-build" >>"$dir/curl.log" 2>&1 || die "installing curl failed (see $dir/curl.log)"
     printf '%s\n' "$CURL_TAG" >"$prefix/.tag"
+fi
+
+# zlib for Windows, once, after curl (whose rebuild clears the prefix): static,
+# found by the CLI's find_package(ZLIB) with ZLIB_USE_STATIC_LIBS, as the
+# runner's static libz is (cmake/ApogeeDependencies.cmake).
+if [ ! -f "$prefix/lib/libzlibstatic.a" ] || [ "$(cat "$prefix/.zlib-tag" 2>/dev/null)" != "$ZLIB_TAG" ]; then
+    log "building a static zlib ($ZLIB_TAG) for Windows into $prefix"
+    rm -rf "$dir/zlib-src" "$dir/zlib-build"
+    git clone --quiet --depth 1 --branch "$ZLIB_TAG" https://github.com/madler/zlib.git "$dir/zlib-src"
+    cmake -S "$dir/zlib-src" -B "$dir/zlib-build" -G Ninja \
+        -DCMAKE_TOOLCHAIN_FILE="$toolchain" -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX="$prefix" -DZLIB_BUILD_EXAMPLES=OFF \
+        >"$dir/zlib.log" 2>&1 || die "configuring zlib failed (see $dir/zlib.log)"
+    cmake --build "$dir/zlib-build" -j "$JOBS" >>"$dir/zlib.log" 2>&1 || die "building zlib failed (see $dir/zlib.log)"
+    cmake --install "$dir/zlib-build" >>"$dir/zlib.log" 2>&1 || die "installing zlib failed (see $dir/zlib.log)"
+    [ -f "$prefix/lib/libzlibstatic.a" ] || die "zlib installed no libzlibstatic.a into $prefix/lib (see $dir/zlib.log)"
+    printf '%s\n' "$ZLIB_TAG" >"$prefix/.zlib-tag"
 fi
 
 # The runner's preset, with the compilers named again: a preset's cache entry
