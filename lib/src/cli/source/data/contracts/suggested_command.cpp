@@ -89,11 +89,12 @@ std::string shell_word(std::string_view word, CommandShell shell) {
         return std::string{word};
     }
     const bool powershell = shell == CommandShell::PowerShell;
-    // PowerShell takes any string argument whose value is `--%` as its
-    // stop-parsing token, quoted or not (its parser compares the token's
-    // value): only an expression reaches the program as the word.
+    // PowerShell never passes a string whose value is `--%` to a native
+    // program: its parser takes such a token as stop-parsing however it is
+    // quoted, and its native binder drops any argument of that value. An
+    // array of the one word is neither a string token nor a string value.
     if (powershell && word == "--%") {
-        return "('--%')";
+        return "@('--%')";
     }
     if (double_quotable(word) && !(powershell && (holds_any(word, kPowerShellDoubleQuotes) ||
                                                   holds_any(word, kPowerShellSingleQuotes)))) {

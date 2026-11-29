@@ -52,8 +52,8 @@ enum class CommandShell : std::uint8_t { Posix, PowerShell };
 ///   `A-Za-z0-9_./:@%+=,-`, and it does not start with `=` (zsh's command
 ///   path) -- under PowerShell also no `,` (its array operator), no
 ///   leading `@` (its splat), and never `--%` (its stop-parsing token,
-///   which it takes by value however it is quoted, so it is written as the
-///   expression `('--%')`);
+///   which it drops by value however it is quoted, so it is written as the
+///   array `@('--%')`);
 /// - `""` for the empty word;
 /// - double quotes when it holds no `$`, backtick, `"`, `!` (an interactive
 ///   bash's and zsh's history) or control character, no doubled backslash

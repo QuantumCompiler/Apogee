@@ -145,7 +145,11 @@ The two GCCs ran with code generation, so their flow-based warnings show.
 
 **Why.** The v0.2.2 pull request's first run ([#13](https://github.com/QuantumCompiler/Apogee/pull/13), run 46298654786) failed every unit-test row: 3 cases on macOS and both Linux rows, 14 on both Windows rows. Every row built and linked, 64a's zlib on all five targets. The local gate builds with llama.cpp and has no `pwsh`, and `make pr-ci` cross-builds Windows without running its tests, so these were found from the run's logs.
 
-- [x] **`--%` reaches a native command as the word** (CLI-M48's renderer). The `pwsh` replay, run for the first time on CI's Linux and macOS rows, read `apogee graph build -- "--%"` as `[graph][build][--]`, under Standard and Legacy passing alike. PowerShell's parser takes any string argument whose value is `--%` as its stop-parsing token, however it is quoted: `Parser.cs` compares the token's `Value` with `VERBATIM_ARGUMENT`. So no quoting reaches the program, and `shell_word` now writes the word, under PowerShell only, as the expression `('--%')`, whose value no token check reads. POSIX renderings are unchanged.
+- [x] **`--%` reaches a native command as the word** (CLI-M48's renderer). The `pwsh` replay, run for the first time on CI's Linux and macOS rows, read `apogee graph build -- "--%"` as `[graph][build][--]`, under Standard and Legacy passing alike. PowerShell drops the word by its value at two places, however it is quoted:
+  - its parser takes any string token whose `Value` is `--%` as the stop-parsing token (`Parser.cs`, `VERBATIM_ARGUMENT`);
+  - its native binder skips any argument whose value is the string `--%` (`NativeCommandParameterBinder.cs`, `BindParameters`).
+
+  The first fix, the expression `('--%')`, got past the parser and not the binder: the next run (46307517092) read it as `[graph][build][--]` too. `shell_word` now writes the word, under PowerShell only, as the array `@('--%')`. That is neither a string token nor a string value, and the binder passes each element of an array as its own word. POSIX renderings are unchanged.
 - [x] **CLI-M64's offer in a build without llama.cpp.** The unit-test rows build with `-DAPOGEE_ENABLE_LLAMA=OFF`. There a llamacpp provider cannot be built, so whether it bills cannot be asked, and the verb refuses `--mcp-serve complete` on such an entry (unknown counts as billed). The offer, which asks the verb's own rule, rightly left it out. The two cases now expect `complete` for the llama.cpp entry only where `llama_available()`, and the rule's refusal in its own words elsewhere.
 - [x] **The Windows rows' other 12 cases were the tests', each held to what the code does there:**
   - a store whose name holds a newline (CLI-M46's one-line note): Windows names no file with a control character in it, so that half runs off Windows;
@@ -162,7 +166,7 @@ The two GCCs ran with code generation, so their flow-based warnings show.
 - a source tree a hand-written config spells with `\` is not matched by `graph build --source` naming the same folder, which refuses it as a second tree of the same name;
 - an agent's files are named with mixed separators (`…\home\prompts/late.txt`), the entry's relative path joined to the home.
 
-**Verified.** On this Mac, a build as CI's unit-test rows make it (`-DAPOGEE_ENABLE_LLAMA=OFF`, `apogee_tests` run alone from an empty folder): 4,881 cases, 4,848 passed and 33 skipped, where the run's macOS row had 4,845 and 3 failed. `lib/scripts/cicd.sh --app cli --test`: 4,950 tests, every one passed but the four platform skips as before (the two PowerShell cases, no `pdftotext`, the extended-attribute guard), with no compiler warning of ours. A MinGW `-Wall -Wextra` syntax pass over the ten changed C++ files is clean. The `pwsh` replay and the Windows rows are the next run's.
+**Verified.** On this Mac, a build as CI's unit-test rows make it (`-DAPOGEE_ENABLE_LLAMA=OFF`, `apogee_tests` run alone from an empty folder): 4,881 cases, 4,848 passed and 33 skipped, where the run's macOS row had 4,845 and 3 failed. `lib/scripts/cicd.sh --app cli --test`: 4,950 tests, every one passed but the four platform skips as before (the two PowerShell cases, no `pdftotext`, the extended-attribute guard), with no compiler warning of ours. A MinGW `-Wall -Wextra` syntax pass over the ten changed C++ files is clean. The next run (46307517092, at 33fe7aed) passed `unit tests windows-arm64` whole, its 14 cases with it; on macOS and Linux arm64 only the `pwsh` replay failed, on `('--%')`, fixed as above. With `@('--%')`, the renderer's suite passes here and the `pwsh` replay is the run after that's.
 
 ---
 
@@ -3755,7 +3759,7 @@ The item was specced whole, then split on 2026-11-27: this pass is the renderer,
   - **The `pwsh` case asserts Standard passing**: `--` and `""` must reach the program. It warns what Legacy passing changes without asserting it, since Windows PowerShell 5.1 drops an empty argument (CLI-M37's record).
   - **`mcp_create_line` is empty without an interpreter**, as its arguments are; no caller asks it then.
   - **PowerShell's typographic quotes and `--%`** (found by the review). Under PowerShell, a word holding `“ ” „` or `‘ ’ ‚ ‛` is single-quoted, with each single one doubled as `'` is. `--%`, PowerShell's stop-parsing token, is never bare. POSIX renderings are unchanged.
-    - *Revised 2026-11-29 ([v0.2.2's pull-request run](#2026-11-29--v022s-pull-request-run-one-rendering-fix-and-the-tests-held-to-every-build)):* quoted was not enough. PowerShell takes any string argument whose value is `--%` as the token, so `"--%"` never reached the program; it is written `('--%')`.
+    - *Revised 2026-11-29 ([v0.2.2's pull-request run](#2026-11-29--v022s-pull-request-run-one-rendering-fix-and-the-tests-held-to-every-build)):* quoted was not enough. PowerShell drops any string whose value is `--%`, so `"--%"` never reached the program; it is written `@('--%')`.
   - **`set_backend_command` is removed** (found by the review). The doors build parts, and a string to append flags to would put an option after a rendered `-- <name>`.
 
 **Verified.**
