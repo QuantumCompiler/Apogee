@@ -6,7 +6,7 @@ The architecture reference for the Claude plugin. The contributor entry point is
 
 ## Layout
 
-As built by the scaffold (1a, 2026-11-21) and grown by the tools, slash commands and status line (1b, 2026-11-21), the pane (1c, 2026-11-21) and the pipeline (1d, 2026-11-21; [MILESTONES](MILESTONES.md#milestone-a--the-mod-is-born)), per [ADR 0001](../../adrs/mod/layer-enforcement.md) (four layers, dependencies down; a package is a folder `src/<layer>/<package>/`, its tests at `tests/<layer>/<package>/`):
+As built by the scaffold (1a, 2026-11-21) and grown by the tools, slash commands and status line (1b, 2026-11-21), the pane (1c, 2026-11-21) and the pipeline (1d, 2026-11-21; [MILESTONES](MILESTONES.md#milestone-a--the-mod-is-born)), with the Claude Code plugin beside them (2a, 2026-11-28; [below](#the-claude-code-plugin-2a)), per [ADR 0001](../../adrs/mod/layer-enforcement.md) (four layers, dependencies down; a package is a folder `src/<layer>/<package>/`, its tests at `tests/<layer>/<package>/`):
 
 ```
 lib/src/mod/
@@ -16,6 +16,13 @@ lib/src/mod/
   hooks/register.tsx                  the composition root: every on(...) (session.start, command.run for
                                       /apogee, ui.render for the pane, tool.run for mcp__apogee__*), the options
                                       read once, $ handed down
+  claude-code/                        the Claude Code plugin (2a), static files outside the layers: no hooks
+                                      module, no build, never in the zip (below)
+    .claude-plugin/plugin.json        its manifest: name apogee, version lib/release/VERSION's
+    .mcp.json                         its one server: apogee mcp serve --profile knowledge, the apogee on PATH
+    skills/apogee/SKILL.md            when to reach for Apogee: the situations, each with its tools
+    dev/                              the dev variant: the same plugin naming apogee-dev, beside its own
+                                      marketplace (apogee-dev); its skill a copy, held byte for byte
   types/index.d.ts                    the contract: the $.state values (apogee.binary, .tools, .jobs, .status,
                                       .pane) and the document shapes the pane keeps
   src/infrastructure/discovery/       finding the binary: candidates, locate, the install hints
@@ -52,6 +59,8 @@ lib/src/mod/
                                       recorded.ts (recorded documents), handmade.ts (hand-made ones)
   tests/<layer>/<package>/*.test.ts   claude plugin test's hermetic tests
   tests/architecture/layering/        the layering check (check.mjs) and its planted violations, run by node
+  tests/claude-code/                  the Claude Code plugin's check, run by node (plugin.test.mjs), over
+                                      recorded/: mcp serve --profile knowledge's listings, mcp presets' self row
   tests/pipeline/                     the pipeline's proofs, run by node: changed.test.mjs (changed.sh mod),
                                       workflow.test.mjs (mod.yml parsed and held to its shape, its gate and
                                       install steps run), package.test.mjs (the zip read back by unzip),
@@ -62,6 +71,8 @@ lib/src/mod/
   package.json, package-lock.json     the checks' toolchain: typescript 6.0.3 and the npm scripts
   tsconfig.json                       the API header's options; includes vendor/claude-code, hooks, src, types, tests
 ```
+
+Outside this folder, at the repository's root, `.claude-plugin/marketplace.json` is the marketplace that serves the Claude Code plugin.
 
 Not in git: `node_modules/`; `build/`, where `npm run package` writes the zip; and `.claude-plugin/types/`, the declarations the engine lays beside the mod each time it loads it from a folder. The mod's tsconfig never includes that folder, so a loaded mod's two copies do not collide.
 
@@ -129,6 +140,43 @@ Each document not read yet is `Reading <document>…`; one that failed is the co
 
 **Its tests** loop over `terminal` and `desktop` (`tests/support/pane.ts`'s `SURFACES`, as reference.md advises), the machine answering `$.ui.open` and `$.ui.panes()`; a test hides the pane by its row or closes it by emptying the list.
 
+## The Claude Code plugin (2a)
+
+`claude-code/` is Apogee for Claude Code: a plugin of static files (2a, 2026-11-28), the Claude Code half of the user's "both hosts" call, beside the desktop mod above. It has no hooks module, no TypeScript and no build, so ADR 0001's layers have nothing to hold there; the layering check does not read it, and the zip leaves it out. It shares no code with the desktop mod.
+
+| File | What it is |
+|---|---|
+| `.claude-plugin/plugin.json` | `name` `apogee`, `version` (always `lib/release/VERSION`'s), a description, the author and the repository's MIT license. No hooks, commands, agents, options or engine floor. |
+| `.mcp.json` | One server, `apogee`: `"command": "apogee"`, `"args": ["mcp", "serve", "--profile", "knowledge"]`. That is the coding host's entry `apogee mcp presets` prints (`self`'s `coding_host_entry`, the CLI's 58c), its name and argv exactly; the entry's command is the binary's own path, and the plugin's is the `apogee` on the person's `PATH`. The profile leaves out the 8 file and git tools Claude Code has of its own, and the server introduces itself with the person's inventory each time it starts (the CLI's 58a). |
+| `skills/apogee/SKILL.md` | When to reach for Apogee: the person's indexed documents and decisions (`search_documents`, `knowledge_query`), how code in a project they built a graph of connects (`graph_query`, `graph_path`, `graph_explain`), their local models (`models_status`), and what exists now (`list_collections`, `list_graphs`, `knowledge_list`); then, under **Only where the server offers them**, a bounded side task for a local model (`complete`, the CLI's 54b) and a listed graph's or collection's refresh (`graph_update`, `collection_refresh`, 58d). It names tools and situations only, never what the person has: that is the server's introduction. Its code spans are tool names only (and the server's), so the check reads each one as a claim. |
+| `dev/` | The dev variant: the same manifest, its description naming `apogee-dev`; `.mcp.json` naming `apogee-dev` with the same argv; the skill, copied byte for byte; and `.claude-plugin/marketplace.json`, a marketplace named `apogee-dev` whose one plugin is the folder itself (`"source": "./"`). The repository's marketplace never lists it. It is a whole plugin because a manifest's `mcpServers` adds to the folder's `.mcp.json` rather than replacing it, a `skills` path must start with `./` and may not climb out of the folder, and `validate --strict` fails a linked folder. |
+
+**The marketplace.** `.claude-plugin/marketplace.json` at the repository's root is named `apogee`, owned by `QuantumCompiler`, and lists one plugin: `apogee`, at `./lib/src/mod/claude-code`, its description the manifest's and its version left to the manifest (at install the manifest's wins, and validate warns when an entry's differs). `/plugin marketplace add QuantumCompiler/Apogee` reads it from the repository's default branch, `stable`, so a release's merge is the plugin's release and there is no separate artifact; `/plugin install apogee@apogee` then installs it (on Claude Code 2.1.275 or later, `/plugin install apogee --marketplace QuantumCompiler/Apogee` does both, the validator's advice).
+
+**The check** (`tests/claude-code/plugin.test.mjs`, 8 tests under `npm run test:node`, so every runner keeps it), hermetic:
+- the folder holds exactly the seven files above: static files only, no slash command, hook or status line;
+- the manifest is `apogee` at `lib/release/VERSION`'s version and declares no component of its own;
+- `.mcp.json` is one server, `apogee`, `command` and `args` alone, the argv the recording was taken with and the coding host's entry from the recorded `mcp presets` (its name, its argv, its command's file name);
+- the recording is the knowledge profile's: 20 read-only tools with no config, none of the 8 host tools, and `complete`, `graph_update` and `collection_refresh` after them where a config offers them, the introduction present;
+- every code span of the skill is a served tool (or `apogee`), every snake_case word too, the ticket's situations each named with its tools, and the three offered-only tools named under **Only where the server offers them** alone, never in the description;
+- the dev variant is the release plugin but for `apogee-dev`, its skill the release's byte for byte, served by `apogee-dev`'s marketplace from `./`;
+- the root marketplace serves the release plugin alone, `apogee@apogee`, overriding nothing.
+
+Its recordings are in `tests/claude-code/recorded/`: `capture.json` says how they were taken (the binary, the argv, the requests on its stdin), `serve-knowledge.jsonl` and `serve-knowledge-offered.jsonl` are `apogee mcp serve --profile knowledge`'s stdout with no config and with `complete`, a graph's `update` and a collection's `ingest` listed, byte for byte, and `presets-self.json` is `mcp presets --output-format json`'s `self` row, the binary's path written as `/Users/someone/.local/bin/apogee`. A tool the CLI renames fails the skill's check once the listing is recorded again; record it the way `capture.json` says, in throwaway homes, with the branch build. `npm run validate:claude-code` is the dev-host gate beside it, in `check`: `claude plugin validate --strict` over `claude-code`, `claude-code/dev` and the root marketplace. No runner runs it; its directory checks warn only of the icon.
+
+**A release roll** moves both manifests' `version` with `lib/release/VERSION`: `changed.sh mod` declares that file and the root marketplace, so a bump runs the mod's pipeline, whose check fails until the two manifests say the new number.
+
+### Trying it: a development install drives apogee-dev
+
+A live pass installs the dev variant, which runs `apogee-dev` over `~/.apogee-dev`, never the production `apogee` (the dev channel law, [CLAUDE.md](CLAUDE.md#working-process)):
+
+1. `make -C lib/src/cli install MODE=dev` puts `apogee-dev` in `~/.local/bin`, which must be on the `PATH` Claude Code starts servers with. Give it something to read: `apogee-dev embed ingest <collection> <folder>`, `apogee-dev graph build --source <tree> --graph <name>`.
+2. In Claude Code: `/plugin marketplace add <this checkout>/lib/src/mod/claude-code/dev`, an absolute path, then `/plugin install apogee@apogee-dev`. (`claude --plugin-dir lib/src/mod/claude-code/dev` loads it for one session instead.)
+3. `/mcp` lists the `apogee` server, its 20 tools (more where the config offers `complete` or a refresh) and its instructions; a question about an indexed document or a graph should reach `search_documents` or `graph_query`.
+4. Afterwards, uninstall the plugin and remove the `apogee-dev` marketplace from `/plugin`.
+
+Install one of the two at a time: the release plugin and the dev variant are both named `apogee`, with a server `apogee` and a skill `apogee:apogee` each.
+
 ## The contracts the mod builds against
 
 - The `--output-format json` documents (models list|status, train status, train versions, check, …) — measured live by the mod spike (2026-10-21); `train versions` is the ledger shape http-api.md's `GET /v1/admin/training/versions` documents, read by the pane since 1c; the tests read the recordings (`lib/src/darwin/tests/business/reads/Fixtures/`, copied into `tests/support/recorded.ts`).
@@ -142,21 +190,22 @@ From `lib/src/mod/`, with node 26 and npm (Homebrew's, at `/opt/homebrew/bin`):
 
 ```sh
 npm ci                                   # TypeScript 6.0.3 into node_modules/, from the lock file
-npm run check                            # the five below, in order; exit 0 when the mod is sound
+npm run check                            # the six below, in order; exit 0 when the mod is sound
 npm run typecheck                        # tsc -p . (against vendor/claude-code, no engine needed)
 npm run layering                         # the layering check over the tree: "layering: N files and M imports hold ADR 0001"
 npm run test:node                        # node --test "tests/**/*.test.mjs": the check's planted violations, the pipeline's proofs
 npm run validate                         # claude plugin validate --strict .
+npm run validate:claude-code             # the same over claude-code/, claude-code/dev and the root marketplace
 npm run test:plugin                      # claude plugin test .: every tests/**/*.test.ts(x), hermetic
 npm run package                          # build/apogee-mod.zip: the plugin a person loads, zipped (the pipeline's artifact)
 npm run validate:package                 # that zip, unpacked, through claude plugin validate --strict -- or the skip, said
 ```
 
-`validate` and `test:plugin` run `$CLAUDE`, or `claude` on PATH when it is unset, and need **Claude Code 2.1.326 or newer**: an older CLI refuses the layered module (2.1.289: `$ is followed only into a function declared in this same file, never across an import`). Point `CLAUDE` at a newer binary when the one on PATH is older, for example the desktop app's engine: `CLAUDE="$HOME/Library/Application Support/Claude/claude-code/<version>/<build>/claude.app/Contents/MacOS/claude" npm run check`. `test:node` builds throwaway commits in a `git clone --shared` under `$TMPDIR`, never in this checkout, and removes it after.
+`validate`, `validate:claude-code` and `test:plugin` run `$CLAUDE`, or `claude` on PATH when it is unset, and need **Claude Code 2.1.326 or newer**: an older CLI refuses the layered module (2.1.289: `$ is followed only into a function declared in this same file, never across an import`). Point `CLAUDE` at a newer binary when the one on PATH is older, for example the desktop app's engine: `CLAUDE="$HOME/Library/Application Support/Claude/claude-code/<version>/<build>/claude.app/Contents/MacOS/claude" npm run check`. `test:node` builds throwaway commits in a `git clone --shared` under `$TMPDIR`, never in this checkout, and removes it after; it also runs the Claude Code plugin's check (`tests/claude-code/`), which reads that folder, the root marketplace and `lib/release/VERSION`.
 
 Adding a package to the toolchain: `npm install --save-exact <name>` (only what the mod's checks need; the plugin itself imports nothing from npm). Moving the engine floor: replace `vendor/claude-code/index.d.ts` whole with the new build's `claude-code.d.ts` (its first line names the build), raise `engines` in plugin.json, and run `npm run check`.
 
-`check` is the dev-host gate and stays the five above; `package` and `validate:package` are the pipeline's last two steps, and a developer can run them too.
+`check` is the dev-host gate and stays the six above; `package` and `validate:package` are the pipeline's last two steps, and a developer can run them too.
 
 **The zip** (`scripts/package.mjs`): `.claude-plugin/plugin.json`, `hooks/`, `src/` and `types/`, at its top, as the engine's own plugin files have `.claude-plugin/` at theirs, so the folder it unzips into is the plugin (`claude --plugin-dir <folder>`). Left out: what the engine lays beside a loaded mod (`.claude-plugin/types/`), the checks' own files (`tests/`, `vendor/`, `scripts/`, `package.json` and its lock, `tsconfig.json`, `node_modules/`), and what editors and hosts leave behind (a name starting with a dot, `*~`, `*.swp`, `*.log`); a symbolic link is refused by name, a top folder that is one included. The same tree packs to the same bytes (path order, every entry dated 1980-01-01, `rw-r--r--`, deflated by node's zlib, so no zip tool is needed). `--root` and `--out` pack another tree or write elsewhere.
 
@@ -175,7 +224,7 @@ validate: the zipped plugin is not validated on this host; claude plugin validat
 
 | Job | Runs |
 |---|---|
-| `what changed (mod)` | `ubuntu-24.04`, the whole history: `lib/scripts/latest-release.sh`'s commit, then `lib/scripts/changed.sh mod "$commit" HEAD` on the test merge (`lib/src/mod/`, `lib/scripts/changed.sh`, `.github/workflows/mod.yml`); on request, `mod=true` |
+| `what changed (mod)` | `ubuntu-24.04`, the whole history: `lib/scripts/latest-release.sh`'s commit, then `lib/scripts/changed.sh mod "$commit" HEAD` on the test merge (`lib/src/mod/`, `.claude-plugin/marketplace.json` and `lib/release/VERSION` since 2a, `lib/scripts/changed.sh`, `.github/workflows/mod.yml`); on request, `mod=true` |
 | `build mod` | `ubuntu-24.04` either way, no job-level `if:`: when the mod changed, node from `package.json`'s `engines` (`actions/setup-node`), then in `lib/src/mod` `npm ci`, `npm run typecheck`, `npm run layering`, `npm run test:node`, `npm run package`; the `claude` CLI installed headlessly (`npm install --prefix "$RUNNER_TEMP/claude-code" @anthropic-ai/claude-code@latest`, never into the mod's toolchain, a failed install said and never a failure); `npm run validate:package` with `CLAUDE` that binary; the zip kept as the artifact `apogee-mod`. When it did not, every step is skipped but `Unchanged`, and the job passes under its name |
 
 So `tsc`, the layering check and the node tests gate on every runner; `claude plugin validate` gates where the CLI installs at the floor, the skip said wherever it does not; and **`claude plugin test` is a dev-host gate always**, as is validate wherever the runner skipped it (the dev-host gates, [CLAUDE.md](CLAUDE.md#release-and-install-infrastructure)). `tests/pipeline/workflow.test.mjs` holds the file's shape (its triggers, the two names, no job-level `if:`, every step the gate's but `Unchanged`, the npm scripts in order, the artifact) and runs its gate step over throwaway commits and its install step over a stand-in npm, so a change to the workflow changes that test with it. The release pull request's run is the first on GitHub; its two jobs join the required checks by the user's `required-checks.py --pr <N> --apply` after it passes. No release carries the zip yet.

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "apogee": {
+      "command": "apogee-dev",
+      "args": ["mcp", "serve", "--profile", "knowledge"]
+    }
+  }
+}

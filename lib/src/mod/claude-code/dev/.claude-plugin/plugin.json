@@ -1,0 +1,7 @@
+{
+  "name": "apogee",
+  "version": "0.2.2",
+  "description": "Apogee in Claude Code on the dev channel, for a development pass: the same plugin, registering apogee-dev mcp serve --profile knowledge, which runs over ~/.apogee-dev and never the production install. Needs apogee-dev on PATH (make -C lib/src/cli install MODE=dev).",
+  "author": { "name": "QuantumCompiler" },
+  "license": "MIT"
+}

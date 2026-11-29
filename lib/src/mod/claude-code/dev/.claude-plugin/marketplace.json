@@ -1,0 +1,12 @@
+{
+  "name": "apogee-dev",
+  "description": "Apogee's Claude Code plugin on the dev channel, from a working copy: it drives apogee-dev, never the production apogee. For development only; the repository's own marketplace serves the release plugin.",
+  "owner": { "name": "QuantumCompiler" },
+  "plugins": [
+    {
+      "name": "apogee",
+      "source": "./",
+      "description": "Apogee in Claude Code on the dev channel, for a development pass: the same plugin, registering apogee-dev mcp serve --profile knowledge, which runs over ~/.apogee-dev and never the production install. Needs apogee-dev on PATH (make -C lib/src/cli install MODE=dev)."
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "recorded": "2026-11-28",
+  "binary": "apogee 0.2.2 (abbb8cc5, 2026-11-28, macos-arm64)",
+  "built": "the branch build lib/src/cli/build/macos-arm64/source/apogee, run under env -i with PATH, HOME, APOGEE_HOME and TMPDIR in throwaway folders and APOGEE_NO_UPDATE_CHECK=1, stdin the requests below",
+  "argv": [
+    "mcp",
+    "serve",
+    "--profile",
+    "knowledge"
+  ],
+  "requests": [
+    {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "initialize",
+      "params": {
+        "protocolVersion": "2025-03-26",
+        "capabilities": {},
+        "clientInfo": {
+          "name": "apogee-claude-code-check",
+          "version": "1"
+        }
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "method": "notifications/initialized"
+    },
+    {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "method": "tools/list"
+    }
+  ],
+  "files": {
+    "serve-knowledge.jsonl": "the server's stdout with no config at all",
+    "serve-knowledge-offered.jsonl": "the server's stdout over a home whose config lists complete under a local mock backend, the code graph shop listing update and the collection notes listing ingest under a local mock embedder",
+    "presets-self.json": "the self row of apogee mcp presets --output-format json, the binary's own path written as /Users/someone/.local/bin/apogee"
+  }
+}

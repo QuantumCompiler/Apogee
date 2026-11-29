@@ -32,7 +32,7 @@ Before a boundary roll, read each list's source, named in the DEVELOPER.md recip
 In one pass, oldest-truth first:
 
 1. **`lib/release/VERSION`** — the new number, bare (`0.1.4`), no `v`.
-2. **`lib/src/cli/CMakeLists.txt`** — the project `VERSION` line, kept byte-equal in meaning with the file above.
+2. **`lib/src/cli/CMakeLists.txt`** — the project `VERSION` line, kept byte-equal in meaning with the file above. And **the Claude Code plugin's two manifests** (since 2026-11-28, the mod's 2a) — `version` in `lib/src/mod/claude-code/.claude-plugin/plugin.json` and in `lib/src/mod/claude-code/dev/.claude-plugin/plugin.json`, the same bare number: the mod's check (`tests/claude-code/`) holds both to `lib/release/VERSION`, and `changed.sh mod` runs it on the bump.
 3. **ROADMAP.md** — the finished release's `### v0.1.<n>` section moves from **In progress** to **Shipped releases** (release date and `[release notes](…/releases/tag/v0.1.<n>)` link in its header, checkboxes resolved — unfinished lines move with their items, they don't vanish); the next release's **Up next** section is promoted to **In progress**.
 4. **Backlog README** — the shipped version's (now empty) table and its directory go away, if the pre-merge docs pass has not already retired them (`/apogee-maintenance-update-documents` retires the in-development table once it empties); the next version's table is now the earliest, which makes it the bare-"Continue" queue. [The release overview](../../../lib/documentation/backlog/README.md#keeping-this-page-true) moves on with it: the next release becomes "in progress", and its items make up **The build order**. The shipped-tracks paragraph above the tables, which that pass left naming the version's tracks as complete in it and in development, now names the release with its release-notes link and its date, as the earlier releases there read. The format spec and the other preambles need no change for a roll — that is the point of the standing rules.
 5. **Root `README.md`** — the status paragraph ("… are out, and `v0.1.<n>` is in development on its branch") gains the shipped release in its list and names the new in-development version.
@@ -51,7 +51,7 @@ Never blind-replace the bare number: `0.1.3` lives inside dates, decisions and s
 
 Scripted, never by eye:
 
-- `lib/release/VERSION` == CMakeLists' `VERSION` == ROADMAP's **In progress** header == the backlog's earliest version table — one number, four places. (Between the pre-merge docs pass and the roll the in-development table is already retired, so the earliest table is the next version's; after the roll the four agree again.)
+- `lib/release/VERSION` == CMakeLists' `VERSION` == ROADMAP's **In progress** header == the backlog's earliest version table — one number, four places — and the Claude Code plugin's two manifests' `version` say it too (`node --test tests/claude-code/` in `lib/src/mod` checks them). (Between the pre-merge docs pass and the roll the in-development table is already retired, so the earliest table is the next version's; after the roll the four agree again.)
 - The old number survives only in historical contexts (Shipped sections, MILESTONES, dated decisions) — grep and judge every remaining hit.
 - The backlog index still validates (rows ↔ docs, Version cells match directories, sequences ascend, gates resolve) and the full link sweep passes (the two illustrative MILESTONES lines are known false positives).
 
