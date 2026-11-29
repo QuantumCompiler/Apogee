@@ -332,11 +332,12 @@ TEST_CASE("PowerShell's rendering quotes a comma and a leading @, and doubles a 
     CHECK(shell_word("it's", CommandShell::PowerShell) == "\"it's\"");
     CHECK(shell_word("", CommandShell::PowerShell) == "\"\"");
     CHECK(shell_word("plain", CommandShell::PowerShell) == "plain");
-    // PowerShell reads the typographic quotes as its own, and `--%` bare as
-    // its stop-parsing token; the POSIX shells read neither.
+    // PowerShell reads the typographic quotes as its own, and `--%` as its
+    // stop-parsing token however it is quoted (its parser compares the
+    // value), so that word is an expression; the POSIX shells read neither.
     CHECK(shell_word("a\u201Cb", CommandShell::PowerShell) == "'a\u201Cb'");
     CHECK(shell_word("it\u2019s", CommandShell::PowerShell) == "'it\u2019\u2019s'");
-    CHECK(shell_word("--%", CommandShell::PowerShell) == "\"--%\"");
+    CHECK(shell_word("--%", CommandShell::PowerShell) == "('--%')");
     CHECK(shell_word("a\u201Cb", CommandShell::Posix) == "\"a\u201Cb\"");
     CHECK(shell_word("--%", CommandShell::Posix) == "--%");
     // POSIX leaves both bare: neither shell reads them specially.

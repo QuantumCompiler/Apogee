@@ -277,11 +277,16 @@ TEST_CASE("the edits are decided from the file as it is now, not a session's old
 TEST_CASE("a note is one line whatever the name, and a knowledge store's names its own way out",
           "[operations][collections][M46]") {
     const Home home;
+    CollectionWritePlan plan;
+#if !defined(_WIN32)
+    // Windows names no file with a control character in it, so no store
+    // there holds such a name.
     Home::store("a\nb");
-    CollectionWritePlan plan = plan_collection_write(home.write_of("a\nb"));
+    plan = plan_collection_write(home.write_of("a\nb"));
     CHECK(plan.outcome == Outcome::Note);
     CHECK(plan.words.find('\n') == std::string::npos);
     CHECK(plan.words.find("'a\\nb'") != std::string::npos);
+#endif
 
     Home::store("team notes");
     CollectionWrite write = home.write_of("team notes");

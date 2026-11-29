@@ -192,7 +192,12 @@ TEST_CASE("a missing or broken config, a collision and the cap make no scaffold 
     CHECK(files_besides_config(tree).empty());
     CHECK(tree.bytes() == bytes);
     spec.name = std::string(200, 'm');
+    // Windows bounds a whole path at 260 characters (MAX_PATH), not each name
+    // at 255 bytes: under the runner's temporary folder a 200-byte name passes
+    // it, so the create is checked where NAME_MAX is the bound.
+#if !defined(_WIN32)
     CHECK(create_mcp_server(tree.config, spec).name == spec.name);
+#endif
     std::filesystem::remove_all(tree.home.path() / "mcp");
     std::filesystem::remove(tree.config.string() + ".lock");
     std::ofstream{tree.config, std::ios::binary} << bytes;
@@ -255,6 +260,11 @@ TEST_CASE("a hand-written entry past 200 bytes is not new: force replaces it",
     McpServerSpec spec;
     spec.name = name;
     spec.force = true;
+    // Windows bounds a whole path at 260 characters (MAX_PATH), not each name
+    // at 255 bytes: under the runner's temporary folder a 210-byte name passes
+    // it, so the create is checked where NAME_MAX is the bound.
+#if !defined(_WIN32)
     CHECK(create_mcp_server(tree.config, spec).name == name);
     CHECK(std::filesystem::exists(tree.home.path() / "mcp" / name / "server.py"));
+#endif
 }

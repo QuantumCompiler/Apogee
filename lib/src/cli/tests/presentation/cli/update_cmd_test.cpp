@@ -4,6 +4,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -480,8 +481,17 @@ TEST_CASE(
         Fixture f;
         f.run_codes["bootstrap"] = 1;
         CHECK(f.run({}) == 0);
-        CHECK(f.notes.str() ==
-              "apogee update: the bootstrap did not finish -- run: apogee bootstrap\n");
+        const std::string bootstrap =
+            "apogee update: the bootstrap did not finish -- run: apogee bootstrap\n";
+#if defined(_WIN32)
+        // Windows renames the running binary aside before it puts the new
+        // one in place, and says so first.
+        CHECK(f.notes.str().starts_with("apogee update: renamed the running "));
+        CHECK(f.notes.str().ends_with(bootstrap));
+        CHECK(std::ranges::count(f.notes.str(), '\n') == 2);
+#else
+        CHECK(f.notes.str() == bootstrap);
+#endif
     }
 }
 
@@ -509,7 +519,7 @@ TEST_CASE("a program that is not the channel's installed binary is never replace
           "[commands][update][64a]") {
     Fixture f;
     const std::filesystem::path test_binary = f.bin / "apogee_tests";
-    std::ofstream{test_binary} << "a test binary\n";
+    std::ofstream{test_binary, std::ios::binary} << "a test binary\n";
     f.seams.binary = test_binary;
     CHECK(f.run({}) == 1);
     CHECK(f.err.str() == "apogee update: " + test_binary.string() +

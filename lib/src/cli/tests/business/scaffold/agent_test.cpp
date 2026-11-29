@@ -13,6 +13,7 @@
 #include <system_error>
 #include <vector>
 
+#include "contracts/assets.h"
 #include "contracts/config.h"
 #include "contracts/config_edit.h"
 #include "contracts/layout.h"
@@ -370,7 +371,12 @@ TEST_CASE("a new name past 200 bytes is refused before any file; 200 is created"
     CHECK(files_besides_config(tree).empty());
     CHECK(tree.bytes() == bytes);
     spec.name = std::string(200, 'n');
+    // Windows bounds a whole path at 260 characters (MAX_PATH), not each name
+    // at 255 bytes: under the runner's temporary folder a 200-byte name passes
+    // it, so the create is checked where NAME_MAX is the bound.
+#if !defined(_WIN32)
     CHECK(create_agent(tree.config, spec).name == spec.name);
+#endif
 }
 
 TEST_CASE("a lock held past the wait keeps the files, and the words name every one",
@@ -388,10 +394,12 @@ TEST_CASE("a lock held past the wait keeps the files, and the words name every o
     } catch (const std::runtime_error& e) {
         const std::string words = e.what();
         CHECK(words.starts_with("updating config: another edit of "));
-        CHECK(words.find((tree.home.path() / "prompts" / "late.txt").string()) !=
-              std::string::npos);
-        CHECK(words.find((tree.home.path() / "schemas" / "late-output.json").string()) !=
-              std::string::npos);
+        // Each file as the core names it: the home joined to the entry's
+        // own relative path.
+        CHECK(words.find((tree.home.path() / apogee::harness::bundled_prompt_relative_path("late"))
+                             .string()) != std::string::npos);
+        CHECK(words.find((tree.home.path() / apogee::harness::bundled_schema_relative_path("late"))
+                             .string()) != std::string::npos);
         CHECK(words.ends_with("; run it again with --force to replace them)"));
     }
     CHECK(std::filesystem::exists(tree.home.path() / "prompts" / "late.txt"));
@@ -432,8 +440,13 @@ TEST_CASE("a hand-written entry past 200 bytes is not new: it lists, and force r
     spec.no_schema = true;
     CHECK(refusal(tree, spec).find("already exists; pass --force") != std::string::npos);
     spec.force = true;
+    // Windows bounds a whole path at 260 characters (MAX_PATH), not each name
+    // at 255 bytes: under the runner's temporary folder a 210-byte name passes
+    // it, so the create is checked where NAME_MAX is the bound.
+#if !defined(_WIN32)
     CHECK(create_agent(tree.config, spec).name == name);
     CHECK(std::filesystem::exists(tree.home.path() / "prompts" / (name + ".txt")));
+#endif
     CHECK(apogee::harness::load_config(tree.config).find_agent(name) != nullptr);
 }
 

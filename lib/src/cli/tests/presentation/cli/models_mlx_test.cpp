@@ -1281,8 +1281,12 @@ TEST_CASE("convert --mlx --register-with converts once a precision, each its own
     CHECK(chain(convert, {"4bit", "8bit"}, true, "Gem", eight_fails, &out) != 0);
     INFO(out);
     CHECK(out.find("registered Gem-4bit") != std::string::npos);
+    // PowerShell, the Windows build's shell, reads a bare `,` as its array
+    // operator, so the list is quoted there.
     CHECK(out.find("apogee models convert org--m/safetensors/aaaaaaaaaaaa --mlx "
-                   "--register-with 4bit,8bit --base-name Gem") != std::string::npos);
+                   "--register-with " +
+                   apogee::harness::shell_word("4bit,8bit") + " --base-name Gem") !=
+          std::string::npos);
     CHECK(apogee::models::list_store_mlx(convert.roots, "org--m").size() == 1);
     CHECK(apogee::harness::load_config(convert.home.config_path()).backends.contains("Gem-4bit"));
     CHECK(apogee::models::find_abandoned_staging(convert.roots).empty());

@@ -23,6 +23,7 @@
 #include "agentloop/graph_context.h"
 #include "agentloop/retriever.h"
 #include "backends/factory.h"
+#include "backends/llama_runtime.h"
 #include "cli/chat_session.h"
 #include "cli/command.h"
 #include "cli/config_cmd.h"
@@ -1776,7 +1777,7 @@ struct ServedHome {
             "  own:\n    backend: embed\n"
             "graphs:\n"
             "  shop:\n    sources:\n      - " +
-            project.string() +
+            project.generic_string() +  // as graph build --source writes a tree
             "\n"
             "  talk:\n    collections: [notes]\n";
         write_file(path, yaml);
@@ -2074,6 +2075,10 @@ TEST_CASE(
         std::string verb_says{};
     };
 
+    // A build without llama.cpp (CI's unit-test rows, -DAPOGEE_ENABLE_LLAMA=OFF)
+    // cannot build a llama.cpp provider at all, so it cannot say the entry is
+    // unbilled: there the verb refuses `complete`, and the offer leaves it out.
+    const bool llama = apogee::backends::llama_available();
     const std::vector<Case> cases{
         // A mock that bills nothing, and one whose script bills.
         {.line = {"local"}, .offered = true},
@@ -2085,8 +2090,12 @@ TEST_CASE(
          .says = "whether its provider bills each call could not be asked (nopath: no model_path "
                  "configured"},
         // A llama.cpp entry is built without its weights: a file that is not
-        // there is no reason to refuse.
-        {.line = {"gguf"}, .offered = true},
+        // there is no reason to refuse -- where the build has llama.cpp.
+        {.line = {"gguf"},
+         .offered = llama,
+         .says = llama ? ""
+                       : "whether its provider bills each call could not be asked (gguf: "
+                         "this build has no local inference"},
         // A name the config does not hold: the rule cannot ask it.
         {.line = {"nobody"},
          .says = "could not be asked (no backend of that name is configured)",
@@ -2173,9 +2182,11 @@ TEST_CASE("the --mcp-serve offers build one provider, run none, and read no weig
     // never runs it, reads no weights, sends nothing.
     ServedHome served;
     // A llama.cpp entry over weights that are not there is still offered:
-    // its construction never opens them.
+    // its construction never opens them. A build without llama.cpp cannot
+    // build it at all, and so offers nothing for it.
     CHECK(served.tab({"config", "set-backend", "gguf", "--mcp-serve"}).candidates ==
-          std::vector<std::string>{"complete"});
+          (apogee::backends::llama_available() ? std::vector<std::string>{"complete"}
+                                               : std::vector<std::string>{}));
     // The collection's probe asks only its embedder's provider, and answers
     // as a build of every backend would.
     for (const std::string embedder : {"", "embed", "paid", "cloud", "nopath"}) {

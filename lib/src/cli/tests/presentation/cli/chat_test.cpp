@@ -1712,8 +1712,14 @@ TEST_CASE("a toolset's name given to --deny stays a website deny, and says how t
                       "'SHELL' is taken as the website shell; to refuse the shell's tool, "
                       "--deny run_command, or leave the toolset out with tools.disabled: "
                       "[shell]") == 1);
-    CHECK(said.find("'run_command.' is taken as the website run_command; to refuse the tool, "
-                    "--deny run_command") != std::string::npos);
+    if (apogee::platform::supports_child_processes()) {
+        CHECK(said.find("'run_command.' is taken as the website run_command; to refuse the "
+                        "tool, --deny run_command") != std::string::npos);
+    } else {
+        // A build that starts no program (Windows, 57k) has no run_command:
+        // there `run_command.` is a website like any other.
+        CHECK(said.find("'run_command.' is taken as") == std::string::npos);
+    }
 
     // The slash verbs say the website, as before, and the same pointer in
     // the chat's own words -- until the chat has answered for the host,
