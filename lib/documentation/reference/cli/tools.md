@@ -709,7 +709,8 @@ to run that model. The rules:
   changes. A listing written by hand on a backend that bills is left out
   when the server starts, and said on its stderr. Tab offers `complete`
   only where the provider says so, of the entry as the line's other flags
-  leave it, and otherwise offers nothing and says why.
+  leave it, and otherwise offers nothing and says why; a line that names
+  no backend yet is offered the word.
 - **Bounded.** A call generates at most 1024 tokens, or the backend's own
   `max_tokens` when that is lower. A host's `max_tokens` argument asks for
   fewer, never more, and a reply that reaches its bound ends there.

@@ -5153,6 +5153,8 @@ The user's four Assistant snapshots (12B, 26B, E2B, E4B) are all draft heads, ea
 - **Scans.** Homebrew clang-format 22 over the 16 changed C++ files: `--dry-run --Werror` clean. The MinGW scan over the 9 changed `.cpp` files: 0 with errors, 0 warnings of ours. The macos-arm64 build raised no warning.
 - **The gate**, run on the final tree (2026-11-28, from 20:49), `lib/scripts/cicd.sh --app cli --test`, with nothing else running: exit 0. **4,948 ctest cases**, 4,944 passed and the same four skipped by platform as CLI-M63's run -- five more than its 4,943 -- in 785 s, with no compiler warning in the log. The `[mcp]` failure seen under a stripped `PATH` (`code_exec_server_test.cpp`, Xcode's Python 3.9 writing its caches) did not occur in the gate's environment.
 
+- **Revised 2026-11-28, at v0.2.2's second docs pass:** [ADR 0007](../../adrs/cli/tab-completion.md) gains a dated note for the budget ruling above, since its budget named only cheap state: on these three flags completion may build the one provider the line's entry names, constructed and never run. tools.md's *Calling a local model* also says that a line naming no backend yet is offered `complete`, as *Refreshing what you list* says for its two words. The three probes, rerun on the build-tree binary in a scratch home, gave the offers and hints above, ran no vendor CLI, and left the config byte-identical.
+
 **Not done:**
 - **CI has not run this**, so the Linux and Windows rows wait on the user's push. Neither `make pr-ci` nor the whole-tree `make lint` was run.
 - **`--retriever lexical` on the line** is offered nothing, as the verb refuses it (ruled above). A new collection's `--retriever lexical` written to its entry would be a verb change of its own.
