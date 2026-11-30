@@ -14,7 +14,7 @@ ADR [0001](layer-enforcement.md) fixed the four layers and the rule between them
 |---|---|---|
 | Presentation | `markdown`, `render`, `views`, `machine`, `operations`, `httpserver`, `tui`, `acp`, `cli` | Presentation, Business, Data, Infrastructure |
 | Business | `harness`, `agent`, `agentloop`, `knowledge`, `graph`, `tools`, `mcp`, `models`, `releases`, `training`, `tasks`, `symphony`, `scaffold`, `forge`, `review`, `video` | Business, Data, Infrastructure |
-| Data | `contracts`, `transport`, `modelstore`, `logger`, `secrets`, `embedstore`, `backends` | Data, Infrastructure |
+| Data | `contracts`, `transport`, `modelstore`, `logger`, `secrets`, `embedstore`, `backends`, `tls` | Data, Infrastructure |
 | Infrastructure | `platform`, `events`, `ansi`, `version` | Infrastructure |
 
 Which modules a module links, within those bounds, is the map's business: each row there is reviewed where it changes.

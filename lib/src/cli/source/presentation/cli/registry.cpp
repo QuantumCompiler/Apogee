@@ -17,6 +17,7 @@
 #include "cli/complete_protocol.h"
 #include "cli/config_cmd.h"
 #include "cli/datasets.h"
+#include "cli/devices_cmd.h"
 #include "cli/embed.h"
 #include "cli/execute.h"
 #include "cli/graph.h"
@@ -94,6 +95,7 @@ CommandRegistry default_registry(ShellEntry shell) {
     registry.add(std::make_unique<CompleteCommand>());
     registry.add(std::make_unique<ConfigCommand>());
     registry.add(std::make_unique<DatasetsCommand>());
+    registry.add(std::make_unique<DevicesCommand>());
     registry.add(std::make_unique<EmbedCommand>());
     registry.add(std::make_unique<ExecuteCommand>());
     registry.add(std::make_unique<GraphCommand>());

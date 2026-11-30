@@ -4,12 +4,12 @@
 |---|---|
 | **Type** | ✨ Feature |
 | **Project** | CLI |
-| **Status** | 🔒 Blocked |
+| **Status** | 🟢 Ready |
 | **Fix version** | v0.2.3 |
 | **Component** | The harness server (`serve`): the paired registry, its gate and doors, `apogee apps` |
 | **Labels** | `harness-server` `pairing` `app-scopes` `secrets` |
 | **Epic** | Track 59 · the harness server (apps as clients) |
-| **Blocked by** | [59a](paired-devices.md) |
+| **Blocked by** | — |
 | **Blocks** | [59g](capability-discovery.md), [60c](../v0.2.4/app-tools-on-every-door.md), [62e](../v0.2.4/connections-and-activity.md), [62h](../v0.2.4/local-admin-reads.md), [63a](../v0.2.4/people-on-one-server.md) |
 | **Reporter** | The apps-as-clients spike (2026-11-14), on the user's goal of the same day |
 | **Created** | 2026-11-14 |
@@ -49,9 +49,9 @@ Re-measured 2026-11-14: sources at HEAD (`231fb049`), and probes on the branch b
 
 **W1 — other apps are not a kind of client.**
 
-1. **W1.1 — The server's clients are the person's devices.** The 2026-11-07 amendment makes `serve` "the harness server for the person's own devices. Paired devices are authenticated" ([SPEC.md](../../../assistant/cli/SPEC.md):31). 59a's registry holds devices ("name, kind, paired at, last seen, token hash", [`paired-devices.md`](paired-devices.md), its seam: the device registry over `devices.json`), mints one credential shape (an `apd_` token, [`paired-devices.md`](paired-devices.md), its open calls: the default that a device token is 32 random bytes in hex with an `apd_` prefix), and puts "every route registered behind the device gate" ([`paired-devices.md`](paired-devices.md), its description of what it delivers: pairing and the harness plane).
+1. **W1.1 — The server's clients are the person's devices.** The 2026-11-07 amendment makes `serve` "the harness server for the person's own devices. Paired devices are authenticated" ([SPEC.md](../../../assistant/cli/SPEC.md):31). 59a's registry holds devices ("name, kind, paired at, last seen, token hash", [`paired-devices.md`](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices), its seam: the device registry over `devices.json`), mints one credential shape (an `apd_` token, [`paired-devices.md`](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices), its open calls: the default that a device token is 32 random bytes in hex with an `apd_` prefix), and puts "every route registered behind the device gate" ([`paired-devices.md`](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices), its description of what it delivers: pairing and the harness plane).
 2. **W1.2 — A device credential reaches the whole harness, by recorded design.** Through 59d's door "a paired device sends the words a person types after `apogee`, and the server runs exactly that command" ([`reads-and-commands-over-the-network.md`](reads-and-commands-over-the-network.md), its description of the command door). 59e lets any device attach to, halt, cancel or resume any task: "A per-device owner adds nothing when every device belongs to one person" ([`tasks-outlive-the-connection.md`](tasks-outlive-the-connection.md), its open calls: the default that every paired device is the person's, so any may control any task). That holds while every holder is the person. It stops holding the day a job hunter holds one.
-3. **W1.3 — The inference plane knows no caller at all.** The bearer is read only on `/v1/admin` paths (`presentation/httpserver/mux.cpp:631-641`); the plane is "unauthenticated (for OpenAI-client compatibility)" ([http-api.md](../../../reference/cli/http-api.md):25). Probed: a request carrying `Authorization: Bearer apa_0000` asked for `"model":"other"` and got `200` `"mock response"`, the bearer unread. This is also the OpenAI door's lack of login, which 59a's off-by-default `--devices-only` answers for devices only ([`paired-devices.md`](paired-devices.md), its open calls: the default that `--devices-only` is in scope and off by default, putting the inference plane behind the device gate).
+3. **W1.3 — The inference plane knows no caller at all.** The bearer is read only on `/v1/admin` paths (`presentation/httpserver/mux.cpp:631-641`); the plane is "unauthenticated (for OpenAI-client compatibility)" ([http-api.md](../../../reference/cli/http-api.md):25). Probed: a request carrying `Authorization: Bearer apa_0000` asked for `"model":"other"` and got `200` `"mock response"`, the bearer unread. This is also the OpenAI door's lack of login, which 59a's off-by-default `--devices-only` answers for devices only ([`paired-devices.md`](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices), its open calls: the default that `--devices-only` is in scope and off by default, putting the inference plane behind the device gate).
 
 **W2 — nothing limits what a credential can do.**
 
@@ -137,7 +137,7 @@ Re-measured 2026-11-14: sources at HEAD (`231fb049`), and probes on the branch b
   - ACP's private file for a child (56b): how a scope reaches a session child without argv or the environment.
   - 59d's word-prefix classification, which a scope's command families reuse.
 - Siblings:
-  - [59a](paired-devices.md), the gate; this item is gated on it.
+  - [59a](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices), the gate; this item is gated on it.
   - [59b](machine-mode-over-the-network.md), [59d](reads-and-commands-over-the-network.md) and [59e](tasks-outlive-the-connection.md): the doors that hold an app to its scope.
   - [59c](many-sessions-at-once.md): an app's sessions queue with everyone's.
   - [59g](capability-discovery.md): tells an app what its scope lets it use; gated on this item and 59d.
@@ -231,6 +231,6 @@ No **[user]** call blocks this item.
 
 ## Links
 
-- **Blocked by:** [59a](paired-devices.md) · **Blocks:** [59g](capability-discovery.md), [60c](../v0.2.4/app-tools-on-every-door.md), [62e](../v0.2.4/connections-and-activity.md), [62h](../v0.2.4/local-admin-reads.md), [63a](../v0.2.4/people-on-one-server.md)
+- **Blocked by:** — (59a shipped 2026-11-29, [Milestone AU](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices)) · **Blocks:** [59g](capability-discovery.md), [60c](../v0.2.4/app-tools-on-every-door.md), [62e](../v0.2.4/connections-and-activity.md), [62h](../v0.2.4/local-admin-reads.md), [63a](../v0.2.4/people-on-one-server.md)
 - **Relates to:** [59b](machine-mode-over-the-network.md), [59c](many-sessions-at-once.md), [59d](reads-and-commands-over-the-network.md), [59e](tasks-outlive-the-connection.md), [59h](structured-output-on-every-door.md), [60a](../v0.2.4/one-tool-definition.md), [60b](../v0.2.4/device-tools.md), [60d](../v0.2.4/building-an-app-on-apogee.md), GUI [7a](../../darwin/v0.2.4/app-connection-local-or-server.md), GUI [7d](../../darwin/v0.2.4/apogeekit-swift-package.md); [SPEC.md](../../../assistant/cli/SPEC.md) → Core surfaces 4; [ADR 0001](../../../adrs/cli/layer-enforcement.md), [ADR 0002](../../../adrs/cli/mode-parity.md), [ADR 0006](../../../adrs/cli/backwards-compatibility.md), [ADR 0007](../../../adrs/cli/tab-completion.md), [ADR 0008](../../../adrs/cli/module-map.md), [ADR 0010](../../../adrs/cli/the-shell-is-a-mode.md); Milestone X (`apply_tool_policy`), 27i (`grant_refusal`), 56b (ACP's private file for a child)
 - **Revises (for apps only):** 59d's "a paired device runs any command the person may run" and 59e's "any of them may attach to, halt, cancel or resume any task" (Decision log, 2026-11-14)

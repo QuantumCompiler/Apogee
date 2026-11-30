@@ -144,7 +144,7 @@ Guardrails:
 | Where does the HTTP door announce its schema date? | `[default]` | The `schema` field of 59g's discovery answer. If 59g ships without it, this item adds it there as an additive field and pins it in `cli.apps_guide_conformance`. Whether discovery carries it is 59g's to decide first. |
 | How is the Swift example checked? | `[default]` | Twice. The package's test runs it (always hermetically, and against an installed binary where there is one). The CLI check compares the guide's quote with the file. A CI with no install says the real-binary half was skipped, as `darwin.yml`'s build step already does for the app. |
 | How does the guide show the OpenAI door, and which of it is checked? | `[default]` | The guide shows the OpenAI door with `curl` and the Python `openai` package's request shape as text. Only the `curl` lines are checked, since the check does not install any client library. |
-| What is the guide's placeholder token, and what does the token-shape scan match? | `[default]` | The placeholder is `apa_PLACEHOLDER`, which no real token can be: an app's token is `apa_`-prefixed ([59f](../v0.2.3/paired-apps-with-scopes.md)), a device's `apd_` ([59a](../v0.2.3/paired-devices.md)), and both are hex after the prefix. The check's token-shape scan is `ap[ad]_[0-9a-f]{16,}`; if 59f or 59a settles a different prefix, the placeholder and the scan follow it. |
+| What is the guide's placeholder token, and what does the token-shape scan match? | `[default]` | The placeholder is `apa_PLACEHOLDER`, which no real token can be: an app's token is `apa_`-prefixed ([59f](../v0.2.3/paired-apps-with-scopes.md)), a device's `apd_` ([59a](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices)), and both are hex after the prefix. The check's token-shape scan is `ap[ad]_[0-9a-f]{16,}`; if 59f or 59a settles a different prefix, the placeholder and the scan follow it. |
 | The pairing verbs, the scope's vocabulary, how an app's token is minted for a script, and whether a local stdio app is held to a scope | `(consumed decision)` | [59f](../v0.2.3/paired-apps-with-scopes.md)'s |
 | The discovery answer's route, fields and machine-mode form | `(consumed decision)` | [59g](../v0.2.3/capability-discovery.md)'s |
 | The structured-output flag, field and refusal | `(consumed decision)` | [59h](../v0.2.3/structured-output-on-every-door.md)'s |
@@ -188,7 +188,7 @@ Guardrails:
   - [59h](../v0.2.3/structured-output-on-every-door.md), structured output on every door.
   - [60c](app-tools-on-every-door.md), an app's own tools on every door.
   - [darwin 7d](../../darwin/v0.2.4/apogeekit-swift-package.md), ApogeeKit.
-  - [59a](../v0.2.3/paired-devices.md), pairing, TLS and the pin.
+  - [59a](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices), pairing, TLS and the pin.
   - [59b](../v0.2.3/machine-mode-over-the-network.md), the machine mode over the network.
   - [59c](../v0.2.3/many-sessions-at-once.md), many sessions at once.
   - [59d](../v0.2.3/reads-and-commands-over-the-network.md), reads and commands.

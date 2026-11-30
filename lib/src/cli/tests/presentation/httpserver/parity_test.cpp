@@ -308,6 +308,14 @@ const std::map<std::string, Classification>& table() {
         {"review skills list", read_only()},
         {"review skills show", read_only()},
         {"auth list", read_only()},
+        // The paired devices (59a): list and revoke have their twins on the
+        // control plane, views only; a pairing code is never minted over
+        // HTTP, so pair is carved out.
+        {"devices list", served("/v1/admin/devices")},
+        {"devices revoke", twin("POST", "/v1/admin/devices/revoke")},
+        {"devices pair",
+         carve_out("a pairing code is a live credential, said only on the server's own terminal "
+                   "or to a local front end over pipes")},
         {"embed query", read_only()},
         {"embed list", read_only()},
         {"embed info", read_only()},

@@ -15,6 +15,7 @@
 #include "backends/factory.h"
 #include "cli/auth_cmd.h"
 #include "cli/check.h"
+#include "cli/devices_cmd.h"
 #include "cli/models.h"
 #include "cli/tui_agents.h"
 #include "cli/tui_doctor.h"
@@ -31,14 +32,18 @@
 #include "harness/harness.h"
 #include "httpserver/admin_auth_routes.h"
 #include "httpserver/admin_config.h"
+#include "httpserver/admin_devices.h"
 #include "httpserver/admin_tasks.h"
+#include "httpserver/device_auth.h"
 #include "logger/operational.h"
 #include "operations/read_views.h"
+#include "secrets/devices.h"
 #include "secrets/resolve.h"
 #include "secrets/store.h"
 #include "support/cli_home.h"
 #include "support/env_guard.h"
 #include "tasks/ledger.h"
+#include "tls/identity.h"
 #include "tui/progress.h"
 #include "tui/pump.h"
 #include "tui/runner_view.h"
@@ -247,6 +252,94 @@ TEST_CASE("a stored key reaches no listing, report, response, event or log", "[s
                std::filesystem::perms::mask) ==
               (std::filesystem::perms::owner_read | std::filesystem::perms::owner_write));
     }
+}
+
+/// The paired devices' secrets (59a): a device token, a pairing code and a
+/// TLS private key, each made the way serve and `devices pair` make them,
+/// then every listing, doctor row, admin response, harness answer, event and
+/// log line searched for each. The token is said once, by the exchange that
+/// mints it, and that response is the only place it may be.
+TEST_CASE(
+    "a device token, a pairing code and a TLS key reach no listing, report, response, "
+    "event or log",
+    "[secrets][leak][devices]") {
+    const World world;
+    apogee::events::Subscription subscription =
+        apogee::events::subscribe(apogee::events::default_bus());
+    apogee::logger::set_enabled(true);
+
+    struct Restore {
+        Restore() = default;
+
+        ~Restore() {
+            apogee::logger::set_enabled(false);
+        }
+
+        Restore(const Restore&) = delete;
+        Restore& operator=(const Restore&) = delete;
+        Restore(Restore&&) = delete;
+        Restore& operator=(Restore&&) = delete;
+    } restore;
+
+    const std::string code = "LEAKC-ODE77";
+    const std::string secret = "QRLEAKSECRETQRLEAKSECRETQR";
+    const apogee::tls::Identity identity =
+        apogee::tls::load_or_create_self_signed(world.config_path, "leak-host");
+    // The key's body, past its PEM header: what a leak would carry.
+    const std::string key_body =
+        identity.private_key_pem.substr(identity.private_key_pem.find('\n') + 1, 40);
+    apogee::secrets::DeviceRegistry registry{apogee::secrets::devices_path(world.config_path)};
+    registry.begin_pairing(code, secret, "phone");
+    const apogee::httpserver::DeviceGate gate{registry, identity.pin};
+    apogee::httpserver::HttpRequest exchange;
+    exchange.method = "POST";
+    exchange.path = "/v1/pair";
+    exchange.body =
+        nlohmann::json{{"proof", apogee::httpserver::pairing_proof(code, identity.pin)}}.dump();
+    const apogee::httpserver::HttpResponse paired = gate.pair(exchange);
+    REQUIRE(paired.status == 200);
+    const std::string token = nlohmann::json::parse(paired.body)["token"].get<std::string>();
+    REQUIRE(registry.authenticate(token).has_value());
+
+    const auto clean = [&](const std::string& surface, const std::string& text) {
+        INFO(surface << ":\n" << text);
+        CHECK(text.find(token) == std::string::npos);
+        CHECK(text.find(token.substr(4, 16)) == std::string::npos);
+        CHECK(text.find(code) == std::string::npos);
+        CHECK(text.find(apogee::secrets::normalize_pairing_code(code)) == std::string::npos);
+        CHECK(text.find(secret) == std::string::npos);
+        CHECK(text.find(key_body) == std::string::npos);
+        CHECK(text.find("PRIVATE KEY") == std::string::npos);
+    };
+
+    // The listings, both faces, and the completion menu's names.
+    clean("devices list", apogee::commands::render_device_list(registry.list()));
+    clean("devices list --json", apogee::commands::devices_document(registry.list()).dump());
+    clean("GET /v1/admin/devices", apogee::httpserver::admin_list_devices(registry).body);
+    clean("GET /v1/harness/device",
+          apogee::httpserver::DeviceGate::own_view(*registry.authenticate(token)).body);
+    // A refused exchange says why and nothing else.
+    clean("POST /v1/pair, refused", gate.pair(exchange).body);
+    // The doctor.
+    apogee::commands::CheckInputs inputs;
+    inputs.home = world.home.path();
+    inputs.config_path = world.config_path;
+    inputs.config = world.config;
+    const apogee::commands::CheckReport report = apogee::commands::run_checks(inputs);
+    for (const apogee::commands::CheckRow& row : report.rows) {
+        clean("check row " + row.name, row.name + row.detail + row.remedy);
+    }
+    clean("check report", apogee::commands::render_report(report, false));
+    clean("check --output-format json",
+          apogee::commands::render_report_document(report, std::nullopt).dump());
+    // The registry file holds hashes only.
+    std::ifstream in{registry.path()};
+    std::ostringstream file;
+    file << in.rdbuf();
+    clean("devices.json", file.str());
+
+    clean("event bus", drain(subscription));
+    clean("operational log", logs_under(world.home.path() / "logs"));
 }
 
 /// The ledger sweep (27i): a task's declared answer is stored in its ledger

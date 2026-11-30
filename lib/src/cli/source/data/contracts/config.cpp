@@ -2426,6 +2426,17 @@ Config parse_config(std::string_view content, std::string_view origin) {
         config.update.check = boolean(update["check"], origin, "update.check", true);
     }
 
+    // The identity `serve` presents in place of its self-signed one (59a).
+    // One without the other is refused by `serve`, not here: `config set`
+    // writes them one at a time.
+    if (const YAML::Node serve = root["serve"]; serve.IsDefined() && !serve.IsNull()) {
+        if (!serve.IsMap()) {
+            fail(origin, "serve: expected a mapping");
+        }
+        config.serve.tls_cert = scalar(serve["tls_cert"], origin, "serve.tls_cert");
+        config.serve.tls_key = scalar(serve["tls_key"], origin, "serve.tls_key");
+    }
+
     // The method an attach takes when nothing on the line says (27p). A word
     // outside the set is refused naming it -- never read as the default.
     if (const YAML::Node attachments = root["attachments"];

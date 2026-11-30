@@ -29,6 +29,9 @@ apogee serve --all-backends --rag notes        # every servable backend, retriev
 | `--preload` | Load every served local model now rather than on the first request. |
 | `--ignore-timeout` | Keep local models resident: ignore `idle_unload_seconds`. |
 | `--session-ttl MINUTES` | How long a server-side session may sit idle before it leaves memory (default 60; 0 keeps them). |
+| `--tls auto\|on\|off` | TLS on the listener (59a, 2026-11-29). `auto`, the default, speaks TLS on a non-loopback bind and plain HTTP on loopback; `on` forces TLS on loopback too; `off` serves plain HTTP for an operator whose proxy terminates TLS in front, and on a non-loopback bind **the harness plane is then not mounted**, so a device credential never crosses plain HTTP off the machine. See [TLS and the pin](#tls-and-the-pin). |
+| `--tls-cert PATH` / `--tls-key PATH` | Present this certificate and key in place of the self-signed identity — both or neither, the flags winning over the config's `serve.tls_cert`/`serve.tls_key`. A key readable beyond its owner is refused, naming `chmod 600`. |
+| `--devices-only` | Put the inference plane behind the [device gate](#the-harness-plane) too: a stock OpenAI client then sends a paired device's token as its API key (its usual `Authorization: Bearer`). Off by default; refused with `--tls off` on a non-loopback bind, which mounts no gate. |
 
 The server serves **one inference at a time**. A second chat request waits for
 the first; `/health`, `/v1/models` and the session routes answer meanwhile.
@@ -88,6 +91,102 @@ There are no CORS headers and no allow-list flag: a browser page served from
 another origin could not use the server before either (its preflight
 `OPTIONS` gets a `404`), and opening that is a later decision. There is no
 `Content-Type` requirement, so `curl -d '{…}'` (form-encoded) keeps working.
+
+## TLS and the pin
+
+*(59a, 2026-11-29 — a dated revision of "It does not terminate TLS", [What this server does not do](#what-this-server-does-not-do).)*
+Every non-loopback bind speaks TLS by default, through httplib's mbedTLS
+backend — the same TLS stack on all five targets. The identity is either the
+person's own (`--tls-cert`/`--tls-key`, or `serve.tls_cert`/`serve.tls_key`)
+or Apogee's **self-signed** one: ECDSA P-256, valid ten years, the host name
+its subject, in `<config dir>/tls/identity-key.pem` (`0600`) and
+`identity-cert.pem`, made by the first TLS `serve` or `apogee devices pair`.
+Deleting the pair makes a new one, and every device then pairs again (the
+start note says so). There is no rotation verb.
+
+The **pin** is the SHA-256 of the certificate's public key (its
+SubjectPublicKeyInfo), base64, written `sha256//<base64>` — exactly what
+`curl --pinnedpubkey` checks. A device pins it when it pairs; a renewal on the
+same key keeps every pairing. The start notes name the scheme, the pin and the
+pairing line:
+
+```
+apogee serve: listening on https://0.0.0.0:8080
+apogee serve: TLS pin sha256//9ndc7uEkofq0oETc9vPC5bEqGudngHxu6uBEHnfb8oM= -- a device pins it when it pairs
+apogee serve: pair a device: apogee devices pair
+```
+
+```bash
+curl -k --pinnedpubkey 'sha256//9ndc…8oM=' https://server:8080/v1/models   # the pin alone is the trust
+```
+
+`--tls off` keeps the old shape — plain HTTP behind the operator's own
+proxy — one named flag away (ADR 0006).
+
+## The harness plane
+
+*(59a.)* A plane for **the person's own paired devices**, beside the open
+inference plane and the admin plane. Every route on it admits a paired device
+only: `Authorization: Bearer apd_…`, header-only — a token in the query
+string is refused even when correct — compared in constant time against the
+hashes in the device registry. The gate runs **before routing** for the
+`/v1/harness/` prefix, as the admin gate does for `/v1/admin/`, so an
+unauthenticated probe gets `401` (`authentication_error`, `WWW-Authenticate:
+Bearer realm="apogee-harness"`) on every harness path and learns nothing
+about which exist; a route a sibling registers on the plane outside the
+prefix sits behind the same gate. The plane requires a device on loopback
+too. The admin token is no device's and opens nothing here; a device token
+opens no admin route. A revoked token is refused from its next request.
+
+The plane is mounted wherever TLS or loopback carries it — always, except
+`--tls off` on a non-loopback bind, where the start note says so and every
+harness path is `404 the harness plane is not mounted on this server`.
+
+### Pairing
+
+A device trades a one-time code for a token of its own, once:
+
+1. On the server's own terminal, `apogee devices pair [--name NAME]` prints a
+   code (`XXXXX-XXXXX`, Crockford base32, about 50 bits; valid ten minutes,
+   one use, burned after five wrong tries), this machine's addresses (or
+   `--address HOST`), the port and the pin — and, on a terminal, a QR code of
+   `{"apogee_pair":1,"addresses":[…],"port":N,"pin":"sha256//…","secret":"…"}`,
+   whose 130-bit `secret` stands in for the code. `--json` prints the offer
+   for a local front end over pipes. The server need not be running: the code
+   waits in the registry. **A pairing code is never minted over HTTP.** A new
+   `devices pair` replaces a pairing still waiting.
+2. The device proves it holds the code, bound to the certificate it saw:
+   `proof = HMAC-SHA256(key = verifier, message = pin)`, lower-case hex,
+   where `verifier` is the SHA-256 (lower-case hex) of the code's normal form
+   — upper-cased, dashes and spaces dropped, `O` read as `0` and `I`/`L` as
+   `1` — or of the QR's `secret`. A relay presenting another certificate pins
+   differently, so its proof fails. Typed by hand, the device shows the pin's
+   first groups for the person to compare with the server's start line.
+3. `POST /v1/pair` returns the token, once.
+
+### `POST /v1/pair`
+
+Unauthenticated; served wherever the harness plane is mounted. Body:
+`{"proof": "<64 hex>", "name": "…", "kind": "…"}` — `name` and `kind`
+optional, offered by the device. `200`, with `Cache-Control: no-store`:
+
+```json
+{"object":"device.pairing","name":"phone","kind":"phone","paired_at":"2026-11-29T20:00:00Z","last_seen":"2026-11-29T20:00:00Z","token":"apd_…","pin":"sha256//…"}
+```
+
+`token` is `apd_` and 64 hex characters, said in this response and nowhere
+else: the server keeps its SHA-256 alone. The device is named as the operator
+said (`--name`), else by its offered name — mended to UTF-8, cut to 64 bytes
+and made unique ignoring case with ` (2)` — else `device`. `401`
+(`authentication_error`) when the proof does not match (an attempt burned),
+the code expired, was used or burned, or nothing is waiting; `400` for a body
+that is not `{"proof": "<64 hex>"}`; `409` when the server has no TLS
+identity to bind a pairing to.
+
+### `GET /v1/harness/device`
+
+The calling device's own view: `{"object":"device","name","kind","paired_at","last_seen"}`.
+`last_seen` is kept in memory and reaches the registry at most once a minute.
 
 ## Errors
 
@@ -1613,8 +1712,9 @@ The twin of `apogee config set <key> <value>` (52e). `{id}` is one of the
 plain scalars the CLI moves — `memory.recall`, `knowledge.auto_capture`,
 `ui.markdown`, `ui.thinking_display`, `attachments.graph`,
 `tools.search.provider`, `tools.search.url`, `tools.search.results`,
-`training.python` and, since 64a, `update.check` (the update notifier's
-switch) — and the
+`training.python`, since 64a `update.check` (the update notifier's
+switch) and, since 59a, `serve.tls_cert` and `serve.tls_key` (the identity
+`serve` presents in place of its self-signed one, read at its next start) — and the
 body `{"value": …}`: a string, or a boolean or a whole number, which is the
 CLI's text (`false`, `7`). The same transform writes both, so the bytes are
 identical: the line replaced in place keeping its comment, else inserted into
@@ -1695,6 +1795,20 @@ The twin of `apogee auth clear <provider>`. `200 {"cleared": "<provider>"}`;
 `404` when nothing was stored for it. It accepts no secret and mints none, so
 the bearer alone gates it.
 
+### `GET /v1/admin/devices`
+
+The twin of `apogee devices list --json` (59a): `{"object":"list","data":[{"object":"device","name","kind","paired_at","last_seen"}, …]}`,
+views only — no token and no hash, which the view has no field for — and a
+`warning` when the registry cannot be read (it then admits nobody).
+
+### `POST /v1/admin/devices/revoke`
+
+The twin of `apogee devices revoke NAME`. Body: `{"name": "…"}`, case
+ignored — in the body, never the path, so no request log line carries a
+device's name. `200 {"object":"device.revoked","name":"…"}`; the device's
+token opens nothing from its next request. `404` for a name no device has.
+A pairing code is never minted here: `devices pair` is CLI-only.
+
 ### `GET /v1/admin/events`
 
 One server-wide stream of lifecycle events — distinct from a chat request's
@@ -1742,15 +1856,25 @@ after a successful ingest, the twin of `apogee embed ingest --graph`.
 
 ## What this server does not do
 
-- **The inference plane does not authenticate.** It stays open for
-  OpenAI-client compatibility; the bind policy is the guard, and a deployment
-  puts its own access control in front. Only the admin plane takes a bearer.
+- **The inference plane does not authenticate** unless `--devices-only` puts
+  it behind the device gate (59a). It stays open for OpenAI-client
+  compatibility; the bind policy is the guard, and a deployment puts its own
+  access control in front. The admin plane takes its bearer, the harness plane
+  a paired device's.
 - **It does not answer a page from another site.** No CORS headers, no origin
   allow-list; a loopback server without `--allow-remote` answers only
   requests addressed to it by a loopback name
   ([Browsers and DNS rebinding](#browsers-and-dns-rebinding)).
-- **It does not terminate TLS.** Plain HTTP, behind a reverse proxy that does
-  (started with `--allow-remote`: [Browsers and DNS rebinding](#browsers-and-dns-rebinding)).
+- ~~**It does not terminate TLS.**~~ *Revised 2026-11-29 (59a):* a
+  non-loopback bind speaks TLS by default, with a pinned self-signed or a
+  supplied certificate ([TLS and the pin](#tls-and-the-pin)). Until then it
+  served plain HTTP behind a reverse proxy that terminated TLS, and `--tls
+  off` keeps exactly that shape (started with `--allow-remote`:
+  [Browsers and DNS rebinding](#browsers-and-dns-rebinding)) — with the
+  harness plane not mounted on such a bind.
+- **It does not mint a pairing code over HTTP.** A code appears only on the
+  server's own terminal (`apogee devices pair`) or to a local front end over
+  pipes.
 - **It does not serve subscription backends.** A vendor-CLI entry is refused by
   type, with a 400 that says why. The refusal is about credentials, not
   runtimes: a local `mlx` entry is served like a `llamacpp` one, its driver a

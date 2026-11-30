@@ -189,7 +189,7 @@ All hermetic: a temp `APOGEE_HOME` and a temp `HOME`, `APOGEE_LAUNCHCTL` pointin
   - [62f](audit-log.md), the audit log.
   - [62g](administering-local-and-marked-devices.md), administering locally.
   - [63a](people-on-one-server.md), people on one server (the implicit owner).
-  - [59a](../v0.2.3/paired-devices.md): its TLS identity and registry sit under the config and are read by the service's serve unchanged.
+  - [59a](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices): its TLS identity and registry sit under the config and are read by the service's serve unchanged.
   - [59d](../v0.2.3/reads-and-commands-over-the-network.md): `serve` is refused over the network.
   - darwin [10a](../../darwin/macos/v0.2.4/design-the-server-window.md), drawing the window.
   - darwin [10b](../../darwin/macos/v0.2.4/server-window.md), which drives these verbs.

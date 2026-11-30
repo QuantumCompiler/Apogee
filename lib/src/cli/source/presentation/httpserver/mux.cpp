@@ -1,5 +1,6 @@
 #include "httpserver/mux.h"
 
+#include <algorithm>
 #include <array>
 #include <cctype>
 #include <cstddef>
@@ -28,7 +29,7 @@ constexpr std::string_view kAdminPrefix = "/v1/admin";
 /// `documentation/reference/cli/http-api.md`, and each documented route to be
 /// here -- so the reference a client author trusts cannot drift from the
 /// routes that exist. Admin rows are only reachable through the gate.
-constexpr std::array<Route, 97> kRoutes{{
+constexpr std::array<Route, 99> kRoutes{{
     {"POST", "/v1/chat/completions", false,
      +[](Handler& h, AdminHandler*, const HttpRequest& r, const std::string&) {
          return h.chat_completions(r);
@@ -439,6 +440,40 @@ constexpr std::array<Route, 97> kRoutes{{
      +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string& id) {
          return a->cancel_job(r, id);
      }},
+    // The device slice (59a): views only, a name in the body, never the path.
+    {"GET", "/v1/admin/devices", true,
+     +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
+         return a->list_devices(r);
+     }},
+    {"POST", "/v1/admin/devices/revoke", true,
+     +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
+         return a->revoke_device(r);
+     }},
+}};
+
+/// The harness plane (59a): every row behind the device gate unless it is
+/// the exchange that admits a device. A sibling's route on the plane is a
+/// row here, wherever its path lies (59b's `GET /v1/machine`), so the gate
+/// cannot be left off it. `cli.http_api_conformance` reads these rows too.
+using HarnessFn = HttpResponse (*)(const DeviceGate&, const secrets::DeviceView&,
+                                   const HttpRequest&, const std::string&);
+
+struct HarnessRoute {
+    const char* method;
+    const char* pattern;
+    /// Whether the device gate admits the caller first.
+    bool gated;
+    HarnessFn call;
+};
+
+constexpr std::array<HarnessRoute, 2> kHarnessRoutes{{
+    {"POST", "/v1/pair", false,
+     +[](const DeviceGate& g, const secrets::DeviceView&, const HttpRequest& r,
+         const std::string&) { return g.pair(r); }},
+    {"GET", "/v1/harness/device", true,
+     +[](const DeviceGate&, const secrets::DeviceView& d, const HttpRequest&, const std::string&) {
+         return DeviceGate::own_view(d);
+     }},
 }};
 
 constexpr std::string_view kForbidden = "forbidden";
@@ -615,9 +650,15 @@ Mux::Mux(Handler& handler, AdminHandler& admin, std::string admin_token)
 
 std::vector<RouteSpec> Mux::routes() {
     std::vector<RouteSpec> out;
-    out.reserve(kRoutes.size());
+    out.reserve(kRoutes.size() + kHarnessRoutes.size());
     for (const Route& route : kRoutes) {
         out.push_back(RouteSpec{route.method, route.pattern, route.admin});
+    }
+    for (const HarnessRoute& route : kHarnessRoutes) {
+        out.push_back(RouteSpec{.method = route.method,
+                                .pattern = route.pattern,
+                                .admin = false,
+                                .harness = route.gated});
     }
     return out;
 }
@@ -637,6 +678,63 @@ HttpResponse Mux::dispatch(const HttpRequest& request) const {
         // nothing about which routes exist.
         if (!bearer_valid(request, admin_token_)) {
             return unauthorized_response();
+        }
+    }
+
+    // The harness plane (59a): its prefix gated before routing, as the admin
+    // prefix is, so a probe without a device learns nothing about its routes.
+    std::optional<secrets::DeviceView> device;
+    const bool harness_row =
+        std::any_of(kHarnessRoutes.begin(), kHarnessRoutes.end(), [&](const HarnessRoute& route) {
+            return match_route(route.pattern, request.path).has_value();
+        });
+    if (is_harness_path(request.path) || harness_row) {
+        if (devices_ == nullptr) {
+            return error_response(404, "the harness plane is not mounted on this server",
+                                  kNotFoundError);
+        }
+        if (is_harness_path(request.path)) {
+            device = devices_->admit(request);
+            if (!device.has_value()) {
+                return device_unauthorized_response();
+            }
+        }
+        std::string allowed;
+        for (const HarnessRoute& route : kHarnessRoutes) {
+            const std::optional<std::string> captured = match_route(route.pattern, request.path);
+            if (!captured.has_value()) {
+                continue;
+            }
+            if (request.method != route.method) {
+                allowed += allowed.empty() ? "" : ", ";
+                allowed += route.method;
+                continue;
+            }
+            if (route.gated && !device.has_value()) {
+                device = devices_->admit(request);
+                if (!device.has_value()) {
+                    return device_unauthorized_response();
+                }
+            }
+            return route.call(*devices_, device.value_or(secrets::DeviceView{}), request,
+                              *captured);
+        }
+        if (!allowed.empty()) {
+            HttpResponse out =
+                error_response(405, request.method + " is not allowed on " + request.path +
+                                        " (allowed: " + allowed + ")");
+            out.headers["Allow"] = allowed;
+            return out;
+        }
+        return error_response(404, "no route for " + request.method + " " + request.path,
+                              kNotFoundError);
+    }
+
+    // `--devices-only` (59a): the inference plane admits a paired device
+    // alone -- a stock OpenAI client sends its device token as its API key.
+    if (devices_only_ && !is_admin_path(request.path)) {
+        if (devices_ == nullptr || !devices_->admit(request).has_value()) {
+            return device_unauthorized_response();
         }
     }
 

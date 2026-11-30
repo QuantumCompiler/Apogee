@@ -4064,6 +4064,12 @@ std::vector<SettableScalar> settable_scalars() {
         {.key = "update.check",
          .kind = ScalarKind::Boolean,
          .about = "say once a day, at a terminal, when a newer release is out (64a)"},
+        {.key = "serve.tls_cert",
+         .kind = ScalarKind::Text,
+         .about = "the certificate serve presents in place of its self-signed one (59a)"},
+        {.key = "serve.tls_key",
+         .kind = ScalarKind::Text,
+         .about = "that certificate's private key, readable by its owner alone (59a)"},
     };
 }
 

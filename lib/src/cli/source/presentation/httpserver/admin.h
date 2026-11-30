@@ -9,6 +9,7 @@
 #include "httpserver/admin_auth_routes.h"
 #include "httpserver/admin_config.h"
 #include "httpserver/admin_datasets.h"
+#include "httpserver/admin_devices.h"
 #include "httpserver/admin_events.h"
 #include "httpserver/admin_graph.h"
 #include "httpserver/admin_graph_navigate.h"
@@ -45,6 +46,9 @@ struct AdminOptions {
     /// Whether a backend bills per call, for a suite's consultable members
     /// (27f): `serve` hands down the CLI's probe.
     commands::MeteredProbe metered;
+    /// The device registry `serve` keeps (59a), whose in-memory last-seen
+    /// times a listing includes; null reads the file beside the config.
+    secrets::DeviceRegistry* devices = nullptr;
 };
 
 class AdminHandler {
@@ -179,6 +183,10 @@ public:
                                               std::string_view provider);
     [[nodiscard]] HttpResponse clear_credential(const HttpRequest& request,
                                                 std::string_view provider);
+
+    /// The device slice (59a): views only, and revoke by name in the body.
+    [[nodiscard]] HttpResponse list_devices(const HttpRequest& request);
+    [[nodiscard]] HttpResponse revoke_device(const HttpRequest& request);
 
     [[nodiscard]] HttpResponse events_stream(const HttpRequest& request);
 

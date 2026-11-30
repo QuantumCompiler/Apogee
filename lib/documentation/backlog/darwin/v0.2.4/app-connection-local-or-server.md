@@ -9,7 +9,7 @@
 | **Component** | The client core's transport (`ChildSpawner`) · Settings › Connections · the shell's connection indicator |
 | **Labels** | `networking` `pairing` `transport` `settings` |
 | **Epic** | Track 7 · the Mac as a client |
-| **Blocked by** | [CLI 59b](../../cli/v0.2.3/machine-mode-over-the-network.md), [CLI 59d](../../cli/v0.2.3/reads-and-commands-over-the-network.md) (CLI [59a](../../cli/v0.2.3/paired-devices.md) through them) |
+| **Blocked by** | [CLI 59b](../../cli/v0.2.3/machine-mode-over-the-network.md), [CLI 59d](../../cli/v0.2.3/reads-and-commands-over-the-network.md) (CLI [59a](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices) through them) |
 | **Blocks** | [7b](../macos/v0.2.4/mac-offers-its-files-and-shell.md), [7c](every-place-against-a-server.md), [7d](apogeekit-swift-package.md), [8a](../v0.2.5/app-builds-for-ios-and-ipados.md) |
 | **Reporter** | The Apple-platforms spike and brainstorm (2026-11-07), on the user's vision |
 | **Created** | 2026-11-07 |
@@ -113,7 +113,7 @@ Planned paths, all under `lib/src/darwin/` (the design spec excepted, at its own
 
 **Reference.**
 - The CLI's half, which this item builds against:
-  - [59a](../../cli/v0.2.3/paired-devices.md): pairing and the device credential.
+  - [59a](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices): pairing and the device credential.
   - [59b](../../cli/v0.2.3/machine-mode-over-the-network.md): the session stream.
   - [59d](../../cli/v0.2.3/reads-and-commands-over-the-network.md): reads and commands.
 - Adjacent CLI work:
@@ -186,5 +186,5 @@ No **[user]** call blocks this item.
 
 ## Links
 
-- **Blocked by:** [CLI 59b](../../cli/v0.2.3/machine-mode-over-the-network.md), [CLI 59d](../../cli/v0.2.3/reads-and-commands-over-the-network.md) (CLI [59a](../../cli/v0.2.3/paired-devices.md) through them) · **Blocks:** [7b](../macos/v0.2.4/mac-offers-its-files-and-shell.md), [7c](every-place-against-a-server.md), [7d](apogeekit-swift-package.md), [8a](../v0.2.5/app-builds-for-ios-and-ipados.md)
+- **Blocked by:** [CLI 59b](../../cli/v0.2.3/machine-mode-over-the-network.md), [CLI 59d](../../cli/v0.2.3/reads-and-commands-over-the-network.md) (CLI [59a](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices) through them) · **Blocks:** [7b](../macos/v0.2.4/mac-offers-its-files-and-shell.md), [7c](every-place-against-a-server.md), [7d](apogeekit-swift-package.md), [8a](../v0.2.5/app-builds-for-ios-and-ipados.md)
 - **Relates to:** CLI [59c](../../cli/v0.2.3/many-sessions-at-once.md) and [59e](../../cli/v0.2.3/tasks-outlive-the-connection.md); M18 [Milestone A](../../../assistant/darwin/MILESTONES.md#2026-11-21--app-dev-channel-maintenance-item-m18-a-development-build-of-the-app-runs-on-the-dev-channel); 8b and 9a (the phones' live camera scan reuses `PairingCode`); the precedents 1b, M6 and 4k; the CLI's [ADR 0006](../../../adrs/cli/backwards-compatibility.md) and [ADR 0002](../../../adrs/cli/mode-parity.md); the GUI's [ADR 0001](../../../adrs/gui/layer-enforcement.md) and [ADR 0003](../../../adrs/gui/parity.md); darwin's [ADR 0002](../../../adrs/darwin/presentation-mvvm.md); [CLAUDE.md → The GUI is a machine-mode client](../../../assistant/darwin/CLAUDE.md)

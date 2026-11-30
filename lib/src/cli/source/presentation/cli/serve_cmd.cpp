@@ -17,6 +17,7 @@
 #include "agentloop/rerank.h"
 #include "agentloop/retriever.h"
 #include "backends/factory.h"
+#include "cli/devices_cmd.h"
 #include "cli/helpers.h"
 #include "cli/permissions.h"
 #include "cli/tool_vectors.h"
@@ -29,6 +30,7 @@
 #include "harness/roles.h"
 #include "httpserver/admin.h"
 #include "httpserver/admin_auth.h"
+#include "httpserver/device_auth.h"
 #include "httpserver/handler.h"
 #include "httpserver/jobs.h"
 #include "httpserver/mux.h"
@@ -37,6 +39,8 @@
 #include "mcp/registry.h"
 #include "mcp/types.h"
 #include "operations/suites.h"
+#include "secrets/devices.h"
+#include "tls/identity.h"
 #include "tools/todo.h"
 #include "tools/toolsets.h"
 
@@ -62,7 +66,18 @@ struct ServeFlags {
     int session_ttl = 60;
     bool verbose = false;
     bool print_admin_token = false;
+    /// `auto` (TLS on a non-loopback bind), `on`, or `off` (59a).
+    std::string tls = "auto";
+    std::string tls_cert;
+    std::string tls_key;
+    bool devices_only = false;
 };
+
+/// The `--tls` words, in the order help lists them.
+const std::vector<std::string>& tls_modes() {
+    static const std::vector<std::string> modes{"auto", "on", "off"};
+    return modes;
+}
 
 [[noreturn]] void fail_user(const std::string& message) {
     std::cerr << "apogee serve: " << message << "\n";
@@ -240,6 +255,23 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
     cmd->add_flag("-v,--verbose", flags->verbose, "Log every request to stderr");
     cmd->add_flag("--print-admin-token", flags->print_admin_token,
                   "Print the /v1/admin bearer token (generating it if needed) and exit");
+    cmd->add_option("--tls", flags->tls,
+                    "TLS on the listener: auto (on a non-loopback bind, plain HTTP on "
+                    "loopback), on, or off (plain HTTP for a proxy that terminates TLS in "
+                    "front; the harness plane is then not mounted on a remote bind)")
+        ->type_name(words_value(tls_modes()))
+        ->check(CLI::IsMember(tls_modes()));
+    cmd->add_option("--tls-cert", flags->tls_cert,
+                    "Present this certificate in place of the self-signed one (with "
+                    "--tls-key; default serve.tls_cert)")
+        ->type_name(kPathValue);
+    cmd->add_option("--tls-key", flags->tls_key,
+                    "That certificate's private key, readable by its owner alone (default "
+                    "serve.tls_key)")
+        ->type_name(kPathValue);
+    cmd->add_flag("--devices-only", flags->devices_only,
+                  "Put the inference plane behind the device gate too: a client sends a paired "
+                  "device's token as its API key");
 
     cmd->callback([&context, flags]() {
         harness::Config config;
@@ -421,8 +453,60 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         // A suite's consultable members are held to local, unmetered
         // backends over HTTP as on the command line (27f).
         admin_options.metered = provider_metered_probe(config_path);
+        // The device registry and the TLS identity (59a): read here, by
+        // serve, and never by a standalone command.
+        secrets::DeviceRegistry devices{secrets::devices_path(config_path)};
+        admin_options.devices = &devices;
         httpserver::AdminHandler admin{std::move(admin_options), jobs, events::default_bus()};
         httpserver::Mux mux{handler, admin, admin_token};
+
+        // A refused bind writes nothing: asked before an identity is made.
+        if (const std::string refusal = httpserver::bind_refusal(httpserver::BindOptions{
+                .host = flags->bind, .port = flags->port, .allow_remote = flags->allow_remote});
+            !refusal.empty()) {
+            fail_user(refusal);
+        }
+        const bool loopback = httpserver::is_loopback_host(flags->bind);
+        const bool use_tls = flags->tls == "on" || (flags->tls == "auto" && !loopback);
+        std::optional<SuppliedTls> supplied;
+        try {
+            supplied = supplied_tls(config, flags->tls_cert, flags->tls_key);
+        } catch (const std::invalid_argument& e) {
+            fail_user(e.what());
+        }
+        if (supplied.has_value() && flags->tls == "off") {
+            fail_user(
+                "--tls off serves plain HTTP, so it presents no certificate -- drop "
+                "--tls off, or the certificate");
+        }
+        std::optional<tls::Identity> identity;
+        try {
+            // TLS makes the self-signed identity when there is none; plain
+            // HTTP reads one already there, for the pin a pairing binds to.
+            identity = server_identity(config_path, supplied, /*create=*/use_tls);
+        } catch (const tls::TlsError& e) {
+            if (use_tls) {
+                fail_user(e.what());
+            }
+            note("the TLS identity cannot be read, so no device can pair with this server: " +
+                 std::string{e.what()});
+        }
+        // The harness plane rides TLS, or loopback: a device credential
+        // never crosses plain HTTP off the machine.
+        const bool harness_mounted = use_tls || loopback;
+        const httpserver::DeviceGate gate{devices,
+                                          identity.has_value() ? identity->pin : std::string{}};
+        if (harness_mounted) {
+            mux.mount_harness(gate);
+        }
+        if (flags->devices_only) {
+            if (!harness_mounted) {
+                fail_user(
+                    "--devices-only needs the device gate, and --tls off on a "
+                    "non-loopback bind does not mount it -- drop --tls off");
+            }
+            mux.set_devices_only(true);
+        }
 
         if (flags->preload) {
             for (const std::string& name : options.served) {
@@ -451,8 +535,32 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
             !refusal.empty()) {
             fail_user(refusal);
         }
-        serve_options.on_listening = [](const std::string& host, int port) {
-            std::cerr << "apogee serve: listening on http://" << host << ":" << port << "\n";
+        if (use_tls) {
+            serve_options.tls =
+                httpserver::TlsMaterial{.certificate_pem = identity->certificate_pem,
+                                        .private_key_pem = identity->private_key_pem};
+        }
+        const std::string pin = identity.has_value() ? identity->pin : std::string{};
+        serve_options.on_listening = [pin, harness_mounted, flags](std::string_view scheme,
+                                                                   const std::string& host,
+                                                                   int port) {
+            std::cerr << "apogee serve: listening on " << scheme << "://" << host << ":" << port
+                      << "\n";
+            if (!harness_mounted) {
+                return;
+            }
+            if (!pin.empty()) {
+                note("TLS pin " + pin + " -- a device pins it when it pairs");
+            }
+            harness::SuggestedCommand pair{.verbs = {"devices", "pair"}};
+            if (port != 8080) {
+                pair.parts.push_back(harness::option("--port", std::to_string(port)));
+            }
+            if (!flags->tls_cert.empty()) {
+                pair.parts.push_back(harness::option("--tls-cert", flags->tls_cert));
+                pair.parts.push_back(harness::option("--tls-key", flags->tls_key));
+            }
+            note("pair a device: " + harness::render(pair));
         };
         if (flags->verbose) {
             serve_options.on_log = [](std::string_view line) {
@@ -473,10 +581,24 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         note(summary);
         note("/v1/admin enabled -- bearer token required; '" + harness::printed_program() +
              " serve --print-admin-token' prints it");
-        if (!httpserver::is_loopback_host(flags->bind)) {
+        if (identity.has_value() && identity->generated) {
+            note(devices.list().empty()
+                     ? "made this server's TLS identity in " + tls::tls_dir(config_path).string()
+                     : "made a new TLS identity in " + tls::tls_dir(config_path).string() +
+                           " -- the old one is gone, so every paired device pairs again");
+        }
+        if (harness_mounted) {
+            note(std::string{"/v1/harness enabled -- paired devices only"} +
+                 (flags->devices_only ? ", and the inference plane too (--devices-only)" : ""));
+        } else {
+            note(
+                "--tls off on a non-loopback bind: plain HTTP, so the harness plane is not "
+                "mounted -- a device token never crosses plain HTTP off this machine");
+        }
+        if (!loopback && !flags->devices_only) {
             note(
                 "bound to a non-loopback host: the inference plane is unauthenticated, so "
-                "put it behind your own access control");
+                "put it behind your own access control (or --devices-only)");
         }
         logger::log(logger::Level::Info, "serve", summary);
 

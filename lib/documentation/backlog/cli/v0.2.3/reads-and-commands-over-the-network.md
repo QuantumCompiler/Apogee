@@ -4,12 +4,12 @@
 |---|---|
 | **Type** | ✨ Feature |
 | **Project** | CLI |
-| **Status** | 🔒 Blocked |
+| **Status** | 🟢 Ready |
 | **Fix version** | v0.2.3 |
 | **Component** | `serve` · the harness plane's command door (`httpserver`, `cli/remote_parity`) |
 | **Labels** | `harness-server` `remote-devices` `parity` |
 | **Epic** | Track 59 · the harness server |
-| **Blocked by** | [59a](paired-devices.md) |
+| **Blocked by** | — |
 | **Blocks** | [59g](capability-discovery.md), [62g](../v0.2.4/administering-local-and-marked-devices.md), [GUI 7a](../../darwin/v0.2.4/app-connection-local-or-server.md) |
 | **Reporter** | The Apple-platforms spike and brainstorm (2026-11-07), on the user's vision |
 | **Created** | 2026-11-07 |
@@ -61,7 +61,7 @@ On the Mac, the app gets every place's facts, and makes every change, by running
 
 - **Remote mode is an add-on (the anti-goal).** Nothing here may make standalone use need a server, a network or an account. The door is a set of routes on `serve` and nothing else. No command behaves differently because a door exists, and the classification is read only by `serve`. The Mac app's local runner and every local command are unchanged: the existing suite, run with no server, is the proof.
 - **Serving = server** (CLI CLAUDE.md → Interactive turns never open a listening socket). The routes are on `serve`'s port, and `httpserver/serve.cpp` stays the only object that may reference `listen`/`accept`. A door child gets its three pipes and nothing else (`platform/child_process`, as `cli/tui_child.h:13-26` hands the shell's children), so `cli.complete_opens_no_listening_socket` gains a phase over a door child's whole tree.
-- **Admitted devices only** ([59a](paired-devices.md)). Every route sits under 59a's `/v1/harness/` prefix, behind its gate, which runs before routing. An unpaired probe gets `401` on every path and learns nothing about which commands exist.
+- **Admitted devices only** ([59a](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices)). Every route sits under 59a's `/v1/harness/` prefix, behind its gate, which runs before routing. An unpaired probe gets `401` on every path and learns nothing about which commands exist.
 - **Same document, same refusals, by construction.** The door runs the command, never a second implementation of it (ADR 0002: "one core, many renderers"). It adds nothing to stdout. It adds its own refusals only where the classification records them, each in the classification's words.
 - **Secrets are unleakable** (CLI CLAUDE.md). A device's token never reaches a child, on argv or in its environment. A literal secret is still accepted from a loopback peer only: `auth add` from a device is refused, as its twin `PUT /v1/admin/auth/{id}` is (http-api.md:1444-1452). Documents already carry views (`auth list` is metadata), and `leak_test` searches every door response for a planted key.
 - **Parity** ([ADR 0002](../../../adrs/cli/mode-parity.md); [ADR 0010](../../../adrs/cli/the-shell-is-a-mode.md)). The network door is a fifth door. Every leaf is classified for it, a stale row fails, and a door a command deliberately does not reach is named with its reason, never left out in silence.
@@ -93,7 +93,7 @@ The routes in `command_door`:
 
 **Reference.**
 
-- Siblings: [59a](paired-devices.md) (the gate, the `/v1/harness/` prefix, TLS, the device credential); [59b](machine-mode-over-the-network.md) (sessions over `/v1/machine`, `seq`, `net_replay_gap`, `--workspace`); [59c](many-sessions-at-once.md) (concurrency, a shared resident model); [59e](tasks-outlive-the-connection.md) (the served task, which takes this door's `task` words).
+- Siblings: [59a](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices) (the gate, the `/v1/harness/` prefix, TLS, the device credential); [59b](machine-mode-over-the-network.md) (sessions over `/v1/machine`, `seq`, `net_replay_gap`, `--workspace`); [59c](many-sessions-at-once.md) (concurrency, a shared resident model); [59e](tasks-outlive-the-connection.md) (the served task, which takes this door's `task` words).
 - Later items: [60b](../v0.2.4/device-tools.md) (a desktop's own files and shell). GUI [7a](../../darwin/v0.2.4/app-connection-local-or-server.md) gates on this item and 59b: its remote runner speaks this door, a `ChildSpawner` behind `CommandRunning`. GUI [7c](../../darwin/v0.2.4/every-place-against-a-server.md) (every place against a server).
 - Precedents:
   - The shell's exec line (37f/37h): every command run as a captured child of its own binary, "the command itself, never a second implementation" (`cli/tui_child.h:13-16`), refused from one recorded list.
@@ -182,7 +182,7 @@ All hermetic: a temporary `APOGEE_HOME`, the mock backend, no real model, no net
 
 ## Links
 
-- **Blocked by:** [59a](paired-devices.md) · **Blocks:** [59g](capability-discovery.md), [62g](../v0.2.4/administering-local-and-marked-devices.md), [GUI 7a](../../darwin/v0.2.4/app-connection-local-or-server.md) (GUI 7a gates on this item with 59b)
+- **Blocked by:** — (59a shipped 2026-11-29, [Milestone AU](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices)) · **Blocks:** [59g](capability-discovery.md), [62g](../v0.2.4/administering-local-and-marked-devices.md), [GUI 7a](../../darwin/v0.2.4/app-connection-local-or-server.md) (GUI 7a gates on this item with 59b)
 - **Relates to:** [59b](machine-mode-over-the-network.md), [59c](many-sessions-at-once.md), [59e](tasks-outlive-the-connection.md); [60b](../v0.2.4/device-tools.md); GUI [7c](../../darwin/v0.2.4/every-place-against-a-server.md); [SPEC.md](../../../assistant/cli/SPEC.md) → Core surfaces 4; GUI [CLAUDE.md](../../../assistant/darwin/CLAUDE.md) → The GUI is a machine-mode client; [machine-mode.md](../../../reference/cli/machine-mode.md); [http-api.md](../../../reference/cli/http-api.md); [ADR 0002](../../../adrs/cli/mode-parity.md), [ADR 0006](../../../adrs/cli/backwards-compatibility.md), [ADR 0008](../../../adrs/cli/module-map.md), [ADR 0010](../../../adrs/cli/the-shell-is-a-mode.md)
 - **Relates to (maintenance):** [CLI-M55](../../../assistant/cli/MILESTONES.md#2026-11-27--a-dataset-is-named-not-pathed-at-every-reader-maintenance-item-m55-a-dataset-is-named-not-pathed-at-every-reader) (shipped 2026-11-27) and [CLI-M57](../../../assistant/cli/MILESTONES.md#2026-11-27--a-saved-chat-names-only-its-own-files-maintenance-item-m57-a-saved-chat-names-only-its-own-files) (shipped 2026-11-27), which stop a dataset name and a saved chat's id from reaching a file outside the home through verbs this door runs: best landed first, though neither makes the door safe for path arguments; [CLI-M58](../../../assistant/cli/MILESTONES.md#2026-11-27--a-runs-notes-are-said-once-on-stderr-maintenance-item-m58-a-runs-notes-are-said-once-on-stderr-in-the-house-voice) (shipped 2026-11-27), which moves text-mode notes to stderr in the house voice, whose relay rule this item's Constraints carry.
 - **Follows from:** the Apple-platforms spike and brainstorm, 2026-11-07

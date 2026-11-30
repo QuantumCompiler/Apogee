@@ -9,7 +9,7 @@
 | **Component** | `serve` and the admin plane (`httpserver`): `serve activity`, `GET /v1/admin/activity`, `/v1/admin/events` |
 | **Labels** | `server-console` `admin-plane` `metadata-not-contents` |
 | **Epic** | Track 62 · the server console |
-| **Blocked by** | [59a](../v0.2.3/paired-devices.md), [59f](../v0.2.3/paired-apps-with-scopes.md), [62a](serve-status-and-runtime-record.md) |
+| **Blocked by** | [59f](../v0.2.3/paired-apps-with-scopes.md), [62a](serve-status-and-runtime-record.md) |
 | **Blocks** | — |
 | **Reporter** | The admin-mode and people spike (2026-11-14), and the user's calls from it |
 | **Created** | 2026-11-14 |
@@ -57,7 +57,7 @@ Re-measured 2026-11-14: sources at HEAD (`4acf4a2b`), and a probe on the branch 
 3. **Events name no caller.** The probe's stream carried `session.created` with `{model, session_id}`, `agent.run.started` with `{model, session_id, stream, tools}` and `agent.run.completed` with `{model, ok}`. None carried a caller, an address or a token count. The catalog says the same ([http-api.md](../../../reference/cli/http-api.md):1577-1583), and so do the emitters (`presentation/httpserver/session.cpp:52-54`; `handler.cpp:534-556`).
 4. **Nothing is counted.** Each served turn writes one log line naming its backend, session, tools and latency (`handler.cpp:582-586`): the probe's log was `chat mock session 20261114-200326-1598 1ms`. The refused chat (`400`, `no backend named 'nope' (serving: mock)`) left no log line, only the `-v` stderr line `POST /v1/chat/completions -> 400`, which is never kept. The handler holds each turn's token usage (`handler.cpp:558`), and when the backend does not report it, it already computes an estimate for the token-count meta-frame, marked `"estimated"` (`:615-620`). The mock reports none: the response had no `usage`. Nothing adds any of this up per caller.
 5. **The queued siblings each know a piece.**
-   - [59a](../v0.2.3/paired-devices.md) keeps `last_seen` per device, in memory, written at most once a minute ([`paired-devices.md`](../v0.2.3/paired-devices.md), Open questions: `last_seen` is kept in memory and written at most once a minute per device).
+   - [59a](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices) keeps `last_seen` per device, in memory, written at most once a minute ([`paired-devices.md`](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices), Open questions: `last_seen` is kept in memory and written at most once a minute per device).
    - [59f](../v0.2.3/paired-apps-with-scopes.md) resolves a bearer to a credential on every plane ([`paired-apps-with-scopes.md`](../v0.2.3/paired-apps-with-scopes.md), Technical approach: `device_auth` resolves a bearer to a credential, `device` or `app` with its scope, for every plane), records the credential that minted a served session (same document, Technical approach: a served session records the credential that minted it), and gives an app's view as name, kind, device, scope, paired, last seen (same document, Constraints, Secrets are unleakable by construction: the app's view lacks the hash).
    - [59b](../v0.2.3/machine-mode-over-the-network.md) lists the devices attached to each network session ([`machine-mode-over-the-network.md`](../v0.2.3/machine-mode-over-the-network.md), Technical approach: the `GET /v1/harness/machine/sessions` listing names each session's attached devices).
    - [59c](../v0.2.3/many-sessions-at-once.md) tells a waiting turn its place in line ([`many-sessions-at-once.md`](../v0.2.3/many-sessions-at-once.md), Constraints: the waiting turn is told, a `queued` status with its place in line).
@@ -131,7 +131,7 @@ Re-measured 2026-11-14: sources at HEAD (`4acf4a2b`), and a probe on the branch 
   - [62f](audit-log.md): the audit log, which shares `CallerView`.
   - [62g](administering-local-and-marked-devices.md): who may reach the admin plane, this route included.
   - [62h](local-admin-reads.md): the other reads a local admin screen needs.
-  - [59a](../v0.2.3/paired-devices.md) and [59f](../v0.2.3/paired-apps-with-scopes.md): the credentials this item is keyed by; gated on both.
+  - [59a](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices) and [59f](../v0.2.3/paired-apps-with-scopes.md): the credentials this item is keyed by; gated on both.
   - [59b](../v0.2.3/machine-mode-over-the-network.md), [59c](../v0.2.3/many-sessions-at-once.md), [59d](../v0.2.3/reads-and-commands-over-the-network.md) and [59e](../v0.2.3/tasks-outlive-the-connection.md): the doors whose requests are counted.
   - [63a](people-on-one-server.md): adds the person to each row.
   - [63c](allowances-keys-and-usage.md): usage per person that outlives a restart, and its limits.
@@ -221,7 +221,7 @@ No **[user]** call blocks this item.
 
 ## Links
 
-- **Blocked by:** [59a](../v0.2.3/paired-devices.md), [59f](../v0.2.3/paired-apps-with-scopes.md), [62a](serve-status-and-runtime-record.md) · **Blocks:** —
+- **Blocked by:** [59f](../v0.2.3/paired-apps-with-scopes.md), [62a](serve-status-and-runtime-record.md) · **Blocks:** —
 - **Read by:** darwin [10b](../../darwin/macos/v0.2.4/server-window.md), the server window's activity part (`serve activity --output-format json` over pipes); darwin [10a](../../darwin/macos/v0.2.4/design-the-server-window.md) designs it.
 - **Follow-on:** [63a](people-on-one-server.md) extends it with the person on each row; [63c](allowances-keys-and-usage.md) carries usage past a restart, with limits.
 - **Relates to:** [62b](serve-reload-and-served-vs-disk.md), [62f](audit-log.md) (shares `CallerView`), [62g](administering-local-and-marked-devices.md), [62h](local-admin-reads.md), [59b](../v0.2.3/machine-mode-over-the-network.md), [59c](../v0.2.3/many-sessions-at-once.md), [59d](../v0.2.3/reads-and-commands-over-the-network.md), [59e](../v0.2.3/tasks-outlive-the-connection.md); [ADR 0001](../../../adrs/cli/layer-enforcement.md), [ADR 0002](../../../adrs/cli/mode-parity.md), [ADR 0006](../../../adrs/cli/backwards-compatibility.md), [ADR 0007](../../../adrs/cli/tab-completion.md), [ADR 0008](../../../adrs/cli/module-map.md), [ADR 0010](../../../adrs/cli/the-shell-is-a-mode.md).

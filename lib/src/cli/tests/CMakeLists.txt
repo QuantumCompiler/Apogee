@@ -24,6 +24,7 @@ add_library(apogee_tests_infrastructure OBJECT
     infrastructure/platform/replace_binary_test.cpp
     infrastructure/platform/pid_lock_test.cpp
     infrastructure/platform/file_lock_test.cpp
+    infrastructure/platform/network_test.cpp
     infrastructure/platform/child_process_test.cpp
     infrastructure/platform/ffmpeg_test.cpp
     infrastructure/platform/ffmpeg_assembly_test.cpp
@@ -145,6 +146,8 @@ add_library(apogee_tests_data OBJECT
     data/embedstore/ingest_test.cpp
     data/logger/session_test.cpp
     data/secrets/store_test.cpp
+    data/secrets/devices_test.cpp
+    data/tls/identity_test.cpp
     data/secrets/resolve_test.cpp
     data/contracts/assets_test.cpp
     data/embedstore/metadata_test.cpp
@@ -383,6 +386,7 @@ add_library(apogee_tests_presentation OBJECT
     presentation/cli/chat_test.cpp
     presentation/cli/chat_history_test.cpp
     presentation/cli/check_test.cpp
+    presentation/cli/devices_cmd_test.cpp
     presentation/cli/lifecycle_test.cpp
     presentation/cli/reset_test.cpp
     presentation/cli/update_cmd_test.cpp
@@ -413,6 +417,9 @@ add_library(apogee_tests_presentation OBJECT
     presentation/httpserver/serve_test.cpp
     presentation/httpserver/mux_test.cpp
     presentation/httpserver/admin_auth_test.cpp
+    presentation/httpserver/admin_devices_test.cpp
+    presentation/httpserver/device_auth_test.cpp
+    presentation/httpserver/pair_route_test.cpp
     presentation/httpserver/admin_config_test.cpp
     presentation/httpserver/admin_events_test.cpp
     presentation/httpserver/jobs_test.cpp
@@ -1008,6 +1015,19 @@ if(UNIX)
             ${CMAKE_CURRENT_BINARY_DIR}/serve-e2e-home
     )
     set_tests_properties(cli.serve_lifecycle PROPERTIES TIMEOUT 120)
+
+    # `serve` over TLS and the harness plane (59a): the pin `devices pair`
+    # offers is the only trust curl is given, a device pairs by proof and
+    # reaches /v1/harness/device until it is revoked, the inference plane
+    # answers the same over TLS and plain HTTP, -v's log holds no secret, and
+    # chat and complete never need the registry or the identity -- absent or
+    # unreadable. Needs curl and python3 (skips itself without them).
+    add_test(NAME cli.serve_tls
+        COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sh/serve_tls.sh"
+            $<TARGET_FILE:apogee>
+            ${CMAKE_CURRENT_BINARY_DIR}/serve-tls-home
+    )
+    set_tests_properties(cli.serve_tls PROPERTIES TIMEOUT 120)
 
     # The MCP client on the real binary: a scaffolded server created, tested
     # through the production client, connected by a tool-using run, a dying

@@ -111,7 +111,7 @@ Measured 2026-11-07, at `4f92316d`, with the branch binary over a scratch `APOGE
 **Reference.**
 
 - Siblings:
-  - [59a](paired-devices.md): who may connect. This item does not need it.
+  - [59a](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices): who may connect. This item does not need it.
   - [59b](machine-mode-over-the-network.md): the network session as a child. It consumes the model channel and lifts its one-session default.
   - [59d](reads-and-commands-over-the-network.md): reads answer beside the lanes, as `/health` and the session routes do today.
   - [59e](tasks-outlive-the-connection.md): a served task runs in `serve`'s own process, one task at a time. Its model calls are one more caller on the lanes.
@@ -193,6 +193,6 @@ Guardrails:
 ## Links
 
 - **Blocked by:** — (ungated) · **Blocks:** —
-- **Relates to:** [59a](paired-devices.md), [59b](machine-mode-over-the-network.md), [59d](reads-and-commands-over-the-network.md), [59e](tasks-outlive-the-connection.md), [60b](../v0.2.4/device-tools.md), GUI [7a](../../darwin/v0.2.4/app-connection-local-or-server.md) and [7c](../../darwin/v0.2.4/every-place-against-a-server.md); [http-api.md](../../../reference/cli/http-api.md), [machine-mode.md](../../../reference/cli/machine-mode.md); [ADR 0001](../../../adrs/cli/layer-enforcement.md), [ADR 0002](../../../adrs/cli/mode-parity.md), [ADR 0006](../../../adrs/cli/backwards-compatibility.md)
+- **Relates to:** [59a](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices), [59b](machine-mode-over-the-network.md), [59d](reads-and-commands-over-the-network.md), [59e](tasks-outlive-the-connection.md), [60b](../v0.2.4/device-tools.md), GUI [7a](../../darwin/v0.2.4/app-connection-local-or-server.md) and [7c](../../darwin/v0.2.4/every-place-against-a-server.md); [http-api.md](../../../reference/cli/http-api.md), [machine-mode.md](../../../reference/cli/machine-mode.md); [ADR 0001](../../../adrs/cli/layer-enforcement.md), [ADR 0002](../../../adrs/cli/mode-parity.md), [ADR 0006](../../../adrs/cli/backwards-compatibility.md)
 - **Supersedes:** Milestone T's "One turn at a time" ([MILESTONES.md](../../../assistant/cli/MILESTONES.md):4591)
 - **Follows from:** the Apple-platforms spike and brainstorm, 2026-11-07; 59b's open call on sharing a local model across session children (handed to this item)

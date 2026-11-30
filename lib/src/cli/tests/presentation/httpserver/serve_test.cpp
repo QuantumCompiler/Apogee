@@ -85,7 +85,7 @@ TEST_CASE("the route table is the documented one", "[httpserver][mux]") {
         }
         return false;
     };
-    // Eight public rows, and every admin row flagged as gated.
+    // The public and harness rows, and every admin row flagged as gated.
     std::size_t public_rows = 0;
     std::size_t admin_rows = 0;
     for (const RouteSpec& route : routes) {
@@ -97,8 +97,14 @@ TEST_CASE("the route table is the documented one", "[httpserver][mux]") {
             ++public_rows;
         }
     }
-    CHECK(public_rows == 8);
-    CHECK(admin_rows == 89);
+    // Since 59a, two more of each: the exchange and the harness plane's
+    // first route, and the device slice of the control plane.
+    CHECK(public_rows == 10);
+    CHECK(admin_rows == 91);
+    CHECK(has("POST", "/v1/pair"));
+    CHECK(has("GET", "/v1/harness/device"));
+    CHECK(has("GET", "/v1/admin/devices"));
+    CHECK(has("POST", "/v1/admin/devices/revoke"));
     CHECK(has("PUT", "/v1/admin/config/{id}"));  // `config set`'s twin (52e)
     CHECK(has("POST", "/v1/admin/backends/default-vision"));
     // The rename twin (46a).

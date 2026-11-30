@@ -77,6 +77,11 @@ constexpr std::array kSurfaces{
     ShellSurface{"voice", RunnerCovered,
                  "speech from a voice model in the store (50a): the exec line (37h) runs it as "
                  "typed"},
+    // `devices` (59a): list and revoke are a short listing and one word;
+    // pair is refused below.
+    ShellSurface{"devices", RunnerCovered,
+                 "the paired devices (59a): list and revoke run on the exec line (37h) as "
+                 "typed; pair is refused there, a code said on the server's own terminal"},
     ShellSurface{"bootstrap", RunnerCovered,
                  "the runtimes installed and what the machine has registered (51): the exec "
                  "line (37h) runs it as typed, each step said"},
@@ -132,6 +137,12 @@ constexpr std::array kRefusals{
     ShellRefusal{"update",
                  "replaces the binary the running shell is, and repairs the install it stands "
                  "on -- run it at a prompt, with the shell closed"},
+    // A pairing code is a live credential (59a), said once at a prompt the
+    // person sees -- never into the shell's runner, which keeps a command's
+    // output on screen and in its scrollback.
+    ShellRefusal{"devices pair",
+                 "mints a live pairing code, said once at the server's own prompt -- run it "
+                 "there, with the shell closed"},
     ShellRefusal{"serve",
                  "a daemon the shell would orphan when it closes -- run it at a prompt, or "
                  "under a service manager"},

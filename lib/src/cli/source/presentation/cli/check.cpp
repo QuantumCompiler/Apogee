@@ -73,9 +73,11 @@
 #include "platform/platform.h"
 #include "platform/xcode.h"
 #include "scaffold/agent.h"
+#include "secrets/devices.h"
 #include "secrets/resolve.h"
 #include "secrets/store.h"
 #include "symphony/definition.h"
+#include "tls/identity.h"
 #include "tools/toolsets.h"
 #include "training/cycle.h"
 #include "training/kit.h"
@@ -1482,6 +1484,65 @@ void check_credential_store(CheckReport& report, const CheckInputs& inputs) {
     }
     add(report, Status::Ok, "Secrets", label,
         "present, private (0600), " + std::to_string(slots) + " key(s) stored");
+}
+
+/// A per-install secret file's row (59a): absent is an Ok row saying what
+/// makes it, present must be private (`skipped` where there are no POSIX
+/// modes). Returns whether it is there and private, for the caller's detail.
+bool private_secret_row(CheckReport& report, const std::filesystem::path& file,
+                        const std::string& label, std::string_view absent, std::string_view holds) {
+    std::error_code code;
+    if (!std::filesystem::exists(file, code)) {
+        add(report, Status::Ok, "Secrets", label, std::string{absent});
+        return false;
+    }
+    if (!harness::supports_private_modes()) {
+        add(report, Status::Skipped, "Secrets", label,
+            "mode check not applicable on this platform (no POSIX file modes)");
+        return false;
+    }
+    const std::filesystem::perms mode =
+        std::filesystem::status(file, code).permissions() & std::filesystem::perms::mask;
+    const bool leaks =
+        (mode & (std::filesystem::perms::group_all | std::filesystem::perms::others_all)) !=
+        std::filesystem::perms::none;
+    if (leaks) {
+        add(report, Status::Fail, "Secrets", label,
+            "is readable by other users, and it holds " + std::string{holds},
+            chmod_command("600", file.string()) + "   (or: " + harness::printed_program() +
+                " check --fix)");
+        return false;
+    }
+    return true;
+}
+
+/// The device registry and the TLS identity's key (59a): never seeded --
+/// `devices pair` and a TLS `serve` make them -- and private when present.
+void check_device_secrets(CheckReport& report, const CheckInputs& inputs) {
+    if (inputs.config_path.empty()) {
+        return;
+    }
+    const std::string made_by = harness::printed_program() + " devices pair";
+    const std::filesystem::path devices = secrets::devices_path(inputs.config_path);
+    if (private_secret_row(report, devices, "Device registry",
+                           "not generated yet -- '" + made_by + "' creates it",
+                           "the paired devices' token hashes")) {
+        const secrets::DeviceRegistry registry{devices};
+        const std::size_t count = registry.list().size();
+        if (const std::string warning = registry.warning(); !warning.empty()) {
+            add(report, Status::Warn, "Secrets", "Device registry", warning);
+        } else {
+            add(report, Status::Ok, "Secrets", "Device registry",
+                "present, private (0600), " + std::to_string(count) + " device(s) paired");
+        }
+    }
+    const std::filesystem::path key = tls::identity_key_path(inputs.config_path);
+    if (private_secret_row(
+            report, key, "TLS key",
+            "not generated yet -- '" + made_by + "' or a TLS serve creates the identity",
+            "the private key of the server's TLS identity")) {
+        add(report, Status::Ok, "Secrets", "TLS key", "present, private (0600)");
+    }
 }
 
 /// The native toolsets: the permission keys, the sandbox root, the toolset
@@ -3134,6 +3195,7 @@ CheckReport run_checks(const CheckInputs& inputs) {
     say(inputs, "checking secrets");
     check_secrets(report, inputs);
     check_credential_store(report, inputs);
+    check_device_secrets(report, inputs);
     say(inputs, "checking models");
     check_models(report, inputs);
     return report;
@@ -3260,7 +3322,9 @@ std::vector<std::string> apply_fixes(const CheckInputs& inputs) {
     if (!inputs.config_path.empty()) {
         for (const std::filesystem::path& secret :
              {httpserver::admin_token_path(inputs.config_path),
-              secrets::credentials_path(inputs.config_path)}) {
+              secrets::credentials_path(inputs.config_path),
+              secrets::devices_path(inputs.config_path),
+              tls::identity_key_path(inputs.config_path)}) {
             if (const std::string fixed = fix_secret_mode(secret); !fixed.empty()) {
                 done.push_back(fixed);
             }

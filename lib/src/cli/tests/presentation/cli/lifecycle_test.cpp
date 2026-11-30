@@ -1432,6 +1432,9 @@ const std::vector<std::string> kFreeText{
     "knowledge capture --source", "knowledge query TEXT", "mcp create name", "mcp create --args",
     "mcp test tool", "mcp test arguments", "models convert --base-name", "models pull --base-name",
     "serve --bind",
+    // A device's name being made, and an address it reaches this server at
+    // in place of this machine's own -- a VPN name, a proxy (59a).
+    "devices pair --name", "devices pair --address",
     // A merge request on a remote forge (48c):
     // a URL or owner/repo#12, nothing local to offer.
     "review mr ref",

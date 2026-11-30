@@ -4,12 +4,12 @@
 |---|---|
 | **Type** | ✨ Feature |
 | **Project** | CLI |
-| **Status** | 🔒 Blocked |
+| **Status** | 🟢 Ready |
 | **Fix version** | v0.2.3 |
 | **Component** | Machine mode · `serve` (`httpserver`) |
 | **Labels** | `machine-mode` `serve` `networking` `protocol` |
 | **Epic** | Track 59 · the harness server |
-| **Blocked by** | [59a](paired-devices.md) |
+| **Blocked by** | — |
 | **Blocks** | [59e](tasks-outlive-the-connection.md), [60b](../v0.2.4/device-tools.md), [60c](../v0.2.4/app-tools-on-every-door.md), [GUI 7a](../../darwin/v0.2.4/app-connection-local-or-server.md) |
 | **Reporter** | The Apple-platforms spike and brainstorm (2026-11-07), on the user's vision |
 | **Created** | 2026-11-07 |
@@ -83,7 +83,7 @@ Paths under `source/presentation/` unless a row says otherwise.
 | [machine-mode.md](../../../reference/cli/machine-mode.md) | A "Two transports" chapter (connect, attach, leave, end, resume, the cursor, the gap, answers from several devices, unattended questions), and "What machine mode does not do" re-worded for the network transport. |
 | [http-api.md](../../../reference/cli/http-api.md) | The two routes. |
 
-**Reference.** [59a](paired-devices.md) (the gate, the device credential, TLS), [59c](many-sessions-at-once.md) (concurrency and the shared resident model), [59d](reads-and-commands-over-the-network.md) (`chats show` and the other reads over the network), [59e](tasks-outlive-the-connection.md) (tasks on the same transport), [60b](../v0.2.4/device-tools.md) (a desktop's tools offered over this connection), GUI [7a](../../darwin/v0.2.4/app-connection-local-or-server.md) (the app's second transport, the first client). Precedents: `apogee acp` (56a, 56c). A session there is a captured child of the binary's own `execute`, and a resume is `--resume <id>`. This item moves the host to the far side of a socket and keeps the child unchanged. The served sessions of the HTTP plane (http-api.md:185-219) are a precedent too: a session is asked for, never implied, it is a saved chat file, and an unknown id is a refusal, never a silent fresh context.
+**Reference.** [59a](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices) (the gate, the device credential, TLS), [59c](many-sessions-at-once.md) (concurrency and the shared resident model), [59d](reads-and-commands-over-the-network.md) (`chats show` and the other reads over the network), [59e](tasks-outlive-the-connection.md) (tasks on the same transport), [60b](../v0.2.4/device-tools.md) (a desktop's tools offered over this connection), GUI [7a](../../darwin/v0.2.4/app-connection-local-or-server.md) (the app's second transport, the first client). Precedents: `apogee acp` (56a, 56c). A session there is a captured child of the binary's own `execute`, and a resume is `--resume <id>`. This item moves the host to the far side of a socket and keeps the child unchanged. The served sessions of the HTTP plane (http-api.md:185-219) are a precedent too: a session is asked for, never implied, it is a saved chat file, and an unknown id is a refusal, never a silent fresh context.
 
 ## Testing
 
@@ -146,6 +146,6 @@ Guardrails:
 
 ## Links
 
-- **Blocked by:** [59a](paired-devices.md) · **Blocks:** [59e](tasks-outlive-the-connection.md), [60b](../v0.2.4/device-tools.md), [60c](../v0.2.4/app-tools-on-every-door.md), [GUI 7a](../../darwin/v0.2.4/app-connection-local-or-server.md)
+- **Blocked by:** — (59a shipped 2026-11-29, [Milestone AU](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices)) · **Blocks:** [59e](tasks-outlive-the-connection.md), [60b](../v0.2.4/device-tools.md), [60c](../v0.2.4/app-tools-on-every-door.md), [GUI 7a](../../darwin/v0.2.4/app-connection-local-or-server.md)
 - **Relates to:** [59c](many-sessions-at-once.md), [59d](reads-and-commands-over-the-network.md), 60a, GUI [8c](../../darwin/v0.2.5/iphone-and-ipad-distribution.md); precedents `apogee acp` (56a, 56c) and the HTTP plane's served sessions (http-api.md:185-219); Milestone L (`platform::ChildProcess`); [ADR 0001](../../../adrs/cli/layer-enforcement.md), [ADR 0002](../../../adrs/cli/mode-parity.md), [ADR 0006](../../../adrs/cli/backwards-compatibility.md), [ADR 0011](../../../adrs/cli/one-session-opening.md)
 - **Follows from:** the Apple-platforms spike and brainstorm, 2026-11-07; CLI [SPEC.md](../../../assistant/cli/SPEC.md) → Core surfaces 4 (revised 2026-11-07)

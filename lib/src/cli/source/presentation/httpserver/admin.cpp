@@ -203,6 +203,22 @@ HttpResponse AdminHandler::clear_credential(const HttpRequest& /*request*/,
         AdminAuthContext{.config_path = options_.config_path, .env = options_.env}, provider);
 }
 
+HttpResponse AdminHandler::list_devices(const HttpRequest& /*request*/) {
+    if (options_.devices != nullptr) {
+        return admin_list_devices(*options_.devices);
+    }
+    const secrets::DeviceRegistry registry{secrets::devices_path(options_.config_path)};
+    return admin_list_devices(registry);
+}
+
+HttpResponse AdminHandler::revoke_device(const HttpRequest& request) {
+    if (options_.devices != nullptr) {
+        return admin_revoke_device(*options_.devices, request);
+    }
+    secrets::DeviceRegistry registry{secrets::devices_path(options_.config_path)};
+    return admin_revoke_device(registry, request);
+}
+
 HttpResponse AdminHandler::events_stream(const HttpRequest& /*request*/) {
     return event_stream(*bus_, options_.events);
 }

@@ -80,7 +80,7 @@ The shape of the design: this item makes a task started from a paired device run
 **Reference.**
 
 - Siblings in this table:
-  - [paired-devices.md](paired-devices.md) (59a): who may start and control a task. Only the person's paired devices.
+  - [paired-devices.md](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices) (59a): who may start and control a task. Only the person's paired devices.
   - [machine-mode-over-the-network.md](machine-mode-over-the-network.md) (59b, the gate): the stream transport an attach rides.
   - [reads-and-commands-over-the-network.md](reads-and-commands-over-the-network.md) (59d): the command door for run, resume, halt, cancel, status and list.
   - [many-sessions-at-once.md](many-sessions-at-once.md) (59c): adjacent. Until it lands, a task's turn waits on the server's one-inference gate as any served request does (`http-api.md:33-34`).
@@ -158,6 +158,6 @@ No `[user]` call blocks this item.
 ## Links
 
 - **Blocked by:** [59b](machine-mode-over-the-network.md) · **Blocks:** [APP 7c](../../darwin/v0.2.4/every-place-against-a-server.md) (the GUI's 7c consumes it: the Tasks place against a server)
-- **Relates to:** [59a](paired-devices.md), [59c](many-sessions-at-once.md), [59d](reads-and-commands-over-the-network.md), [60b](../v0.2.4/device-tools.md), [8c](../../darwin/v0.2.5/iphone-and-ipad-distribution.md); part of the road to [v0.2.5](../../darwin/v0.2.5/three-apple-platforms-whole.md); [ADR 0011](../../../adrs/cli/one-session-opening.md), [ADR 0002](../../../adrs/cli/mode-parity.md), [ADR 0006](../../../adrs/cli/backwards-compatibility.md), [ADR 0001](../../../adrs/cli/layer-enforcement.md), [ADR 0005](../../../adrs/cli/install-mode-stability.md), [ADR 0007](../../../adrs/cli/tab-completion.md), [ADR 0010](../../../adrs/cli/the-shell-is-a-mode.md)
+- **Relates to:** [59a](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices), [59c](many-sessions-at-once.md), [59d](reads-and-commands-over-the-network.md), [60b](../v0.2.4/device-tools.md), [8c](../../darwin/v0.2.5/iphone-and-ipad-distribution.md); part of the road to [v0.2.5](../../darwin/v0.2.5/three-apple-platforms-whole.md); [ADR 0011](../../../adrs/cli/one-session-opening.md), [ADR 0002](../../../adrs/cli/mode-parity.md), [ADR 0006](../../../adrs/cli/backwards-compatibility.md), [ADR 0001](../../../adrs/cli/layer-enforcement.md), [ADR 0005](../../../adrs/cli/install-mode-stability.md), [ADR 0007](../../../adrs/cli/tab-completion.md), [ADR 0010](../../../adrs/cli/the-shell-is-a-mode.md)
 - **Follows from:** the Apple-platforms spike and brainstorm (2026-11-07); the task ledger and lock (27h), the autonomy policy (27i), machine mode's task events (27j), the shell's in-process run (37e)
 - **Follow-on:** push notifications, a queue of tasks, device tools inside a task, and a bound on the log are each a later call

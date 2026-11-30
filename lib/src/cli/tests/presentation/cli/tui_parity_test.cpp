@@ -124,7 +124,11 @@ TEST_CASE("the table is today's truth: the views, no backfill left, the exec lin
     }
     CHECK(refused == std::vector<std::string_view>{"chat", "execute", "tui", "agents edit",
                                                    "symphonies edit", "reset", "uninstall",
-                                                   "update", "serve", "acp"});
+                                                   "update", "devices pair", "serve", "acp"});
+    // A pairing code is said at a prompt, never into the shell (59a).
+    CHECK(apogee::commands::exec_refusal({"devices", "pair", "--name", "phone"})
+              .starts_with("refused: 'devices pair' -- mints a live pairing code"));
+    CHECK(apogee::commands::exec_refusal({"devices", "list"}).empty());
 }
 
 TEST_CASE("every view names its door; a door missing, unsaid or misplaced is named",

@@ -25,7 +25,7 @@
 set(APOGEE_LAYERS infrastructure data business presentation)
 
 set(APOGEE_LAYER_infrastructure platform events ansi version)
-set(APOGEE_LAYER_data contracts transport modelstore logger secrets embedstore backends)
+set(APOGEE_LAYER_data contracts transport modelstore logger secrets embedstore backends tls)
 set(APOGEE_LAYER_business harness agent agentloop knowledge graph tools mcp models releases
                           training tasks symphony scaffold forge review video)
 set(APOGEE_LAYER_presentation markdown render views machine operations httpserver tui acp cli)
@@ -41,9 +41,12 @@ set(APOGEE_LINKS_contracts platform)
 set(APOGEE_LINKS_transport contracts)
 set(APOGEE_LINKS_modelstore contracts platform)
 set(APOGEE_LINKS_logger contracts)
-set(APOGEE_LINKS_secrets contracts)
+set(APOGEE_LINKS_secrets contracts platform)
 set(APOGEE_LINKS_embedstore platform)
 set(APOGEE_LINKS_backends contracts events logger modelstore platform secrets transport)
+# The TLS identity and the crypto it needs (59a): `httpserver` and `cli` link
+# it, and nothing else does.
+set(APOGEE_LINKS_tls contracts)
 
 # ---- Business ---------------------------------------------------------------
 set(APOGEE_LINKS_harness contracts)
@@ -71,13 +74,13 @@ set(APOGEE_LINKS_machine agent agentloop contracts tasks)
 set(APOGEE_LINKS_operations agentloop backends contracts embedstore graph harness knowledge
                             logger modelstore platform secrets symphony training)
 set(APOGEE_LINKS_httpserver agent agentloop contracts embedstore events graph harness knowledge
-                            logger operations platform scaffold secrets symphony tasks tools
+                            logger operations platform scaffold secrets symphony tasks tls tools
                             training)
 set(APOGEE_LINKS_tui agentloop ansi contracts markdown operations platform views)
 set(APOGEE_LINKS_acp platform version)
 set(APOGEE_LINKS_cli acp agent agentloop ansi backends contracts embedstore events forge graph
                      harness httpserver knowledge logger machine mcp models modelstore operations
-                     platform releases render review scaffold secrets symphony tasks tools
+                     platform releases render review scaffold secrets symphony tasks tls tools
                      training transport tui version video views)
 
 # ---- The index both enforcers read ------------------------------------------

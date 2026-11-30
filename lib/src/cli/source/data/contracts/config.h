@@ -946,6 +946,15 @@ struct UpdateConfig {
     bool check = true;
 };
 
+/// `serve:` (59a): the TLS identity `apogee serve` presents in place of its
+/// self-signed one -- a certificate and its private key the person
+/// supplies, both or neither (`serve` refuses one alone). `${ENV_VAR}` references are expanded. The
+/// flags `--tls-cert`/`--tls-key` win over them.
+struct ServeConfig {
+    std::string tls_cert{};
+    std::string tls_key{};
+};
+
 /// Optional search roots that pre-populate path prompts. All optional; a
 /// missing value means "no default", not an error.
 struct PathsConfig {
@@ -1226,6 +1235,7 @@ struct Config {
     KnowledgeConfig knowledge;
     MemoryConfig memory;
     UpdateConfig update;
+    ServeConfig serve;
     AttachmentsConfig attachments;
     UiConfig ui;
     TrainingConfig training;

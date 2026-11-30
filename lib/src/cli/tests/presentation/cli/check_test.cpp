@@ -43,6 +43,7 @@
 #include "platform/ffmpeg.h"
 #include "platform/platform.h"
 #include "platform/xcode.h"
+#include "secrets/devices.h"
 #include "secrets/store.h"
 #include "support/cli_home.h"
 #include "support/env_guard.h"
@@ -55,6 +56,7 @@
 #include "support/printed_command.h"
 #include "support/terminal_output.h"
 #include "support/towered_configs.h"
+#include "tls/identity.h"
 #include "training/python_env.h"
 
 /// The doctor, against a matrix of deliberately broken installs.
@@ -5098,4 +5100,67 @@ TEST_CASE("an adapter row's doors on a backend the editors refuse rename it firs
         }
         CHECK(passing >= 1U);
     }
+}
+
+TEST_CASE(
+    "the doctor reports the device registry and the TLS key: absent is fine, present "
+    "must be private",
+    "[commands][check][secrets][devices]") {
+    Install install;
+    install.seed();
+    CheckInputs inputs = inputs_for(install);
+    install.write("config/config.yaml", "backends:\n  mock:\n    type: mock\n");
+    load_into(inputs);
+
+    const auto row = [&](std::string_view name) {
+        const CheckReport report = run_checks(inputs);
+        const auto* found = row_with(report, std::string{name});
+        REQUIRE(found != nullptr);
+        return *found;
+    };
+    // Neither exists on a fresh install, and that is an Ok row each.
+    CHECK(row("Device registry").status == Status::Ok);
+    CHECK(row("Device registry").detail.find("not generated yet") != std::string::npos);
+    CHECK(row("TLS key").status == Status::Ok);
+    CHECK(row("TLS key").detail.find("not generated yet") != std::string::npos);
+
+    apogee::secrets::DeviceRegistry registry{apogee::secrets::devices_path(inputs.config_path)};
+    (void)registry.add("phone", "phone", "apd_check");
+    (void)apogee::tls::load_or_create_self_signed(inputs.config_path, "host");
+    if (!apogee::harness::supports_private_modes()) {
+        CHECK(row("Device registry").status == Status::Skipped);
+        CHECK(row("TLS key").status == Status::Skipped);
+        return;
+    }
+    CHECK(row("Device registry").status == Status::Ok);
+    CHECK(row("Device registry").detail.find("0600") != std::string::npos);
+    CHECK(row("Device registry").detail.find("1 device") != std::string::npos);
+    CHECK(row("TLS key").status == Status::Ok);
+    CHECK(row("TLS key").detail.find("0600") != std::string::npos);
+
+    const std::filesystem::path devices = apogee::secrets::devices_path(inputs.config_path);
+    const std::filesystem::path key = apogee::tls::identity_key_path(inputs.config_path);
+    for (const std::filesystem::path& file : {devices, key}) {
+        std::filesystem::permissions(file, std::filesystem::perms::group_read,
+                                     std::filesystem::perm_options::add);
+    }
+    CHECK(row("Device registry").status == Status::Fail);
+    CHECK(row("TLS key").status == Status::Fail);
+    CHECK(row("TLS key").remedy.find("chmod 600") != std::string::npos);
+
+    std::size_t tightened = 0;
+    for (const std::string& line : apogee::commands::apply_fixes(inputs)) {
+        if ((line.find("devices.json") != std::string::npos ||
+             line.find("identity-key.pem") != std::string::npos) &&
+            line.find("0600") != std::string::npos) {
+            ++tightened;
+        }
+    }
+    CHECK(tightened == 2);
+    CHECK(row("Device registry").status == Status::Ok);
+    CHECK(row("TLS key").status == Status::Ok);
+    // The report never carries a hash or a key.
+    const std::string rendered = render_report(run_checks(inputs), false);
+    CHECK(rendered.find("PRIVATE KEY") == std::string::npos);
+    CHECK(rendered.find(apogee::models::sha256_hex("apd_check")) == std::string::npos);
 }

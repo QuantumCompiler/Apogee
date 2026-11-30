@@ -2,11 +2,11 @@
 
 **Position.** Second of the four ([ADR 0001](../../../../documentation/adrs/cli/layer-enforcement.md)): how state and the outside world are reached -- the contracts every implementor reads, the wire, the stores, the backends.
 
-**Modules:** `contracts`, `transport`, `modelstore`, `logger`, `secrets`, `embedstore`, `backends` -- one static library each, `apogee_data_<module>`, linked as its row in [`cmake/modules.cmake`](../../cmake/modules.cmake) says ([ADR 0008](../../../../documentation/adrs/cli/module-map.md)).
+**Modules:** `contracts`, `transport`, `modelstore`, `logger`, `secrets`, `embedstore`, `backends`, `tls` -- one static library each, `apogee_data_<module>`, linked as its row in [`cmake/modules.cmake`](../../cmake/modules.cmake) says ([ADR 0008](../../../../documentation/adrs/cli/module-map.md)).
 
 **May include:** this layer and Infrastructure.
 
-**Enforced by:** the build -- a module sees its own layer's include root and those its links bring up, so an include up a layer does not compile, and the link policy refuses a link up, a cycle or an undeclared link at configure -- and [`harness.layering`](../../tests/scripts/cmake/layering.cmake), which holds every include of another module to the map and keeps the named rules. The rules here: `contracts/` is the floor and includes only `platform/`; `modelstore/` and `transport/` stand on `contracts/` and `platform/` alone; `secrets/` on `contracts/` alone.
+**Enforced by:** the build -- a module sees its own layer's include root and those its links bring up, so an include up a layer does not compile, and the link policy refuses a link up, a cycle or an undeclared link at configure -- and [`harness.layering`](../../tests/scripts/cmake/layering.cmake), which holds every include of another module to the map and keeps the named rules. The rules here: `contracts/` is the floor and includes only `platform/`; `modelstore/` and `transport/` stand on `contracts/` and `platform/` alone; `secrets/` on `contracts/` and `platform/`; `tls/` (59a) on `contracts/`.
 
 **Changing this layer:**
 - What two layers both need sinks to `contracts/`; what a lower layer needs from a higher one crosses as an interface declared here and implemented above (`ProviderRegistry`), never an include up.

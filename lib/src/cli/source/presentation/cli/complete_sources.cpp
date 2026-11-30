@@ -53,6 +53,7 @@
 #include "operations/knowledge_core.h"
 #include "operations/renames.h"
 #include "platform/child_process.h"
+#include "secrets/devices.h"
 #include "symphony/definition.h"
 #include "tasks/ledger.h"
 #include "tasks/recipe.h"
@@ -844,6 +845,19 @@ NameList list_names(std::string_view kind, const CompletionContext& context) {
             list.names.push_back(entry.skill.name);
         }
         list.none = "no review skills -- 'apogee check --fix' seeds the shipped ones";
+    } else if (kind == kDeviceValue) {
+        // The registry beside the config, read as `devices list` reads it:
+        // names only, never a hash (59a).
+        if (!context.config_path.empty()) {
+            const secrets::DeviceRegistry registry{secrets::devices_path(context.config_path)};
+            for (const secrets::DeviceView& device : registry.list()) {
+                // A name with a space cannot be one word on a command line.
+                if (!has_space(device.name)) {
+                    list.names.push_back(device.name);
+                }
+            }
+        }
+        list.none = "no paired devices -- 'apogee devices pair' pairs one";
     } else if (kind == kReviewTargetValue) {
         for (const auto& [name, target] : config.review_targets) {
             list.names.push_back(name);

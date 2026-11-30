@@ -16,6 +16,7 @@
 #include "httpserver/http_types.h"
 #include "httpserver/shutdown.h"
 #include "platform/platform.h"
+#include "tls/identity.h"
 
 namespace apogee::httpserver {
 namespace {
@@ -138,7 +139,30 @@ void run_server(Mux& mux, Handler& handler, const ServeOptions& options) {
     mux.set_host_check(host_check_applies(options.bind));
 
     clear_shutdown();
-    httplib::Server server;
+    // TLS (59a): httplib's server over mbedTLS, its own send and receive
+    // callbacks on the socket this file accepts -- mbedTLS's socket module is
+    // compiled out, so nothing else in the link may listen or accept.
+    std::unique_ptr<httplib::Server> owned;
+    if (options.tls.has_value()) {
+        tls::initialize_crypto();
+        const httplib::SSLServer::PemMemory pem{
+            .cert_pem = options.tls->certificate_pem.c_str(),
+            .cert_pem_len = options.tls->certificate_pem.size() + 1,
+            .key_pem = options.tls->private_key_pem.c_str(),
+            .key_pem_len = options.tls->private_key_pem.size() + 1,
+            .client_ca_pem = nullptr,
+            .client_ca_pem_len = 0,
+            .private_key_password = nullptr};
+        auto secure = std::make_unique<httplib::SSLServer>(pem);
+        if (!secure->is_valid()) {
+            throw std::runtime_error(
+                "could not start TLS with this identity (the certificate and key do not load)");
+        }
+        owned = std::move(secure);
+    } else {
+        owned = std::make_unique<httplib::Server>();
+    }
+    httplib::Server& server = *owned;
     server.set_payload_max_length(kMaxPayloadBytes);
 
     // Every method routes through the mux, which answers 404 and 405 itself
@@ -196,7 +220,7 @@ void run_server(Mux& mux, Handler& handler, const ServeOptions& options) {
                                  " (port in use, or not an address of this machine)");
     }
     if (options.on_listening) {
-        options.on_listening(options.bind.host, port);
+        options.on_listening(options.tls.has_value() ? "https" : "http", options.bind.host, port);
     }
 
     // The sweeper: idle sessions leave the live set on a timer. A condition
