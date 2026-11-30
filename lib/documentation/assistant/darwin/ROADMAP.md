@@ -100,7 +100,7 @@ Opened 2026-11-14 (the user's call): `lib/design/assets/Logo.png` becomes the ma
 
 ## In progress
 
-*(Nothing for the Apple apps in v0.2.2: their next release is v0.2.4.)*
+*(Nothing for the Apple apps in v0.2.3: their next release is v0.2.4.)*
 
 ---
 

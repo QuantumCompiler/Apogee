@@ -38,7 +38,7 @@ Opened 2026-11-14 (the user's idea): the design rebuilt in React and TypeScript 
 
 ## In progress
 
-*(Nothing planned for the design in v0.2.2 yet.)*
+*(Nothing planned for the design in v0.2.3 yet.)*
 
 ## Unspecced ideas
 
