@@ -32,7 +32,7 @@ apogee serve --all-backends --rag notes        # every servable backend, retriev
 | `--tls auto\|on\|off` | TLS on the listener (59a, 2026-11-29). `auto`, the default, speaks TLS on a non-loopback bind and plain HTTP on loopback; `on` forces TLS on loopback too; `off` serves plain HTTP for an operator whose proxy terminates TLS in front, and on a non-loopback bind **the harness plane is then not mounted**, so a device credential never crosses plain HTTP off the machine. See [TLS and the pin](#tls-and-the-pin). |
 | `--tls-cert PATH` / `--tls-key PATH` | Present this certificate and key in place of the self-signed identity — both or neither, the flags winning over the config's `serve.tls_cert`/`serve.tls_key`. A key readable beyond its owner is refused, naming `chmod 600`. |
 | `--workspace DIR` | A folder a paired device's [machine session](#get-v1harnessmachine) may run in, and anything below it (59b, 2026-11-29). Repeatable; by default the folder `serve` starts in, and the first is a session's own when it names none. A folder that is not one is refused at the start. |
-| `--devices-only` | Put the inference plane behind the [device gate](#the-harness-plane) too: a stock OpenAI client then sends a paired device's token as its API key (its usual `Authorization: Bearer`). Off by default; refused with `--tls off` on a non-loopback bind, which mounts no gate. |
+| `--devices-only` | Put the inference plane behind the [device gate](#the-harness-plane) too: a stock OpenAI client then sends a paired device's token as its API key (its usual `Authorization: Bearer`). Off by default; refused with `--tls off` on a non-loopback bind, which mounts no gate. Since 59f (2026-11-30) it admits a [paired app](#apps-and-their-scopes)'s `apa_` token too, held to its scope. |
 | `--cloud-parallel N` | How many calls one cloud backend runs at once (59c, 2026-11-29; default 4). A local model runs one call at a time, its sessions taking turns. |
 | `--queue-limit N` | How many calls may wait on one backend's lane (default 16); the next is turned away `503 server_busy`. |
 | `--max-sessions N` | How many paired devices' [machine sessions](#get-v1harnessmachine) may run at once (default 16); the next `net_connect` is refused by name. |
@@ -439,6 +439,90 @@ record, `200`; `404` for an unknown id.
 
 The classification itself, so a device can say a refusal before it asks:
 `{"object":"list","data":[{"words":"models list","door":"command"},{"words":"models pull","door":"job","stream":"stream-json"},{"words":"reset","door":"refused","reason":"…"},…]}`.
+To a [paired app](#apps-and-their-scopes) (59f) it answers the app's own
+classification: a row outside its command families, or in a family never an
+app's, is `refused` with the `scope_refused` words a run would say, and a
+`task` row is refused to an app granted no kind of task.
+
+## Apps and their scopes
+
+*(59f, 2026-11-30.)* Other apps -- Taylor'd Portfolio first -- use the
+server as their AI back end. **An app is a kind of paired client**: it pairs
+the way a device does, into the same registry, as a row of kind `app` with its
+own name and the device it runs on, and the person approves its **scope** at
+pairing, on the server's own terminal. Every door holds it to that scope, and
+a scope never reaches past the config. Until the person widens it, a new app
+gets completions on the default backend and nothing else. The person's own
+devices are not scoped: they keep the whole harness.
+
+**Pairing an app.** `apogee apps pair --name NAME [--on DEVICE] [--allow
+KIND:NAME]… [--print-token] [--json]` says, before anything else, what the app
+may and may not do in plain words -- `portfolio on this machine may use
+backend 'mock' for completions. It may not use tools, read collections, run
+commands or start tasks.` -- then mints a code exactly as `devices pair` does,
+which the app trades at [`POST /v1/pair`](#post-v1pair) for its token; or,
+with `--print-token`, stores the app and prints its token once, for an app on
+the server itself. `--on` names a paired device or `this machine` (the
+default); revoking that device revokes its apps and names them. The app's
+exchange may carry `"requested_scope": {…}`: recorded beside the scope as what
+it **asks for**, shown by `apps list` and `apps scope NAME`, and never applied
+until the person runs `apps scope NAME --grant-requested` or allows each piece.
+The exchange answers `{"object":"app.pairing", …, "token":"apa_…"}`.
+
+**The token.** `apa_` and 64 hex characters, the device token's twin: returned
+once, stored as its SHA-256, header-only, compared in constant time, refused
+from a query string. An `apa_` token opens only an app's row and an `apd_`
+token only a device's.
+
+**A scope.** One flag shape for every part, `--allow KIND:NAME` and `--deny
+KIND:NAME`, repeatable: `backend:NAME` (written out by name -- changing
+`models.default` later never widens what an app reaches), `collection:NAME`
+(which may not exist yet), `tools:CLASS` (`read`, `edit`, `write`, `outbound`,
+`listed`), `command:WORDS` (a word prefix, `command:models list`) and
+`task:goal`, `task:recipe:NAME` or `task:agent:NAME`. Approval refuses a
+backend, agent or recipe the config lacks, a vendor-CLI backend, an unknown
+class or family, and the families never an app's -- `apps`, `devices`,
+`auth`, `config`, `reset`, `uninstall` and `serve` -- whatever its scope says.
+A tool class is a **standing grant**: its tools run without asking unless the
+config's `permissions:` say `deny`, which wins; a class outside the scope is
+not offered at all, so an app never answers a permission card. `outbound`
+reaches the hosts in `tools.allowed_hosts` alone. A scope change applies at
+the app's next request. `apps scope` and its twin below edit it; a narrowed
+scope shuts the app out of a live machine session it started with more at its
+next event (`net_refused`, `scope changed`).
+
+**What each door checks.**
+
+| Door | An app |
+|---|---|
+| The inference plane | `GET /v1/models` and `GET /v1/model/status` list its backends alone; a `model`, or `?rerank=`, outside them is `403 scope_refused`; a request naming none lands on the default, or the first of its backends when the default is outside them; `tool_mode: all` offers its classes' tools alone |
+| Retrieval | A server-wide `--rag` or `auto_rag` collection outside the scope is **withheld**, not refused -- the response says so in `Apogee-Scope-Withheld: rag:<collection>`, and a stream with `apogee_events` in a `notice` |
+| Sessions | A served session records the credential that minted it: another app naming it, or an anonymous caller naming an app's, gets `404 session_not_found` as for an unknown id, and `GET /v1/sessions` lists to each caller what it may see -- an app its own, an anonymous caller anonymous ones, the person's devices every one |
+| [The machine mode](#get-v1harnessmachine) | `net_connect`'s `model` and `suite` held to its backends; its child started with the hidden `--scope-file`, so its config is the app's view, its tools its classes and its recall off; it lists, attaches to and resumes the sessions it started alone |
+| [The command door](#the-command-door) | A command outside its families is `403 scope_refused` before anything runs; each child is handed the scope (`--scope-file`), so `models list` lists its backends and a verb naming a backend outside it is refused by the child's own resolver; it sees its own jobs alone |
+| [The served task](#the-served-task) | Held to its kinds, agent, recipe, backend and classes before it begins; recorded `started_by: app:<name>` in the ledger's policy; run on the narrowed config with recall off; reached -- attached, halted, cancelled, resumed, listed -- by that app alone |
+
+**`scope_refused`.** Anything an app asks for outside its scope is refused,
+never silently dropped: `403`, type `scope_refused`, the message naming the
+thing, the app and the `apps scope` line that would grant it --
+`backend 'other' is outside app 'portfolio''s scope -- the person grants it on
+the server: apogee apps scope portfolio --allow backend:other`. The words are
+the same whether or not the thing exists, so a refusal tells an app nothing
+about what else the server holds.
+
+**An open inference plane.** A bearer with an Apogee prefix (`apd_`, `apa_`)
+is resolved wherever the harness plane is mounted: a valid one is held to its
+scope, so an app gets the same answers on an open server as on a gated one,
+and an unknown or revoked one is `401`, never quietly served as anonymous.
+Every other bearer -- a stock client's dummy key -- stays anonymous, byte for
+byte as before. Only `--devices-only` makes a scope binding on everyone; the
+start note counts the paired apps and says so.
+
+**How a scope reaches a child.** `serve` writes the grant -- the app's name,
+its device and its scope; names, never a key -- to a file owner-only (`0600`,
+in a `0700` folder of its own) before the child starts, hands its path on the
+hidden root flag `--scope-file`, and removes it once the child has gone. A
+child started without it reads no registry.
 
 ## Errors
 
@@ -453,6 +537,7 @@ into its usual typed exception:
 |---|---|---|
 | 400 | `invalid_request_error` | A malformed body, an unknown or unserved model, a vendor-CLI backend, client-side `tools`, a bad `tool_mode` or `?retriever=`, an explicit retriever that cannot run |
 | 403 | `forbidden` | A request from a page on another site, or one addressed to a loopback-bound server without `--allow-remote` by a name that is not loopback ([Browsers and DNS rebinding](#browsers-and-dns-rebinding)), refused before any route runs; on the admin plane, a literal secret from a non-loopback peer |
+| 403 | `scope_refused` | A [paired app](#apps-and-their-scopes) asked for something outside its scope -- a backend, `?rerank=`, a command family -- named with the `apps scope` line that would grant it (59f) |
 | 404 | `not_found_error` | No such route, or a backend that reports no load state |
 | 404 | `session_not_found` | An unknown or evicted `session_id`, or one ended while the request waited its turn; the body also carries `session_id` |
 | 405 | `invalid_request_error` | Wrong method; the `Allow` header names the right one |
@@ -2056,7 +2141,9 @@ the bearer alone gates it.
 
 The twin of `apogee devices list --json` (59a): `{"object":"list","data":[{"object":"device","name","kind","paired_at","last_seen"}, …]}`,
 views only — no token and no hash, which the view has no field for — and a
-`warning` when the registry cannot be read (it then admits nobody).
+`warning` when the registry cannot be read (it then admits nobody). Since 59f
+it lists the paired apps too, `kind` `app`, each with its `device` and
+`scope` (and `requested_scope` when it asked for one).
 
 ### `POST /v1/admin/devices/revoke`
 
@@ -2064,7 +2151,30 @@ The twin of `apogee devices revoke NAME`. Body: `{"name": "…"}`, case
 ignored — in the body, never the path, so no request log line carries a
 device's name. `200 {"object":"device.revoked","name":"…"}`; the device's
 token opens nothing from its next request. `404` for a name no device has.
-A pairing code is never minted here: `devices pair` is CLI-only.
+A pairing code is never minted here: `devices pair` is CLI-only. Since 59f a
+device takes the apps recorded on it, named in `"apps": […]`.
+
+### `GET /v1/admin/apps`
+
+The twin of `apogee apps list --json` (59f): `{"object":"list","data":[{"object":"app","name","kind":"app","device","scope":{"backends","collections","tools","commands","tasks"},"requested_scope"?,"paired_at","last_seen"}, …]}`,
+views only, as the device listing is.
+
+### `POST /v1/admin/apps/scope`
+
+The twin of `apogee apps scope NAME --allow …/--deny …/--grant-requested`,
+the same edit through the same function. Body: `{"name": "…", "allow":
+["KIND:NAME"], "deny": ["KIND:NAME"], "grant_requested": false}` -- a name in
+the body, never the path, as the device routes take it. `200` with the app's
+view; `400` for an item that is malformed or reaches past the config (`cannot
+grant backend:x -- the config has no backend named 'x'`); `404` for a name no
+app has. It applies at the app's next request.
+
+### `POST /v1/admin/apps/revoke`
+
+The twin of `apogee apps revoke NAME`. Body: `{"name": "…"}`. `200
+{"object":"app.revoked","name":"…"}`; `404` for a name no app has. `apps
+pair` is CLI-only, as `devices pair` is: an app's scope is approved on the
+server's own terminal.
 
 ### `GET /v1/admin/events`
 
@@ -2130,8 +2240,12 @@ after a successful ingest, the twin of `apogee embed ingest --graph`.
   [Browsers and DNS rebinding](#browsers-and-dns-rebinding)) — with the
   harness plane not mounted on such a bind.
 - **It does not mint a pairing code over HTTP.** A code appears only on the
-  server's own terminal (`apogee devices pair`) or to a local front end over
-  pipes.
+  server's own terminal (`apogee devices pair`, and since 59f `apogee apps
+  pair`) or to a local front end over pipes.
+- **It does not let an app approve its own scope.** *Since 59f (2026-11-30)*
+  an app's scope is approved on the server's own terminal; what the app asks
+  for at its exchange is recorded and never applied, and no consent page is
+  served over the network. A scope never reaches past the config.
 - **It does not serve subscription backends.** A vendor-CLI entry is refused by
   type, with a 400 that says why. The refusal is about credentials, not
   runtimes: a local `mlx` entry is served like a `llamacpp` one, its driver a

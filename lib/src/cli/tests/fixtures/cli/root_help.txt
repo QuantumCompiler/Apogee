@@ -23,6 +23,7 @@ Subcommands:
   acp                         Be the agent of an ACP host such as Xcode: the Agent Client Protocol on stdio
   agents                      Create and manage agent workflows (apogee analyze --agent)
   analyze                     Run a named agent workflow against an input
+  apps                        Pair, list, scope and revoke the apps the server admits
   auth                        Store, list, and clear provider API keys
   chat                        Start or resume an interactive conversation
   check                       Diagnose this installation

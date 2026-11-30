@@ -4,6 +4,7 @@
 #include <atomic>
 #include <deque>
 #include <exception>
+#include <sstream>
 #include <thread>
 #include <utility>
 
@@ -11,10 +12,14 @@
 #include "contracts/utf8.h"
 #include "events/bus.h"
 #include "httpserver/shutdown.h"
+#include "scope/scope.h"
 
 namespace apogee::httpserver {
 
 namespace {
+
+/// An app asked for something outside its scope (59f).
+constexpr std::string_view kScopeRefused = "scope_refused";
 
 using Ordered = nlohmann::ordered_json;
 
@@ -157,6 +162,19 @@ DoorResult run_door_command(const platform::ChildCommand& base, const ChildStart
                             const std::function<bool()>& stopped) {
     DoorResult result;
     platform::ChildCommand command = base;
+    // An app's grant (59f) on the hidden root flag, before its words: the
+    // child holds every verb to it. Removed once the child has gone.
+    std::unique_ptr<ScopeFile> scope_file;
+    if (request.grant.has_value()) {
+        std::string error;
+        scope_file = ScopeFile::write(*request.grant, {}, error);
+        if (scope_file == nullptr) {
+            result.error = "could not hand the command its scope: " + error;
+            return result;
+        }
+        command.arguments.emplace_back(kScopeFileFlag);
+        command.arguments.push_back(scope_file->path().string());
+    }
     command.arguments.insert(command.arguments.end(), request.argv.begin(), request.argv.end());
     if (!request.cwd.empty()) {
         command.working_directory = request.cwd.string();
@@ -267,6 +285,20 @@ public:
 
     [[nodiscard]] const std::string& id() const noexcept {
         return id_;
+    }
+
+    /// The app that started it (59f), or empty for a device's.
+    void set_app(std::string app) {
+        app_ = std::move(app);
+    }
+
+    [[nodiscard]] const std::string& app() const noexcept {
+        return app_;
+    }
+
+    /// Keeps the grant's file while the job's child runs.
+    void hold(std::shared_ptr<ScopeFile> file) {
+        scope_file_ = std::move(file);
     }
 
     [[nodiscard]] const DoorVerdict& verdict() const noexcept {
@@ -429,6 +461,8 @@ private:
     std::vector<std::string> argv_;
     DoorVerdict verdict_;
     std::string device_;
+    std::string app_;
+    std::shared_ptr<ScopeFile> scope_file_;
     harness::CancellationToken cancellation_;
     std::string started_;
     mutable std::mutex mutex_;
@@ -597,7 +631,8 @@ std::shared_ptr<DoorJob> CommandDoor::find(const std::string& id) const {
 }
 
 std::optional<HttpResponse> CommandDoor::refuse(const std::vector<std::string>& argv,
-                                                DoorVerdict& verdict, bool job) const {
+                                                DoorVerdict& verdict, bool job,
+                                                const secrets::DeviceView& device) const {
     verdict = options_.classify
                   ? options_.classify(argv)
                   : DoorVerdict{.kind = DoorKind::Refused,
@@ -617,6 +652,20 @@ std::optional<HttpResponse> CommandDoor::refuse(const std::vector<std::string>& 
         error.extra["words"] = verdict.words;
         error.extra["door"] = std::string{to_string(verdict.kind)};
         return to_response(error);
+    }
+    // A paired app runs the families its scope names alone (59f), checked
+    // before anything runs; a task is held to its kinds where it starts.
+    if (device.is_app() && verdict.kind != DoorKind::Task) {
+        if (const std::string refused = scope::command_refusal(
+                argv, device.scope.value_or(secrets::AppScope{}), device.name);
+            !refused.empty()) {
+            HttpError error;
+            error.status = 403;
+            error.type = std::string{kScopeRefused};
+            error.message = refused;
+            error.extra["words"] = verdict.words;
+            return to_response(error);
+        }
     }
     if (verdict.kind == DoorKind::Job && !job) {
         HttpError error;
@@ -643,8 +692,11 @@ HttpResponse CommandDoor::start_task(const nlohmann::json& body, std::vector<std
     if (cwd.empty() && argv.size() > 1 && argv[1] == "run" && !options_.workspaces.empty()) {
         cwd = options_.workspaces.front();
     }
-    const ServedTaskStart started = options_.task(
-        ServedTaskRequest{.argv = std::move(argv), .cwd = cwd, .device = device.name});
+    ServedTaskRequest asked{.argv = std::move(argv), .cwd = cwd, .device = device.name};
+    if (device.is_app()) {
+        asked.grant = grant_of(device);
+    }
+    const ServedTaskStart started = options_.task(asked);
     if (started.task_id.empty()) {
         // Refused before it began: the command's exit and words, as `run`
         // answers any command.
@@ -681,7 +733,7 @@ HttpResponse CommandDoor::run(const HttpRequest& request, const secrets::DeviceV
     DoorRequest run;
     run.argv = argv_of(body);
     DoorVerdict verdict;
-    if (std::optional<HttpResponse> refused = refuse(run.argv, verdict, false)) {
+    if (std::optional<HttpResponse> refused = refuse(run.argv, verdict, false, device)) {
         log("device " + device.name + " was refused " + logged_words(verdict));
         return *refused;
     }
@@ -710,6 +762,9 @@ HttpResponse CommandDoor::run(const HttpRequest& request, const secrets::DeviceV
     if (const std::string refusal = cwd_refusal(body, options_.workspaces, run.cwd);
         !refusal.empty()) {
         return error_response(403, refusal, kRefusedRemotely);
+    }
+    if (device.is_app()) {
+        run.grant = grant_of(device);
     }
 
     // A slot of the few, waited for within the command's own time.
@@ -771,7 +826,7 @@ HttpResponse CommandDoor::start_job(const HttpRequest& request, const secrets::D
     }
     std::vector<std::string> argv = argv_of(body);
     DoorVerdict verdict;
-    if (std::optional<HttpResponse> refused = refuse(argv, verdict, true)) {
+    if (std::optional<HttpResponse> refused = refuse(argv, verdict, true, device)) {
         log("device " + device.name + " was refused " + logged_words(verdict));
         return *refused;
     }
@@ -844,9 +899,30 @@ HttpResponse CommandDoor::start_job(const HttpRequest& request, const secrets::D
             cancellation = harness::CancellationToken::create();
         }
         job = std::make_shared<DoorJob>(id, argv, verdict, device.name, cancellation);
+        if (device.is_app()) {
+            job->set_app(device.name);
+        }
         jobs_.emplace(id, job);
     }
     platform::ChildCommand command = options_.child;
+    if (device.is_app()) {
+        // The app's grant (59f), held by the job while its child runs.
+        std::string error;
+        std::shared_ptr<ScopeFile> file = ScopeFile::write(grant_of(device), {}, error);
+        if (file == nullptr) {
+            {
+                const std::lock_guard lock{mutex_};
+                jobs_.erase(job->id());
+            }
+            if (options_.registry != nullptr) {
+                options_.registry->fail(job->id(), error);
+            }
+            return error_response(500, "could not hand the job its scope: " + error, kServerError);
+        }
+        command.arguments.emplace_back(kScopeFileFlag);
+        command.arguments.push_back(file->path().string());
+        job->hold(std::move(file));
+    }
     command.arguments.insert(command.arguments.end(), argv.begin(), argv.end());
     if (!cwd.empty()) {
         command.working_directory = cwd.string();
@@ -873,16 +949,39 @@ HttpResponse CommandDoor::start_job(const HttpRequest& request, const secrets::D
         if (on_log) {
             on_log("job " + self.id() + " (" + self.verdict().words + ") ended " + status);
         }
+        // The child has gone: its grant's file with it.
+        self.hold(nullptr);
     });
     return json_response(202, nlohmann::json{{"job_id", job->id()}, {"object", "harness.job"}});
 }
 
 HttpResponse CommandDoor::list_jobs() const {
+    return list_jobs(secrets::DeviceView{});
+}
+
+namespace {
+
+/// Whether `caller` may see a job `app` started (59f): an app its own.
+bool may_see_job(const std::string& app, const secrets::DeviceView& caller) {
+    return !caller.is_app() || app == caller.name;
+}
+
+}  // namespace
+
+std::shared_ptr<DoorJob> CommandDoor::find(const std::string& id,
+                                           const secrets::DeviceView& caller) const {
+    std::shared_ptr<DoorJob> job = find(id);
+    return job != nullptr && may_see_job(job->app(), caller) ? job : nullptr;
+}
+
+HttpResponse CommandDoor::list_jobs(const secrets::DeviceView& caller) const {
     std::vector<std::shared_ptr<DoorJob>> all;
     {
         const std::lock_guard lock{mutex_};
         for (const auto& [id, job] : jobs_) {
-            all.push_back(job);
+            if (may_see_job(job->app(), caller)) {
+                all.push_back(job);
+            }
         }
     }
     nlohmann::json data = nlohmann::json::array();
@@ -896,7 +995,11 @@ HttpResponse CommandDoor::list_jobs() const {
 }
 
 HttpResponse CommandDoor::get_job(const std::string& id) const {
-    const std::shared_ptr<DoorJob> job = find(id);
+    return get_job(id, secrets::DeviceView{});
+}
+
+HttpResponse CommandDoor::get_job(const std::string& id, const secrets::DeviceView& caller) const {
+    const std::shared_ptr<DoorJob> job = find(id, caller);
     if (job == nullptr) {
         return error_response(404, "no job '" + id + "' on this server", kNotFoundError);
     }
@@ -904,7 +1007,12 @@ HttpResponse CommandDoor::get_job(const std::string& id) const {
 }
 
 HttpResponse CommandDoor::job_events(const HttpRequest& request, const std::string& id) const {
-    const std::shared_ptr<DoorJob> job = find(id);
+    return job_events(request, id, secrets::DeviceView{});
+}
+
+HttpResponse CommandDoor::job_events(const HttpRequest& request, const std::string& id,
+                                     const secrets::DeviceView& caller) const {
+    const std::shared_ptr<DoorJob> job = find(id, caller);
     if (job == nullptr) {
         return error_response(404, "no job '" + id + "' on this server", kNotFoundError);
     }
@@ -934,7 +1042,11 @@ HttpResponse CommandDoor::job_events(const HttpRequest& request, const std::stri
 }
 
 HttpResponse CommandDoor::cancel_job(const std::string& id) {
-    const std::shared_ptr<DoorJob> job = find(id);
+    return cancel_job(id, secrets::DeviceView{});
+}
+
+HttpResponse CommandDoor::cancel_job(const std::string& id, const secrets::DeviceView& caller) {
+    const std::shared_ptr<DoorJob> job = find(id, caller);
     if (job == nullptr) {
         return error_response(404, "no job '" + id + "' on this server", kNotFoundError);
     }
@@ -945,6 +1057,37 @@ HttpResponse CommandDoor::cancel_job(const std::string& id) {
 
 HttpResponse CommandDoor::commands() const {
     return json_response(200, nlohmann::json{{"object", "list"}, {"data", options_.commands}});
+}
+
+HttpResponse CommandDoor::commands(const secrets::DeviceView& caller) const {
+    if (!caller.is_app()) {
+        return commands();
+    }
+    // The app's own classification (59f): what its scope keeps from it is
+    // refused, said in the words a run would refuse it with.
+    const secrets::AppScope scope = caller.scope.value_or(secrets::AppScope{});
+    nlohmann::json rows = nlohmann::json::array();
+    for (nlohmann::json row : options_.commands) {
+        const std::string door = row.value("door", std::string{});
+        if (door == "command" || door == "job") {
+            std::vector<std::string> words;
+            std::istringstream in{row.value("words", std::string{})};
+            for (std::string word; in >> word;) {
+                words.push_back(word);
+            }
+            if (const std::string refused = scope::command_refusal(words, scope, caller.name);
+                !refused.empty()) {
+                row["door"] = std::string{to_string(DoorKind::Refused)};
+                row["reason"] = refused;
+                row.erase("stream");
+            }
+        } else if (door == "task" && scope.tasks.empty()) {
+            row["door"] = std::string{to_string(DoorKind::Refused)};
+            row["reason"] = scope::scope_refused("a task", caller.name, "task:goal");
+        }
+        rows.push_back(std::move(row));
+    }
+    return json_response(200, nlohmann::json{{"object", "list"}, {"data", rows}});
 }
 
 void CommandDoor::stop_all() {

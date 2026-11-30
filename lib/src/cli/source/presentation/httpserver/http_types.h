@@ -4,8 +4,11 @@
 
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
+
+#include "secrets/devices.h"
 
 /// The transport-neutral request and response every handler speaks.
 ///
@@ -29,6 +32,10 @@ struct HttpRequest {
     std::map<std::string, std::string> headers;
     std::string body;
     std::string remote_address;
+    /// Who presented an Apogee token (59f): a paired device or app, as the
+    /// mux's gate resolved it, or nullopt for an anonymous caller. Set by
+    /// the mux alone, never read off the wire.
+    std::optional<secrets::DeviceView> caller{};
 
     [[nodiscard]] bool has_query(std::string_view key) const;
     /// The query value, or empty when absent.

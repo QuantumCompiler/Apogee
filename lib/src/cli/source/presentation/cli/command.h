@@ -110,6 +110,11 @@ inline constexpr const char* kReviewSkillValue = "REVIEW_SKILL";
 inline constexpr const char* kReviewTargetValue = "REVIEW_TARGET";
 /// A paired device, by name (59a) -- what `devices revoke` takes.
 inline constexpr const char* kDeviceValue = "DEVICE";
+/// A paired app, by name (59f) -- what `apps scope` and `apps revoke` take.
+inline constexpr const char* kAppValue = "APP";
+/// One part of an app's scope, `KIND:NAME` (59f) -- what `apps pair
+/// --allow` and `apps scope --allow|--deny` take.
+inline constexpr const char* kScopeItemValue = "SCOPE_ITEM";
 /// A stored diffusion pipeline (49c): `video generate --model` and `config
 /// set-default-video` -- the store's pipelines by model and handle.
 inline constexpr const char* kVideoPipelineValue = "VIDEO_PIPELINE";
@@ -217,7 +222,7 @@ inline constexpr const char* kProviderValue = "PROVIDER";
 
 /// Every name kind above, for the protocol to recognise and a test to hold
 /// each to a source.
-inline constexpr std::array<std::string_view, 60> kNameValues{kCollectionValue,
+inline constexpr std::array<std::string_view, 62> kNameValues{kCollectionValue,
                                                               kCollectionListValue,
                                                               kGraphValue,
                                                               kNamedGraphValue,
@@ -276,7 +281,9 @@ inline constexpr std::array<std::string_view, 60> kNameValues{kCollectionValue,
                                                               kMlxModelTypeValue,
                                                               kRegisterLevelValue,
                                                               kDrafterValue,
-                                                              kDeviceValue};
+                                                              kDeviceValue,
+                                                              kAppValue,
+                                                              kScopeItemValue};
 
 /// `{a,b}`: a set of words, as a type name spells it.
 template <typename Words>

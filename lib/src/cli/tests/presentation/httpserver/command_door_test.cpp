@@ -373,3 +373,85 @@ TEST_CASE("a server that serves no task refuses a task's words", "[httpserver][d
     CHECK(refused.status == 403);
     CHECK(fixture.recorder->calls.empty());
 }
+
+// ---------------------------------------------------------------------------
+// An app at the door (59f): held to its command families before the runner,
+// its child handed the grant, and the listing answered as its own.
+// ---------------------------------------------------------------------------
+
+namespace {
+
+HttpResponse as_app(Fixture& fixture, const std::string& token, std::string method,
+                    std::string path, std::string body = {}) {
+    HttpRequest out;
+    out.method = std::move(method);
+    out.path = std::move(path);
+    out.remote_address = "192.168.1.20";
+    out.headers["host"] = "127.0.0.1:8080";
+    out.headers["authorization"] = "Bearer " + token;
+    out.body = std::move(body);
+    return fixture.mux.dispatch(out);
+}
+
+}  // namespace
+
+TEST_CASE("an app's command outside its families is refused, the runner never called",
+          "[httpserver][door][59f]") {
+    Fixture fixture;
+    apogee::secrets::AppScope scope;
+    scope.backends = {"mock"};
+    scope.commands = {"models list", "apps"};
+    const std::string token = apogee::httpserver::mint_app_token();
+    (void)fixture.registry.add_app("portfolio", "this machine", scope, token);
+
+    const HttpResponse refused = as_app(fixture, token, "POST", "/v1/harness/run",
+                                        nlohmann::json{{"argv", {"chats", "list"}}}.dump());
+    CHECK(refused.status == 403);
+    CHECK(parsed(refused)["error"]["type"] == "scope_refused");
+    CHECK(parsed(refused)["error"]["message"].get<std::string>().find(
+              "apps scope portfolio --allow") != std::string::npos);
+    // A family never an app's, whatever its scope says.
+    const HttpResponse never = as_app(fixture, token, "POST", "/v1/harness/run",
+                                      nlohmann::json{{"argv", {"apps", "list"}}}.dump());
+    CHECK(never.status == 403);
+    CHECK(parsed(never)["error"]["type"] == "scope_refused");
+    // A job outside them too.
+    CHECK(as_app(fixture, token, "POST", "/v1/harness/jobs",
+                 nlohmann::json{{"argv", {"models", "pull", "x"}}}.dump())
+              .status == 403);
+    CHECK(fixture.recorder->calls.empty());
+
+    // Inside them, the runner runs it with the app's grant for its child.
+    const HttpResponse ran = as_app(fixture, token, "POST", "/v1/harness/run",
+                                    nlohmann::json{{"argv", {"models", "list"}}}.dump());
+    CHECK(ran.status == 200);
+    REQUIRE(fixture.recorder->calls.size() == 1);
+    REQUIRE(fixture.recorder->calls.front().grant.has_value());
+    CHECK(fixture.recorder->calls.front().grant->app == "portfolio");
+    CHECK(fixture.recorder->calls.front().grant->scope == scope);
+    // A device's child is handed none.
+    REQUIRE(fixture.run(nlohmann::json{{"argv", {"chats", "list"}}}).status == 200);
+    CHECK_FALSE(fixture.recorder->calls.back().grant.has_value());
+}
+
+TEST_CASE("an app's command listing is its own classification", "[httpserver][door][59f]") {
+    Fixture fixture;
+    apogee::secrets::AppScope scope;
+    scope.commands = {"models list"};
+    const std::string token = apogee::httpserver::mint_app_token();
+    (void)fixture.registry.add_app("portfolio", "this machine", scope, token);
+    const auto door_of = [](const nlohmann::json& listing, std::string_view words) {
+        for (const nlohmann::json& row : listing["data"]) {
+            if (row["words"] == words) {
+                return row["door"].get<std::string>();
+            }
+        }
+        return std::string{"absent"};
+    };
+    const nlohmann::json app = parsed(as_app(fixture, token, "GET", "/v1/harness/commands"));
+    CHECK(door_of(app, "models list") == "command");
+    CHECK(door_of(app, "chats list") == "refused");
+    CHECK(door_of(app, "devices list") == "refused");
+    const nlohmann::json device = parsed(fixture.send("GET", "/v1/harness/commands"));
+    CHECK(door_of(device, "chats list") == "command");
+}

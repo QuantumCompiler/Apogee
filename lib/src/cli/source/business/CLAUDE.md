@@ -2,7 +2,7 @@
 
 **Position.** Third of the four ([ADR 0001](../../../../documentation/adrs/cli/layer-enforcement.md)): what Apogee does -- the Harness and its router, the shared loop, tools, knowledge, the graph, models, training, tasks, symphonies. Behavior lives here once; every mode renders it ([ADR 0002](../../../../documentation/adrs/cli/mode-parity.md)).
 
-**Modules:** `harness`, `agent`, `agentloop`, `knowledge`, `graph`, `tools`, `mcp`, `models`, `releases`, `training`, `tasks`, `symphony`, `scaffold`, `forge`, `review`, `video` -- one static library each, `apogee_business_<module>`, linked as its row in [`cmake/modules.cmake`](../../cmake/modules.cmake) says ([ADR 0008](../../../../documentation/adrs/cli/module-map.md)).
+**Modules:** `harness`, `agent`, `agentloop`, `knowledge`, `graph`, `tools`, `mcp`, `models`, `releases`, `training`, `tasks`, `scope`, `symphony`, `scaffold`, `forge`, `review`, `video` -- one static library each, `apogee_business_<module>`, linked as its row in [`cmake/modules.cmake`](../../cmake/modules.cmake) says ([ADR 0008](../../../../documentation/adrs/cli/module-map.md)).
 
 **May include:** this layer, Data and Infrastructure.
 

@@ -1415,9 +1415,20 @@ struct SuiteBackend {
 /// `-`, not empty.
 [[nodiscard]] bool is_symphony_name(std::string_view name) noexcept;
 
-/// Reads and parses the file at `path`.
+/// Reads and parses the file at `path`, through the process's config view
+/// when one is set (`set_config_view`).
 /// Throws ConfigError when it cannot be read or does not parse.
 [[nodiscard]] Config load_config(const std::filesystem::path& path);
+
+/// What a process reads of its config, when it is not the whole (59f): a
+/// paired app's view, the config narrowed to its scope. `serve` hands a
+/// command or session child a scope (the hidden `--scope-file`), whose root
+/// sets this once, before any command runs; every `load_config` then
+/// returns the view, so no verb of the child reaches past it. Unset -- every
+/// standalone run, and `serve` itself -- `load_config` returns the file as
+/// written. A config's editor (`config_edit.h`) reads the text, never this.
+using ConfigView = std::function<Config(Config)>;
+void set_config_view(ConfigView view);
 
 /// The starter config shipped by `apogee config init`, as bytes.
 ///

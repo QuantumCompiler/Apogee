@@ -1151,6 +1151,18 @@ A launch the child refuses -- [the same refusals](#a-launch-refused) -- comes
 back as a `net_refused` carrying the child's own words, and the connection
 stays open for another `net_connect`.
 
+**A served session's view may be an app's** (59f, 2026-11-30). When the
+connection is a paired app's, its `model` and `suite` are held to the app's
+scope (a `net_refused` naming the `apps scope` line that would grant it), and
+its child is started with the hidden root flag `--scope-file`: the child's
+config is the app's view of it, its tools the scope's classes alone (each a
+standing grant, so no `question` for a permission can arise), and its recall
+off. The app lists, attaches to and resumes the sessions it started alone; a
+scope narrowed while it is attached shuts it out at the next event
+(`net_refused`, `scope changed`); `net_attach` follows only a task it started.
+The stream itself is unchanged: a scoped session's events are any session's.
+See [http-api.md → Apps and their scopes](http-api.md#apps-and-their-scopes).
+
 **The answer** is the replay, then `net_connected`: the session's events,
 `session` first, then live events as they come. `net_connected` says which
 session (`session`), its `command`, its `state` (`running`, `waiting` while a

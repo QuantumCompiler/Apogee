@@ -18,6 +18,7 @@
 #include "contracts/cancellation.h"
 #include "contracts/config.h"
 #include "harness/harness.h"
+#include "httpserver/scope_file.h"
 #include "httpserver/served_tasks.h"
 #include "logger/session.h"
 #include "platform/child_process.h"
@@ -129,6 +130,10 @@ struct TaskRunRequest {
     /// Where the run's diagnostics go -- its refusals, its `[task]` lines --
     /// in place of stderr.
     std::ostream* diagnostics = nullptr;
+    /// A paired app's grant (59f): the served task runs on the server's
+    /// config narrowed to its scope, its tools its classes alone, recorded
+    /// as the app's.
+    std::optional<httpserver::ScopeGrant> grant{};
 };
 
 /// `task run …` or `task resume …` -- the words after `apogee`, as a paired

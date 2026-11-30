@@ -50,6 +50,9 @@ endif()
 #                           rule, EMPTY as written, never resolving it; the
 #                           one delete clears each pointer that names, as
 #                           written, the entry it removes
+#   scope/scope.cpp -- an app's view (59f) rewrites each pointer AS WRITTEN
+#                           so none names a backend outside the scope; the
+#                           resolver then runs over the narrowed config
 set(allowed
     "business/harness/roles.cpp"
     "data/contracts/config.cpp"
@@ -63,6 +66,7 @@ set(allowed
     "presentation/operations/suites.cpp"
     "presentation/cli/provider_offer.cpp"
     "presentation/operations/backend_fields.cpp"
+    "business/scope/scope.cpp"
 )
 
 # Every allowance names a file that exists: one left behind by a move would

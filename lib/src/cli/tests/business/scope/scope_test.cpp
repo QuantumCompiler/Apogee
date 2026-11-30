@@ -1,0 +1,298 @@
+#include "scope/scope.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "agent/tool.h"
+#include "contracts/config.h"
+#include "tasks/policy.h"
+
+/// The one narrowing (59f): the config an app sees, the tools it is offered,
+/// the commands and tasks it may start, and what approval refuses. Every
+/// door calls these; nothing else decides a scope.
+namespace {
+
+namespace sc = apogee::scope;
+using apogee::agent::GateRequest;
+using apogee::agent::Permission;
+using apogee::agent::Tool;
+using apogee::agent::ToolOutcome;
+using apogee::agent::ToolRegistry;
+using apogee::harness::Config;
+using apogee::secrets::AppScope;
+
+bool has(const std::string& text, std::string_view part) {
+    return text.find(part) != std::string::npos;
+}
+
+Config two_backends() {
+    Config config;
+    config.backends["mock"].type = apogee::harness::BackendType::Mock;
+    config.backends["other"].type = apogee::harness::BackendType::Mock;
+    config.backends["cli"].type = apogee::harness::BackendType::ClaudeCli;
+    config.models.default_backend = "mock";
+    config.models.default_utility = "other";
+    config.embeddings["resumes"];
+    config.embeddings["private"];
+    config.auto_rag = "private";
+    apogee::harness::NamedGraphConfig graph;
+    graph.collections = {"resumes"};
+    config.graphs.emplace_back("jobs", graph);
+    apogee::harness::NamedGraphConfig other_graph;
+    other_graph.collections = {"private"};
+    config.graphs.emplace_back("diary", other_graph);
+    config.agents["writer"];
+    config.agents["admin"];
+    config.memory.recall = true;
+    return config;
+}
+
+ToolRegistry every_kind() {
+    ToolRegistry out;
+    const auto run = [](std::string_view) { return ToolOutcome{"ok", false}; };
+    Tool read;
+    read.name = "read_file";
+    read.run = run;
+    out.add(read);
+    Tool edit;
+    edit.name = "edit_file";
+    edit.writes = true;
+    edit.edits = true;
+    edit.run = run;
+    out.add(edit);
+    Tool shell;
+    shell.name = "run_command";
+    shell.writes = true;
+    shell.run = run;
+    out.add(shell);
+    Tool fetch;
+    fetch.name = "fetch_url";
+    fetch.outbound = true;
+    fetch.describe_target = [](std::string_view) { return std::string{"example.org"}; };
+    fetch.run = run;
+    out.add(fetch);
+    return out;
+}
+
+AppScope only(std::vector<std::string> backends) {
+    AppScope scope;
+    scope.backends = std::move(backends);
+    return scope;
+}
+
+}  // namespace
+
+TEST_CASE("the default scope is the default backend, written out, and nothing else",
+          "[scope][59f]") {
+    const Config config = two_backends();
+    const AppScope scope = sc::default_scope(config);
+    CHECK(scope.backends == std::vector<std::string>{"mock"});
+    CHECK(scope.collections.empty());
+    CHECK(scope.tools.empty());
+    CHECK(scope.commands.empty());
+    CHECK(scope.tasks.empty());
+}
+
+TEST_CASE("narrowing keeps only what the scope names, never what the config lacks",
+          "[scope][59f]") {
+    const Config config = two_backends();
+    AppScope scope = only({"other", "absent"});
+    scope.collections = {"resumes", "future"};
+    scope.tasks = {"agent:writer", "agent:nobody"};
+    const Config narrowed = sc::narrow_config(config, scope);
+    // Backends: the scope's that the config holds, the default re-pointed.
+    CHECK(narrowed.backend_names() == std::vector<std::string>{"other"});
+    CHECK(narrowed.models.default_backend == "other");
+    // A helper role outside the scope is cleared, never left pointing out.
+    CHECK(narrowed.models.default_utility == "other");
+    // Collections and the graphs over them; auto_rag outside is gone.
+    CHECK(narrowed.embeddings.size() == 1);
+    CHECK(narrowed.embeddings.contains("resumes"));
+    REQUIRE(narrowed.graphs.size() == 1);
+    CHECK(narrowed.graphs.front().first == "jobs");
+    CHECK(narrowed.auto_rag.empty());
+    // The agents the task kinds name; recall off.
+    CHECK(narrowed.agents.size() == 1);
+    CHECK(narrowed.agents.contains("writer"));
+    CHECK_FALSE(narrowed.memory.recall);
+
+    // The default kept when it is in scope; a utility outside cleared.
+    const Config kept = sc::narrow_config(config, only({"mock"}));
+    CHECK(kept.models.default_backend == "mock");
+    CHECK(kept.models.default_utility.empty());
+    CHECK(kept.agents.empty());
+    CHECK(kept.embeddings.empty());
+    CHECK(kept.graphs.empty());
+}
+
+TEST_CASE("a tool's class follows its gate", "[scope][59f]") {
+    const ToolRegistry tools = every_kind();
+    CHECK(sc::tool_class(*tools.find("read_file")) == "read");
+    CHECK(sc::tool_class(*tools.find("edit_file")) == "edit");
+    CHECK(sc::tool_class(*tools.find("run_command")) == "write");
+    CHECK(sc::tool_class(*tools.find("fetch_url")) == "outbound");
+    for (const std::string& name : tools.names()) {
+        const Tool& tool = *tools.find(name);
+        CHECK(apogee::agent::gated(tool) == (sc::tool_class(tool) != "read"));
+    }
+}
+
+TEST_CASE("narrowing tools offers only the scope's classes", "[scope][59f]") {
+    const ToolRegistry tools = every_kind();
+    CHECK(sc::narrow_tools(tools, AppScope{}).empty());
+    AppScope read;
+    read.tools = {"read"};
+    CHECK(sc::narrow_tools(tools, read).names() == std::vector<std::string>{"read_file"});
+    AppScope writer;
+    writer.tools = {"read", "edit", "write"};
+    CHECK(sc::narrow_tools(tools, writer).size() == 3);
+    CHECK(sc::narrow_tools(tools, writer).find("fetch_url") == nullptr);
+}
+
+TEST_CASE("a granted class is a standing grant the config's deny still beats", "[scope][59f]") {
+    AppScope scope;
+    scope.tools = {"write", "edit"};
+    const auto config_says = [](Permission level) {
+        return [level](const GateRequest&) { return level; };
+    };
+    const GateRequest write{.tool = "run_command", .target = "ls"};
+    CHECK(sc::scoped_permission(config_says(Permission::Ask), scope)(write) == Permission::Allow);
+    CHECK(sc::scoped_permission(config_says(Permission::Deny), scope)(write) == Permission::Deny);
+    // A website is the config's list alone: a prompt is never possible.
+    const GateRequest site{.tool = "fetch_url", .target = "example.org", .outbound = true};
+    CHECK(sc::scoped_permission(config_says(Permission::Ask), scope)(site) == Permission::Deny);
+    AppScope outbound;
+    outbound.tools = {"outbound"};
+    CHECK(sc::scoped_permission(config_says(Permission::Allow), outbound)(site) ==
+          Permission::Allow);
+    CHECK(sc::scoped_permission(config_says(Permission::Ask), outbound)(site) == Permission::Deny);
+    CHECK(sc::scoped_permission(config_says(Permission::Allow), scope)(site) == Permission::Deny);
+}
+
+TEST_CASE("commands are matched by word prefix, and some families are never an app's",
+          "[scope][59f]") {
+    AppScope scope;
+    scope.commands = {"models list", "embed"};
+    CHECK(sc::command_refusal({"models", "list", "--output-format", "json"}, scope).empty());
+    CHECK(sc::command_refusal({"embed", "ingest", "x"}, scope).empty());
+    const std::string refused = sc::command_refusal({"models", "pull", "x"}, scope);
+    CHECK(has(refused, "models pull"));
+    CHECK(has(refused, "apps scope"));
+    CHECK(has(refused, "--allow \"command:models pull\""));
+    CHECK_FALSE(sc::command_refusal({}, scope).empty());
+    // Whatever the scope says.
+    AppScope everything;
+    everything.commands = {"apps", "devices", "auth", "config", "reset", "uninstall", "serve"};
+    for (const char* family :
+         {"apps", "devices", "auth", "config", "reset", "uninstall", "serve"}) {
+        const std::string never = sc::command_refusal({family, "list"}, everything);
+        CHECK(has(never, "never an app's"));
+    }
+}
+
+TEST_CASE("a task is held to its kind, agent, recipe, backend and grants", "[scope][59f]") {
+    AppScope scope = only({"mock"});
+    scope.tasks = {"goal", "agent:writer"};
+    scope.tools = {"read", "write"};
+    CHECK(sc::task_refusal(sc::TaskAsk{.model = "mock"}, scope).empty());
+    CHECK(has(sc::task_refusal(sc::TaskAsk{.recipe = "triage"}, scope), "task:recipe:triage"));
+    CHECK(sc::task_refusal(sc::TaskAsk{.agent = "writer"}, scope).empty());
+    CHECK(has(sc::task_refusal(sc::TaskAsk{.agent = "admin"}, scope), "task:agent:admin"));
+    CHECK(has(sc::task_refusal(sc::TaskAsk{.model = "other"}, scope), "backend:other"));
+    CHECK(has(sc::task_refusal(sc::TaskAsk{}, AppScope{}), "task:goal"));
+
+    // Grants: a class outside the scope is refused by the scope; one past the
+    // config's ceiling by grant_refusal's own words.
+    const ToolRegistry tools = every_kind();
+    apogee::harness::PermissionsConfig permissions;
+    permissions.levels["run_command"] = apogee::harness::PermissionLevel::Deny;
+    const apogee::tasks::GrantScope ceiling{
+        .available = &tools, .offered = &tools, .permissions = &permissions};
+    CHECK(
+        has(sc::task_refusal(sc::TaskAsk{.grants = {"edit_file"}}, scope, &ceiling), "tools:edit"));
+    const std::string past =
+        sc::task_refusal(sc::TaskAsk{.grants = {"run_command"}}, scope, &ceiling);
+    CHECK(past == apogee::tasks::grant_refusal({"run_command"}, ceiling));
+    CHECK_FALSE(past.empty());
+}
+
+TEST_CASE("approval refuses what the config lacks, a vendor CLI and a never-an-app family",
+          "[scope][59f]") {
+    const Config config = two_backends();
+    const sc::ApproveContext context{
+        .config = &config,
+        .is_command =
+            [](std::string_view words) {
+                return words == "models list" || words == "embed ingest" || words == "apps";
+            },
+        .recipe_exists = [](std::string_view name) { return name == "triage"; }};
+    CHECK(sc::scope_refusal_on_approve(only({"mock"}), context).empty());
+    CHECK(has(sc::scope_refusal_on_approve(only({"nobody"}), context), "nobody"));
+    CHECK(has(sc::scope_refusal_on_approve(only({"cli"}), context), "vendor CLI"));
+    AppScope future;
+    future.collections = {"not-yet"};  // a collection may not exist yet
+    CHECK(sc::scope_refusal_on_approve(future, context).empty());
+    AppScope tools;
+    tools.tools = {"telepathy"};
+    CHECK(has(sc::scope_refusal_on_approve(tools, context), "telepathy"));
+    AppScope commands;
+    commands.commands = {"models list", "embed ingest"};
+    CHECK(sc::scope_refusal_on_approve(commands, context).empty());
+    commands.commands = {"models fly"};
+    CHECK(has(sc::scope_refusal_on_approve(commands, context), "models fly"));
+    commands.commands = {"apps"};
+    CHECK(has(sc::scope_refusal_on_approve(commands, context), "never an app's"));
+    AppScope tasks;
+    tasks.tasks = {"goal", "recipe:triage", "agent:writer"};
+    CHECK(sc::scope_refusal_on_approve(tasks, context).empty());
+    tasks.tasks = {"recipe:nope"};
+    CHECK(has(sc::scope_refusal_on_approve(tasks, context), "nope"));
+    tasks.tasks = {"agent:nope"};
+    CHECK(has(sc::scope_refusal_on_approve(tasks, context), "nope"));
+}
+
+TEST_CASE("allow and deny items edit a scope, one flag shape for every part", "[scope][59f]") {
+    AppScope scope = only({"mock"});
+    CHECK(sc::apply_scope_items(scope,
+                                {"backend:other", "tools:read", "command:models list", "task:goal",
+                                 "collection:resumes"},
+                                {})
+              .empty());
+    CHECK(scope.backends == std::vector<std::string>{"mock", "other"});
+    CHECK(scope.tools == std::vector<std::string>{"read"});
+    CHECK(scope.commands == std::vector<std::string>{"models list"});
+    CHECK(scope.tasks == std::vector<std::string>{"goal"});
+    CHECK(scope.collections == std::vector<std::string>{"resumes"});
+    // Allowing twice is one entry; deny removes it.
+    CHECK(sc::apply_scope_items(scope, {"tools:read"}, {"backend:mock"}).empty());
+    CHECK(scope.tools == std::vector<std::string>{"read"});
+    CHECK(scope.backends == std::vector<std::string>{"other"});
+    CHECK(has(sc::apply_scope_items(scope, {"weather:sunny"}, {}), "weather"));
+    CHECK(has(sc::apply_scope_items(scope, {"backend:"}, {}), "backend:"));
+}
+
+TEST_CASE("the scope is said in plain words before a code", "[scope][59f]") {
+    const std::string words =
+        sc::describe_scope("portfolio", "this machine", only({"mock"}), "/srv/work");
+    CHECK(has(words, "portfolio on this machine may use backend 'mock' for completions"));
+    CHECK(has(words, "It may not use tools, read collections, run commands or start tasks"));
+    AppScope wide = only({"mock"});
+    wide.tools = {"read", "write"};
+    const std::string tools = sc::describe_scope("portfolio", "this machine", wide, "/srv/work");
+    CHECK(has(tools, "read files under /srv/work"));
+    CHECK(has(tools, "write files and run shell commands under /srv/work"));
+}
+
+TEST_CASE("a scope that lost any part is narrowed", "[scope][59f]") {
+    AppScope wide = only({"mock", "other"});
+    wide.tools = {"read"};
+    CHECK(sc::still_covers(wide, only({"mock"})));
+    CHECK(sc::still_covers(wide, wide));
+    CHECK_FALSE(sc::still_covers(only({"mock"}), wide));
+    AppScope no_tools = only({"mock", "other"});
+    CHECK_FALSE(sc::still_covers(no_tools, wide));
+    CHECK(sc::still_covers(only({"MOCK"}), only({"mock"})));
+}

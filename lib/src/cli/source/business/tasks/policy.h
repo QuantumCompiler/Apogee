@@ -54,6 +54,9 @@ struct AutonomyPolicy {
     std::vector<std::string> grants;
     /// The agent whose policy the task runs under (`--agent`), or empty.
     std::string agent;
+    /// Who started it (59f): `app:<name>` for a paired app's, which that app
+    /// alone reaches; empty -- and a ledger written before it -- the person.
+    std::string started_by{};
 
     [[nodiscard]] bool grants_tool(std::string_view tool) const noexcept;
 };

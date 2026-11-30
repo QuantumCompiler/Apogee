@@ -13,6 +13,8 @@
 #include <utility>
 
 #include "contracts/suggested_command.h"
+#include "httpserver/scope_file.h"
+#include "scope/scope.h"
 #include "tls/identity.h"
 
 namespace apogee::httpserver {
@@ -298,6 +300,25 @@ public:
         child_->close_stdin();
     }
 
+    /// The app this session was started for (59f), its grant then, and the
+    /// grant's file -- removed once the child has gone.
+    void set_app(std::string app, secrets::AppScope grant, std::shared_ptr<ScopeFile> file) {
+        const std::lock_guard lock{mutex_};
+        app_ = std::move(app);
+        grant_ = std::move(grant);
+        scope_file_ = std::move(file);
+    }
+
+    [[nodiscard]] std::string app() {
+        const std::lock_guard lock{mutex_};
+        return app_;
+    }
+
+    [[nodiscard]] secrets::AppScope grant() {
+        const std::lock_guard lock{mutex_};
+        return grant_;
+    }
+
     [[nodiscard]] nlohmann::json listed() {
         const std::lock_guard lock{mutex_};
         nlohmann::json out = nlohmann::json::object();
@@ -461,6 +482,22 @@ private:
             }
             return false;
         }
+        // An app's session whose scope was narrowed since it started (59f):
+        // the app is shut out at the next event; attaching again is held to
+        // the new scope.
+        if (!app_.empty()) {
+            if (const std::optional<secrets::DeviceView> now = link.credential();
+                now.has_value() && now->is_app() &&
+                !scope::still_covers(now->scope.value_or(secrets::AppScope{}), grant_)) {
+                (void)link.send(refused_line("scope changed"));
+                link.close("scope changed");
+                if (options_.on_log) {
+                    options_.on_log("app " + link.device() + " shut out of " + id_ +
+                                    ": its scope changed");
+                }
+                return false;
+            }
+        }
         return link.send(text);
     }
 
@@ -599,6 +636,10 @@ private:
     std::unique_ptr<platform::ChildProcess> child_;
     /// What serves its model channel, when it has one (59c).
     std::shared_ptr<void> channel_;
+    /// An app's session (59f): its name, its grant at the start, the file.
+    std::string app_;
+    secrets::AppScope grant_;
+    std::shared_ptr<ScopeFile> scope_file_;
 
     std::mutex mutex_;
     std::condition_variable changed_;
@@ -688,6 +729,28 @@ std::string MachineSessions::refuse_launch(const nlohmann::json& line, std::stri
     return {};
 }
 
+std::string MachineSessions::refuse_for_app(const nlohmann::json& line,
+                                            const secrets::DeviceView& app) const {
+    const secrets::AppScope scope = app.scope.value_or(secrets::AppScope{});
+    if (const std::string model = string_field(line, "model");
+        !model.empty() && !scope::has_backend(scope, model)) {
+        return scope::scope_refused("backend '" + model + "'", app.name, "backend:" + model);
+    }
+    if (const std::string suite = string_field(line, "suite"); !suite.empty()) {
+        const std::vector<std::string> backends =
+            options_.suite_backends ? options_.suite_backends(suite) : std::vector<std::string>{};
+        const bool inside =
+            !backends.empty() &&
+            std::all_of(backends.begin(), backends.end(),
+                        [&](const std::string& b) { return scope::has_backend(scope, b); });
+        if (!inside) {
+            return "the suite '" + suite + "' reaches past app '" + app.name +
+                   "''s scope -- name a model of its own instead";
+        }
+    }
+    return {};
+}
+
 void MachineSessions::connect(MachineLink& link, const nlohmann::json& line,
                               std::shared_ptr<NetworkSession>& attached) {
     const std::string requested = string_field(line, "session");
@@ -704,8 +767,22 @@ void MachineSessions::connect(MachineLink& link, const nlohmann::json& line,
         }
         after = found->get<std::int64_t>();
     }
+    // An app (59f) reaches the sessions it started alone, while its scope
+    // still covers what each was started with; another's is refused as one
+    // that is not there.
+    const std::optional<secrets::DeviceView> caller = link.credential();
+    const bool app = caller.has_value() && caller->is_app();
+    const std::string not_its_own = "net_connect: no live session or saved chat of app '" +
+                                    (app ? caller->name : std::string{}) + "' named '" + requested +
+                                    "'";
     if (requested != "new") {
         if (std::shared_ptr<NetworkSession> live = find(requested)) {
+            if (app && (live->app() != caller->name ||
+                        !scope::still_covers(caller->scope.value_or(secrets::AppScope{}),
+                                             live->grant()))) {
+                (void)link.send(refused_line(not_its_own));
+                return;
+            }
             live->attach(link, after);
             attached = std::move(live);
             if (options_.on_log && !attached->is_private()) {
@@ -718,11 +795,29 @@ void MachineSessions::connect(MachineLink& link, const nlohmann::json& line,
                                          " cannot be resumed -- start a new one"));
             return;
         }
+        if (app) {
+            bool its_own = false;
+            {
+                const std::lock_guard lock{mutex_};
+                const auto found = app_chats_.find(requested);
+                its_own = found != app_chats_.end() && found->second == caller->name;
+            }
+            if (!its_own) {
+                (void)link.send(refused_line(not_its_own));
+                return;
+            }
+        }
     }
     std::string cwd;
     if (const std::string refusal = refuse_launch(line, cwd); !refusal.empty()) {
         (void)link.send(refused_line(refusal));
         return;
+    }
+    if (app) {
+        if (const std::string refusal = refuse_for_app(line, *caller); !refusal.empty()) {
+            (void)link.send(refused_line(refusal));
+            return;
+        }
     }
     {
         const std::lock_guard lock{mutex_};
@@ -749,6 +844,20 @@ void MachineSessions::connect(MachineLink& link, const nlohmann::json& line,
         string_field(line, "command").empty() ? std::string{"chat"} : string_field(line, "command");
     const bool private_chat = line.value("private", false);
     platform::ChildCommand child = options_.child;
+    // An app's grant (59f) on the hidden root flag, before the command: the
+    // child's config, tools and recall are held to its scope.
+    std::shared_ptr<ScopeFile> scope_file;
+    if (app) {
+        std::string error;
+        scope_file = ScopeFile::write(grant_of(*caller), {}, error);
+        if (scope_file == nullptr) {
+            done_starting();
+            (void)link.send(refused_line("the session could not start: " + error));
+            return;
+        }
+        child.arguments.emplace_back(kScopeFileFlag);
+        child.arguments.push_back(scope_file->path().string());
+    }
     child.arguments.push_back(command);
     child.arguments.insert(child.arguments.end(), {"--input-format", "stream-json",
                                                    "--output-format", "stream-json", "--tools"});
@@ -801,12 +910,19 @@ void MachineSessions::connect(MachineLink& link, const nlohmann::json& line,
         return;
     }
     const std::string id = session->id();
+    if (app) {
+        session->set_app(caller->name, caller->scope.value_or(secrets::AppScope{}),
+                         std::move(scope_file));
+    }
     std::shared_ptr<NetworkSession> existing;
     {
         const std::lock_guard lock{mutex_};
         if (still_starting) {
             still_starting = false;
             --starting_;
+        }
+        if (app && !private_chat) {
+            app_chats_[id] = caller->name;
         }
         const auto found = sessions_.find(id);
         if (found != sessions_.end() && !found->second->ended()) {
@@ -963,6 +1079,17 @@ void MachineSessions::serve(MachineLink& link) {
                 (void)link.send(refused_line("this server follows no task's log", line_id));
                 continue;
             }
+            // An app follows the tasks it started alone (59f), another's
+            // refused as one that is not there.
+            if (const std::optional<secrets::DeviceView> caller = link.credential();
+                caller.has_value() && caller->is_app() &&
+                (!options_.task_starter ||
+                 options_.task_starter(task->get<std::string>()) != "app:" + caller->name)) {
+                (void)link.send(refused_line("net_attach: no task of app '" + caller->name +
+                                                 "' named '" + task->get<std::string>() + "'",
+                                             line_id));
+                continue;
+            }
             follow.start(link, options_, task->get<std::string>(), after, stopping_);
             continue;
         }
@@ -1000,6 +1127,10 @@ void MachineSessions::serve(MachineLink& link) {
 }
 
 nlohmann::json MachineSessions::listing() {
+    return listing(secrets::DeviceView{});
+}
+
+nlohmann::json MachineSessions::listing(const secrets::DeviceView& caller) {
     std::vector<std::shared_ptr<NetworkSession>> live;
     {
         const std::lock_guard lock{mutex_};
@@ -1007,6 +1138,11 @@ nlohmann::json MachineSessions::listing() {
         for (const auto& [id, session] : sessions_) {
             live.push_back(session);
         }
+    }
+    if (caller.is_app()) {
+        std::erase_if(live, [&](const std::shared_ptr<NetworkSession>& session) {
+            return session->app() != caller.name;
+        });
     }
     nlohmann::json sessions = nlohmann::json::array();
     for (const std::shared_ptr<NetworkSession>& session : live) {

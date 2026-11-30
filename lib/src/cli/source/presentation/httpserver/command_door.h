@@ -19,6 +19,7 @@
 #include "httpserver/http_types.h"
 #include "httpserver/jobs.h"
 #include "httpserver/machine_sessions.h"
+#include "httpserver/scope_file.h"
 #include "httpserver/served_tasks.h"
 #include "platform/child_process.h"
 #include "secrets/devices.h"
@@ -88,6 +89,10 @@ struct DoorRequest {
     std::chrono::milliseconds timeout{std::chrono::seconds{120}};
     /// The folder it runs in; empty, where `serve` started.
     std::filesystem::path cwd{};
+    /// A paired app's grant (59f): the child is started with it on
+    /// `--scope-file`, so its every verb is held to the app's scope. Unset
+    /// for the person's devices.
+    std::optional<ScopeGrant> grant{};
 };
 
 /// What one short command left: `CapturedRun`'s fields on the Mac.
@@ -124,10 +129,11 @@ struct DoorLimits {
 };
 
 /// Runs `request` as `base` (the binary under serve's root) with its argv
-/// appended, started by `start` (unset, `platform::start_child`), under
-/// `limits`: stdin written then closed, stdout whole up to the bound,
-/// stderr a tail, the deadline an interrupt and then `SIGTERM`. Stops early,
-/// as at its deadline, once `stopped` says so (serve is stopping).
+/// appended -- after `--scope-file` and a grant written for it, when the
+/// request carries an app's (59f), removed once the child has gone -- started by `start` (unset,
+/// `platform::start_child`), under `limits`: stdin written then closed, stdout whole up to the
+/// bound, stderr a tail, the deadline an interrupt and then `SIGTERM`. Stops early, as at its
+/// deadline, once `stopped` says so (serve is stopping).
 [[nodiscard]] DoorResult run_door_command(const platform::ChildCommand& base,
                                           const ChildStarter& start, const DoorRequest& request,
                                           const DoorLimits& limits,
@@ -188,22 +194,32 @@ public:
     [[nodiscard]] HttpResponse start_job(const HttpRequest& request,
                                          const secrets::DeviceView& device);
 
-    /// `GET /v1/harness/jobs`.
+    /// `GET /v1/harness/jobs`. An app lists the jobs it started alone
+    /// (59f); the person's devices, every one.
     [[nodiscard]] HttpResponse list_jobs() const;
+    [[nodiscard]] HttpResponse list_jobs(const secrets::DeviceView& caller) const;
 
-    /// `GET /v1/harness/jobs/{id}`.
+    /// `GET /v1/harness/jobs/{id}`; another app's job is `404`, as an
+    /// unknown id is (59f).
     [[nodiscard]] HttpResponse get_job(const std::string& id) const;
+    [[nodiscard]] HttpResponse get_job(const std::string& id,
+                                       const secrets::DeviceView& caller) const;
 
     /// `GET /v1/harness/jobs/{id}/events?after=N`: SSE, each `data:` one
     /// line with `seq`, `id:` the `seq`; `Last-Event-ID` read when `after`
     /// is absent. Ends after `net_exit`.
     [[nodiscard]] HttpResponse job_events(const HttpRequest& request, const std::string& id) const;
+    [[nodiscard]] HttpResponse job_events(const HttpRequest& request, const std::string& id,
+                                          const secrets::DeviceView& caller) const;
 
     /// `DELETE /v1/harness/jobs/{id}`: the interrupt.
     [[nodiscard]] HttpResponse cancel_job(const std::string& id);
+    [[nodiscard]] HttpResponse cancel_job(const std::string& id, const secrets::DeviceView& caller);
 
-    /// `GET /v1/harness/commands`.
+    /// `GET /v1/harness/commands`. An app's is its own classification
+    /// (59f): a row outside its families, or never an app's, `refused`.
     [[nodiscard]] HttpResponse commands() const;
+    [[nodiscard]] HttpResponse commands(const secrets::DeviceView& caller) const;
 
     /// `serve` stops: every job interrupted, recorded cancelled, waited for
     /// `limits.grace` and then terminated; their threads joined.
@@ -211,8 +227,12 @@ public:
 
 private:
     [[nodiscard]] std::optional<HttpResponse> refuse(const std::vector<std::string>& argv,
-                                                     DoorVerdict& verdict, bool job) const;
+                                                     DoorVerdict& verdict, bool job,
+                                                     const secrets::DeviceView& device) const;
     [[nodiscard]] std::shared_ptr<DoorJob> find(const std::string& id) const;
+    /// The job `id` when `caller` may see it (59f): an app its own alone.
+    [[nodiscard]] std::shared_ptr<DoorJob> find(const std::string& id,
+                                                const secrets::DeviceView& caller) const;
     [[nodiscard]] HttpResponse start_task(const nlohmann::json& body, std::vector<std::string> argv,
                                           const secrets::DeviceView& device);
     void log(const std::string& line) const;

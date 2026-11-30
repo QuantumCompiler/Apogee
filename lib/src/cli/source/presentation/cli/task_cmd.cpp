@@ -23,6 +23,7 @@
 #include "ansi/ansi.h"
 #include "ansi/inert.h"
 #include "backends/factory.h"
+#include "cli/app_view.h"
 #include "cli/chat_history.h"
 #include "cli/chat_recall.h"
 #include "cli/chat_turn.h"
@@ -49,6 +50,7 @@
 #include "modelstore/footprint.h"
 #include "operations/suites.h"
 #include "platform/platform.h"
+#include "scope/scope.h"
 #include "tasks/event_log.h"
 #include "tasks/ledger.h"
 #include "tasks/policy.h"
@@ -541,14 +543,32 @@ void print_status(std::ostream& out, const tasks::Task& task, const tasks::TaskV
 
 /// The task a command names, or the running one, or the newest one; the
 /// reason there is none thrown in the command's words (37e).
+/// Whether `task` is one `starter` may reach (59f): every task for the
+/// person (empty), else those it started.
+[[nodiscard]] bool reachable(const tasks::Task& task, std::string_view starter) {
+    return starter.empty() || task.policy.started_by == starter;
+}
+
+/// The task `id` names -- or, unnamed, the running one or the newest -- among
+/// those `starter` may reach (59f; unset, this process's own: the app its
+/// `--scope-file` names, else the person). Another's is said as a task that
+/// is not there.
 [[nodiscard]] tasks::Task find_task(const fs::path& root, const std::string& id,
-                                    bool prefer_running) {
+                                    bool prefer_running,
+                                    const std::optional<std::string>& starter = std::nullopt) {
+    const std::string who = starter.value_or(task_starter());
     std::string chosen = id;
     if (chosen.empty() && prefer_running) {
         chosen = tasks::running_task(root).value_or(std::string{});
+        std::string error;
+        if (const std::optional<tasks::Task> running = tasks::load_task(root, chosen, error);
+            !chosen.empty() && (!running.has_value() || !reachable(*running, who))) {
+            chosen.clear();
+        }
     }
     if (chosen.empty()) {
-        const std::vector<tasks::Task> all = tasks::list_tasks(root);
+        std::vector<tasks::Task> all = tasks::list_tasks(root);
+        std::erase_if(all, [&](const tasks::Task& task) { return !reachable(task, who); });
         if (all.empty()) {
             throw std::runtime_error{"no tasks yet -- '" + harness::printed_program() +
                                      " task run \"<goal>\"' starts one"};
@@ -559,6 +579,9 @@ void print_status(std::ostream& out, const tasks::Task& task, const tasks::TaskV
     std::optional<tasks::Task> task = tasks::load_task(root, chosen, error);
     if (!task.has_value()) {
         throw std::runtime_error{error};
+    }
+    if (!reachable(*task, who)) {
+        throw std::runtime_error{"no task '" + chosen + "'"};
     }
     return std::move(*task);
 }
@@ -693,6 +716,8 @@ struct Drive {
     std::optional<harness::CancellationToken> stop{};
     /// Told the task's id once the run begins (59e).
     std::function<void(const std::string&)> on_started{};
+    /// A paired app's grant for a served task (59f).
+    std::optional<httpserver::ScopeGrant> grant{};
 };
 
 /// From the lock to the run (57u): a refusal in between -- a grant, a
@@ -743,8 +768,11 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
     fs::path config_path;
     if (what.server != nullptr) {
         // A served task (59e) runs on the config the server runs on, as
-        // every other caller of its Harness does.
-        config = *what.server->config;
+        // every other caller of its Harness does -- an app's narrowed to
+        // its scope (59f), recall off with it.
+        config = what.grant.has_value()
+                     ? scope::narrow_config(*what.server->config, what.grant->scope)
+                     : *what.server->config;
         config_path = what.server->config_path;
     } else {
         try {
@@ -787,6 +815,8 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
             }
         }
         policy = policy_from_flags(flags);
+        // Who started it (59f): an app's own, which it alone reaches.
+        policy.started_by = what.grant.has_value() ? "app:" + what.grant->app : task_starter();
         task_id = tasks::new_task_id(root, minted);
     }
     // The agent whose policy the task runs under, read as the config has it
@@ -1040,6 +1070,10 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
             // session's child does in its own.
             .working_directory = what.server != nullptr ? here : fs::path{}};
         agent::ToolRegistry assembled = make_native_tools(tool_options);
+        if (what.grant.has_value()) {
+            // An app's served task (59f): its classes alone.
+            assembled = scope::narrow_tools(assembled, what.grant->scope);
+        }
         // A fixed pin that leaves out `mcp` dials nothing: its tools would
         // be pinned away unoffered.
         const bool dials = pin_keeps_mcp(config, session.backend);
@@ -1066,6 +1100,9 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
         }
         if (dials) {
             connect_mcp_tools(assembled, tool_options);
+            if (what.grant.has_value()) {
+                assembled = scope::narrow_tools(assembled, what.grant->scope);
+            }
         }
         available = pin_toolset(assembled, config, session.backend);
     }
@@ -1085,6 +1122,13 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
         config, available, task.policy, agent_entry.has_value() ? &*agent_entry : nullptr, person);
     if (!composed.refusal.empty()) {
         refuse_grants(composed.refusal);
+    }
+    if (what.grant.has_value()) {
+        // A granted class is a standing grant; the config's deny still wins.
+        composed.gate.permission =
+            scope::scoped_permission(std::move(composed.gate.permission), what.grant->scope);
+        composed.standing =
+            scope::scoped_permission(std::move(composed.standing), what.grant->scope);
     }
     agent::ToolRegistry registry = std::move(composed.tools);
     agent::ToolRegistry observed;
@@ -1686,10 +1730,13 @@ void TaskCommand::bind(CLI::App& root, const RootContext& context) {
     list->callback([list_flags]() {
         const fs::path tasks_root = harness::tasks_dir();
         std::vector<std::string> problems;
-        const std::vector<tasks::Task> all = tasks::list_tasks(tasks_root, &problems);
+        std::vector<tasks::Task> all = tasks::list_tasks(tasks_root, &problems);
         for (const std::string& problem : problems) {
             std::cerr << "[task] skipped: " << problem << "\n";
         }
+        // Under an app's grant (59f), the tasks it started alone.
+        std::erase_if(all,
+                      [](const tasks::Task& task) { return !reachable(task, task_starter()); });
         // One listing, for a person or as the document a host reads -- the
         // body `GET /v1/admin/tasks` serves.
         const tasks::TaskListView listed =
@@ -1830,9 +1877,14 @@ int run_task_events(const RootContext& context, const MachineBudgetSource& machi
     what.server = request.server;
     what.stop = request.stop;
     what.on_started = request.on_started;
+    what.grant = request.grant;
     try {
         if (request.resuming || !request.resume.empty()) {
-            what.existing = find_task(harness::tasks_dir(), request.resume, false);
+            // An app resumes the tasks it started alone (59f).
+            what.existing = find_task(harness::tasks_dir(), request.resume, false,
+                                      request.grant.has_value()
+                                          ? std::optional<std::string>{"app:" + request.grant->app}
+                                          : std::nullopt);
             if (what.folder.empty() && request.server != nullptr) {
                 // A served resume works where the task was started.
                 what.folder = what.existing->working_directory;
@@ -1868,6 +1920,24 @@ int run_served_task(const RootContext& context, const MachineBudgetSource& machi
         }
         return kUserError;
     }
+    // A paired app's task (59f): held to its kinds, its agent, its recipe
+    // and its backend before anything runs; its grants then by the narrowed
+    // registry's own ceiling.
+    if (asked.grant.has_value() && !request.resuming && request.resume.empty()) {
+        if (const std::string refused =
+                scope::task_refusal(scope::TaskAsk{.model = request.model,
+                                                   .agent = request.agent,
+                                                   .recipe = request.recipe,
+                                                   .grants = request.allow},
+                                    asked.grant->scope, nullptr, asked.grant->app);
+            !refused.empty()) {
+            if (hooks.diagnostics != nullptr) {
+                *hooks.diagnostics << "apogee task: " << refused << "\n";
+            }
+            return kUserError;
+        }
+    }
+    request.grant = asked.grant;
     request.folder = asked.cwd;
     request.server = &server;
     request.stop = hooks.stop;

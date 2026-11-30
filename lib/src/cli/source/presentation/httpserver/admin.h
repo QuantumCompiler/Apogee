@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <string_view>
 
 #include "contracts/config.h"
@@ -49,6 +50,11 @@ struct AdminOptions {
     /// The device registry `serve` keeps (59a), whose in-memory last-seen
     /// times a listing includes; null reads the file beside the config.
     secrets::DeviceRegistry* devices = nullptr;
+    /// Whether words name a command family the network door classifies,
+    /// and whether a task recipe exists: what an app's scope is approved
+    /// against beyond the config (59f). `serve` hands down the CLI's.
+    std::function<bool(std::string_view)> is_command{};
+    std::function<bool(std::string_view)> recipe_exists{};
 };
 
 class AdminHandler {
@@ -187,6 +193,12 @@ public:
     /// The device slice (59a): views only, and revoke by name in the body.
     [[nodiscard]] HttpResponse list_devices(const HttpRequest& request);
     [[nodiscard]] HttpResponse revoke_device(const HttpRequest& request);
+
+    /// The app slice (59f): views, the scope edit `apps scope` makes, and
+    /// revoke, each by the name in the body.
+    [[nodiscard]] HttpResponse list_apps(const HttpRequest& request);
+    [[nodiscard]] HttpResponse scope_app(const HttpRequest& request);
+    [[nodiscard]] HttpResponse revoke_app(const HttpRequest& request);
 
     [[nodiscard]] HttpResponse events_stream(const HttpRequest& request);
 

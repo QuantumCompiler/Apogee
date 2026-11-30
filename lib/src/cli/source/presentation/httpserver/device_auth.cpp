@@ -41,14 +41,26 @@ std::string pairing_proof(std::string_view code, std::string_view pin) {
     return tls::hmac_sha256_hex(secrets::pairing_verifier(code), pin);
 }
 
-std::string mint_device_token() {
+namespace {
+
+std::string mint_token(std::string_view prefix) {
     const std::string bytes = tls::random_bytes(32);
     std::ostringstream out;
-    out << secrets::kDeviceTokenPrefix << std::hex << std::setfill('0');
+    out << prefix << std::hex << std::setfill('0');
     for (const char byte : bytes) {
         out << std::setw(2) << static_cast<unsigned>(static_cast<unsigned char>(byte));
     }
     return out.str();
+}
+
+}  // namespace
+
+std::string mint_device_token() {
+    return mint_token(secrets::kDeviceTokenPrefix);
+}
+
+std::string mint_app_token() {
+    return mint_token(secrets::kAppTokenPrefix);
 }
 
 HttpResponse device_unauthorized_response() {
@@ -63,11 +75,26 @@ HttpResponse device_unauthorized_response() {
 }
 
 nlohmann::json device_json(const secrets::DeviceView& device) {
-    return {{"object", "device"},
-            {"name", device.name},
-            {"kind", device.kind},
-            {"paired_at", device.paired_at},
-            {"last_seen", device.last_seen}};
+    nlohmann::json out{{"object", "device"},
+                       {"name", device.name},
+                       {"kind", device.kind},
+                       {"paired_at", device.paired_at},
+                       {"last_seen", device.last_seen}};
+    if (device.is_app()) {
+        // Additive, on an app's row alone: a device's view is unchanged.
+        out["device"] = device.device;
+        out["scope"] = secrets::app_scope_to_json(device.scope.value_or(secrets::AppScope{}));
+        if (device.requested.has_value()) {
+            out["requested_scope"] = secrets::app_scope_to_json(*device.requested);
+        }
+    }
+    return out;
+}
+
+nlohmann::json app_json(const secrets::DeviceView& app) {
+    nlohmann::json out = device_json(app);
+    out["object"] = "app";
+    return out;
 }
 
 DeviceGate::DeviceGate(secrets::DeviceRegistry& registry, std::string pin)
@@ -98,14 +125,20 @@ HttpResponse DeviceGate::pair(const HttpRequest& request) const {
                                        harness::printed_program() +
                                        " devices pair' on the server, which makes one");
     }
-    const std::string token = mint_device_token();
+    secrets::RedeemOffer offer{.name = text_field(body, "name"), .kind = text_field(body, "kind")};
+    // An app may say what it would like (59f): recorded beside the scope the
+    // person approved, never applied.
+    if (const auto asked = body.find("requested_scope");
+        asked != body.end() && asked->is_object()) {
+        offer.requested = secrets::app_scope_from_json(*asked);
+    }
     secrets::RedeemResult result;
     try {
         result = registry_->redeem(
             [&](std::string_view verifier) {
                 return constant_time_equal(tls::hmac_sha256_hex(verifier, pin_), proof);
             },
-            text_field(body, "name"), text_field(body, "kind"), token);
+            offer, [](bool app) { return app ? mint_app_token() : mint_device_token(); });
     } catch (const std::runtime_error& e) {
         return error_response(500, e.what(), kServerError);
     }
@@ -113,10 +146,10 @@ HttpResponse DeviceGate::pair(const HttpRequest& request) const {
         return error_response(401, "pairing refused: " + result.refusal, kAuthenticationError);
     }
     nlohmann::json out = device_json(result.device);
-    out["object"] = "device.pairing";
+    out["object"] = result.device.is_app() ? "app.pairing" : "device.pairing";
     // The one time the token is said: this response, to the caller that
     // proved the code. Only its hash is kept.
-    out["token"] = token;
+    out["token"] = result.token;
     out["pin"] = pin_;
     HttpResponse response = json_response(200, out);
     response.headers["Cache-Control"] = "no-store";

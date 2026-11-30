@@ -237,3 +237,170 @@ TEST_CASE("no write of the registry is ever readable beyond its owner", "[secret
     REQUIRE(watch.seen() > 0);
     CHECK(watch.wider() == 0);
 }
+
+// ---------------------------------------------------------------------------
+// Paired apps (59f): a kind of row in the same registry, each with the device
+// it runs on and the scope the person approved.
+// ---------------------------------------------------------------------------
+
+namespace {
+
+constexpr std::string_view kAppToken =
+    "apa_1f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0";
+
+apogee::secrets::AppScope mock_only() {
+    apogee::secrets::AppScope scope;
+    scope.backends = {"mock"};
+    return scope;
+}
+
+}  // namespace
+
+TEST_CASE("an app row round-trips with its device and scope, its token's hash alone kept",
+          "[secrets][devices][59f]") {
+    Fixture fixture;
+    (void)fixture.registry.add("Taylor's Mac", "desktop", kToken);
+    const DeviceView app =
+        fixture.registry.add_app("portfolio", "Taylor's Mac", mock_only(), kAppToken);
+    CHECK(app.kind == "app");
+    CHECK(app.is_app());
+    CHECK(app.device == "Taylor's Mac");
+    REQUIRE(app.scope.has_value());
+    CHECK(app.scope->backends == std::vector<std::string>{"mock"});
+
+    const auto listed = fixture.registry.list();
+    REQUIRE(listed.size() == 2);
+    CHECK_FALSE(listed[0].is_app());
+    CHECK_FALSE(listed[0].scope.has_value());
+    CHECK(listed[1].name == "portfolio");
+    CHECK(listed[1].scope == app.scope);
+
+    const std::string file = bytes(fixture.registry.path());
+    CHECK(file.find(kAppToken) == std::string::npos);
+    CHECK(file.find(apogee::models::sha256_hex(kAppToken)) != std::string::npos);
+    if (apogee::harness::supports_private_modes()) {
+        CHECK(private_file(fixture.registry.path()));
+    }
+
+    // A second reader -- serve -- sees the same row, scope and all.
+    DeviceRegistry server{devices_path(fixture.config)};
+    const auto admitted = server.authenticate(kAppToken);
+    REQUIRE(admitted.has_value());
+    CHECK(admitted->is_app());
+    CHECK(admitted->scope == app.scope);
+}
+
+TEST_CASE("a token opens only a row of its own kind", "[secrets][devices][59f]") {
+    Fixture fixture;
+    // A device row stored under an app-shaped token, and the other way round:
+    // neither prefix opens a row of the other kind.
+    (void)fixture.registry.add("phone", "phone", "apa_device-shaped");
+    (void)fixture.registry.add_app("portfolio", "this machine", mock_only(), "apd_app-shaped");
+    CHECK_FALSE(fixture.registry.authenticate("apa_device-shaped").has_value());
+    CHECK_FALSE(fixture.registry.authenticate("apd_app-shaped").has_value());
+    CHECK_FALSE(fixture.registry.authenticate("sk-not-apogee").has_value());
+    // A device cannot claim to be an app through its offered kind.
+    CHECK(fixture.registry.add("tricky", "app", "apd_x").kind == "device");
+}
+
+TEST_CASE("app names are unique across the registry, ignoring case", "[secrets][devices][59f]") {
+    Fixture fixture;
+    (void)fixture.registry.add("Portfolio", "desktop", kToken);
+    CHECK_THROWS_AS(fixture.registry.add_app("portfolio", "this machine", mock_only(), kAppToken),
+                    std::runtime_error);
+    CHECK_THROWS_AS(fixture.registry.add_app("  ", "this machine", mock_only(), kAppToken),
+                    std::runtime_error);
+}
+
+TEST_CASE("an app's scope is replaced whole, and a device has none to set",
+          "[secrets][devices][59f]") {
+    Fixture fixture;
+    (void)fixture.registry.add("phone", "phone", kToken);
+    (void)fixture.registry.add_app("portfolio", "this machine", mock_only(), kAppToken);
+    apogee::secrets::AppScope wider = mock_only();
+    wider.backends.emplace_back("other");
+    wider.tools = {"read"};
+    CHECK(fixture.registry.set_scope("PORTFOLIO", wider));
+    CHECK(fixture.registry.authenticate(kAppToken)->scope == wider);
+    CHECK_FALSE(fixture.registry.set_scope("phone", wider));
+    CHECK_FALSE(fixture.registry.set_scope("nobody", wider));
+}
+
+TEST_CASE("revoking a device takes the apps recorded on it, and names them",
+          "[secrets][devices][59f]") {
+    Fixture fixture;
+    (void)fixture.registry.add("Taylor's Mac", "desktop", kToken);
+    (void)fixture.registry.add("phone", "phone", "apd_phone");
+    (void)fixture.registry.add_app("portfolio", "taylor's mac", mock_only(), kAppToken);
+    (void)fixture.registry.add_app("notes", "phone", mock_only(), "apa_notes");
+    const apogee::secrets::RevokeResult result = fixture.registry.revoke_named("Taylor's Mac");
+    CHECK(result.removed);
+    CHECK(result.apps == std::vector<std::string>{"portfolio"});
+    CHECK_FALSE(fixture.registry.authenticate(kAppToken).has_value());
+    CHECK(fixture.registry.authenticate("apa_notes").has_value());
+    // Revoking an app takes only the app.
+    const apogee::secrets::RevokeResult app = fixture.registry.revoke_named("notes");
+    CHECK(app.removed);
+    CHECK(app.apps.empty());
+    CHECK(fixture.registry.authenticate("apd_phone").has_value());
+}
+
+TEST_CASE("a 59a registry with no kinds reads as devices", "[secrets][devices][59f]") {
+    Fixture fixture;
+    std::filesystem::create_directories(fixture.registry.path().parent_path());
+    {
+        std::ofstream out{fixture.registry.path()};
+        out << R"({"version":1,"devices":[{"name":"phone","paired_at":"2026-11-29T00:00:00Z",)"
+            << R"("last_seen":"2026-11-29T00:00:00Z","token_sha256":")"
+            << apogee::models::sha256_hex(kToken) << R"("}]})";
+    }
+    const auto admitted = fixture.registry.authenticate(kToken);
+    REQUIRE(admitted.has_value());
+    CHECK(admitted->kind == "device");
+    CHECK_FALSE(admitted->is_app());
+    CHECK_FALSE(admitted->scope.has_value());
+}
+
+TEST_CASE("an app pairing mints an app row, its asked-for scope recorded and never applied",
+          "[secrets][devices][59f]") {
+    Fixture fixture;
+    fixture.registry.begin_app_pairing(kCode, kSecret, "portfolio", "this machine", mock_only());
+    const auto pending = fixture.registry.pending();
+    REQUIRE(pending.has_value());
+    CHECK(pending->kind == "app");
+    apogee::secrets::AppScope asked;
+    asked.backends = {"other"};
+    asked.tools = {"write"};
+    bool minted_app = false;
+    const auto result = fixture.registry.redeem(
+        proves(kCode),
+        apogee::secrets::RedeemOffer{.name = "ignored", .kind = "desktop", .requested = asked},
+        [&](bool app) {
+            minted_app = app;
+            return std::string{kAppToken};
+        });
+    REQUIRE(result.paired);
+    CHECK(minted_app);
+    CHECK(result.token == kAppToken);
+    CHECK(result.device.name == "portfolio");
+    CHECK(result.device.is_app());
+    CHECK(result.device.scope == mock_only());
+    REQUIRE(result.device.requested.has_value());
+    CHECK(*result.device.requested == asked);
+    CHECK(fixture.registry.authenticate(kAppToken)->scope == mock_only());
+}
+
+TEST_CASE("a scope's JSON form round-trips and reads leniently", "[secrets][devices][59f]") {
+    apogee::secrets::AppScope scope;
+    scope.backends = {"mock", "other"};
+    scope.collections = {"resumes"};
+    scope.tools = {"read", "edit"};
+    scope.commands = {"embed ingest", "models list"};
+    scope.tasks = {"goal", "recipe:triage"};
+    CHECK(apogee::secrets::app_scope_from_json(apogee::secrets::app_scope_to_json(scope)) == scope);
+    // A missing or wrong-typed part is empty, never a throw.
+    const auto lenient = apogee::secrets::app_scope_from_json(
+        nlohmann::json{{"backends", "mock"}, {"tools", {"read", 3}}});
+    CHECK(lenient.backends.empty());
+    CHECK(lenient.tools == std::vector<std::string>{"read"});
+}

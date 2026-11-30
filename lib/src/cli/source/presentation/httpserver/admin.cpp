@@ -219,6 +219,41 @@ HttpResponse AdminHandler::revoke_device(const HttpRequest& request) {
     return admin_revoke_device(registry, request);
 }
 
+HttpResponse AdminHandler::list_apps(const HttpRequest& /*request*/) {
+    if (options_.devices != nullptr) {
+        return admin_list_apps(*options_.devices);
+    }
+    const secrets::DeviceRegistry registry{secrets::devices_path(options_.config_path)};
+    return admin_list_apps(registry);
+}
+
+HttpResponse AdminHandler::scope_app(const HttpRequest& request) {
+    // Approved against the config as it is on disk now: the scope applies
+    // to the next request, which reads the registry fresh.
+    harness::Config config;
+    try {
+        config = harness::load_config(options_.config_path);
+    } catch (const harness::ConfigError& e) {
+        return error_response(500, e.what(), kServerError);
+    }
+    const scope::ApproveContext approve{.config = &config,
+                                        .is_command = options_.is_command,
+                                        .recipe_exists = options_.recipe_exists};
+    if (options_.devices != nullptr) {
+        return admin_scope_app(*options_.devices, approve, request);
+    }
+    secrets::DeviceRegistry registry{secrets::devices_path(options_.config_path)};
+    return admin_scope_app(registry, approve, request);
+}
+
+HttpResponse AdminHandler::revoke_app(const HttpRequest& request) {
+    if (options_.devices != nullptr) {
+        return admin_revoke_app(*options_.devices, request);
+    }
+    secrets::DeviceRegistry registry{secrets::devices_path(options_.config_path)};
+    return admin_revoke_app(registry, request);
+}
+
 HttpResponse AdminHandler::events_stream(const HttpRequest& /*request*/) {
     return event_stream(*bus_, options_.events);
 }

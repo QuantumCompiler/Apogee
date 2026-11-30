@@ -172,6 +172,8 @@ apogee_add_module(httpserver
     httpserver/device_auth.cpp
     httpserver/machine_link.h
     httpserver/machine_link.cpp
+    httpserver/scope_file.h
+    httpserver/scope_file.cpp
     httpserver/command_door.h
     httpserver/command_door.cpp
     httpserver/served_tasks.h
@@ -357,6 +359,10 @@ apogee_add_module(cli
     cli/datasets.cpp
     cli/devices_cmd.h
     cli/devices_cmd.cpp
+    cli/apps_cmd.h
+    cli/apps_cmd.cpp
+    cli/app_view.h
+    cli/app_view.cpp
     cli/train.h
     cli/train.cpp
     cli/train_stream.h

@@ -129,6 +129,8 @@ apogee_add_module(secrets
     secrets/resolve.cpp
     secrets/devices.h
     secrets/devices.cpp
+    secrets/app_scope.h
+    secrets/app_scope.cpp
 )
 target_link_libraries(apogee_data_secrets PRIVATE nlohmann_json::nlohmann_json)
 

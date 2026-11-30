@@ -20,6 +20,7 @@
 #include "agentloop/graph_context.h"
 #include "agentloop/media.h"
 #include "ansi/inert.h"
+#include "cli/app_view.h"
 #include "cli/command.h"
 #include "cli/embed.h"
 #include "cli/tool_vectors.h"
@@ -342,7 +343,8 @@ agent::ToolRegistry make_native_tools(const BuiltInToolOptions& options) {
         }
     }
     tools::register_native_toolsets(registry, toolsets);
-    return apply_tool_policy(registry, options.policy);
+    // A paired app's child (59f): its scope's classes alone.
+    return narrowed_for_app(apply_tool_policy(registry, options.policy));
 }
 
 void connect_mcp_tools(agent::ToolRegistry& registry, const BuiltInToolOptions& options) {
@@ -393,6 +395,9 @@ void connect_mcp_tools(agent::ToolRegistry& registry, const BuiltInToolOptions& 
     if (options.policy != harness::AgentToolPolicy::All) {
         registry = apply_tool_policy(registry, options.policy);
     }
+    // A paired app's child (59f): its scope's classes alone, the servers'
+    // tools among them.
+    registry = narrowed_for_app(std::move(registry));
 }
 
 std::vector<std::string> mcp_servers_dialled(const BuiltInToolOptions& options) {

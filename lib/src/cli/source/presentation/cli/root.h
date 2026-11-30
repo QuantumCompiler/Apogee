@@ -87,6 +87,9 @@ private:
     RootContext context_;
     /// `--custom`'s file as parsed (M10).
     std::string custom_config_;
+    /// The hidden `--scope-file` (59f): the grant `serve` hands a child
+    /// started on a paired app's behalf.
+    std::string scope_file_;
     /// The root flag this run put in force, until the root is destroyed.
     std::unique_ptr<harness::RootFlagScope> root_scope_;
     CommandRegistry registry_;
@@ -101,6 +104,7 @@ private:
     /// `--release`, `--dev`, `--test`, in `harness::kChannels` order.
     std::array<CLI::Option*, 3> channel_options_{};
     CLI::Option* custom_option_ = nullptr;
+    CLI::Option* scope_file_option_ = nullptr;
 };
 
 }  // namespace apogee::commands

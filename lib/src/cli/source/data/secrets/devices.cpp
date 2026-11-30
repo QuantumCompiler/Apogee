@@ -22,11 +22,15 @@ namespace apogee::secrets {
 /// One paired device as stored. PRIVATE to this file: nothing outside it
 /// can name a type that carries a token's hash.
 struct StoredDevice {
-    std::string name;
-    std::string kind;
-    std::string paired_at;
-    std::string last_seen;
-    std::string token_sha256;
+    std::string name{};
+    std::string kind{};
+    std::string paired_at{};
+    std::string last_seen{};
+    std::string token_sha256{};
+    /// An app's (59f): its device, its scope, what it asked for.
+    std::string device{};
+    std::optional<AppScope> scope{};
+    std::optional<AppScope> requested{};
 };
 
 /// The pairing waiting, as stored. Private for the same reason.
@@ -36,6 +40,10 @@ struct StoredPending {
     std::string name;
     std::int64_t expires_unix = 0;
     int attempts_left = 0;
+    /// An app's pairing (59f): its kind, device and approved scope.
+    std::string kind{};
+    std::string device{};
+    std::optional<AppScope> scope{};
 };
 
 struct DeviceRegistry::State {
@@ -99,7 +107,8 @@ bool constant_time_equal(std::string_view lhs, std::string_view rhs) noexcept {
 }
 
 std::string clean_kind(std::string_view kind) {
-    if (kind.empty() || kind.size() > kKindLimit) {
+    // `app` is a kind the registry gives (59f), never one a device claims.
+    if (kind.empty() || kind.size() > kKindLimit || kind == kAppKind) {
         return std::string{kDefaultKind};
     }
     for (const char c : kind) {
@@ -114,7 +123,14 @@ DeviceView view_of(const StoredDevice& device) {
     return DeviceView{.name = device.name,
                       .kind = device.kind,
                       .paired_at = device.paired_at,
-                      .last_seen = device.last_seen.empty() ? device.paired_at : device.last_seen};
+                      .last_seen = device.last_seen.empty() ? device.paired_at : device.last_seen,
+                      .device = device.device,
+                      .scope = device.scope,
+                      .requested = device.requested};
+}
+
+bool is_app_row(const StoredDevice& device) {
+    return device.kind == kAppKind;
 }
 
 bool name_taken(const std::vector<StoredDevice>& devices, std::string_view name) {
@@ -182,12 +198,19 @@ std::unique_ptr<DeviceRegistry::State> read_state(const std::filesystem::path& p
             !entry["name"].is_string()) {
             continue;
         }
-        state->devices.push_back(
-            StoredDevice{.name = entry["name"].get<std::string>(),
-                         .kind = entry.value("kind", std::string{kDefaultKind}),
-                         .paired_at = entry.value("paired_at", std::string{}),
-                         .last_seen = entry.value("last_seen", std::string{}),
-                         .token_sha256 = entry["token_sha256"].get<std::string>()});
+        StoredDevice device{.name = entry["name"].get<std::string>(),
+                            .kind = entry.value("kind", std::string{kDefaultKind}),
+                            .paired_at = entry.value("paired_at", std::string{}),
+                            .last_seen = entry.value("last_seen", std::string{}),
+                            .token_sha256 = entry["token_sha256"].get<std::string>()};
+        if (device.kind == kAppKind) {
+            device.device = entry.value("device", std::string{});
+            device.scope = app_scope_from_json(entry.value("scope", nlohmann::json::object()));
+            if (const auto asked = entry.find("requested"); asked != entry.end()) {
+                device.requested = app_scope_from_json(*asked);
+            }
+        }
+        state->devices.push_back(std::move(device));
     }
     if (const auto pending = root.find("pending"); pending != root.end() && pending->is_object()) {
         state->pending =
@@ -195,7 +218,13 @@ std::unique_ptr<DeviceRegistry::State> read_state(const std::filesystem::path& p
                           .secret_sha256 = pending->value("secret_sha256", std::string{}),
                           .name = pending->value("name", std::string{}),
                           .expires_unix = pending->value("expires_unix", std::int64_t{0}),
-                          .attempts_left = pending->value("attempts_left", 0)};
+                          .attempts_left = pending->value("attempts_left", 0),
+                          .kind = pending->value("kind", std::string{kDefaultKind}),
+                          .device = pending->value("device", std::string{})};
+        if (state->pending->kind == kAppKind) {
+            state->pending->scope =
+                app_scope_from_json(pending->value("scope", nlohmann::json::object()));
+        }
     }
     return state;
 }
@@ -203,11 +232,19 @@ std::unique_ptr<DeviceRegistry::State> read_state(const std::filesystem::path& p
 void write_state(const std::filesystem::path& path, const DeviceRegistry::State& state) {
     nlohmann::json devices = nlohmann::json::array();
     for (const StoredDevice& device : state.devices) {
-        devices.push_back({{"name", device.name},
+        nlohmann::json row{{"name", device.name},
                            {"kind", device.kind},
                            {"paired_at", device.paired_at},
                            {"last_seen", device.last_seen},
-                           {"token_sha256", device.token_sha256}});
+                           {"token_sha256", device.token_sha256}};
+        if (is_app_row(device)) {
+            row["device"] = device.device;
+            row["scope"] = app_scope_to_json(device.scope.value_or(AppScope{}));
+            if (device.requested.has_value()) {
+                row["requested"] = app_scope_to_json(*device.requested);
+            }
+        }
+        devices.push_back(std::move(row));
     }
     nlohmann::json root{{"version", kDevicesVersion}, {"devices", devices}};
     if (state.pending.has_value()) {
@@ -216,6 +253,11 @@ void write_state(const std::filesystem::path& path, const DeviceRegistry::State&
                            {"name", state.pending->name},
                            {"expires_unix", state.pending->expires_unix},
                            {"attempts_left", state.pending->attempts_left}};
+        if (state.pending->kind == kAppKind) {
+            root["pending"]["kind"] = state.pending->kind;
+            root["pending"]["device"] = state.pending->device;
+            root["pending"]["scope"] = app_scope_to_json(state.pending->scope.value_or(AppScope{}));
+        }
     }
     std::error_code code;
     std::filesystem::create_directories(path.parent_path(), code);
@@ -362,10 +404,12 @@ std::optional<PendingView> DeviceRegistry::pending() const {
         state.pending->attempts_left <= 0) {
         return std::nullopt;
     }
-    return PendingView{.name = state.pending->name,
-                       .expires_at = utc_text(std::chrono::system_clock::time_point{
-                           std::chrono::seconds{state.pending->expires_unix}}),
-                       .attempts_left = state.pending->attempts_left};
+    return PendingView{
+        .name = state.pending->name,
+        .expires_at = utc_text(std::chrono::system_clock::time_point{
+            std::chrono::seconds{state.pending->expires_unix}}),
+        .attempts_left = state.pending->attempts_left,
+        .kind = state.pending->kind.empty() ? std::string{kDefaultKind} : state.pending->kind};
 }
 
 void DeviceRegistry::begin_pairing(std::string_view code, std::string_view secret,
@@ -390,6 +434,13 @@ void DeviceRegistry::begin_pairing(std::string_view code, std::string_view secre
 
 RedeemResult DeviceRegistry::redeem(const ProofCheck& proves, std::string_view offered_name,
                                     std::string_view offered_kind, std::string_view token) {
+    return redeem(proves,
+                  RedeemOffer{.name = std::string{offered_name}, .kind = std::string{offered_kind}},
+                  [&](bool /*app*/) { return std::string{token}; });
+}
+
+RedeemResult DeviceRegistry::redeem(const ProofCheck& proves, const RedeemOffer& offer,
+                                    const TokenMinter& mint) {
     const std::lock_guard<std::mutex> guard{mutex_};
     const std::int64_t at = unix_seconds(now());
     const std::string stamp = utc_text(now());
@@ -431,17 +482,98 @@ RedeemResult DeviceRegistry::redeem(const ProofCheck& proves, std::string_view o
             return result;
         }
         state.pending.reset();
-        const std::string chosen =
-            pending.name.empty() ? clean_device_name(offered_name) : pending.name;
-        StoredDevice device{.name = unique_name(state.devices, chosen),
-                            .kind = clean_kind(offered_kind),
-                            .paired_at = stamp,
-                            .last_seen = stamp,
-                            .token_sha256 = models::sha256_hex(token)};
+        const bool app = pending.kind == kAppKind;
+        result.token = mint(app);
+        StoredDevice device{.token_sha256 = models::sha256_hex(result.token)};
+        device.paired_at = stamp;
+        device.last_seen = stamp;
+        if (app) {
+            // The operator named the app at pairing; its name is never the
+            // app's own offer, and its scope never what it asked for.
+            device.name = unique_name(state.devices, pending.name);
+            device.kind = std::string{kAppKind};
+            device.device = pending.device;
+            device.scope = pending.scope.value_or(AppScope{});
+            device.requested = offer.requested;
+        } else {
+            const std::string chosen =
+                pending.name.empty() ? clean_device_name(offer.name) : pending.name;
+            device.name = unique_name(state.devices, chosen);
+            device.kind = clean_kind(offer.kind);
+        }
         result.paired = true;
         result.device = view_of(device);
         state.devices.push_back(std::move(device));
         return result;
+    });
+}
+
+void DeviceRegistry::begin_app_pairing(std::string_view code, std::string_view secret,
+                                       std::string_view name, std::string_view device,
+                                       const AppScope& scope) {
+    const std::lock_guard<std::mutex> guard{mutex_};
+    const std::string cleaned = clean_device_name(name);
+    const std::string on = clean_device_name(device);
+    const auto expires = unix_seconds(now() + kPairingLifetime);
+    if (cleaned.empty()) {
+        throw std::runtime_error("an app needs a name -- give --name");
+    }
+    mutate([&](State& state) {
+        if (name_taken(state.devices, cleaned)) {
+            throw std::runtime_error("'" + cleaned +
+                                     "' is already paired -- revoke it first, or give another "
+                                     "--name");
+        }
+        state.pending = StoredPending{.code_sha256 = pairing_verifier(code),
+                                      .secret_sha256 = pairing_verifier(secret),
+                                      .name = cleaned,
+                                      .expires_unix = expires,
+                                      .attempts_left = kPairingAttempts,
+                                      .kind = std::string{kAppKind},
+                                      .device = on,
+                                      .scope = scope};
+        return 0;
+    });
+}
+
+DeviceView DeviceRegistry::add_app(std::string_view name, std::string_view device,
+                                   const AppScope& scope, std::string_view token) {
+    const std::lock_guard<std::mutex> guard{mutex_};
+    const std::string stamp = utc_text(now());
+    const std::string cleaned = clean_device_name(name);
+    const std::string on = clean_device_name(device);
+    if (cleaned.empty()) {
+        throw std::runtime_error("an app needs a name -- give --name");
+    }
+    return mutate([&](State& state) {
+        if (name_taken(state.devices, cleaned)) {
+            throw std::runtime_error("'" + cleaned +
+                                     "' is already paired -- revoke it first, or give another "
+                                     "--name");
+        }
+        StoredDevice row{.name = cleaned,
+                         .kind = std::string{kAppKind},
+                         .paired_at = stamp,
+                         .last_seen = stamp,
+                         .token_sha256 = models::sha256_hex(token),
+                         .device = on,
+                         .scope = scope};
+        DeviceView view = view_of(row);
+        state.devices.push_back(std::move(row));
+        return view;
+    });
+}
+
+bool DeviceRegistry::set_scope(std::string_view name, const AppScope& scope) {
+    const std::lock_guard<std::mutex> guard{mutex_};
+    return mutate([&](State& state) {
+        for (StoredDevice& device : state.devices) {
+            if (is_app_row(device) && same_name(device.name, name)) {
+                device.scope = scope;
+                return true;
+            }
+        }
+        return false;
     });
 }
 
@@ -463,7 +595,8 @@ DeviceView DeviceRegistry::add(std::string_view name, std::string_view kind,
 }
 
 std::optional<DeviceView> DeviceRegistry::authenticate(std::string_view token) {
-    if (token.empty() || !token.starts_with(kDeviceTokenPrefix)) {
+    const bool app_token = token.starts_with(kAppTokenPrefix);
+    if (token.empty() || (!app_token && !token.starts_with(kDeviceTokenPrefix))) {
         return std::nullopt;
     }
     const std::string hash = models::sha256_hex(token);
@@ -479,7 +612,9 @@ std::optional<DeviceView> DeviceRegistry::authenticate(std::string_view token) {
             match = &device;
         }
     }
-    if (match == nullptr) {
+    // A token opens only a row of its own kind (59f): an `apa_` token an
+    // app, an `apd_` token a device.
+    if (match == nullptr || is_app_row(*match) != app_token) {
         return std::nullopt;
     }
     DeviceView view = view_of(*match);
@@ -509,19 +644,46 @@ std::optional<DeviceView> DeviceRegistry::authenticate(std::string_view token) {
 }
 
 bool DeviceRegistry::revoke(std::string_view name) {
+    return revoke_named(name).removed;
+}
+
+RevokeResult DeviceRegistry::revoke_named(std::string_view name) {
     const std::lock_guard<std::mutex> guard{mutex_};
-    const bool removed = mutate([&](State& state) {
-        const auto before = state.devices.size();
-        std::erase_if(state.devices,
-                      [&](const StoredDevice& device) { return same_name(device.name, name); });
-        return state.devices.size() != before;
+    RevokeResult result = mutate([&](State& state) {
+        RevokeResult taken;
+        const auto row =
+            std::find_if(state.devices.begin(), state.devices.end(),
+                         [&](const StoredDevice& d) { return same_name(d.name, name); });
+        if (row == state.devices.end()) {
+            return taken;
+        }
+        taken.removed = true;
+        const bool device = !is_app_row(*row);
+        const std::string device_name = row->name;
+        state.devices.erase(row);
+        if (device) {
+            // A device takes the apps recorded on it (59f), in this write.
+            for (const StoredDevice& app : state.devices) {
+                if (is_app_row(app) && same_name(app.device, device_name)) {
+                    taken.apps.push_back(app.name);
+                }
+            }
+            std::erase_if(state.devices, [&](const StoredDevice& app) {
+                return is_app_row(app) && same_name(app.device, device_name);
+            });
+        }
+        return taken;
     });
-    if (removed) {
-        std::erase_if(seen_, [&](const auto& entry) { return same_name(entry.first, name); });
-        std::erase_if(seen_written_,
-                      [&](const auto& entry) { return same_name(entry.first, name); });
+    if (result.removed) {
+        std::vector<std::string> gone = result.apps;
+        gone.emplace_back(name);
+        for (const std::string& each : gone) {
+            std::erase_if(seen_, [&](const auto& entry) { return same_name(entry.first, each); });
+            std::erase_if(seen_written_,
+                          [&](const auto& entry) { return same_name(entry.first, each); });
+        }
     }
-    return removed;
+    return result;
 }
 
 std::string DeviceRegistry::warning() const {

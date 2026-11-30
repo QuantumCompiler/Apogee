@@ -29,8 +29,8 @@ SessionStore::SessionStore(Clock clock, events::Bus* bus)
     : clock_{clock ? std::move(clock) : [] { return std::chrono::system_clock::now(); }},
       bus_{bus != nullptr ? bus : &events::default_bus()} {}
 
-std::string SessionStore::create(const std::string& backend,
-                                 const logger::InferenceParams& params) {
+std::string SessionStore::create(const std::string& backend, const logger::InferenceParams& params,
+                                 std::string owner) {
     logger::Session session;
     session.chat_id = logger::new_chat_id();
     session.backend = backend;
@@ -48,11 +48,20 @@ std::string SessionStore::create(const std::string& backend,
     {
         const std::lock_guard<std::mutex> lock{mutex_};
         live_[id] = Live{std::move(session), clock_()};
+        if (!owner.empty()) {
+            owners_[id] = std::move(owner);
+        }
     }
     bus_->publish(events::Event{std::string{events::kSessionCreated},
                                 {},
                                 nlohmann::json{{"session_id", id}, {"model", backend}}});
     return id;
+}
+
+std::string SessionStore::owner(std::string_view id) const {
+    const std::lock_guard<std::mutex> lock{mutex_};
+    const auto it = owners_.find(id);
+    return it == owners_.end() ? std::string{} : it->second;
 }
 
 std::optional<logger::Session> SessionStore::get(std::string_view id) const {
@@ -95,6 +104,7 @@ bool SessionStore::erase(std::string_view id) {
                               {"turns", it->second.session.turns},
                               {"reason", "deleted"}};
         live_.erase(it);
+        owners_.erase(std::string{id});
     }
     bus_->publish(events::Event{std::string{events::kSessionEvicted}, {}, std::move(data)});
     return true;
@@ -110,6 +120,9 @@ std::vector<SessionSummary> SessionStore::list() const {
         summary.backend = live.session.backend;
         summary.turns = live.session.turns;
         summary.last_active = live.last_active;
+        if (const auto owner = owners_.find(id); owner != owners_.end()) {
+            summary.owner = owner->second;
+        }
         out.push_back(std::move(summary));
     }
     return out;

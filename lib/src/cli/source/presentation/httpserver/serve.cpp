@@ -173,6 +173,10 @@ public:
         return gate_.admit(request_).has_value();
     }
 
+    [[nodiscard]] std::optional<secrets::DeviceView> credential() override {
+        return gate_.admit(request_);
+    }
+
     /// On the connection's own thread, as its handler returns: what was
     /// queued goes, then the close frame with its reason.
     void finish() {

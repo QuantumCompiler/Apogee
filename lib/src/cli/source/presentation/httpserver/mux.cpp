@@ -29,7 +29,7 @@ constexpr std::string_view kAdminPrefix = "/v1/admin";
 /// `documentation/reference/cli/http-api.md`, and each documented route to be
 /// here -- so the reference a client author trusts cannot drift from the
 /// routes that exist. Admin rows are only reachable through the gate.
-constexpr std::array<Route, 99> kRoutes{{
+constexpr std::array<Route, 102> kRoutes{{
     {"POST", "/v1/chat/completions", false,
      +[](Handler& h, AdminHandler*, const HttpRequest& r, const std::string&) {
          return h.chat_completions(r);
@@ -449,6 +449,19 @@ constexpr std::array<Route, 99> kRoutes{{
      +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
          return a->revoke_device(r);
      }},
+    // The app slice (59f), shaped as the device slice: a name in the body.
+    {"GET", "/v1/admin/apps", true,
+     +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
+         return a->list_apps(r);
+     }},
+    {"POST", "/v1/admin/apps/scope", true,
+     +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
+         return a->scope_app(r);
+     }},
+    {"POST", "/v1/admin/apps/revoke", true,
+     +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
+         return a->revoke_app(r);
+     }},
 }};
 
 /// The harness plane (59a): every row behind the device gate unless it is
@@ -510,10 +523,10 @@ constexpr std::array<HarnessRoute, 11> kHarnessRoutes{{
          return out;
      }},
     {"GET", "/v1/harness/machine/sessions", true,
-     +[](const HarnessPlane& p, const secrets::DeviceView&, const HttpRequest&,
+     +[](const HarnessPlane& p, const secrets::DeviceView& d, const HttpRequest&,
          const std::string&) {
          return p.machine == nullptr ? machine_not_mounted()
-                                     : json_response(200, p.machine->listing());
+                                     : json_response(200, p.machine->listing(d));
      }},
     // The command door (59d): the commands a person types, run on the server.
     {"POST", "/v1/harness/run", true,
@@ -527,29 +540,29 @@ constexpr std::array<HarnessRoute, 11> kHarnessRoutes{{
          return p.door == nullptr ? door_not_mounted() : p.door->start_job(r, d);
      }},
     {"GET", "/v1/harness/jobs", true,
-     +[](const HarnessPlane& p, const secrets::DeviceView&, const HttpRequest&,
+     +[](const HarnessPlane& p, const secrets::DeviceView& d, const HttpRequest&,
          const std::string&) {
-         return p.door == nullptr ? door_not_mounted() : p.door->list_jobs();
+         return p.door == nullptr ? door_not_mounted() : p.door->list_jobs(d);
      }},
     {"GET", "/v1/harness/jobs/{id}", true,
-     +[](const HarnessPlane& p, const secrets::DeviceView&, const HttpRequest&,
+     +[](const HarnessPlane& p, const secrets::DeviceView& d, const HttpRequest&,
          const std::string& id) {
-         return p.door == nullptr ? door_not_mounted() : p.door->get_job(id);
+         return p.door == nullptr ? door_not_mounted() : p.door->get_job(id, d);
      }},
     {"GET", "/v1/harness/jobs/{id}/events", true,
-     +[](const HarnessPlane& p, const secrets::DeviceView&, const HttpRequest& r,
+     +[](const HarnessPlane& p, const secrets::DeviceView& d, const HttpRequest& r,
          const std::string& id) {
-         return p.door == nullptr ? door_not_mounted() : p.door->job_events(r, id);
+         return p.door == nullptr ? door_not_mounted() : p.door->job_events(r, id, d);
      }},
     {"DELETE", "/v1/harness/jobs/{id}", true,
-     +[](const HarnessPlane& p, const secrets::DeviceView&, const HttpRequest&,
+     +[](const HarnessPlane& p, const secrets::DeviceView& d, const HttpRequest&,
          const std::string& id) {
-         return p.door == nullptr ? door_not_mounted() : p.door->cancel_job(id);
+         return p.door == nullptr ? door_not_mounted() : p.door->cancel_job(id, d);
      }},
     {"GET", "/v1/harness/commands", true,
-     +[](const HarnessPlane& p, const secrets::DeviceView&, const HttpRequest&,
+     +[](const HarnessPlane& p, const secrets::DeviceView& d, const HttpRequest&,
          const std::string&) {
-         return p.door == nullptr ? door_not_mounted() : p.door->commands();
+         return p.door == nullptr ? door_not_mounted() : p.door->commands(d);
      }},
 }};
 
@@ -829,12 +842,26 @@ HttpResponse Mux::dispatch(const HttpRequest& request) const {
                               kNotFoundError);
     }
 
-    // `--devices-only` (59a): the inference plane admits a paired device
-    // alone -- a stock OpenAI client sends its device token as its API key.
-    if (devices_only_ && !is_admin_path(request.path)) {
-        if (devices_ == nullptr || !devices_->admit(request).has_value()) {
-            return device_unauthorized_response();
+    // Who is calling the inference plane (59f). A bearer with an Apogee
+    // prefix is resolved wherever the gate is mounted, so an app is held to
+    // its scope on an open plane as on a gated one, and an unknown or
+    // revoked one is `401` -- never quietly served as anonymous. Any other
+    // bearer (a stock client's dummy key) stays anonymous, as before.
+    HttpRequest routed = request;
+    if (!is_admin_path(request.path) && devices_ != nullptr) {
+        const std::string bearer = bearer_of(request);
+        if (bearer.starts_with(secrets::kDeviceTokenPrefix) ||
+            bearer.starts_with(secrets::kAppTokenPrefix)) {
+            routed.caller = devices_->admit(request);
+            if (!routed.caller.has_value()) {
+                return device_unauthorized_response();
+            }
         }
+    }
+    // `--devices-only` (59a): the inference plane admits a paired device or
+    // app alone -- a stock OpenAI client sends its token as its API key.
+    if (devices_only_ && !is_admin_path(request.path) && !routed.caller.has_value()) {
+        return device_unauthorized_response();
     }
 
     std::string allowed;
@@ -848,7 +875,7 @@ HttpResponse Mux::dispatch(const HttpRequest& request) const {
             allowed += route.method;
             continue;
         }
-        return route.call(*handler_, admin_, request, *captured);
+        return route.call(*handler_, admin_, routed, *captured);
     }
     if (!allowed.empty()) {
         HttpResponse out = error_response(405, request.method + " is not allowed on " +

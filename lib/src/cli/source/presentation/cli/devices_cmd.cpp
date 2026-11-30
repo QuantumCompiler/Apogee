@@ -367,18 +367,26 @@ void DevicesCommand::bind(CLI::App& root, const RootContext& context) {
     revoke->callback([&context, revoke_name]() {
         secrets::DeviceRegistry registry{secrets::devices_path(config_path_for(context))};
         const std::string wanted = secrets::clean_device_name(*revoke_name);
-        bool removed = false;
+        secrets::RevokeResult revoked;
         try {
-            removed = registry.revoke(wanted);
+            revoked = registry.revoke_named(wanted);
         } catch (const std::runtime_error& e) {
             fail(e.what());
         }
-        if (!removed) {
+        if (!revoked.removed) {
             fail("no paired device named '" + wanted + "' -- '" +
                  harness::render(harness::SuggestedCommand{.verbs = {"devices", "list"}}) +
                  "' shows them");
         }
         std::cout << "revoked " << wanted << " -- its token opens nothing from its next request\n";
+        // A device takes the apps recorded on it (59f), and says which.
+        if (!revoked.apps.empty()) {
+            std::string named;
+            for (const std::string& app : revoked.apps) {
+                named += (named.empty() ? "" : ", ") + app;
+            }
+            std::cout << "revoked with it, the apps on " << wanted << ": " << named << "\n";
+        }
     });
 }
 

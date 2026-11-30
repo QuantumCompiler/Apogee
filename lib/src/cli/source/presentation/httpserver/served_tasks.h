@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "contracts/cancellation.h"
+#include "httpserver/scope_file.h"
 
 /// The served task (59e): a task a paired device starts runs on the server,
 /// in `serve`'s own process, whether or not the device stays connected.
@@ -42,6 +43,10 @@ struct ServedTaskRequest {
     /// workspace for a new task, the task's own for a resume).
     std::filesystem::path cwd{};
     std::string device{};
+    /// A paired app's grant (59f): the task is held to its scope -- its kind,
+    /// backend and grants -- run on the config narrowed to it, recorded as the
+    /// app's, and reached by that app alone. Unset for the person's devices.
+    std::optional<ScopeGrant> grant{};
 };
 
 /// What the runner is handed beside the request.

@@ -4,6 +4,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <optional>
 #include <random>
 #include <sstream>
@@ -13,6 +14,7 @@
 
 #include "agentloop/reasoning_summary.h"
 #include "backends/factory.h"
+#include "cli/apps_cmd.h"
 #include "cli/auth_cmd.h"
 #include "cli/check.h"
 #include "cli/devices_cmd.h"
@@ -28,6 +30,7 @@
 #include "cli/tui_workbench.h"
 #include "contracts/config.h"
 #include "contracts/layout.h"
+#include "contracts/sha256.h"
 #include "contracts/todo.h"
 #include "events/bus.h"
 #include "harness/harness.h"
@@ -40,8 +43,10 @@
 #include "httpserver/handler.h"
 #include "httpserver/jobs.h"
 #include "httpserver/mux.h"
+#include "httpserver/scope_file.h"
 #include "logger/operational.h"
 #include "operations/read_views.h"
+#include "scope/scope.h"
 #include "secrets/devices.h"
 #include "secrets/resolve.h"
 #include "secrets/store.h"
@@ -344,6 +349,111 @@ TEST_CASE(
     file << in.rdbuf();
     clean("devices.json", file.str());
 
+    clean("event bus", drain(subscription));
+    clean("operational log", logs_under(world.home.path() / "logs"));
+}
+
+/// A paired app's token (59f): minted by the exchange an app pairing waits
+/// for, then every listing, scope edit, admin response, doctor row, scope
+/// file, bus event and log line searched for it. The exchange's answer is the
+/// only place it may be; a scope file names an app and its scope, never it.
+TEST_CASE("an app token reaches no listing, scope, response, scope file, event or log",
+          "[secrets][leak][devices][59f]") {
+    const World world;
+    apogee::events::Subscription subscription =
+        apogee::events::subscribe(apogee::events::default_bus());
+    apogee::logger::set_enabled(true);
+
+    struct Restore {
+        Restore() = default;
+
+        ~Restore() {
+            apogee::logger::set_enabled(false);
+        }
+
+        Restore(const Restore&) = delete;
+        Restore& operator=(const Restore&) = delete;
+        Restore(Restore&&) = delete;
+        Restore& operator=(Restore&&) = delete;
+    } restore;
+
+    const std::string code = "APPLE-AKC0D";
+    const std::string secret = "APPQRSECRETAPPQRSECRETAPPQ";
+    const apogee::tls::Identity identity =
+        apogee::tls::load_or_create_self_signed(world.config_path, "leak-host");
+    apogee::secrets::DeviceRegistry registry{apogee::secrets::devices_path(world.config_path)};
+    apogee::secrets::AppScope scope;
+    scope.backends = {"mock"};
+    registry.begin_app_pairing(code, secret, "portfolio", "this machine", scope);
+    const apogee::httpserver::DeviceGate gate{registry, identity.pin};
+    apogee::httpserver::HttpRequest exchange;
+    exchange.method = "POST";
+    exchange.path = "/v1/pair";
+    exchange.body = nlohmann::json{{"proof", apogee::httpserver::pairing_proof(code, identity.pin)},
+                                   {"requested_scope", {{"backends", {"mock", "other"}}}}}
+                        .dump();
+    const apogee::httpserver::HttpResponse paired = gate.pair(exchange);
+    REQUIRE(paired.status == 200);
+    const std::string token = nlohmann::json::parse(paired.body)["token"].get<std::string>();
+    REQUIRE(token.starts_with("apa_"));
+    const auto app = registry.authenticate(token);
+    REQUIRE(app.has_value());
+
+    const auto clean = [&](const std::string& surface, const std::string& text) {
+        INFO(surface << ":\n" << text);
+        CHECK(text.find(token) == std::string::npos);
+        CHECK(text.find(token.substr(4, 16)) == std::string::npos);
+        CHECK(text.find(apogee::models::sha256_hex(token)) == std::string::npos);
+        CHECK(text.find(code) == std::string::npos);
+        CHECK(text.find(secret) == std::string::npos);
+    };
+
+    clean("apps list", apogee::commands::render_app_list({*app}, world.config));
+    clean("apps list --json", apogee::commands::apps_document({*app}).dump());
+    clean("devices list", apogee::commands::render_device_list(registry.list()));
+    clean("GET /v1/admin/apps", apogee::httpserver::admin_list_apps(registry).body);
+    clean("GET /v1/admin/devices", apogee::httpserver::admin_list_devices(registry).body);
+    clean("GET /v1/harness/device", apogee::httpserver::DeviceGate::own_view(*app).body);
+    apogee::httpserver::HttpRequest widen;
+    widen.method = "POST";
+    widen.path = "/v1/admin/apps/scope";
+    widen.body = nlohmann::json{{"name", "portfolio"}, {"grant_requested", true}}.dump();
+    const apogee::scope::ApproveContext approve{.config = &world.config};
+    clean("POST /v1/admin/apps/scope",
+          apogee::httpserver::admin_scope_app(registry, approve, widen).body);
+    clean("POST /v1/pair, refused", gate.pair(exchange).body);
+    // The grant a child is handed.
+    std::string error;
+    const std::unique_ptr<apogee::httpserver::ScopeFile> file =
+        apogee::httpserver::ScopeFile::write(apogee::httpserver::grant_of(*app), world.home.path(),
+                                             error);
+    REQUIRE(file != nullptr);
+    {
+        std::ifstream in{file->path()};
+        std::ostringstream grant;
+        grant << in.rdbuf();
+        clean("scope file", grant.str());
+        CHECK(grant.str().find("portfolio") != std::string::npos);
+    }
+    if (apogee::harness::supports_private_modes()) {
+        CHECK(
+            (std::filesystem::status(file->path()).permissions() & std::filesystem::perms::mask) ==
+            (std::filesystem::perms::owner_read | std::filesystem::perms::owner_write));
+    }
+    // The doctor.
+    apogee::commands::CheckInputs inputs;
+    inputs.home = world.home.path();
+    inputs.config_path = world.config_path;
+    inputs.config = world.config;
+    const apogee::commands::CheckReport report = apogee::commands::run_checks(inputs);
+    for (const apogee::commands::CheckRow& row : report.rows) {
+        clean("check row " + row.name, row.name + row.detail + row.remedy);
+    }
+    // The registry file holds the token's hash alone.
+    std::ifstream in{registry.path()};
+    std::ostringstream stored;
+    stored << in.rdbuf();
+    CHECK(stored.str().find(token) == std::string::npos);
     clean("event bus", drain(subscription));
     clean("operational log", logs_under(world.home.path() / "logs"));
 }

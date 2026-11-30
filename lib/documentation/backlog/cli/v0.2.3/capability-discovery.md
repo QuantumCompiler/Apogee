@@ -4,12 +4,12 @@
 |---|---|
 | **Type** | ✨ Feature |
 | **Project** | CLI |
-| **Status** | 🔒 Blocked |
+| **Status** | 🟢 Ready |
 | **Fix version** | v0.2.3 |
 | **Component** | Machine protocol and the harness plane: `apogee __capabilities`, `GET /v1/harness/capabilities`, `GET /v1/models` |
 | **Labels** | `apps-as-clients` `harness-server` `machine-mode` `scopes` |
 | **Epic** | Track 59 · Apps as clients (59f–59h) |
-| **Blocked by** | [59f](paired-apps-with-scopes.md) |
+| **Blocked by** | — |
 | **Blocks** | [60d](../v0.2.4/building-an-app-on-apogee.md) |
 | **Reporter** | The apps-as-clients spike (2026-11-14), on the user's goal |
 | **Created** | 2026-11-14 |
@@ -30,7 +30,7 @@ An app that uses Apogee as its AI back end can only find out what its scope lets
 
 ### Background
 
-The user's goal, 2026-11-14: other apps use Apogee as their AI back end, Taylor'd Portfolio (the user's SwiftUI job hunter) first, and they use the **full harness**: models, retrieval over the app's own documents, and autonomous tasks on the server. [59f](paired-apps-with-scopes.md) pairs each app and holds it to a scope the person approves. An app then needs to know what that scope lets it use before it asks, so it can offer a choice of model, pick a collection, or hide a feature its scope does not grant. Today it can only find out by asking and being refused.
+The user's goal, 2026-11-14: other apps use Apogee as their AI back end, Taylor'd Portfolio (the user's SwiftUI job hunter) first, and they use the **full harness**: models, retrieval over the app's own documents, and autonomous tasks on the server. [59f](../../../assistant/cli/MILESTONES.md#2026-11-30--paired-apps-with-scopes-backlog-item-59f-an-app-pairs-like-a-device-and-is-held-to-the-scope-the-person-approves) pairs each app and holds it to a scope the person approves. An app then needs to know what that scope lets it use before it asks, so it can offer a choice of model, pick a collection, or hide a feature its scope does not grant. Today it can only find out by asking and being refused.
 
 This item delivers the **capability document**: one JSON document built by one core. It holds:
 - the protocol version and schema date;
@@ -111,13 +111,13 @@ Paths under `source/presentation/` unless they start elsewhere.
 
 **The route** (`source/presentation/httpserver/capabilities_route.h/.cpp`). The caller's credential resolves to its scope through 59f. It is served from serve's own Harness and serve's served set, with the scope applied. The tools are the ones serve's loop offers (none without `--tools`), and the families come from 59d's classification as the scope opens it.
 
-**`GET /v1/models`** (`source/presentation/httpserver/handler.cpp:869-885`). `list_models` is already filtered by the app's scope when this item starts; 59f lands that ("`GET /v1/models` lists the app's backends only", [59f](paired-apps-with-scopes.md)'s seam and acceptance). This item adds no second filter. It holds the two renderings to one narrowing: the route builds `backends` from the same scoped view 59f hands `list_models`, and a test pins that, for one token, the document's `openai: true` names equal `/v1/models`' `apogee_backend` values.
+**`GET /v1/models`** (`source/presentation/httpserver/handler.cpp:869-885`). `list_models` is already filtered by the app's scope when this item starts; 59f lands that ("`GET /v1/models` lists the app's backends only", [59f](../../../assistant/cli/MILESTONES.md#2026-11-30--paired-apps-with-scopes-backlog-item-59f-an-app-pairs-like-a-device-and-is-held-to-the-scope-the-person-approves)'s seam and acceptance). This item adds no second filter. It holds the two renderings to one narrowing: the route builds `backends` from the same scoped view 59f hands `list_models`, and a test pins that, for one token, the document's `openai: true` names equal `/v1/models`' `apogee_backend` values.
 
 **The schema** (`source/presentation/machine/protocol.h/.cpp`). `$defs/capability_document` joins `machine_schema()`, so a client (the Swift package, darwin [7d](../../darwin/v0.2.4/apogeekit-swift-package.md)) generates its types.
 
 **Reference.**
 - Siblings:
-  - [59f](paired-apps-with-scopes.md), paired apps and their scopes: the scope vocabulary this item filters by, and how a credential resolves to one.
+  - [59f](../../../assistant/cli/MILESTONES.md#2026-11-30--paired-apps-with-scopes-backlog-item-59f-an-app-pairs-like-a-device-and-is-held-to-the-scope-the-person-approves), paired apps and their scopes: the scope vocabulary this item filters by, and how a credential resolves to one.
   - [59d](../../../assistant/cli/MILESTONES.md#2026-11-30--reads-and-commands-over-the-network-backlog-item-59d-a-paired-device-runs-the-servers-own-commands), the command door and its network-door classification: the leaves each command family opens.
   - [59a](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices), the harness plane, its gate and `/v1/harness/`.
   - [59b](../../../assistant/cli/MILESTONES.md#2026-11-29--machine-mode-over-the-network-backlog-item-59b-one-protocol-two-transports), sessions over the paired connection, whose `session` event this item leaves unchanged.
@@ -223,5 +223,5 @@ The document's shape (the second default above):
 
 ## Links
 
-- **Blocked by:** [59f](paired-apps-with-scopes.md) (59d shipped 2026-11-30, [Milestone AU](../../../assistant/cli/MILESTONES.md#2026-11-30--reads-and-commands-over-the-network-backlog-item-59d-a-paired-device-runs-the-servers-own-commands)) · **Blocks:** [60d](../v0.2.4/building-an-app-on-apogee.md)
+- **Blocked by:** — (59d shipped 2026-11-30, [Milestone AU](../../../assistant/cli/MILESTONES.md#2026-11-30--reads-and-commands-over-the-network-backlog-item-59d-a-paired-device-runs-the-servers-own-commands); 59f shipped 2026-11-30, [Milestone AU](../../../assistant/cli/MILESTONES.md#2026-11-30--paired-apps-with-scopes-backlog-item-59f-an-app-pairs-like-a-device-and-is-held-to-the-scope-the-person-approves)) · **Blocks:** [60d](../v0.2.4/building-an-app-on-apogee.md)
 - **Relates to:** [59a](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices) (the harness plane and its gate), [59b](../../../assistant/cli/MILESTONES.md#2026-11-29--machine-mode-over-the-network-backlog-item-59b-one-protocol-two-transports), [59h](structured-output-on-every-door.md), [60a](../v0.2.4/one-tool-definition.md), [60c](../v0.2.4/app-tools-on-every-door.md), [60e](../v0.2.4/maintaining-the-app-integration.md), darwin [7d](../../darwin/v0.2.4/apogeekit-swift-package.md), darwin [7a](../../darwin/v0.2.4/app-connection-local-or-server.md); [machine-mode.md](../../../reference/cli/machine-mode.md), [http-api.md](../../../reference/cli/http-api.md), [SPEC.md](../../../assistant/cli/SPEC.md) → Core surfaces 4; ADRs [0001](../../../adrs/cli/layer-enforcement.md), [0002](../../../adrs/cli/mode-parity.md), [0006](../../../adrs/cli/backwards-compatibility.md), [0007](../../../adrs/cli/tab-completion.md), [0008](../../../adrs/cli/module-map.md), [0010](../../../adrs/cli/the-shell-is-a-mode.md), [the GUI's ADR 0003](../../../adrs/gui/parity.md)

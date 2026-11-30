@@ -302,6 +302,7 @@ add_library(apogee_tests_business OBJECT
     business/tasks/runner_test.cpp
     business/tasks/view_test.cpp
     business/tasks/recipe_test.cpp
+    business/scope/scope_test.cpp
     business/symphony/definition_test.cpp
     business/symphony/runner_test.cpp
     business/symphony/tools_test.cpp
@@ -392,6 +393,7 @@ add_library(apogee_tests_presentation OBJECT
     presentation/cli/chat_test.cpp
     presentation/cli/chat_history_test.cpp
     presentation/cli/check_test.cpp
+    presentation/cli/apps_cmd_test.cpp
     presentation/cli/devices_cmd_test.cpp
     presentation/cli/lifecycle_test.cpp
     presentation/cli/reset_test.cpp
@@ -424,6 +426,7 @@ add_library(apogee_tests_presentation OBJECT
     presentation/httpserver/mux_test.cpp
     presentation/httpserver/admin_auth_test.cpp
     presentation/httpserver/admin_devices_test.cpp
+    presentation/httpserver/app_scope_test.cpp
     presentation/httpserver/device_auth_test.cpp
     presentation/httpserver/command_door_test.cpp
     presentation/httpserver/served_tasks_test.cpp
@@ -1040,6 +1043,20 @@ if(UNIX)
             ${CMAKE_CURRENT_BINARY_DIR}/serve-tls-home
     )
     set_tests_properties(cli.serve_tls PROPERTIES TIMEOUT 120)
+
+    # A paired app held to its scope (59f) on the real binary: `apps pair
+    # --print-token` saying the scope and the token once, the app over
+    # `serve --tls on --devices-only` listing and reaching its own backend
+    # and refused the other by name and by ?rerank=, a scope widened and
+    # narrowed seen at the next request, the command door holding it to its
+    # families and its child to its backends, a revoke making the next
+    # request 401, and no token in -v's log. Needs curl and python3.
+    add_test(NAME cli.apps_scope
+        COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sh/apps_scope.sh"
+            $<TARGET_FILE:apogee>
+            ${CMAKE_CURRENT_BINARY_DIR}/apps-scope-home
+    )
+    set_tests_properties(cli.apps_scope PROPERTIES TIMEOUT 120)
 
     # The command door (59d) on the real binary: a paired device's reads byte
     # for byte the local commands' over one home, a refusal's exit and stderr,

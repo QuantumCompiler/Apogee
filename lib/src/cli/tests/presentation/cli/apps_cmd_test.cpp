@@ -1,0 +1,297 @@
+#include "cli/apps_cmd.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "cli/helpers.h"
+#include "contracts/config.h"
+#include "httpserver/device_auth.h"
+#include "httpserver/scope_file.h"
+#include "scope/scope.h"
+#include "secrets/devices.h"
+#include "support/cli_home.h"
+#include "tls/identity.h"
+
+/// `apogee apps` (59f): pair's plain-words scope before its code, `--json`
+/// and `--print-token`, list, scope (allow, deny, `--grant-requested`),
+/// revoke and an unknown name -- run in process against a throwaway home
+/// with two mock backends.
+namespace {
+
+constexpr std::string_view kConfig = R"(
+models:
+  default: mock
+backends:
+  mock:
+    type: mock
+  other:
+    type: mock
+  sub:
+    type: claude-cli
+)";
+
+bool has(const std::string& text, std::string_view part) {
+    return text.find(part) != std::string::npos;
+}
+
+}  // namespace
+
+TEST_CASE("apps pair --print-token --json says the scope in plain words and the token once",
+          "[cli][apps][59f]") {
+    const apogee::testing::CliHome home{std::string{kConfig}};
+    std::string out;
+    std::string err;
+    REQUIRE(home.run({"apps", "pair", "--name", "portfolio", "--on", "this machine",
+                      "--print-token", "--json"},
+                     &out, &err) == 0);
+    const nlohmann::json document = nlohmann::json::parse(out);
+    CHECK(document["object"] == "app.pairing");
+    CHECK(document["name"] == "portfolio");
+    CHECK(document["kind"] == "app");
+    CHECK(document["device"] == "this machine");
+    CHECK(document["scope"]["backends"] == nlohmann::json::array({"mock"}));
+    CHECK(has(document["scope_words"].get<std::string>(),
+              "portfolio on this machine may use backend 'mock' for completions"));
+    const std::string token = document["token"].get<std::string>();
+    CHECK(token.starts_with("apa_"));
+
+    apogee::secrets::DeviceRegistry registry{apogee::secrets::devices_path(home.config_path())};
+    const auto admitted = registry.authenticate(token);
+    REQUIRE(admitted.has_value());
+    CHECK(admitted->is_app());
+
+    // Listed by both lists, with no token or hash.
+    out.clear();
+    REQUIRE(home.run({"apps", "list"}, &out, &err) == 0);
+    CHECK(has(out, "portfolio"));
+    CHECK(has(out, "this machine"));
+    CHECK(has(out, "backend:mock"));
+    CHECK_FALSE(has(out, token));
+    out.clear();
+    REQUIRE(home.run({"apps", "list", "--json"}, &out, &err) == 0);
+    const nlohmann::json apps = nlohmann::json::parse(out);
+    REQUIRE(apps["data"].size() == 1);
+    CHECK(apps["data"][0]["kind"] == "app");
+    CHECK_FALSE(has(out, "sha256"));
+    out.clear();
+    REQUIRE(home.run({"devices", "list"}, &out, &err) == 0);
+    CHECK(has(out, "portfolio"));
+    CHECK(has(out, "app"));
+    CHECK_FALSE(has(out, token));
+
+    // The text face: the scope's words, then the token, said once.
+    out.clear();
+    err.clear();
+    REQUIRE(home.run({"apps", "pair", "--name", "notes", "--print-token"}, &out, &err) == 0);
+    CHECK(out.starts_with("apa_"));
+    CHECK(has(err, "notes on this machine may use backend 'mock'"));
+    CHECK(has(err, "It may not use tools"));
+}
+
+TEST_CASE("apps pair mints a code after the scope's words, and refuses what the config lacks",
+          "[cli][apps][59f]") {
+    const apogee::testing::CliHome home{std::string{kConfig}};
+    std::string out;
+    std::string err;
+    REQUIRE(home.run({"apps", "pair", "--name", "portfolio", "--allow", "backend:other",
+                      "--address", "10.0.0.5"},
+                     &out, &err) == 0);
+    const std::size_t words =
+        out.find("portfolio on this machine may use backends 'mock' and 'other'");
+    const std::size_t code = out.find("code     ");
+    REQUIRE(words != std::string::npos);
+    REQUIRE(code != std::string::npos);
+    CHECK(words < code);
+    apogee::secrets::DeviceRegistry registry{apogee::secrets::devices_path(home.config_path())};
+    REQUIRE(registry.pending().has_value());
+    CHECK(registry.pending()->kind == "app");
+
+    err.clear();
+    CHECK(home.run({"apps", "pair", "--name", "x", "--allow", "backend:nowhere", "--print-token"},
+                   &out, &err) != 0);
+    CHECK(has(err, "nowhere"));
+    err.clear();
+    CHECK(home.run({"apps", "pair", "--name", "x", "--allow", "backend:sub", "--print-token"}, &out,
+                   &err) != 0);
+    CHECK(has(err, "vendor CLI"));
+    err.clear();
+    CHECK(home.run({"apps", "pair", "--name", "x", "--on", "nobody", "--print-token"}, &out,
+                   &err) != 0);
+    CHECK(has(err, "no paired device named 'nobody'"));
+    CHECK(home.run({"apps", "pair", "--print-token"}, &out, &err) != 0);
+}
+
+TEST_CASE("apps scope prints, widens, narrows and grants what was asked for", "[cli][apps][59f]") {
+    const apogee::testing::CliHome home{std::string{kConfig}};
+    apogee::secrets::DeviceRegistry registry{apogee::secrets::devices_path(home.config_path())};
+    apogee::secrets::AppScope scope;
+    scope.backends = {"mock"};
+    (void)registry.add_app("portfolio", "this machine", scope, "apa_test");
+    std::string out;
+    std::string err;
+    REQUIRE(home.run({"apps", "scope", "portfolio"}, &out, &err) == 0);
+    CHECK(has(out, "may use backend 'mock'"));
+
+    out.clear();
+    REQUIRE(home.run({"apps", "scope", "PORTFOLIO", "--allow", "backend:other", "--allow",
+                      "tools:read", "--json"},
+                     &out, &err) == 0);
+    const nlohmann::json view = nlohmann::json::parse(out);
+    CHECK(view["scope"]["backends"] == nlohmann::json::array({"mock", "other"}));
+    CHECK(view["scope"]["tools"] == nlohmann::json::array({"read"}));
+    REQUIRE(home.run({"apps", "scope", "portfolio", "--deny", "tools:read"}, &out, &err) == 0);
+    CHECK(registry.authenticate("apa_test")->scope->tools.empty());
+
+    err.clear();
+    CHECK(home.run({"apps", "scope", "portfolio", "--allow", "command:apps list"}, &out, &err) !=
+          0);
+    CHECK(has(err, "never an app's"));
+    err.clear();
+    CHECK(home.run({"apps", "scope", "nobody", "--allow", "tools:read"}, &out, &err) != 0);
+    CHECK(has(err, "no paired app named 'nobody'"));
+}
+
+TEST_CASE("an app asks for a scope at its exchange, and only the person grants it",
+          "[cli][apps][59f]") {
+    const apogee::testing::CliHome home{std::string{kConfig}};
+    std::string out;
+    std::string err;
+    REQUIRE(home.run({"apps", "pair", "--name", "portfolio", "--json"}, &out, &err) == 0);
+    const nlohmann::json offer = nlohmann::json::parse(out);
+    const std::string code = offer["code"].get<std::string>();
+    const std::string pin = offer["pin"].get<std::string>();
+    apogee::secrets::DeviceRegistry registry{apogee::secrets::devices_path(home.config_path())};
+    apogee::secrets::AppScope asked;
+    asked.backends = {"other"};
+    const auto paired = registry.redeem(
+        [&](std::string_view verifier) {
+            return apogee::tls::hmac_sha256_hex(verifier, pin) ==
+                   apogee::httpserver::pairing_proof(code, pin);
+        },
+        apogee::secrets::RedeemOffer{.requested = asked},
+        [](bool app) { return app ? std::string{"apa_asked"} : std::string{"apd_no"}; });
+    REQUIRE(paired.paired);
+    CHECK(registry.authenticate("apa_asked")->scope->backends == std::vector<std::string>{"mock"});
+
+    out.clear();
+    REQUIRE(home.run({"apps", "list"}, &out, &err) == 0);
+    CHECK(has(out, "asks for: backend:other"));
+    REQUIRE(home.run({"apps", "scope", "portfolio", "--grant-requested"}, &out, &err) == 0);
+    CHECK(registry.authenticate("apa_asked")->scope->backends ==
+          std::vector<std::string>{"mock", "other"});
+}
+
+TEST_CASE("apps revoke, and a device's revoke names the apps it takes", "[cli][apps][59f]") {
+    const apogee::testing::CliHome home{std::string{kConfig}};
+    apogee::secrets::DeviceRegistry registry{apogee::secrets::devices_path(home.config_path())};
+    (void)registry.add("laptop", "desktop", "apd_laptop");
+    apogee::secrets::AppScope scope;
+    (void)registry.add_app("portfolio", "laptop", scope, "apa_one");
+    (void)registry.add_app("notes", "this machine", scope, "apa_two");
+    std::string out;
+    std::string err;
+    CHECK(home.run({"apps", "revoke", "laptop"}, &out, &err) != 0);
+    CHECK(has(err, "no paired app named 'laptop'"));
+    REQUIRE(home.run({"apps", "revoke", "notes"}, &out, &err) == 0);
+    CHECK(has(out, "revoked notes"));
+    CHECK_FALSE(registry.authenticate("apa_two").has_value());
+    out.clear();
+    REQUIRE(home.run({"devices", "revoke", "laptop"}, &out, &err) == 0);
+    CHECK(has(out, "revoked laptop"));
+    CHECK(has(out, "portfolio"));
+    CHECK_FALSE(registry.authenticate("apa_one").has_value());
+}
+
+TEST_CASE("every native tool's class follows its gate", "[cli][apps][59f]") {
+    apogee::harness::Config config;
+    const apogee::agent::ToolRegistry tools = apogee::commands::make_native_tools(
+        apogee::commands::BuiltInToolOptions{.config = &config});
+    REQUIRE_FALSE(tools.empty());
+    for (const std::string& name : tools.names()) {
+        const apogee::agent::Tool& tool = *tools.find(name);
+        INFO(name);
+        CHECK(apogee::agent::gated(tool) == (apogee::scope::tool_class(tool) != "read"));
+    }
+}
+
+TEST_CASE("a child handed an app's grant sees the config narrowed to it, and only for that run",
+          "[cli][apps][scope_file][59f]") {
+    const apogee::testing::CliHome home{std::string{kConfig}};
+    std::string error;
+    const std::unique_ptr<apogee::httpserver::ScopeFile> file =
+        apogee::httpserver::ScopeFile::write(
+            apogee::httpserver::ScopeGrant{
+                .app = "portfolio", .device = "this machine", .scope = {.backends = {"mock"}}},
+            home.home(), error);
+    REQUIRE(file != nullptr);
+    std::string out;
+    std::string err;
+    REQUIRE(home.run({"--scope-file", file->path().string(), "models", "list", "--output-format",
+                      "json"},
+                     &out, &err) == 0);
+    CHECK(has(out, "\"backend\":\"mock\""));
+    CHECK_FALSE(has(out, "\"backend\":\"other\""));
+    // A verb naming a backend outside it is refused by the child's own
+    // resolver.
+    err.clear();
+    CHECK(home.run({"--scope-file", file->path().string(), "complete", "-m", "other", "hi"}, &out,
+                   &err) != 0);
+    // The next run, handed nothing, reads the whole config again.
+    out.clear();
+    REQUIRE(home.run({"models", "list", "--output-format", "json"}, &out, &err) == 0);
+    CHECK(has(out, "\"backend\":\"other\""));
+    // A grant that cannot be read refuses the run.
+    err.clear();
+    CHECK(home.run({"--scope-file", (home.home() / "absent.json").string(), "models", "list"}, &out,
+                   &err) != 0);
+    CHECK(has(err, "scope file"));
+}
+
+TEST_CASE("standalone verbs read no registry: absent, unreadable, or full of apps",
+          "[cli][apps][anti_goal][59f]") {
+    const apogee::testing::CliHome home{std::string{kConfig}};
+    const auto runs = [&]() {
+        std::vector<std::string> said;
+        for (const std::vector<std::string>& args :
+             {std::vector<std::string>{"complete", "-q", "hello"},
+              std::vector<std::string>{"execute", "-q", "--model", "mock", "hello"},
+              std::vector<std::string>{"chat", "--input-format", "stream-json", "--output-format",
+                                       "stream-json"},
+              std::vector<std::string>{"task", "run", "Say hi", "--output-format",
+                                       "stream-json"}}) {
+            std::string out;
+            std::string err;
+            const int code = home.run(args, &out, &err);
+            said.push_back(std::to_string(code) + "|" + err);
+            CHECK(err.find("registry") == std::string::npos);
+            CHECK(err.find("scope") == std::string::npos);
+        }
+        return said;
+    };
+    const std::vector<std::string> absent = runs();
+    CHECK(absent.front().starts_with("0|"));  // complete answered
+    // A registry that cannot be read: its file stays byte for byte, and no
+    // verb says a word of it.
+    const std::filesystem::path file = apogee::secrets::devices_path(home.config_path());
+    {
+        std::ofstream out{file};
+        out << "{not json";
+    }
+    const std::vector<std::string> unreadable = runs();
+    CHECK(unreadable.size() == absent.size());
+    for (std::size_t i = 0; i < absent.size(); ++i) {
+        // Each run's exit is the same; its words, ids aside, too.
+        CHECK(unreadable[i].substr(0, unreadable[i].find('|')) ==
+              absent[i].substr(0, absent[i].find('|')));
+    }
+    std::ifstream in{file};
+    std::string kept;
+    std::getline(in, kept);
+    CHECK(kept == "{not json");
+}

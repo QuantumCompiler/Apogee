@@ -15,12 +15,14 @@
 #include <utility>
 #include <vector>
 
+#include "cli/app_view.h"
 #include "cli/helpers.h"
 #include "cli/interrupt.h"
 #include "cli/update_notice.h"
 #include "cli/version_command.h"
 #include "contracts/paths.h"
 #include "contracts/suggested_command.h"
+#include "httpserver/scope_file.h"
 #include "platform/platform.h"
 
 namespace apogee::commands {
@@ -84,6 +86,21 @@ public:
         say("Excludes", excludes);
         return text;
     }
+
+    /// CLI11's help, less the blank line CLI11 adds after the root's last
+    /// shown group when a hidden one (`--scope-file`, 59f) follows it: the
+    /// root's help reads as it always has. A subcommand's is CLI11's own.
+    [[nodiscard]] std::string make_help(const CLI::App* app, std::string name,
+                                        CLI::AppFormatMode mode) const override {
+        std::string text = CLI::Formatter::make_help(app, std::move(name), mode);
+        if (app->get_parent() == nullptr) {
+            constexpr std::string_view kDoubled = "\n\n\nSubcommands:";
+            if (const std::size_t at = text.find(kDoubled); at != std::string::npos) {
+                text.erase(at, 1);
+            }
+        }
+        return text;
+    }
 };
 
 }  // namespace
@@ -136,6 +153,13 @@ RootCommand::RootCommand(CommandRegistry registry, ShellEntry shell)
         }
     }
 
+    // The grant `serve` hands a child it starts for a paired app (59f):
+    // hidden, a protocol between serve and its own binary, never a person's.
+    scope_file_option_ = app_->add_option(std::string{httpserver::kScopeFileFlag}, scope_file_,
+                                          "Hold this run to a paired app's scope (serve's own)")
+                             ->type_name(kPathValue)
+                             ->group("");
+
     // After the parse and its checks, before any command's callback.
     app_->parse_complete_callback([this]() { apply_root_flags(); });
 
@@ -171,6 +195,14 @@ void RootCommand::apply_root_flags() {
     // A parse of its own: an earlier run's flag is that run's, and is put
     // back before this one decides anything.
     root_scope_.reset();
+
+    // A paired app's grant (59f), before any command reads its config: held
+    // for the run, or let go of when this run was handed none.
+    if (const std::string refused =
+            adopt_scope_file(scope_file_option_->count() > 0 ? scope_file_ : std::string{});
+        !refused.empty()) {
+        refuse(refused);
+    }
 
     std::optional<harness::RootFlag> flag;
     for (std::size_t i = 0; i < harness::kChannels.size(); ++i) {

@@ -325,6 +325,15 @@ const std::map<std::string, Classification>& table() {
         {"devices pair",
          carve_out("a pairing code is a live credential, said only on the server's own terminal "
                    "or to a local front end over pipes")},
+        // The paired apps (59f): list, scope and revoke have their twins,
+        // shaped as the devices' -- a name in the body; pair is carved out
+        // as the devices' is, its scope approved on the server's terminal.
+        {"apps list", served("/v1/admin/apps")},
+        {"apps scope", twin("POST", "/v1/admin/apps/scope")},
+        {"apps revoke", twin("POST", "/v1/admin/apps/revoke")},
+        {"apps pair",
+         carve_out("a pairing code or an app's token is a live credential, and its scope is "
+                   "approved on the server's own terminal")},
         {"embed query", read_only()},
         {"embed list", read_only()},
         {"embed info", read_only()},

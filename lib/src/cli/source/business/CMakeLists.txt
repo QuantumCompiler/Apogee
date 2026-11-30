@@ -303,6 +303,14 @@ apogee_add_module(tasks
 target_link_libraries(apogee_business_tasks PUBLIC nlohmann_json::nlohmann_json
                       PRIVATE yaml-cpp::yaml-cpp)
 
+# An app's scope (59f): the one narrowing every door of `serve` asks --
+# the config an app sees, the tools it is offered, the commands and tasks it
+# may start -- over the registry row's plain data.
+apogee_add_module(scope
+    scope/scope.h
+    scope/scope.cpp
+)
+
 # Symphonies (27q): a definition's sources and its validation, the stage
 # walk over the one member call, and the view every surface renders -- a
 # stage's call arrives through agentloop's core, never a backend or a surface.

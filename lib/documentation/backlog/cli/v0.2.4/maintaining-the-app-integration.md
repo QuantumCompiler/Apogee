@@ -33,7 +33,7 @@ Tracks 59 and 60 make Apogee something other apps build on, but none of their it
 The user's call, 2026-11-14, said while the apps-as-clients split was being written: *"Make sure there is a task to update adrs / claude documentation about how to maintain this integration."*
 
 Tracks 59 and 60 make Apogee something other apps build on:
-- paired apps, each held to a scope ([59f](../v0.2.3/paired-apps-with-scopes.md));
+- paired apps, each held to a scope ([59f](../../../assistant/cli/MILESTONES.md#2026-11-30--paired-apps-with-scopes-backlog-item-59f-an-app-pairs-like-a-device-and-is-held-to-the-scope-the-person-approves));
 - discovery of what an app may use ([59g](../v0.2.3/capability-discovery.md));
 - structured output on every door ([59h](../v0.2.3/structured-output-on-every-door.md));
 - an app's own tools on both doors ([60c](app-tools-on-every-door.md));
@@ -144,5 +144,5 @@ This item writes the integration's law the same way, with its enforcement named.
 
 - **Blocked by:** [60d](building-an-app-on-apogee.md) (and through it on [59g](../v0.2.3/capability-discovery.md), [60c](app-tools-on-every-door.md) and darwin [7d](../../darwin/v0.2.4/apogeekit-swift-package.md)) · **Blocks:** —
 - **Sibling:** darwin [7e](../../darwin/v0.2.4/maintaining-apogeekit.md), the same duty for the package's side.
-- **Relates to:** [59f](../v0.2.3/paired-apps-with-scopes.md), [59g](../v0.2.3/capability-discovery.md), [59h](../v0.2.3/structured-output-on-every-door.md), [60c](app-tools-on-every-door.md), darwin [7d](../../darwin/v0.2.4/apogeekit-swift-package.md), [60d](building-an-app-on-apogee.md); [ADR 0002](../../../adrs/cli/mode-parity.md), [ADR 0006](../../../adrs/cli/backwards-compatibility.md), ADR 0007, [ADR 0010](../../../adrs/cli/the-shell-is-a-mode.md), [the GUI's ADR 0003](../../../adrs/gui/parity.md), [the ADR index](../../../adrs/cli/README.md).
+- **Relates to:** [59f](../../../assistant/cli/MILESTONES.md#2026-11-30--paired-apps-with-scopes-backlog-item-59f-an-app-pairs-like-a-device-and-is-held-to-the-scope-the-person-approves), [59g](../v0.2.3/capability-discovery.md), [59h](../v0.2.3/structured-output-on-every-door.md), [60c](app-tools-on-every-door.md), darwin [7d](../../darwin/v0.2.4/apogeekit-swift-package.md), [60d](building-an-app-on-apogee.md); [ADR 0002](../../../adrs/cli/mode-parity.md), [ADR 0006](../../../adrs/cli/backwards-compatibility.md), ADR 0007, [ADR 0010](../../../adrs/cli/the-shell-is-a-mode.md), [the GUI's ADR 0003](../../../adrs/gui/parity.md), [the ADR index](../../../adrs/cli/README.md).
 - **Scheduling:** earmarked for v0.2.4 (track 60).

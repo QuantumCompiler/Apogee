@@ -1435,6 +1435,9 @@ const std::vector<std::string> kFreeText{
     // A device's name being made, and an address it reaches this server at
     // in place of this machine's own -- a VPN name, a proxy (59a).
     "devices pair --name", "devices pair --address",
+    // An app's name is the operator's to give, and the address the app
+    // reaches the server at (59f), as a device's are.
+    "apps pair --name", "apps pair --address",
     // A merge request on a remote forge (48c):
     // a URL or owner/repo#12, nothing local to offer.
     "review mr ref",

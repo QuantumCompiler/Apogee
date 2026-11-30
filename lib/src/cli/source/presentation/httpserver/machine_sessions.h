@@ -99,6 +99,13 @@ struct MachineSessionsOptions {
                               const std::function<bool(std::string_view)>& emit,
                               const std::function<bool()>& stop)>
         task_attach{};
+    /// Who started a task (59f): `app:<name>`, or empty for the person --
+    /// read from its ledger, so an app follows only its own. Unset, every
+    /// task is the person's.
+    std::function<std::string(const std::string& task_id)> task_starter{};
+    /// The backends a suite's members name (59f), so an app's `suite` is
+    /// held to its scope. Unset, an app names no suite.
+    std::function<std::vector<std::string>(const std::string& suite)> suite_backends{};
 };
 
 class NetworkSession;
@@ -127,6 +134,10 @@ public:
     /// one its question's `kind`, `tool`, `target`, `header` and `seq`.
     [[nodiscard]] nlohmann::json listing();
 
+    /// The listing as `caller` may see it (59f): an app its own sessions
+    /// alone, the person's devices every one.
+    [[nodiscard]] nlohmann::json listing(const secrets::DeviceView& caller);
+
     /// Ends each session idle with no device attached for `ttl` or more
     /// (`--session-ttl`), never one running a turn or waiting on a question.
     /// Zero keeps them. Returns how many it ended.
@@ -145,6 +156,10 @@ private:
                  std::shared_ptr<NetworkSession>& attached);
     [[nodiscard]] std::shared_ptr<NetworkSession> find(const std::string& id);
     [[nodiscard]] std::string refuse_launch(const nlohmann::json& line, std::string& cwd) const;
+    /// Why `app` may not launch `line` (59f): a backend or suite outside its
+    /// scope; empty otherwise.
+    [[nodiscard]] std::string refuse_for_app(const nlohmann::json& line,
+                                             const secrets::DeviceView& app) const;
 
     MachineSessionsOptions options_;
     std::mutex mutex_;
@@ -152,6 +167,8 @@ private:
     /// Sessions whose children are starting: counted as live by the bound.
     std::size_t starting_ = 0;
     std::atomic<bool> stopping_{false};
+    /// The chats each app started here, by id (59f): what it may resume.
+    std::map<std::string, std::string, std::less<>> app_chats_;
 };
 
 /// A child's line with `"seq":N` added last, its own bytes otherwise kept:

@@ -2574,6 +2574,20 @@ SymphonySpec parse_symphony_spec(std::string_view content, std::string_view orig
     return parse_symphony_node(root, origin, "", fallback_name, false, backends);
 }
 
+namespace {
+
+/// The process's config view (59f), set once at a scoped child's start.
+ConfigView& config_view() {
+    static ConfigView view;
+    return view;
+}
+
+}  // namespace
+
+void set_config_view(ConfigView view) {
+    config_view() = std::move(view);
+}
+
 Config load_config(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary);
     if (!in) {
@@ -2585,7 +2599,11 @@ Config load_config(const std::filesystem::path& path) {
     if (in.bad()) {
         throw ConfigError(path.string() + ": error reading config file");
     }
-    return parse_config(buffer.str(), path.string());
+    Config config = parse_config(buffer.str(), path.string());
+    if (const ConfigView& view = config_view(); view) {
+        return view(std::move(config));
+    }
+    return config;
 }
 
 }  // namespace apogee::harness

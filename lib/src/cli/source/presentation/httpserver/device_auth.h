@@ -51,7 +51,14 @@ inline constexpr std::string_view kPairPath = "/v1/pair";
 [[nodiscard]] HttpResponse device_unauthorized_response();
 
 /// A device's own view, as the harness plane and the admin plane answer it.
+/// An app's row (59f) adds its device and scope, and what it asked for.
 [[nodiscard]] nlohmann::json device_json(const secrets::DeviceView& device);
+
+/// An app's view (59f): `device_json` with `object: "app"`.
+[[nodiscard]] nlohmann::json app_json(const secrets::DeviceView& app);
+
+/// A fresh app token: `apa_` and 64 hex characters (59f).
+[[nodiscard]] std::string mint_app_token();
 
 class DeviceGate {
 public:

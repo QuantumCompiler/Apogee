@@ -7,9 +7,12 @@
 #include <deque>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
+
+#include "secrets/devices.h"
 
 /// One paired device's connection to a network machine session, as the relay
 /// sees it (59b): a line out, a line in, closed, and who is at the far end.
@@ -60,6 +63,13 @@ public:
     /// Whether the device is still paired: 59a's gate asked again, so a
     /// device revoked while attached is shut out at its next line or event.
     [[nodiscard]] virtual bool admitted() = 0;
+
+    /// Who the gate says this link is now (59f): the device's or app's view,
+    /// asked again, its scope as it stands -- or nullopt when the link
+    /// carries none (then it is the person's device, unscoped).
+    [[nodiscard]] virtual std::optional<secrets::DeviceView> credential() {
+        return std::nullopt;
+    }
 };
 
 /// The writer side of a link: lines queued by any thread and written by one

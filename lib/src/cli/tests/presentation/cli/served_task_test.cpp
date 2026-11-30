@@ -4,6 +4,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <optional>
 #include <random>
 #include <string>
@@ -16,6 +17,7 @@
 #include "cli/task_cmd.h"
 #include "contracts/config.h"
 #include "harness/harness.h"
+#include "httpserver/scope_file.h"
 #include "httpserver/served_tasks.h"
 #include "support/cli_home.h"
 #include "tasks/event_log.h"
@@ -275,4 +277,111 @@ TEST_CASE("serve stopping cancels its running task, which a device resumes later
     const t::Task stopped = server.task(started.task_id);
     CHECK(stopped.status == t::kCancelled);
     CHECK(t::resume_refusal(stopped).empty());
+}
+
+// ---------------------------------------------------------------------------
+// An app's served task (59f): held to its kinds, backends and classes,
+// recorded as its own, and reached by that app alone.
+// ---------------------------------------------------------------------------
+
+namespace {
+
+std::optional<apogee::httpserver::ScopeGrant> app_grant(std::string name,
+                                                        std::vector<std::string> tasks,
+                                                        std::vector<std::string> tools = {}) {
+    return apogee::httpserver::ScopeGrant{
+        .app = std::move(name),
+        .device = "this machine",
+        .scope = apogee::secrets::AppScope{
+            .backends = {"m"}, .tools = std::move(tools), .tasks = std::move(tasks)}};
+}
+
+}  // namespace
+
+TEST_CASE("an app's task outside its kinds is refused, and one inside is its own",
+          "[commands][task][served][59f]") {
+    Server server{kSlow};
+    // No task kind granted: refused before anything begins.
+    const ServedTaskStart refused =
+        server.tasks->start(ServedTaskRequest{.argv = {"task", "run", "Find the answer"},
+                                              .cwd = server.folder(),
+                                              .device = "portfolio",
+                                              .grant = app_grant("portfolio", {})});
+    CHECK(refused.task_id.empty());
+    CHECK(refused.stderr_tail.find("task:goal") != std::string::npos);
+    // A backend outside its scope too.
+    const ServedTaskStart elsewhere = server.tasks->start(
+        ServedTaskRequest{.argv = {"task", "run", "Find the answer", "--model", "other"},
+                          .cwd = server.folder(),
+                          .device = "portfolio",
+                          .grant = app_grant("portfolio", {"goal"})});
+    CHECK(elsewhere.task_id.empty());
+    CHECK(elsewhere.stderr_tail.find("backend:other") != std::string::npos);
+    // A grant of a class it does not hold names nothing the task has.
+    const ServedTaskStart writes = server.tasks->start(
+        ServedTaskRequest{.argv = {"task", "run", "Write it", "--tools", "--allow", "write_file"},
+                          .cwd = server.folder(),
+                          .device = "portfolio",
+                          .grant = app_grant("portfolio", {"goal"}, {"read"})});
+    CHECK(writes.task_id.empty());
+
+    const ServedTaskStart started = server.tasks->start(
+        ServedTaskRequest{.argv = {"task", "run", "Find the answer", "--require", "42"},
+                          .cwd = server.folder(),
+                          .device = "portfolio",
+                          .grant = app_grant("portfolio", {"goal"})});
+    REQUIRE_FALSE(started.task_id.empty());
+    server.wait_idle();
+    const t::Task done = server.task(started.task_id);
+    CHECK(done.status == t::kDone);
+    CHECK(done.policy.started_by == "app:portfolio");
+
+    // Another app cannot resume it: as a task that is not there.
+    const ServedTaskStart other =
+        server.tasks->start(ServedTaskRequest{.argv = {"task", "resume", started.task_id},
+                                              .device = "notes",
+                                              .grant = app_grant("notes", {"goal"})});
+    CHECK(other.task_id.empty());
+    CHECK(other.stderr_tail.find("no task '" + started.task_id + "'") != std::string::npos);
+}
+
+TEST_CASE("under an app's grant the task verbs reach only its own tasks",
+          "[commands][task][served][59f]") {
+    Server server{kSlow};
+    const ServedTaskStart mine = server.tasks->start(
+        ServedTaskRequest{.argv = {"task", "run", "Find the answer", "--require", "42"},
+                          .cwd = server.folder(),
+                          .device = "portfolio",
+                          .grant = app_grant("portfolio", {"goal"})});
+    REQUIRE_FALSE(mine.task_id.empty());
+    server.wait_idle();
+    const ServedTaskStart persons =
+        server.start({"task", "run", "Find the answer", "--require", "42"}, server.folder());
+    REQUIRE_FALSE(persons.task_id.empty());
+    server.wait_idle();
+
+    // A door child started for the app reads its grant, as `--scope-file`.
+    std::string error;
+    const std::unique_ptr<apogee::httpserver::ScopeFile> file =
+        apogee::httpserver::ScopeFile::write(*app_grant("portfolio", {"goal"}), server.home.home(),
+                                             error);
+    REQUIRE(file != nullptr);
+    std::string out;
+    std::string err;
+    REQUIRE(server.home.run(
+                {"--scope-file", file->path().string(), "task", "list", "--output-format", "json"},
+                &out, &err) == 0);
+    CHECK(out.find(mine.task_id) != std::string::npos);
+    CHECK(out.find(persons.task_id) == std::string::npos);
+    out.clear();
+    err.clear();
+    CHECK(
+        server.home.run({"--scope-file", file->path().string(), "task", "status", persons.task_id},
+                        &out, &err) != 0);
+    CHECK(err.find("no task '" + persons.task_id + "'") != std::string::npos);
+    // Without the grant, the person sees both.
+    out.clear();
+    REQUIRE(server.home.run({"task", "list", "--output-format", "json"}, &out, &err) == 0);
+    CHECK(out.find(persons.task_id) != std::string::npos);
+    CHECK(out.find(mine.task_id) != std::string::npos);
 }

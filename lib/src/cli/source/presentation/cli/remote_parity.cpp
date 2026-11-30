@@ -71,6 +71,9 @@ constexpr std::array kRows{
     RemoteRow{"devices pair", Refused,
               "a pairing code is a live credential, said only on the server's own terminal "
               "(59a)"},
+    RemoteRow{"apps pair", Refused,
+              "a pairing code or an app's token is a live credential, and its scope is approved "
+              "on the server's own terminal (59f)"},
     // --- their own doors -----------------------------------------------------
     RemoteRow{"chat", Session, kSession},
     RemoteRow{"execute", Session, kSession},
@@ -220,6 +223,9 @@ constexpr std::array kRows{
     RemoteRow{"review skills show", Command},
     RemoteRow{"devices list", Command},
     RemoteRow{"devices revoke", Command},
+    RemoteRow{"apps list", Command},
+    RemoteRow{"apps scope", Command},
+    RemoteRow{"apps revoke", Command},
     RemoteRow{"train versions", Command},
     RemoteRow{"train status", Command},
     RemoteRow{"train regime list", Command},

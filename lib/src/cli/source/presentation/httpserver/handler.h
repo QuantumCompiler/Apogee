@@ -154,6 +154,14 @@ public:
     /// configured but unbuilt → 503 with the backend's own reason.
     [[nodiscard]] std::string resolve_served(std::string_view model) const;
 
+    /// `resolve_served` for `caller` (59f): an app names only its scope's
+    /// backends -- anything else, whether or not it exists, is `403
+    /// scope_refused` naming the `apps scope` line -- and a request naming
+    /// none lands on the default, or the first of its backends served when
+    /// the default is outside it. Anyone else resolves as before.
+    [[nodiscard]] std::string resolve_for(std::string_view model,
+                                          const std::optional<secrets::DeviceView>& caller) const;
+
 private:
     struct ChatCall;
     struct TurnPlan;

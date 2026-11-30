@@ -19,7 +19,9 @@
 #include <vector>
 
 #include "httpserver/machine_link.h"
+#include "httpserver/scope_file.h"
 #include "platform/child_process.h"
+#include "secrets/devices.h"
 #include "support/env_guard.h"
 
 /// The relay of the machine mode over the network (59b), with no port and no
@@ -249,6 +251,17 @@ public:
         return admitted_.load();
     }
 
+    std::optional<apogee::secrets::DeviceView> credential() override {
+        const std::lock_guard lock{mutex_};
+        return view_;
+    }
+
+    /// Who this link is, as the gate would say it at its next line (59f).
+    void set_view(apogee::secrets::DeviceView view) {
+        const std::lock_guard lock{mutex_};
+        view_ = std::move(view);
+    }
+
     // --- the test's side ---------------------------------------------------
 
     void push(const json& line) {
@@ -318,6 +331,7 @@ private:
     std::vector<json> sent_;
     bool closed_ = false;
     std::string close_reason_;
+    std::optional<apogee::secrets::DeviceView> view_;
 };
 
 /// A link served on a thread of its own, as httplib serves each connection.
@@ -1049,4 +1063,98 @@ TEST_CASE("a net_leave stops a task's follow and keeps the connection; no core, 
     const std::optional<json> refused = served->wait_type("net_refused");
     REQUIRE(refused.has_value());
     CHECK((*refused)["reason"] == "this server follows no task's log");
+}
+
+// ---------------------------------------------------------------------------
+// An app's machine sessions (59f): its backends alone, its child handed the
+// grant, and only its own sessions to list, attach to or resume.
+// ---------------------------------------------------------------------------
+
+namespace {
+
+apogee::secrets::DeviceView app_view(std::string name, std::vector<std::string> backends) {
+    apogee::secrets::DeviceView view;
+    view.name = std::move(name);
+    view.kind = "app";
+    view.device = "this machine";
+    view.scope = apogee::secrets::AppScope{.backends = std::move(backends)};
+    return view;
+}
+
+}  // namespace
+
+TEST_CASE("an app's session is held to its backends, its child handed its grant",
+          "[httpserver][machine_network][59f]") {
+    Fixture fixture;
+    Served app{*fixture.sessions, "portfolio"};
+    app->set_view(app_view("portfolio", {"mock"}));
+    app->push(json{{"type", "net_connect"}, {"session", "new"}, {"model", "other"}});
+    const std::optional<json> refused = app->wait_type("net_refused");
+    REQUIRE(refused);
+    CHECK((*refused)["reason"].get<std::string>().find("apps scope portfolio --allow "
+                                                       "backend:other") != std::string::npos);
+    const std::size_t from = app->sent().size();
+    app->push(json{{"type", "net_connect"}, {"session", "new"}, {"suite", "duo"}});
+    REQUIRE(app->wait_type("net_refused", from));
+    CHECK(fixture.spawner.count() == 0);
+
+    std::shared_ptr<ChildState> child = fixture.open(app, {{"model", "mock"}}, "c-app");
+    std::filesystem::path file;
+    {
+        const std::lock_guard lock{fixture.spawner.mutex};
+        const std::vector<std::string>& arguments = fixture.spawner.commands.at(0).arguments;
+        REQUIRE(arguments.size() > 4);
+        CHECK(arguments.at(2) == "--scope-file");
+        file = arguments.at(3);
+        CHECK(arguments.at(4) == "chat");
+    }
+    std::string error;
+    const auto grant = apogee::httpserver::read_scope_file(file, error);
+    REQUIRE(grant.has_value());
+    CHECK(grant->app == "portfolio");
+
+    // Another app neither lists nor attaches to it; the person's device does.
+    const auto ids = [&](const apogee::secrets::DeviceView& who) {
+        std::vector<std::string> out;
+        const json listed = fixture.sessions->listing(who);
+        for (const json& entry : listed["sessions"]) {
+            out.push_back(entry["id"].get<std::string>());
+        }
+        return out;
+    };
+    CHECK(ids(app_view("portfolio", {"mock"})) == std::vector<std::string>{"c-app"});
+    CHECK(ids(app_view("notes", {"mock"})).empty());
+    CHECK(ids(apogee::secrets::DeviceView{.name = "phone", .kind = "phone"}) ==
+          std::vector<std::string>{"c-app"});
+    Served other{*fixture.sessions, "notes"};
+    other->set_view(app_view("notes", {"mock"}));
+    other->push(json{{"type", "net_connect"}, {"session", "c-app"}});
+    REQUIRE(other->wait_type("net_refused"));
+    // Nor resumes a saved chat it never started.
+    const std::size_t later = other->sent().size();
+    other->push(json{{"type", "net_connect"}, {"session", "someone-elses"}});
+    REQUIRE(other->wait_type("net_refused", later));
+    CHECK(fixture.spawner.count() == 1);
+    Served phone{*fixture.sessions, "phone"};
+    phone->push(json{{"type", "net_connect"}, {"session", "c-app"}});
+    CHECK(phone->wait_type("net_connected"));
+}
+
+TEST_CASE("a narrowed scope shuts the app out of its live session at the next event",
+          "[httpserver][machine_network][59f]") {
+    Fixture fixture;
+    Served app{*fixture.sessions, "portfolio"};
+    app->set_view(app_view("portfolio", {"mock", "other"}));
+    std::shared_ptr<ChildState> child = fixture.open(app, {{"model", "other"}}, "c-wide");
+    app->set_view(app_view("portfolio", {"mock"}));
+    child->say(event("turn_started", 1));
+    const std::optional<json> refused = app->wait_type("net_refused");
+    REQUIRE(refused);
+    CHECK((*refused)["reason"] == "scope changed");
+    CHECK(app->wait_closed());
+    // Attaching again is held to the new scope.
+    Served again{*fixture.sessions, "portfolio"};
+    again->set_view(app_view("portfolio", {"mock"}));
+    again->push(json{{"type", "net_connect"}, {"session", "c-wide"}});
+    CHECK(again->wait_type("net_refused"));
 }

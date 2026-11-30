@@ -14,6 +14,7 @@
 #include "agentloop/question.h"
 #include "agentloop/tool_selection.h"
 #include "ansi/inert.h"
+#include "cli/app_view.h"
 #include "contracts/config_edit.h"
 #include "contracts/errors.h"
 #include "contracts/host.h"
@@ -249,71 +250,74 @@ agent::PermissionChecker make_permission_checker(const harness::Config& config,
     // object, and a mid-session edit to the file takes effect on the next
     // session.
     std::vector<std::string> hosts = listed_hosts(config);
-    return
+    agent::PermissionChecker checker =
         [levels = config.permissions, hosts = std::move(hosts),
          approvals = std::move(approvals)](const agent::GateRequest& request) -> agent::Permission {
-            // The session's mode (39b), read at each call: the shell's
-            // Shift+Tab may have moved it since the last.
-            const PermissionMode mode =
-                approvals != nullptr ? approvals->mode.load() : PermissionMode::Manual;
-            // What would ask, in the mode: bypass allows it, dont-ask refuses
-            // it -- only after every deny has had its say.
-            const auto by_mode = [mode](agent::Permission ask) {
-                switch (mode) {
-                    case PermissionMode::Bypass:
-                        return agent::Permission::Allow;
-                    case PermissionMode::DontAsk:
-                        return agent::Permission::Deny;
-                    case PermissionMode::Manual:
-                    case PermissionMode::AcceptEdits:
-                    case PermissionMode::Plan:
-                        break;
-                }
-                return ask;
-            };
-            if (request.outbound) {
-                // By host, never by tool: `permissions.fetch_url` is not a key.
-                const std::optional<std::string> host = harness::canonical_host(request.target);
-                if (!host.has_value()) {
-                    return agent::Permission::Deny;
-                }
-                // A session's no comes first: it only ever tightens (26o).
-                if (approvals != nullptr && approvals->denied_hosts.contains(*host)) {
-                    return agent::Permission::Deny;
-                }
-                if (harness::host_listed(hosts, *host)) {
+        // The session's mode (39b), read at each call: the shell's
+        // Shift+Tab may have moved it since the last.
+        const PermissionMode mode =
+            approvals != nullptr ? approvals->mode.load() : PermissionMode::Manual;
+        // What would ask, in the mode: bypass allows it, dont-ask refuses
+        // it -- only after every deny has had its say.
+        const auto by_mode = [mode](agent::Permission ask) {
+            switch (mode) {
+                case PermissionMode::Bypass:
                     return agent::Permission::Allow;
-                }
-                if (approvals != nullptr && approvals->hosts.contains(*host)) {
-                    return agent::Permission::Allow;
-                }
-                return by_mode(agent::Permission::Ask);
+                case PermissionMode::DontAsk:
+                    return agent::Permission::Deny;
+                case PermissionMode::Manual:
+                case PermissionMode::AcceptEdits:
+                case PermissionMode::Plan:
+                    break;
             }
-            const std::string_view tool = request.tool;
-            const harness::PermissionLevel level = levels.level(tool);
-            // The config's no, then the session's no -- which tightens even
-            // the config's allow -- then the allows (26o).
-            if (level == harness::PermissionLevel::Deny) {
+            return ask;
+        };
+        if (request.outbound) {
+            // By host, never by tool: `permissions.fetch_url` is not a key.
+            const std::optional<std::string> host = harness::canonical_host(request.target);
+            if (!host.has_value()) {
                 return agent::Permission::Deny;
             }
-            if (approvals != nullptr && approvals->denied_tools.contains(tool)) {
+            // A session's no comes first: it only ever tightens (26o).
+            if (approvals != nullptr && approvals->denied_hosts.contains(*host)) {
                 return agent::Permission::Deny;
             }
-            // Plan mode refuses every writer, over any allow (39b).
-            if (mode == PermissionMode::Plan) {
-                return agent::Permission::Deny;
-            }
-            if (level == harness::PermissionLevel::Allow) {
+            if (harness::host_listed(hosts, *host)) {
                 return agent::Permission::Allow;
             }
-            if (approvals != nullptr && approvals->tools.contains(tool)) {
-                return agent::Permission::Allow;
-            }
-            if (mode == PermissionMode::AcceptEdits && request.edits) {
+            if (approvals != nullptr && approvals->hosts.contains(*host)) {
                 return agent::Permission::Allow;
             }
             return by_mode(agent::Permission::Ask);
-        };
+        }
+        const std::string_view tool = request.tool;
+        const harness::PermissionLevel level = levels.level(tool);
+        // The config's no, then the session's no -- which tightens even
+        // the config's allow -- then the allows (26o).
+        if (level == harness::PermissionLevel::Deny) {
+            return agent::Permission::Deny;
+        }
+        if (approvals != nullptr && approvals->denied_tools.contains(tool)) {
+            return agent::Permission::Deny;
+        }
+        // Plan mode refuses every writer, over any allow (39b).
+        if (mode == PermissionMode::Plan) {
+            return agent::Permission::Deny;
+        }
+        if (level == harness::PermissionLevel::Allow) {
+            return agent::Permission::Allow;
+        }
+        if (approvals != nullptr && approvals->tools.contains(tool)) {
+            return agent::Permission::Allow;
+        }
+        if (mode == PermissionMode::AcceptEdits && request.edits) {
+            return agent::Permission::Allow;
+        }
+        return by_mode(agent::Permission::Ask);
+    };
+    // A paired app's child (59f): its granted classes run unasked, the
+    // config's deny still winning, and no website past the listed hosts.
+    return scoped_for_app(std::move(checker));
 }
 
 bool answer_permission(std::string_view text, const agent::GateRequest& request,

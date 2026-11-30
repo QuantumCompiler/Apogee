@@ -20,6 +20,7 @@
 #include "agentloop/retriever.h"
 #include "backends/factory.h"
 #include "backends/model_channel_protocol.h"
+#include "cli/apps_cmd.h"
 #include "cli/devices_cmd.h"
 #include "cli/helpers.h"
 #include "cli/permissions.h"
@@ -30,6 +31,7 @@
 #include "cli/tui_child.h"
 #include "contracts/config.h"
 #include "contracts/errors.h"
+#include "contracts/layout.h"
 #include "contracts/paths.h"
 #include "contracts/suggested_command.h"
 #include "events/bus.h"
@@ -58,6 +60,8 @@
 #include "platform/platform.h"
 #include "secrets/devices.h"
 #include "secrets/resolve.h"
+#include "tasks/ledger.h"
+#include "tasks/recipe.h"
 #include "tls/identity.h"
 #include "tools/todo.h"
 #include "tools/toolsets.h"
@@ -538,6 +542,12 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         // serve, and never by a standalone command.
         secrets::DeviceRegistry devices{secrets::devices_path(config_path)};
         admin_options.devices = &devices;
+        // An app's scope is approved against the network door's families and
+        // the recipe book, as `apps scope` approves it (59f).
+        admin_options.is_command = [](std::string_view words) { return is_command_family(words); };
+        admin_options.recipe_exists = [](std::string_view name) {
+            return tasks::recipe_book(harness::recipes_dir()).find(name) != nullptr;
+        };
         httpserver::AdminHandler admin{std::move(admin_options), jobs, events::default_bus()};
         httpserver::Mux mux{handler, admin, admin_token};
 
@@ -639,6 +649,24 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         }
         // A task's log followed from a cursor over the network (59e): the
         // local verb's own core, each line as `task attach` prints it.
+        // Who started a task (59f), from its ledger: an app follows its own.
+        machine_options.task_starter = [](const std::string& task_id) {
+            std::string error;
+            const std::optional<tasks::Task> task =
+                tasks::load_task(harness::tasks_dir(), task_id, error);
+            return task.has_value() ? task->policy.started_by : std::string{};
+        };
+        // The backends a suite's members name (59f), so an app's suite is
+        // held to its scope.
+        machine_options.suite_backends = [&config](const std::string& suite) {
+            std::vector<std::string> backends;
+            if (const auto found = config.suites.find(suite); found != config.suites.end()) {
+                for (const auto& [role, member] : found->second.members) {
+                    backends.push_back(member.backend);
+                }
+            }
+            return backends;
+        };
         machine_options.task_attach = [](const std::string& task_id, std::int64_t after,
                                          const std::function<bool(std::string_view)>& emit,
                                          const std::function<bool()>& stop) {
@@ -821,6 +849,24 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
             note(
                 "bound to a non-loopback host: the inference plane is unauthenticated, so "
                 "put it behind your own access control (or --devices-only)");
+        }
+        // The paired apps (59f): counted, and on an open plane their scopes
+        // said to bind only the requests that present their tokens.
+        std::size_t apps = 0;
+        for (const secrets::DeviceView& row : devices.list()) {
+            if (row.is_app()) {
+                ++apps;
+            }
+        }
+        if (apps > 0 && harness_mounted) {
+            const std::string counted =
+                std::to_string(apps) + " paired app" + (apps == 1 ? "" : "s");
+            note(flags->devices_only
+                     ? counted + ", each held to its scope on every plane"
+                     : counted +
+                           ": a scope binds only the requests that present the app's token -- "
+                           "--devices-only makes the inference plane admit paired devices "
+                           "and apps alone");
         }
         logger::log(logger::Level::Info, "serve", summary);
 

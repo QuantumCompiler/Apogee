@@ -3,6 +3,7 @@
 
 #include <chrono>
 #include <condition_variable>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -15,6 +16,7 @@
 #include "events/bus.h"
 #include "httpserver/command_door.h"
 #include "httpserver/jobs.h"
+#include "httpserver/scope_file.h"
 #include "platform/child_process.h"
 
 /// The command door's jobs (59d), over a scripted child: the events in order
@@ -434,4 +436,57 @@ TEST_CASE("serve's stop interrupts every job, recorded cancelled", "[httpserver]
     CHECK(fixture.spawner->child(0)->interrupted);
     CHECK(fixture.record(id)["status"] == "cancelled");
     CHECK(fixture.record(id)["exit"] == 130);
+}
+
+TEST_CASE("an app's job child is handed its grant, and an app sees its own jobs alone",
+          "[httpserver][door][jobs][59f]") {
+    Fixture fixture;
+    apogee::secrets::DeviceView app;
+    app.name = "portfolio";
+    app.kind = "app";
+    app.device = "this machine";
+    app.scope = apogee::secrets::AppScope{.backends = {"mock"}, .commands = {"graph"}};
+    apogee::secrets::DeviceView other = app;
+    other.name = "notes";
+
+    HttpRequest request;
+    request.method = "POST";
+    request.body = nlohmann::json{{"argv", {"graph", "build", "src"}}}.dump();
+    const HttpResponse started = fixture.door->start_job(request, app);
+    REQUIRE(started.status == 202);
+    const std::string id = nlohmann::json::parse(started.body).at("job_id").get<std::string>();
+    const std::shared_ptr<ChildState> child = fixture.spawner->child(0);
+    // The grant on the hidden root flag, before the app's words.
+    REQUIRE(child->command.arguments.size() == 7);
+    CHECK(child->command.arguments.at(2) == "--scope-file");
+    const std::filesystem::path file = child->command.arguments.at(3);
+    CHECK(std::vector<std::string>(child->command.arguments.begin() + 4,
+                                   child->command.arguments.end()) ==
+          std::vector<std::string>{"graph", "build", "src"});
+    std::string error;
+    const auto grant = apogee::httpserver::read_scope_file(file, error);
+    REQUIRE(grant.has_value());
+    CHECK(grant->app == "portfolio");
+    CHECK(grant->scope == *app.scope);
+
+    // Another app learns nothing of it; the person's device sees it.
+    const auto listed = [&](const apogee::secrets::DeviceView& who) {
+        return nlohmann::json::parse(fixture.door->list_jobs(who).body)["data"].size();
+    };
+    CHECK(listed(app) == 1);
+    CHECK(listed(other) == 0);
+    CHECK(listed(fixture.device) == 1);
+    CHECK(fixture.door->get_job(id, other).status == 404);
+    CHECK(fixture.door->job_events(HttpRequest{}, id, other).status == 404);
+    CHECK(fixture.door->cancel_job(id, other).status == 404);
+    CHECK(fixture.door->get_job(id, app).status == 200);
+
+    child->exit(0);
+    fixture.wait_ended(id);
+    // Gone once the child has.
+    const auto deadline = std::chrono::steady_clock::now() + kWait;
+    while (std::filesystem::exists(file) && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds{5});
+    }
+    CHECK_FALSE(std::filesystem::exists(file));
 }
