@@ -2,6 +2,7 @@
 
 #include <CLI/CLI.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <functional>
@@ -305,7 +306,13 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
                     "loopback), on, or off (plain HTTP for a proxy that terminates TLS in "
                     "front; the harness plane is then not mounted on a remote bind)")
         ->type_name(words_value(tls_modes()))
-        ->check(CLI::IsMember(tls_modes()));
+        ->check([](const std::string& value) {
+            // A plain check: CLI::IsMember would append the set its type name
+            // already declares, and help and completion would show it twice.
+            return std::ranges::find(tls_modes(), value) != tls_modes().end()
+                       ? std::string{}
+                       : "takes auto, on or off, not '" + value + "'";
+        });
     cmd->add_option("--tls-cert", flags->tls_cert,
                     "Present this certificate in place of the self-signed one (with "
                     "--tls-key; default serve.tls_cert)")

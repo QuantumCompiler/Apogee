@@ -152,13 +152,13 @@ Upkeep and fixes, claimable at any time by name: opened 2026-10-20 with its firs
 
 ### v0.2.4
 
-**The Apple-platforms plan: tracks 7, 8 and 9**, opened 2026-11-07. The vision, the user's calls and the measurements are in the CLI's [track 59–61 preamble](../cli/README.md#v023); the GUI SPEC and the machine-mode-client rule were amended the same day. The app is close to portable. It has 184 Swift files: 7 import AppKit, none import UIKit, and one file, `ProcessSpawner.swift`, starts the CLI. That one seam can take a network transport beside the child process. The release order:
+**The Apple-platforms plan: tracks 7, 8 and 9**, opened 2026-11-07. The vision, the user's calls and the measurements are in the CLI's [track 59–61 preamble](../cli/README.md#v024); the GUI SPEC and the machine-mode-client rule were amended the same day. The app is close to portable. It has 184 Swift files: 7 import AppKit, none import UIKit, and one file, `ProcessSpawner.swift`, starts the CLI. That one seam can take a network transport beside the child process. The release order:
 - **v0.2.4, the Mac as a client** (7a–7c), on the CLI's v0.2.3 server: the connection, local or your server; the Mac offering its own files and shell; every place working against a server.
 - **v0.2.5, iPad, iPhone, the foldable and the three platforms whole** (8a–8c, 9a–9c): the code built for iOS and iPadOS, the iPad app, and getting the app onto iPhone and iPad, then the iPhone, the foldable and the proof of the whole. **8c carries the [user] call** (the Apple Developer Program, or personal sideloading).
 
 The Mac stays complete with no server, and 9c checks it.
 
-**Apps as clients: 7d and 7e**, opened 2026-11-14 (the CLI's [v0.2.3 preamble](../cli/README.md#v023) carries the spike). **7d** carves the client core into ApogeeKit, a Swift package other apps embed and the Mac app depends on; **7e** writes the package's law (its ADR, the layering and public-interface checks, the contributor rules).
+**Apps as clients: 7d and 7e**, opened 2026-11-14 (the CLI's [apps-as-clients preamble](../cli/README.md#v024) carries the spike). **7d** carves the client core into ApogeeKit, a Swift package other apps embed and the Mac app depends on; **7e** writes the package's law (its ADR, the layering and public-interface checks, the contributor rules).
 
 **Track 10, the server window**, opened 2026-11-14 from the admin-mode and people spike (the CLI's [track 62 preamble](../cli/README.md#v024) carries the walls and the user's calls; the GUI SPEC's Core surfaces 3 was amended the same day). On the Mac that serves, a separate **Apogee Server** window drives the local CLI over pipes, never the port: **10a** draws it in the design first (closing A9), and **10b**, **split first**, builds Server, Devices, Apps, Activity and Audit. The People place is **10c**, in the same release, on the CLI's track 63.
 

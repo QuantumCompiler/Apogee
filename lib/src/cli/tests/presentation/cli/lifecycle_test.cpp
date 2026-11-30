@@ -1258,6 +1258,11 @@ TEST_CASE("every argument in the real tree can say what it is", "[commands][comp
             CHECK_FALSE(value.hint.empty());
             if (value.kind == apogee::commands::ValueKind::Choice) {
                 CHECK_FALSE(value.choices.empty());
+                // A set declared twice (`words_value` and `CLI::IsMember` on
+                // one option) is offered twice and printed twice in help.
+                std::vector<std::string> sorted = value.choices;
+                std::ranges::sort(sorted);
+                CHECK(std::ranges::adjacent_find(sorted) == sorted.end());
             }
             ++values;
         }

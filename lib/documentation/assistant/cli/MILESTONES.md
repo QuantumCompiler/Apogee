@@ -15707,6 +15707,17 @@ The bare listing costs 11.2 ms on this checkout (3,001 files) and 34.4 ms on 100
 - **`--deny` offers no website names**, though it takes them. That predates this branch; the other direction of ADR 0007, for a later item.
 - **A task's grant kind**, above.
 
+### 2026-11-30 — the completion audit at v0.2.3's docs pass: a value set declared once
+
+**Why.** ADR 0007's audit of the branch's new verbs and flags (`devices`, `apps`, `serve`'s `--tls`, `--tls-cert`, `--tls-key`, `--devices-only`, `--workspace`, `--cloud-parallel`, `--queue-limit` and `--max-sessions`, `task attach --after`, `complete --json-schema` and `--output-format json`), driven through the build-tree binary's `__complete` in a scratch home, found every one completing what it takes, except `serve --tls <TAB>`, which offered `auto on off auto on off`, and `serve --help`, which printed `TEXT:{auto,on,off}:{auto,on,off}`. The option (59a) declared its set twice: `words_value(tls_modes())` writes it into the type name, and `CLI::IsMember` appends it again.
+
+**What was fixed** (`presentation/cli/serve_cmd.cpp`)
+
+- [x] **`--tls` declares its set once**: a plain check in place of `CLI::IsMember`, as `analyze --retriever` does. Help reads `--tls TEXT:{auto,on,off}`, completion offers each word once, and a wrong word is refused with `--tls: takes auto, on or off, not '<word>'` (exit 105, as before).
+- [x] **The law**: "every argument in the real tree can say what it is" (`lifecycle_test`) now also fails on a fixed set holding a word twice. It failed first naming `apogee serve --tls`, then passed.
+
+**Verified.** `[completion],[serve]`: 6,813 assertions passing; the whole suite ran in the docs pass's gate. clang-format clean.
+
 ## Milestone AU — The harness server
 
 **Goal.** `apogee serve` grows from a model server into the harness server for the person's own devices and apps (track 59, the user's vision of 2026-11-07): an add-on, never the only way Apogee runs. Every remote item in tracks 59 and 60, and every server-facing GUI item, rests on one fact this milestone's first entry builds: a request comes from one of the person's own devices, over a connection nobody else can read.

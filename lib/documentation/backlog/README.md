@@ -8,7 +8,7 @@ The branch is `v0.2.3`; the last published release is [v0.2.2](https://github.co
 
 **Being built now:** nothing. No item in any queue is marked in progress (🚧).
 
-**Still to build: nothing.** Every item of v0.2.3 has shipped; the release waits on its pre-merge docs pass and pull request.
+**Still to build: nothing.** Every item of v0.2.3 has shipped, and its pre-merge docs pass retired the CLI's v0.2.3 table on 2026-11-30; the release waits on its pull request.
 - **The CLI:** none left. Track 59, the harness server, shipped whole: [CLI 59h](../assistant/cli/MILESTONES.md#2026-11-30--structured-output-on-every-door-backlog-item-59h-every-door-holds-an-answer-to-a-schema-and-refuses-one-it-cannot), structured output on every door, was the last, on 2026-11-30.
 - **The Apple apps:** none in this release; their next is v0.2.4.
 - **The mod:** none in this release; nothing is queued after v0.2.2 yet.
@@ -22,18 +22,18 @@ Outside the release, no maintenance item is waiting: the last, the CLI's M66, sh
 
 ### The build order
 
-Every item planned for this release, across every product, in the order the work has to happen. **Every one has shipped**: the table is empty until the release's docs pass retires it. **Step** 1 waits on nothing still pending, so it can start now; an item in step 2 waits on something in step 1, and so on. Items in the same step can be built side by side. Within a step the rows run CLI, Apple apps, mod, design (the apps are the CLI's clients), each in its own index's build order.
+Every item planned for this release, across every product, in the order the work has to happen. **Every one has shipped**: the table stays empty until the release roll makes v0.2.4 the release in progress and fills it with v0.2.4's items. **Step** 1 waits on nothing still pending, so it can start now; an item in step 2 waits on something in step 1, and so on. Items in the same step can be built side by side. Within a step the rows run CLI, Apple apps, mod, design (the apps are the CLI's clients), each in its own index's build order.
 
 | Step | Product | # | Item | Status | Waits on |
 |---|---|---|---|---|---|
 
 Maintenance items are outside this order: they belong to no release (see [Any time: maintenance](#any-time-maintenance)).
 
-### The CLI ([queue](cli/README.md#v023))
+### The CLI ([queue](cli/README.md#index))
 
 **Track 59, the harness server:** `apogee serve` grows from a model server into the harness server for the person's own paired devices and apps, an add-on, never the only way Apogee runs. Devices pair with a one-time code for a per-device token over TLS (59a, shipped 2026-11-29); the stdio machine mode travels over an authenticated WebSocket with a replay cursor (59b, shipped 2026-11-29: [Milestone AU](../assistant/cli/MILESTONES.md#2026-11-29--machine-mode-over-the-network-backlog-item-59b-one-protocol-two-transports)); the server runs many sessions at once, a lane per loaded model (59c, shipped 2026-11-29: [Milestone AU](../assistant/cli/MILESTONES.md#2026-11-29--many-sessions-at-once-backlog-item-59c-the-server-runs-many-sessions-at-once)); a paired device runs any command the person may run, long ones as jobs (59d, shipped 2026-11-30: [Milestone AU](../assistant/cli/MILESTONES.md#2026-11-30--reads-and-commands-over-the-network-backlog-item-59d-a-paired-device-runs-the-servers-own-commands)); a task outlives the connection that started it (59e, shipped 2026-11-30: [Milestone AU](../assistant/cli/MILESTONES.md#2026-11-30--tasks-outlive-the-connection-backlog-item-59e-a-task-runs-on-the-server-whatever-becomes-of-the-connection)); other apps pair like devices, each held to a scope the person approves (59f, shipped 2026-11-30: [Milestone AU](../assistant/cli/MILESTONES.md#2026-11-30--paired-apps-with-scopes-backlog-item-59f-an-app-pairs-like-a-device-and-is-held-to-the-scope-the-person-approves)), and ask once what that scope lets them use (59g, shipped 2026-11-30: [Milestone AU](../assistant/cli/MILESTONES.md#2026-11-30--capability-discovery-backlog-item-59g-an-app-asks-once-what-its-scope-lets-it-use)); and every door takes a JSON Schema for its answer (59h, shipped 2026-11-30: [Milestone AU](../assistant/cli/MILESTONES.md#2026-11-30--structured-output-on-every-door-backlog-item-59h-every-door-holds-an-answer-to-a-schema-and-refuses-one-it-cannot)). Nothing is left to build in v0.2.3.
 
-**One step is yours, still open from v0.2.1.** The merge ruleset that makes CI gate merges into `stable` is not in force yet (`required-checks.py --verify`, 2026-11-26, 2026-11-28, and again 2026-11-29 at the roll to v0.2.3: "there is no 'Stable: CI must pass' ruleset"). `lib/scripts/required-checks.py --pr 13 --apply` creates it from v0.2.2's pull request, whose run passed every job of `ci.yml`, `darwin.yml` and `mod.yml`.
+**The merge gates hold.** The "Stable: CI must pass" ruleset, the user's step open since v0.2.1, is in force: `lib/scripts/required-checks.py --verify` exited 0 on 2026-11-30 (17 checks from v0.2.2's #13, no bypass, the branch up to date), so v0.2.3's pull request is the first merge it gates.
 
 ### Ties to later releases
 
