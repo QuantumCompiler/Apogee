@@ -9,6 +9,7 @@
 #include "httpserver/device_auth.h"
 #include "httpserver/handler.h"
 #include "httpserver/http_types.h"
+#include "httpserver/machine_sessions.h"
 
 /// The route table, and the one gate in front of part of it.
 ///
@@ -84,6 +85,29 @@ public:
         return devices_ != nullptr;
     }
 
+    /// Mounts the machine mode over the network (59b) on the harness plane:
+    /// `GET /v1/harness/machine` (the WebSocket `serve.cpp` upgrades) and
+    /// its listing. `sessions` outlives the mux. Before the first request.
+    void mount_machine(MachineSessions& sessions) noexcept {
+        machine_ = &sessions;
+    }
+
+    [[nodiscard]] MachineSessions* machine_sessions() const noexcept {
+        return machine_;
+    }
+
+    [[nodiscard]] const DeviceGate* device_gate() const noexcept {
+        return devices_;
+    }
+
+    /// Whether a WebSocket upgrade `request` may go on (59b): nullopt for a
+    /// paired device's upgrade to `/v1/harness/machine` on a mux with the
+    /// machine mounted, else the answer that refuses it -- the request
+    /// gate's `403`, the harness gate's `401`, a `404` for any other path or
+    /// a plane not mounted -- so the protocol never switches for a caller
+    /// the plane would not admit. `serve.cpp` asks it before the upgrade.
+    [[nodiscard]] std::optional<HttpResponse> upgrade_refusal(const HttpRequest& request) const;
+
     /// `--devices-only` (59a): the inference plane admits paired devices
     /// alone, through the same gate. Needs the harness plane mounted.
     void set_devices_only(bool only) noexcept {
@@ -107,6 +131,7 @@ private:
     AdminHandler* admin_ = nullptr;
     std::string admin_token_;
     const DeviceGate* devices_ = nullptr;
+    MachineSessions* machine_ = nullptr;
     bool devices_only_ = false;
     bool host_check_ = true;
 };

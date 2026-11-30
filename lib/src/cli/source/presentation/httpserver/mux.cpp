@@ -455,8 +455,16 @@ constexpr std::array<Route, 99> kRoutes{{
 /// the exchange that admits a device. A sibling's route on the plane is a
 /// row here, wherever its path lies (59b's `GET /v1/machine`), so the gate
 /// cannot be left off it. `cli.http_api_conformance` reads these rows too.
-using HarnessFn = HttpResponse (*)(const DeviceGate&, const secrets::DeviceView&,
+using HarnessFn = HttpResponse (*)(const DeviceGate&, MachineSessions*, const secrets::DeviceView&,
                                    const HttpRequest&, const std::string&);
+
+/// The machine mode over the network (59b): the WebSocket's path.
+constexpr std::string_view kMachinePath = "/v1/harness/machine";
+
+HttpResponse machine_not_mounted() {
+    return error_response(404, "the machine mode over the network is not served here",
+                          kNotFoundError);
+}
 
 struct HarnessRoute {
     const char* method;
@@ -466,13 +474,33 @@ struct HarnessRoute {
     HarnessFn call;
 };
 
-constexpr std::array<HarnessRoute, 2> kHarnessRoutes{{
+constexpr std::array<HarnessRoute, 4> kHarnessRoutes{{
     {"POST", "/v1/pair", false,
-     +[](const DeviceGate& g, const secrets::DeviceView&, const HttpRequest& r,
+     +[](const DeviceGate& g, MachineSessions*, const secrets::DeviceView&, const HttpRequest& r,
          const std::string&) { return g.pair(r); }},
     {"GET", "/v1/harness/device", true,
-     +[](const DeviceGate&, const secrets::DeviceView& d, const HttpRequest&, const std::string&) {
-         return DeviceGate::own_view(d);
+     +[](const DeviceGate&, MachineSessions*, const secrets::DeviceView& d, const HttpRequest&,
+         const std::string&) { return DeviceGate::own_view(d); }},
+    // The machine mode over the network (59b). The WebSocket itself is
+    // upgraded by serve.cpp once `upgrade_refusal` admits it; a request that
+    // reaches this row asked for no upgrade.
+    {"GET", "/v1/harness/machine", true,
+     +[](const DeviceGate&, MachineSessions* m, const secrets::DeviceView&, const HttpRequest&,
+         const std::string&) {
+         if (m == nullptr) {
+             return machine_not_mounted();
+         }
+         HttpResponse out = error_response(
+             426,
+             "/v1/harness/machine speaks the machine mode over a WebSocket: ask for the "
+             "upgrade (Upgrade: websocket)");
+         out.headers["Upgrade"] = "websocket";
+         return out;
+     }},
+    {"GET", "/v1/harness/machine/sessions", true,
+     +[](const DeviceGate&, MachineSessions* m, const secrets::DeviceView&, const HttpRequest&,
+         const std::string&) {
+         return m == nullptr ? machine_not_mounted() : json_response(200, m->listing());
      }},
 }};
 
@@ -663,6 +691,28 @@ std::vector<RouteSpec> Mux::routes() {
     return out;
 }
 
+std::optional<HttpResponse> Mux::upgrade_refusal(const HttpRequest& request) const {
+    if (const std::string refusal = request_refusal(request, host_check_); !refusal.empty()) {
+        return error_response(403, refusal, kForbidden);
+    }
+    if (devices_ == nullptr) {
+        return error_response(404, "the harness plane is not mounted on this server",
+                              kNotFoundError);
+    }
+    // The harness gate first, for every harness path: an unpaired probe
+    // learns nothing, and nothing is upgraded for it.
+    if (!devices_->admit(request).has_value()) {
+        return device_unauthorized_response();
+    }
+    if (request.path != kMachinePath) {
+        return error_response(404, "no WebSocket at " + request.path, kNotFoundError);
+    }
+    if (machine_ == nullptr) {
+        return machine_not_mounted();
+    }
+    return std::nullopt;
+}
+
 HttpResponse Mux::dispatch(const HttpRequest& request) const {
     // Who may reach the server at all, ahead of every route and the admin
     // gate (57n): a page's forged request learns nothing about either.
@@ -716,7 +766,7 @@ HttpResponse Mux::dispatch(const HttpRequest& request) const {
                     return device_unauthorized_response();
                 }
             }
-            return route.call(*devices_, device.value_or(secrets::DeviceView{}), request,
+            return route.call(*devices_, machine_, device.value_or(secrets::DeviceView{}), request,
                               *captured);
         }
         if (!allowed.empty()) {

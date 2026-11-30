@@ -419,6 +419,7 @@ add_library(apogee_tests_presentation OBJECT
     presentation/httpserver/admin_auth_test.cpp
     presentation/httpserver/admin_devices_test.cpp
     presentation/httpserver/device_auth_test.cpp
+    presentation/httpserver/machine_sessions_test.cpp
     presentation/httpserver/pair_route_test.cpp
     presentation/httpserver/admin_config_test.cpp
     presentation/httpserver/admin_events_test.cpp
@@ -1332,10 +1333,37 @@ if(UNIX)
         add_test(NAME cli.reference_driver
             COMMAND "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/py/reference_driver.py"
+                --transport stdio
                 $<TARGET_FILE:apogee>
                 ${CMAKE_CURRENT_BINARY_DIR}/reference-driver-home
         )
         set_tests_properties(cli.reference_driver PROPERTIES TIMEOUT 120)
+
+        # One protocol, two transports (59b): the same scenario driven over
+        # stdio and over a paired device's WebSocket to `serve`, the same
+        # events in the same order, `seq` and the network's own lines aside.
+        add_test(NAME cli.reference_driver_network
+            COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/py/reference_driver.py"
+                --transport network
+                $<TARGET_FILE:apogee>
+                ${CMAKE_CURRENT_BINARY_DIR}/reference-driver-network-home
+        )
+        set_tests_properties(cli.reference_driver_network PROPERTIES TIMEOUT 120)
+
+        # The machine mode over the network (59b) on the real binary: serve
+        # --port 0, paired test devices, a stdlib WebSocket client -- a turn,
+        # a drop mid-turn and the cursor's replay, permission cards answered
+        # yes and no as over stdio, an unattended question listed and answered
+        # later, two devices, the unpaired 401, a revoke while attached, the
+        # tokens in nothing said, and wss:// under --tls on.
+        add_test(NAME cli.machine_network
+            COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/py/machine_network_check.py"
+                $<TARGET_FILE:apogee>
+                ${CMAKE_CURRENT_BINARY_DIR}/machine-network-home
+        )
+        set_tests_properties(cli.machine_network PROPERTIES TIMEOUT 180)
 
         # `apogee acp` (56a) driven as an ACP host drives it -- Xcode's Add an
         # Agent -- over pipes: the protocol, a session in a project folder,

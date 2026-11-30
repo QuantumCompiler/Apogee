@@ -2252,8 +2252,55 @@ TEST_CASE("the schema is generated from the declaration and keeps the promise",
         CHECK(defs.contains("line_" + std::string{line.type}));
     }
     // An unknown type is held to nothing but being an object with a string type.
-    CHECK(defs.at("outbound").at("allOf").size() == apogee::commands::machine_events().size());
+    CHECK(defs.at("outbound").at("allOf").size() ==
+          apogee::commands::machine_events().size() +
+              apogee::commands::machine_network_events().size());
     CHECK(defs.at("outbound").at("properties").at("type").at("type") == "string");
     // A value that may grow is a string, never a closed enum.
     CHECK_FALSE(defs.at("event_result").at("properties").at("finish_reason").contains("enum"));
+}
+
+TEST_CASE("the network transport's lines are declared beside the stdio vocabulary (59b)",
+          "[commands][machine][schema][59b]") {
+    const nlohmann::json schema = apogee::commands::machine_schema();
+    const nlohmann::json& defs = schema.at("$defs");
+    std::set<std::string> network_out;
+    for (const apogee::commands::LineSpec& line : apogee::commands::machine_network_events()) {
+        network_out.insert(std::string{line.type});
+        const nlohmann::json& def = defs.at("event_" + std::string{line.type});
+        CHECK(def.at("properties").at("type").at("const") == std::string{line.type});
+        CHECK(def.at("properties").contains("seq"));
+    }
+    CHECK(network_out ==
+          std::set<std::string>{"net_connected", "net_replay_gap", "net_answered", "net_refused"});
+    std::set<std::string> network_in;
+    for (const apogee::commands::LineSpec& line : apogee::commands::machine_network_inbound()) {
+        network_in.insert(std::string{line.type});
+        CHECK(defs.contains("line_" + std::string{line.type}));
+    }
+    CHECK(network_in == std::set<std::string>{"net_connect", "net_leave", "net_end"});
+    // seq on every event, line_id on every inbound line -- optional, so a
+    // stdio stream without them validates as before.
+    for (const apogee::commands::LineSpec& line : apogee::commands::machine_events()) {
+        const nlohmann::json& def = defs.at("event_" + std::string{line.type});
+        CHECK(def.at("properties").contains("seq"));
+        CHECK(std::ranges::find(def.at("required"), "seq") == def.at("required").end());
+    }
+    for (const apogee::commands::LineSpec& line : apogee::commands::machine_inbound()) {
+        CHECK(defs.at("line_" + std::string{line.type}).at("properties").contains("line_id"));
+    }
+    // The stdio session announces what it speaks: the network's lines are not
+    // among its capabilities.
+    for (const std::string_view type : apogee::commands::machine_event_types()) {
+        CHECK_FALSE(type.starts_with("net_"));
+    }
+    for (const std::string_view type : apogee::commands::machine_inbound_types()) {
+        CHECK_FALSE(type.starts_with("net_"));
+    }
+    CHECK(defs.at("outbound").at("allOf").size() ==
+          apogee::commands::machine_events().size() +
+              apogee::commands::machine_network_events().size());
+    CHECK(defs.at("inbound").at("allOf").size() ==
+          apogee::commands::machine_inbound().size() +
+              apogee::commands::machine_network_inbound().size());
 }

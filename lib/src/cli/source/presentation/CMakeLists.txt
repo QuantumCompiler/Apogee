@@ -170,6 +170,10 @@ apogee_add_module(httpserver
     httpserver/admin_devices.cpp
     httpserver/device_auth.h
     httpserver/device_auth.cpp
+    httpserver/machine_link.h
+    httpserver/machine_link.cpp
+    httpserver/machine_sessions.h
+    httpserver/machine_sessions.cpp
 
     # The ONE translation unit that may reference listen()/accept(). The
     # no-listen symbol check allow-lists exactly this object and requires it to

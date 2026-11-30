@@ -1,0 +1,135 @@
+#pragma once
+
+#include <nlohmann/json.hpp>
+
+#include <atomic>
+#include <chrono>
+#include <cstddef>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "httpserver/machine_link.h"
+#include "platform/child_process.h"
+
+/// The machine mode over the network (59b): `serve`'s registry of live
+/// network sessions, and the relay between each one's child and the paired
+/// devices attached to it.
+///
+/// **One protocol, two transports.** A network session is a child `apogee
+/// chat` or `execute` in machine mode, started the way `apogee acp` starts
+/// one (`acp/session.cpp`) and owned by `serve`, never by a connection --
+/// the stdio session stays the only session implementation (ADR 0011), and
+/// its stream is byte for byte what a stdio driver reads. The relay sits on
+/// the child's side of the pipes, so the stdio stream gains no field: it adds
+/// `seq` to each event it relays, the network's own lines (`net_*`), and
+/// strips a line's `line_id` before the child reads it.
+///
+/// **A turn outlives its connection** because the child does. The child's
+/// stdout is read at all times and every event logged by `seq`, so a slow or
+/// absent device never blocks it; a drop detaches a device and never closes
+/// the child's stdin -- `net_end` does, as any driver ends machine mode. A
+/// device reconnects with its cursor (`after`) and gets every event it missed
+/// once, then goes live.
+///
+/// **Answers.** Every attached device gets every event; lines from all of
+/// them reach the child in arrival order, held while a turn runs -- a line
+/// the child read while a question waits would be dropped there -- and
+/// written as it ends. A question takes the first device's `answer`, and
+/// `net_answered` (logged, so a device attaching later sees it) closes it on
+/// the rest. With no device attached a question waits, with no clock, listed
+/// with its tool and target.
+///
+/// Socket-free: every connection is a `MachineLink`, which `serve.cpp`
+/// implements over a WebSocket and the tests in memory.
+namespace apogee::httpserver {
+
+/// How a network session's child is started: `platform::start_child`, or a
+/// test's fake.
+using ChildStarter = std::function<std::unique_ptr<platform::ChildProcess>(
+    const platform::ChildCommand&, std::string& error)>;
+
+struct MachineSessionsOptions {
+    /// The binary itself, under `serve`'s root (`cli/tui_child`'s
+    /// `self_command`); a session's command and its launch options are
+    /// appended to its arguments.
+    platform::ChildCommand child{};
+    /// The folders a session's `cwd` may sit under (`serve --workspace`);
+    /// the first is a session's folder when it names none.
+    std::vector<std::filesystem::path> workspaces{};
+    /// The most a session's replay log keeps, past the `session` event and
+    /// the open turn.
+    std::size_t replay_bytes = std::size_t{8} * 1024 * 1024;
+    /// How many `line_id`s a session remembers for dropping a resend.
+    std::size_t line_ids_kept = 256;
+    /// How long a new session's child may take to say `session`.
+    std::chrono::milliseconds open_timeout{std::chrono::seconds{60}};
+    /// Unset, `platform::start_child`.
+    ChildStarter start_child{};
+    /// One line per device attached, left or refused -- the device by its
+    /// name, never its token; nothing of a private chat. Unset, nothing.
+    std::function<void(std::string_view)> on_log{};
+};
+
+class NetworkSession;
+
+class MachineSessions {
+public:
+    explicit MachineSessions(MachineSessionsOptions options);
+    /// Ends every session (`end_all`).
+    ~MachineSessions();
+
+    MachineSessions(const MachineSessions&) = delete;
+    MachineSessions& operator=(const MachineSessions&) = delete;
+    MachineSessions(MachineSessions&&) = delete;
+    MachineSessions& operator=(MachineSessions&&) = delete;
+
+    /// Serves one device's connection until it closes, the device is
+    /// revoked, or `stop` is called: its `net_connect`, `net_leave` and
+    /// `net_end`, and the session lines it sends once attached.
+    void serve(MachineLink& link);
+
+    /// `GET /v1/harness/machine/sessions`: every live network session -- its
+    /// id, command, state, attached devices and last `seq`, and for a waiting
+    /// one its question's `kind`, `tool`, `target`, `header` and `seq`.
+    [[nodiscard]] nlohmann::json listing();
+
+    /// Ends each session idle with no device attached for `ttl` or more
+    /// (`--session-ttl`), never one running a turn or waiting on a question.
+    /// Zero keeps them. Returns how many it ended.
+    std::size_t evict_idle(std::chrono::minutes ttl);
+    /// The same, measured at `now` -- for a test.
+    std::size_t evict_idle(std::chrono::minutes ttl, std::chrono::steady_clock::time_point now);
+
+    /// `serve` stops: every connection's `serve` returns, every child's
+    /// stdin is closed -- a waiting question's turn rolled back as a closed
+    /// stdin does, the saved chat resumable -- and each child is waited for,
+    /// `budget` at most before it is terminated.
+    void end_all(std::chrono::milliseconds budget = std::chrono::seconds{10});
+
+private:
+    void connect(MachineLink& link, const nlohmann::json& line,
+                 std::shared_ptr<NetworkSession>& attached);
+    [[nodiscard]] std::shared_ptr<NetworkSession> find(const std::string& id);
+    [[nodiscard]] std::string refuse_launch(const nlohmann::json& line, std::string& cwd) const;
+
+    MachineSessionsOptions options_;
+    std::mutex mutex_;
+    std::map<std::string, std::shared_ptr<NetworkSession>, std::less<>> sessions_;
+    /// A session's child is starting: counted as live by the one-at-a-time
+    /// rule.
+    bool starting_ = false;
+    std::atomic<bool> stopping_{false};
+};
+
+/// Whether `cwd` sits under one of `workspaces` (each compared by its
+/// canonical path, component by component), for a test.
+[[nodiscard]] bool under_workspace(const std::filesystem::path& cwd,
+                                   const std::vector<std::filesystem::path>& workspaces);
+
+}  // namespace apogee::httpserver

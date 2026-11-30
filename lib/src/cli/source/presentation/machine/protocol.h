@@ -44,7 +44,7 @@ inline constexpr int kMachineProtocolVersion = 1;
 /// tell two builds' streams apart without diffing them. Unlike
 /// `protocol_version` it says nothing about compatibility: every growth is
 /// additive under the stability promise.
-inline constexpr std::string_view kMachineSchemaVersion = "2026-11-01";
+inline constexpr std::string_view kMachineSchemaVersion = "2026-11-29";
 
 struct FieldSpec;
 
@@ -112,6 +112,16 @@ struct LineSpec {
 /// Every line a driven session may read on stdin.
 [[nodiscard]] std::span<const LineSpec> machine_inbound() noexcept;
 
+/// The network transport's own events (59b): what `serve`'s relay writes on
+/// a paired device's connection beside the child's events -- never on stdio,
+/// so a stdio session's `capabilities` does not announce them.
+[[nodiscard]] std::span<const LineSpec> machine_network_events() noexcept;
+
+/// The network transport's own lines (59b): what a device sends the relay
+/// beside the session's lines, which the relay reads and never writes to the
+/// child.
+[[nodiscard]] std::span<const LineSpec> machine_network_inbound() noexcept;
+
 /// The `type`s of `machine_events()`, in order.
 [[nodiscard]] std::span<const std::string_view> machine_event_types() noexcept;
 
@@ -119,7 +129,11 @@ struct LineSpec {
 [[nodiscard]] std::span<const std::string_view> machine_inbound_types() noexcept;
 
 /// The declaration as a JSON Schema (draft 2020-12): the root validates one
-/// line the child writes; `#/$defs/inbound` one line a driver writes. Each
+/// line the child writes -- or, on the network transport (59b), the relay --
+/// and `#/$defs/inbound` one line a driver writes. Both transports' lines are
+/// in it: every event may carry `seq` and every inbound line `line_id`, the
+/// network's numbering and resend id, optional so a stdio stream validates
+/// as it did. Each
 /// known type is held to its definition, an unknown one only to being an
 /// object with a string `type`; every definition admits fields it does not
 /// name. Carries `kMachineSchemaVersion` as `x-apogee.schema`.

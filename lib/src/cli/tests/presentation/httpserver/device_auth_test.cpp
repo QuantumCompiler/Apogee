@@ -17,6 +17,7 @@
 #include "httpserver/admin.h"
 #include "httpserver/handler.h"
 #include "httpserver/jobs.h"
+#include "httpserver/machine_sessions.h"
 #include "httpserver/mux.h"
 #include "secrets/devices.h"
 #include "support/env_guard.h"
@@ -206,4 +207,71 @@ TEST_CASE("the route table names the harness rows", "[httpserver][devices][gate]
     }
     CHECK(device);
     CHECK(pair);
+}
+
+TEST_CASE("the machine routes sit on the harness plane, gated before routing and the upgrade",
+          "[httpserver][devices][gate][machine_network][59b]") {
+    Fixture fixture;
+    apogee::httpserver::MachineSessionsOptions options;
+    options.workspaces = {fixture.home.path()};
+    options.start_child = [](const apogee::platform::ChildCommand&, std::string& error) {
+        error = "no child in this test";
+        return std::unique_ptr<apogee::platform::ChildProcess>{};
+    };
+    apogee::httpserver::MachineSessions sessions{std::move(options)};
+
+    HttpRequest upgrade = request("GET", "/v1/harness/machine");
+    upgrade.headers["upgrade"] = "websocket";
+    upgrade.headers["connection"] = "Upgrade";
+
+    // Not mounted yet: the plane says so, before and after a device.
+    CHECK(fixture.mux->dispatch(request("GET", "/v1/harness/machine/sessions", fixture.token))
+              .status == 404);
+    std::optional<HttpResponse> refused = fixture.mux->upgrade_refusal(upgrade);
+    REQUIRE(refused);
+    CHECK(refused->status == 401);
+
+    fixture.mux->mount_machine(sessions);
+    // Unpaired: 401 for the listing and the upgrade alike -- no upgrade.
+    CHECK(fixture.mux->dispatch(request("GET", "/v1/harness/machine/sessions")).status == 401);
+    refused = fixture.mux->upgrade_refusal(upgrade);
+    REQUIRE(refused);
+    CHECK(refused->status == 401);
+    CHECK(refused->headers.at("WWW-Authenticate").find("apogee-harness") != std::string::npos);
+    upgrade.headers["authorization"] = "Bearer " + fixture.token + "x";
+    CHECK(fixture.mux->upgrade_refusal(upgrade)->status == 401);
+    // A page's forged upgrade is the request gate's 403, as any request is.
+    HttpRequest forged = upgrade;
+    forged.headers["origin"] = "https://evil.example";
+    CHECK(fixture.mux->upgrade_refusal(forged)->status == 403);
+
+    // Paired: the upgrade may go on, and the listing answers.
+    upgrade.headers["authorization"] = "Bearer " + fixture.token;
+    CHECK_FALSE(fixture.mux->upgrade_refusal(upgrade).has_value());
+    const HttpResponse listing =
+        fixture.mux->dispatch(request("GET", "/v1/harness/machine/sessions", fixture.token));
+    REQUIRE(listing.status == 200);
+    CHECK(parsed(listing)["sessions"].empty());
+    CHECK(listing.body.find(fixture.token) == std::string::npos);
+    // The route without an upgrade is no WebSocket: 426, saying so.
+    const HttpResponse plain =
+        fixture.mux->dispatch(request("GET", "/v1/harness/machine", fixture.token));
+    CHECK(plain.status == 426);
+    CHECK(plain.headers.at("Upgrade") == "websocket");
+    // An upgrade to any other path is no machine session.
+    HttpRequest elsewhere = upgrade;
+    elsewhere.path = "/v1/harness/device";
+    CHECK(fixture.mux->upgrade_refusal(elsewhere)->status == 404);
+    // Never listed on the public plane.
+    CHECK(fixture.mux->dispatch(request("GET", "/v1/sessions")).body.find("machine") ==
+          std::string::npos);
+
+    bool machine = false;
+    bool listed = false;
+    for (const apogee::httpserver::RouteSpec& route : Mux::routes()) {
+        machine = machine || (route.pattern == "/v1/harness/machine" && route.harness);
+        listed = listed || (route.pattern == "/v1/harness/machine/sessions" && route.harness);
+    }
+    CHECK(machine);
+    CHECK(listed);
 }

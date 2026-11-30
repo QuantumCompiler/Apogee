@@ -31,6 +31,7 @@ apogee serve --all-backends --rag notes        # every servable backend, retriev
 | `--session-ttl MINUTES` | How long a server-side session may sit idle before it leaves memory (default 60; 0 keeps them). |
 | `--tls auto\|on\|off` | TLS on the listener (59a, 2026-11-29). `auto`, the default, speaks TLS on a non-loopback bind and plain HTTP on loopback; `on` forces TLS on loopback too; `off` serves plain HTTP for an operator whose proxy terminates TLS in front, and on a non-loopback bind **the harness plane is then not mounted**, so a device credential never crosses plain HTTP off the machine. See [TLS and the pin](#tls-and-the-pin). |
 | `--tls-cert PATH` / `--tls-key PATH` | Present this certificate and key in place of the self-signed identity — both or neither, the flags winning over the config's `serve.tls_cert`/`serve.tls_key`. A key readable beyond its owner is refused, naming `chmod 600`. |
+| `--workspace DIR` | A folder a paired device's [machine session](#get-v1harnessmachine) may run in, and anything below it (59b, 2026-11-29). Repeatable; by default the folder `serve` starts in, and the first is a session's own when it names none. A folder that is not one is refused at the start. |
 | `--devices-only` | Put the inference plane behind the [device gate](#the-harness-plane) too: a stock OpenAI client then sends a paired device's token as its API key (its usual `Authorization: Bearer`). Off by default; refused with `--tls off` on a non-loopback bind, which mounts no gate. |
 
 The server serves **one inference at a time**. A second chat request waits for
@@ -187,6 +188,54 @@ identity to bind a pairing to.
 
 The calling device's own view: `{"object":"device","name","kind","paired_at","last_seen"}`.
 `last_seen` is kept in memory and reaches the registry at most once a minute.
+
+### `GET /v1/harness/machine`
+
+*(59b, 2026-11-29.)* **The machine mode over the network**: upgraded to a
+WebSocket, a paired device's connection to a session of `apogee chat` or
+`execute` that `serve` runs as a child -- the stdio machine mode's own events
+and lines, under the same schema, one WebSocket text message per JSONL line
+([machine-mode.md → Two transports](machine-mode.md#two-transports-the-machine-mode-over-the-network)).
+The upgrade is gated **before the protocol switches**: the request gate's
+`403`, then the device gate's `401` for anything but a paired device's
+`Authorization: Bearer apd_…`, so nothing is upgraded for an unpaired caller,
+on loopback too. Over a non-loopback bind it is `wss://`, under the pin. A
+request for this path that asks for no upgrade is `426` with `Upgrade:
+websocket`.
+
+A connection's first line is a `net_connect`: `"session":"new"` with
+`command` (`chat` or `execute`) and the launch options `model`, `suite`,
+`private`, `permission_mode` (never `bypass`) and `cwd` (under a
+`--workspace`); a live session's id to attach; a saved chat's id to resume
+it; and `after`, the last `seq` the device holds, to replay what it missed.
+Every event relayed carries `seq`; `net_connected`, `net_replay_gap`,
+`net_answered` and `net_refused` are the network's own. **Permission and
+question cards are answered on the device** -- the first device's answer is
+taken -- and a question nobody is attached for waits, listed below. A drop
+never ends the session; `net_end` does. Until 59c, **one live network session
+at a time** per server: a second `"new"` is refused by name, and attaching to
+the live one always works. The server pings every 15 s and drops a connection
+that misses two pongs; a device revoked while attached is told `net_refused`
+(`device revoked`) and closed, the session running on.
+
+The session's child is the binary's own, under `serve`'s root, holding its
+three pipes and no socket; the device's name, never its token, is what
+`serve -v` logs, and nothing of a private chat.
+
+### `GET /v1/harness/machine/sessions`
+
+*(59b.)* Every live network session, for a device choosing one to attach to
+or answering a question nobody is attached for:
+
+```json
+{"object":"list","sessions":[{"id":"20261129-101500-a1b2","command":"chat","state":"waiting","devices":[],"last_seq":42,"question":{"kind":"permission","tool":"write_file","target":"notes/todo.md","header":"Permission","seq":42}}]}
+```
+
+`state` is `running`, `waiting` (a question outstanding) or `idle`;
+`devices` names the attached devices; `private: true` marks a private chat;
+`question` is there while one waits. On the harness plane only: **a waiting
+question, which can hold a path, a command or a diff, is never listed on the
+open `GET /v1/sessions`**.
 
 ## Errors
 
@@ -1879,5 +1928,9 @@ after a successful ingest, the twin of `apogee embed ingest --graph`.
   type, with a 400 that says why. The refusal is about credentials, not
   runtimes: a local `mlx` entry is served like a `llamacpp` one, its driver a
   child of the server over pipes that holds no socket.
+- **It does not answer a permission prompt on the inference plane.** A
+  served request has nobody to ask, so `ask` is deny there. *Since 59b
+  (2026-11-29)* a paired device's [machine session](#get-v1harnessmachine)
+  is the door for that: its cards are answered on the device.
 - **It does not run tools the client defines.** The loop is the server's; a
   request with `tools` is refused rather than silently ignored.

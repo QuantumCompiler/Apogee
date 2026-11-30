@@ -13,7 +13,10 @@
 #include <thread>
 #include <utility>
 
+#include "httpserver/device_auth.h"
 #include "httpserver/http_types.h"
+#include "httpserver/machine_link.h"
+#include "httpserver/machine_sessions.h"
 #include "httpserver/shutdown.h"
 #include "platform/platform.h"
 #include "tls/identity.h"
@@ -84,6 +87,155 @@ void apply(HttpResponse out, httplib::Response& response) {
     if (!out.body.empty()) {
         response.set_content(out.body, out.content_type);
     }
+}
+
+/// The machine mode over the network's WebSocket (59b).
+constexpr std::string_view kMachinePath = "/v1/harness/machine";
+/// How often a connection is pinged, and how many missed pongs drop it: a
+/// phone that left the network is detached in well under a minute, and its
+/// session runs on.
+constexpr std::chrono::seconds kPingInterval{15};
+constexpr int kMaxMissedPongs = 2;
+/// The most a device that stopped reading may have queued before its
+/// connection is dropped -- it comes back from its cursor.
+constexpr std::size_t kMaxBacklog = std::size_t{32} * 1024 * 1024;
+/// A WebSocket close reason is at most 123 bytes.
+constexpr std::size_t kMaxCloseReason = 123;
+
+bool asks_upgrade(const httplib::Request& request) {
+    return lower(request.get_header_value("Upgrade")).find("websocket") != std::string::npos;
+}
+
+/// One paired device's connection over the upgraded socket: one text message
+/// per JSONL line. Lines out go through a `QueuedSender`, so the relay never
+/// waits on the device; the close is done by the connection's own thread, in
+/// `receive`, after what was queued before it has gone.
+class WebSocketLink final : public MachineLink {
+public:
+    WebSocketLink(httplib::ws::WebSocket& socket, const DeviceGate& gate, HttpRequest request,
+                  std::string device)
+        : socket_{socket},
+          gate_{gate},
+          request_{std::move(request)},
+          device_{std::move(device)},
+          sender_{[this](const std::string& line) { return socket_.send(line); }, kMaxBacklog,
+                  [this] { close("this device stopped reading -- reconnect from your cursor"); }} {}
+
+    bool send(std::string_view line) override {
+        {
+            const std::lock_guard lock{mutex_};
+            if (closing_) {
+                return false;
+            }
+        }
+        return sender_.push(line);
+    }
+
+    LinkRead receive(std::string& line, std::chrono::milliseconds timeout) override {
+        {
+            const std::lock_guard lock{mutex_};
+            if (closing_) {
+                return LinkRead::Closed;
+            }
+        }
+        if (shutdown_requested() || !socket_.is_open()) {
+            return LinkRead::Closed;
+        }
+        socket_.set_read_timeout(timeout);
+        switch (socket_.read(line)) {
+            case httplib::ws::ReadResult::Text:
+                return LinkRead::Line;
+            case httplib::ws::ReadResult::Timeout:
+                return LinkRead::Timeout;
+            case httplib::ws::ReadResult::Binary:
+                (void)send(
+                    R"({"type":"net_refused","reason":"a line is a text message, not binary"})");
+                return LinkRead::Timeout;
+            case httplib::ws::ReadResult::Fail:
+                break;
+        }
+        return LinkRead::Closed;
+    }
+
+    void close(std::string_view reason) override {
+        const std::lock_guard lock{mutex_};
+        if (!closing_) {
+            closing_ = true;
+            reason_ = std::string{reason.substr(0, kMaxCloseReason)};
+        }
+    }
+
+    [[nodiscard]] std::string device() const override {
+        return device_;
+    }
+
+    [[nodiscard]] bool admitted() override {
+        return gate_.admit(request_).has_value();
+    }
+
+    /// On the connection's own thread, as its handler returns: what was
+    /// queued goes, then the close frame with its reason.
+    void finish() {
+        sender_.drain(std::chrono::seconds{2});
+        sender_.stop();
+        std::string reason;
+        {
+            const std::lock_guard lock{mutex_};
+            reason = reason_.empty() ? std::string{"connection closed"} : reason_;
+        }
+        if (socket_.is_open()) {
+            socket_.close(httplib::ws::CloseStatus::Normal, reason);
+        }
+    }
+
+private:
+    httplib::ws::WebSocket& socket_;
+    const DeviceGate& gate_;
+    HttpRequest request_;
+    std::string device_;
+    std::mutex mutex_;
+    bool closing_ = false;
+    std::string reason_;
+    QueuedSender sender_;
+};
+
+/// Mounts the machine mode's WebSocket (59b): its upgrade gated before the
+/// protocol switches -- the request gate and the device gate, `401` with no
+/// upgrade for an unpaired caller -- then each connection served by the
+/// relay on its own thread.
+void mount_machine(httplib::Server& server, Mux& mux) {
+    server.set_pre_routing_handler([&mux](const httplib::Request& request,
+                                          httplib::Response& response) {
+        if (!asks_upgrade(request)) {
+            return httplib::Server::HandlerResponse::Unhandled;
+        }
+        const HttpRequest translated = translate(request);
+        const std::optional<HttpResponse> refusal = request.path == kMachinePath
+                                                        ? mux.upgrade_refusal(translated)
+                                                        : std::optional{mux.dispatch(translated)};
+        if (!refusal.has_value()) {
+            return httplib::Server::HandlerResponse::Unhandled;
+        }
+        apply(*refusal, response);
+        return httplib::Server::HandlerResponse::Handled;
+    });
+    server.WebSocket(std::string{kMachinePath}, [&mux](const httplib::Request& request,
+                                                       httplib::ws::WebSocket& socket) {
+        const HttpRequest translated = translate(request);
+        const DeviceGate* gate = mux.device_gate();
+        MachineSessions* sessions = mux.machine_sessions();
+        const std::optional<secrets::DeviceView> device =
+            gate == nullptr ? std::nullopt : gate->admit(translated);
+        if (sessions == nullptr || !device.has_value()) {
+            socket.close(httplib::ws::CloseStatus::PolicyViolation, "device revoked");
+            return;
+        }
+        WebSocketLink link{socket, *gate, translated, device->name};
+        sessions->serve(link);
+        link.finish();
+    });
+    server.set_websocket_ping_interval(kPingInterval);
+    server.set_websocket_max_missed_pongs(kMaxMissedPongs);
 }
 
 }  // namespace
@@ -170,6 +322,9 @@ void run_server(Mux& mux, Handler& handler, const ServeOptions& options) {
     const auto dispatch = [&mux](const httplib::Request& request, httplib::Response& response) {
         apply(mux.dispatch(translate(request)), response);
     };
+    if (mux.machine_sessions() != nullptr && mux.harness_mounted()) {
+        mount_machine(server, mux);
+    }
     server.Get(".*", dispatch);
     server.Post(".*", dispatch);
     server.Put(".*", dispatch);
@@ -235,6 +390,11 @@ void run_server(Mux& mux, Handler& handler, const ServeOptions& options) {
         while (!sweep_signal.wait_for(lock, interval, [&] { return sweep_stop; })) {
             lock.unlock();
             (void)handler.sessions().evict_idle(options.session_ttl);
+            // A network machine session idles out the same way, never one
+            // running a turn or waiting on a question (59b).
+            if (MachineSessions* machine = mux.machine_sessions()) {
+                (void)machine->evict_idle(options.session_ttl);
+            }
             lock.lock();
         }
     }};

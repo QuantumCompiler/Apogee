@@ -11,6 +11,8 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <system_error>
 #include <vector>
 
 #include "agent/tool.h"
@@ -21,6 +23,7 @@
 #include "cli/helpers.h"
 #include "cli/permissions.h"
 #include "cli/tool_vectors.h"
+#include "cli/tui_child.h"
 #include "contracts/config.h"
 #include "contracts/errors.h"
 #include "contracts/paths.h"
@@ -33,12 +36,15 @@
 #include "httpserver/device_auth.h"
 #include "httpserver/handler.h"
 #include "httpserver/jobs.h"
+#include "httpserver/machine_sessions.h"
 #include "httpserver/mux.h"
 #include "httpserver/serve.h"
 #include "logger/operational.h"
 #include "mcp/registry.h"
 #include "mcp/types.h"
 #include "operations/suites.h"
+#include "platform/child_process.h"
+#include "platform/platform.h"
 #include "secrets/devices.h"
 #include "tls/identity.h"
 #include "tools/todo.h"
@@ -71,6 +77,9 @@ struct ServeFlags {
     std::string tls_cert;
     std::string tls_key;
     bool devices_only = false;
+    /// The folders a network machine session may run in (59b); empty, the
+    /// folder serve started in.
+    std::vector<std::string> workspaces;
 };
 
 /// The `--tls` words, in the order help lists them.
@@ -272,6 +281,12 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
     cmd->add_flag("--devices-only", flags->devices_only,
                   "Put the inference plane behind the device gate too: a client sends a paired "
                   "device's token as its API key");
+
+    cmd->add_option("--workspace", flags->workspaces,
+                    "A folder a paired device's machine session may run in, and below it "
+                    "(repeatable; default the folder serve starts in, the first being a "
+                    "session's own when it names none)")
+        ->type_name(kPathValue);
 
     cmd->callback([&context, flags]() {
         harness::Config config;
@@ -499,6 +514,35 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         if (harness_mounted) {
             mux.mount_harness(gate);
         }
+        // The machine mode over the network (59b): each session a child of
+        // this binary's own chat or execute, under this root, in a folder a
+        // --workspace names.
+        std::vector<std::filesystem::path> workspaces;
+        for (const std::string& folder : flags->workspaces) {
+            std::error_code code;
+            const std::filesystem::path real = std::filesystem::canonical(folder, code);
+            if (code || !std::filesystem::is_directory(real)) {
+                fail_user("--workspace " + folder + " is not a folder on this machine");
+            }
+            workspaces.push_back(real);
+        }
+        if (workspaces.empty()) {
+            workspaces.push_back(std::filesystem::current_path());
+        }
+        const bool machine_served = harness_mounted && platform::supports_child_processes();
+        httpserver::MachineSessionsOptions machine_options;
+        machine_options.child = self_command(context, platform::executable_path(), {});
+        machine_options.workspaces = workspaces;
+        if (flags->verbose) {
+            machine_options.on_log = [](std::string_view line) {
+                std::cerr << "apogee serve: " << line << "\n";
+            };
+        }
+        httpserver::MachineSessions machine{std::move(machine_options)};
+        if (machine_served) {
+            mux.mount_machine(machine);
+        }
+
         if (flags->devices_only) {
             if (!harness_mounted) {
                 fail_user(
@@ -590,6 +634,17 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         if (harness_mounted) {
             note(std::string{"/v1/harness enabled -- paired devices only"} +
                  (flags->devices_only ? ", and the inference plane too (--devices-only)" : ""));
+            if (machine_served) {
+                std::string listed;
+                for (const std::filesystem::path& folder : workspaces) {
+                    listed += (listed.empty() ? "" : ", ") + folder.string();
+                }
+                note("machine sessions over /v1/harness/machine, one at a time -- in " + listed);
+            } else {
+                note(
+                    "machine sessions are not served: this platform cannot start a session's "
+                    "child yet");
+            }
         } else {
             note(
                 "--tls off on a non-loopback bind: plain HTTP, so the harness plane is not "
@@ -605,9 +660,13 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         try {
             httpserver::run_server(mux, handler, serve_options);
         } catch (const std::runtime_error& e) {
+            machine.end_all();
             logger::log(logger::Level::Error, "serve", e.what());
             fail_user(e.what());
         }
+        // Every network session ends as a closed stdin ends it: a waiting
+        // question's turn rolled back, the saved chat resumable.
+        machine.end_all();
         logger::log(logger::Level::Info, "serve", "stopped");
         note("stopped");
     });

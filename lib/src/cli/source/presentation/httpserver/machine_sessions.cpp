@@ -1,0 +1,944 @@
+#include "httpserver/machine_sessions.h"
+
+#include <algorithm>
+#include <condition_variable>
+#include <cstdint>
+#include <deque>
+#include <iomanip>
+#include <optional>
+#include <set>
+#include <sstream>
+#include <system_error>
+#include <thread>
+#include <utility>
+
+#include "contracts/suggested_command.h"
+#include "tls/identity.h"
+
+namespace apogee::httpserver {
+
+namespace {
+
+using Ordered = nlohmann::ordered_json;
+
+/// The most of a child's stderr kept: its last line is what a refused
+/// launch says.
+constexpr std::size_t kTailBytes = std::size_t{8} * 1024;
+/// How long one read of the child waits before it looks again.
+constexpr std::chrono::milliseconds kSlice{100};
+/// How long one read of a link waits before `serve` looks again.
+constexpr std::chrono::milliseconds kLinkSlice{250};
+/// What a minted id of a session with no chat begins with.
+constexpr std::string_view kPrivatePrefix = "private-";
+
+[[nodiscard]] std::string dump(const Ordered& line) {
+    return line.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+}
+
+/// One of the network transport's own events (`machine/protocol`'s
+/// `kNetworkOutbound`), its `type` first.
+[[nodiscard]] Ordered net_event(std::string_view type) {
+    Ordered event = Ordered::object();
+    event["type"] = std::string{type};
+    return event;
+}
+
+[[nodiscard]] std::string refused_line(std::string_view reason, std::string_view line_id = {}) {
+    Ordered event = net_event("net_refused");
+    event["reason"] = std::string{reason};
+    if (!line_id.empty()) {
+        event["line_id"] = std::string{line_id};
+    }
+    return dump(event);
+}
+
+/// The child's line with `"seq":N` added last, its own bytes otherwise kept:
+/// never re-serialised, so the network reads exactly what stdio reads.
+[[nodiscard]] std::string with_seq(std::string_view line, std::int64_t seq) {
+    while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) {
+        line.remove_suffix(1);
+    }
+    if (line.empty() || line.back() != '}') {
+        return std::string{line};
+    }
+    std::string_view head = line.substr(0, line.size() - 1);
+    std::string_view inner = head;
+    while (!inner.empty() && (inner.back() == ' ' || inner.back() == '\t')) {
+        inner.remove_suffix(1);
+    }
+    const bool empty_object = !inner.empty() && inner.back() == '{';
+    return std::string{head} + (empty_object ? "" : ",") + "\"seq\":" + std::to_string(seq) + "}";
+}
+
+[[nodiscard]] std::string string_field(const nlohmann::json& object, std::string_view key) {
+    const auto found = object.find(std::string{key});
+    return found != object.end() && found->is_string() ? found->get<std::string>() : std::string{};
+}
+
+/// What a new session is named until its child names its chat.
+constexpr std::string_view kNewPrefix = "net-";
+
+[[nodiscard]] std::string mint_id(std::string_view prefix) {
+    const std::string bytes = tls::random_bytes(6);
+    std::ostringstream out;
+    out << prefix << std::hex << std::setfill('0');
+    for (const char byte : bytes) {
+        out << std::setw(2) << static_cast<unsigned>(static_cast<unsigned char>(byte));
+    }
+    return out.str();
+}
+
+[[nodiscard]] std::filesystem::path canonical_or_empty(const std::filesystem::path& path) {
+    std::error_code code;
+    std::filesystem::path out = std::filesystem::canonical(path, code);
+    return code ? std::filesystem::path{} : out;
+}
+
+}  // namespace
+
+bool under_workspace(const std::filesystem::path& cwd,
+                     const std::vector<std::filesystem::path>& workspaces) {
+    const std::filesystem::path real = canonical_or_empty(cwd);
+    if (real.empty()) {
+        return false;
+    }
+    for (const std::filesystem::path& workspace : workspaces) {
+        const std::filesystem::path root = canonical_or_empty(workspace);
+        if (root.empty()) {
+            continue;
+        }
+        auto inner = real.begin();
+        bool inside = true;
+        for (auto part = root.begin(); part != root.end(); ++part, ++inner) {
+            if (inner == real.end() || *inner != *part) {
+                inside = false;
+                break;
+            }
+        }
+        if (inside) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// One live network session: its child, its numbered log, and the devices
+/// attached to it.
+class NetworkSession {
+public:
+    enum class State : std::uint8_t { Running, Waiting, Idle };
+
+    NetworkSession(std::string id, std::string command, bool private_chat,
+                   std::unique_ptr<platform::ChildProcess> child,
+                   const MachineSessionsOptions& options)
+        : id_{std::move(id)},
+          command_{std::move(command)},
+          private_{private_chat},
+          options_{options},
+          child_{std::move(child)},
+          last_activity_{std::chrono::steady_clock::now()} {
+        stderr_reader_ = std::thread{[this] { drain_stderr(); }};
+        reader_ = std::thread{[this] { read_events(); }};
+    }
+
+    ~NetworkSession() {
+        end();
+        if (child_->wait_for_exit(std::chrono::seconds{10}) == std::nullopt) {
+            child_->terminate();
+        }
+        if (reader_.joinable()) {
+            reader_.join();
+        }
+        if (stderr_reader_.joinable()) {
+            stderr_reader_.join();
+        }
+    }
+
+    NetworkSession(const NetworkSession&) = delete;
+    NetworkSession& operator=(const NetworkSession&) = delete;
+    NetworkSession(NetworkSession&&) = delete;
+    NetworkSession& operator=(NetworkSession&&) = delete;
+
+    /// Waits for the child's `session` event; false, with `why`, when it
+    /// ended first or said nothing in time.
+    bool wait_open(std::chrono::milliseconds timeout, std::string& why) {
+        std::unique_lock lock{mutex_};
+        if (!changed_.wait_for(lock, timeout, [this] { return opened_ || ended_; })) {
+            why =
+                "it said nothing in " +
+                std::to_string(std::chrono::duration_cast<std::chrono::seconds>(timeout).count()) +
+                " s";
+            lock.unlock();
+            child_->terminate();
+            return false;
+        }
+        if (opened_) {
+            return true;
+        }
+        lock.unlock();
+        why = last_stderr_line();
+        if (why.empty()) {
+            why = "it ended before it opened";
+        }
+        return false;
+    }
+
+    [[nodiscard]] std::string id() {
+        const std::lock_guard lock{mutex_};
+        return id_;
+    }
+
+    [[nodiscard]] bool is_private() const noexcept {
+        return private_;
+    }
+
+    [[nodiscard]] bool ended() {
+        const std::lock_guard lock{mutex_};
+        return ended_;
+    }
+
+    /// Replays from `after` and attaches `link`, as one step: no live event
+    /// can fall between the replay and the first live one.
+    void attach(MachineLink& link, std::optional<std::int64_t> after) {
+        const std::lock_guard lock{mutex_};
+        last_activity_ = std::chrono::steady_clock::now();
+        const std::int64_t cursor = after.value_or(0);
+        const std::int64_t first_kept = log_.empty() ? next_seq_ : log_.front().seq;
+        const std::int64_t from = std::max<std::int64_t>(cursor + 1, 2);
+        if (from < first_kept && from < next_seq_) {
+            (void)link.send(session_text_);
+            Ordered gap = net_event("net_replay_gap");
+            gap["from"] = from;
+            gap["to"] = first_kept - 1;
+            if (!private_) {
+                gap["read"] = harness::render(harness::SuggestedCommand{
+                    .verbs = {"chats", "show"},
+                    .parts = {harness::operand(id_),
+                              harness::option("--output-format", std::string{"json"})}});
+            }
+            (void)link.send(dump(gap));
+        } else if (cursor < 1) {
+            (void)link.send(session_text_);
+        }
+        for (const Entry& entry : log_) {
+            if (entry.seq > cursor) {
+                (void)link.send(entry.text);
+            }
+        }
+        if (std::ranges::find(links_, &link) == links_.end()) {
+            links_.push_back(&link);
+        }
+        Ordered connected = net_event("net_connected");
+        connected["session"] = id_;
+        connected["command"] = command_;
+        connected["state"] = state_name();
+        connected["last_seq"] = next_seq_ - 1;
+        connected["device"] = link.device();
+        nlohmann::json devices = nlohmann::json::array();
+        for (MachineLink* attached : links_) {
+            devices.push_back(attached->device());
+        }
+        connected["devices"] = devices;
+        (void)link.send(dump(connected));
+    }
+
+    void detach(MachineLink& link) {
+        const std::lock_guard lock{mutex_};
+        std::erase(links_, &link);
+        if (question_.has_value() && question_->owner == &link) {
+            question_->owner = nullptr;
+        }
+        last_activity_ = std::chrono::steady_clock::now();
+    }
+
+    /// A session line from an attached device, `line_id` already taken off.
+    void take(MachineLink& link, const Ordered& line, const std::string& line_id) {
+        const std::lock_guard lock{mutex_};
+        last_activity_ = std::chrono::steady_clock::now();
+        if (!line_id.empty()) {
+            if (seen_ids_.contains(line_id)) {
+                return;  // a resend after a reconnect
+            }
+            seen_ids_.insert(line_id);
+            id_order_.push_back(line_id);
+            while (id_order_.size() > options_.line_ids_kept) {
+                seen_ids_.erase(id_order_.front());
+                id_order_.pop_front();
+            }
+        }
+        const std::string type = line.value("type", "");
+        const std::string text = dump(line);
+        if (type == "cancel") {
+            write_child(text);
+            return;
+        }
+        if (type == "answer") {
+            answer(link, text);
+            return;
+        }
+        if (open_turn_) {
+            // A line the child read while a question waits would be dropped
+            // there: held until the turn ends, then written in order.
+            held_.push_back(text);
+            return;
+        }
+        write_line(type, text);
+    }
+
+    /// `net_end`, `serve` stopping, or an eviction: the child's stdin
+    /// closed, as any driver ends machine mode.
+    void end() {
+        const std::lock_guard lock{mutex_};
+        if (ending_) {
+            return;
+        }
+        ending_ = true;
+        held_.clear();
+        child_->close_stdin();
+    }
+
+    [[nodiscard]] nlohmann::json listed() {
+        const std::lock_guard lock{mutex_};
+        nlohmann::json out = nlohmann::json::object();
+        out["id"] = id_;
+        out["command"] = command_;
+        out["state"] = state_name();
+        nlohmann::json devices = nlohmann::json::array();
+        for (MachineLink* link : links_) {
+            devices.push_back(link->device());
+        }
+        out["devices"] = devices;
+        out["last_seq"] = next_seq_ - 1;
+        if (private_) {
+            out["private"] = true;
+        }
+        if (question_.has_value()) {
+            out["question"] = nlohmann::json{{"kind", question_->kind},
+                                             {"tool", question_->tool},
+                                             {"target", question_->target},
+                                             {"header", question_->header},
+                                             {"seq", question_->seq}};
+        }
+        return out;
+    }
+
+    [[nodiscard]] bool evictable(std::chrono::minutes ttl,
+                                 std::chrono::steady_clock::time_point now) {
+        const std::lock_guard lock{mutex_};
+        return !ended_ && !ending_ && links_.empty() && !open_turn_ && !question_.has_value() &&
+               now - last_activity_ >= ttl;
+    }
+
+    void wait_ended(std::chrono::milliseconds budget) {
+        std::unique_lock lock{mutex_};
+        if (!changed_.wait_for(lock, budget, [this] { return ended_; })) {
+            lock.unlock();
+            child_->terminate();
+        }
+    }
+
+private:
+    struct Entry {
+        std::int64_t seq = 0;
+        std::string text{};
+        std::optional<std::int64_t> turn{};
+    };
+
+    struct Question {
+        std::int64_t seq = 0;
+        std::size_t remaining = 1;
+        MachineLink* owner = nullptr;
+        std::string kind{};
+        std::string tool{};
+        std::string target{};
+        std::string header{};
+    };
+
+    [[nodiscard]] std::string state_name() const {
+        if (question_.has_value()) {
+            return "waiting";
+        }
+        return open_turn_ ? "running" : "idle";
+    }
+
+    /// Under `mutex_`.
+    void write_child(const std::string& text) {
+        if (!ending_) {
+            (void)child_->write_stdin(text + "\n");
+        }
+    }
+
+    /// Under `mutex_`: a line written now, a `user` line opening a turn.
+    void write_line(const std::string& type, const std::string& text) {
+        if (type == "user") {
+            open_turn_ = true;
+        }
+        write_child(text);
+    }
+
+    /// Under `mutex_`: the held lines, in order, until one opens a turn.
+    void flush_held() {
+        while (!held_.empty() && !open_turn_) {
+            const std::string text = std::move(held_.front());
+            held_.pop_front();
+            const nlohmann::json parsed = nlohmann::json::parse(text, nullptr, false);
+            write_line(parsed.is_object() ? string_field(parsed, "type") : std::string{}, text);
+        }
+    }
+
+    /// Under `mutex_`: an `answer` -- the first device's taken, every other
+    /// device told `net_answered`.
+    void answer(MachineLink& link, const std::string& text) {
+        if (!question_.has_value()) {
+            if (answered_.has_value()) {
+                (void)deliver(link, *answered_);
+                return;
+            }
+            write_child(text);
+            return;
+        }
+        Question& question = *question_;
+        if (question.owner == nullptr && !taken_) {
+            question.owner = &link;
+            taken_ = true;
+            Ordered answered = net_event("net_answered");
+            answered["question_seq"] = question.seq;
+            answered["device"] = link.device();
+            answered_ = record(dump(answered), std::nullopt, /*parsed_line=*/false);
+        } else if (question.owner != &link) {
+            if (answered_.has_value()) {
+                (void)deliver(link, *answered_);
+            }
+            return;
+        }
+        write_child(text);
+        if (question.remaining > 1) {
+            --question.remaining;
+            return;
+        }
+        question_.reset();
+    }
+
+    /// Under `mutex_`: `text` logged with the next `seq` and sent to every
+    /// device attached; the line as sent.
+    std::string record(const std::string& text, std::optional<std::int64_t> turn,
+                       bool parsed_line) {
+        const std::int64_t seq = next_seq_++;
+        std::string numbered = parsed_line ? with_seq(text, seq) : text;
+        if (!parsed_line) {
+            nlohmann::ordered_json event = Ordered::parse(text);
+            event["seq"] = seq;
+            numbered = dump(event);
+        }
+        if (seq == 1 && session_text_.empty()) {
+            session_text_ = numbered;
+        } else {
+            log_.push_back(Entry{.seq = seq, .text = numbered, .turn = turn});
+            log_bytes_ += numbered.size();
+            trim();
+        }
+        std::vector<MachineLink*> refused;
+        for (MachineLink* link : links_) {
+            if (!deliver(*link, numbered)) {
+                refused.push_back(link);
+            }
+        }
+        for (MachineLink* link : refused) {
+            std::erase(links_, link);
+        }
+        return numbered;
+    }
+
+    /// Under `mutex_`: one line to one device, if it is still paired; a
+    /// revoked device is told so and closed.
+    bool deliver(MachineLink& link, const std::string& text) {
+        if (!link.admitted()) {
+            (void)link.send(refused_line("device revoked"));
+            link.close("device revoked");
+            if (options_.on_log) {
+                options_.on_log("device " + link.device() + " revoked while attached");
+            }
+            return false;
+        }
+        return link.send(text);
+    }
+
+    /// Under `mutex_`: past the cap, the oldest events go -- never the
+    /// `session` event (kept apart) nor one of the open turn.
+    void trim() {
+        while (log_bytes_ > options_.replay_bytes && !log_.empty()) {
+            const Entry& oldest = log_.front();
+            if (open_turn_ && oldest.turn.has_value() && *oldest.turn == current_turn_) {
+                return;
+            }
+            log_bytes_ -= oldest.text.size();
+            log_.pop_front();
+        }
+    }
+
+    void handle(const std::string& line) {
+        const nlohmann::json event = nlohmann::json::parse(line, nullptr, false);
+        const std::lock_guard lock{mutex_};
+        last_activity_ = std::chrono::steady_clock::now();
+        std::optional<std::int64_t> turn;
+        std::string type;
+        if (event.is_object()) {
+            type = string_field(event, "type");
+            const auto found = event.find("turn");
+            if (found != event.end() && found->is_number_integer()) {
+                turn = found->get<std::int64_t>();
+                current_turn_ = *turn;
+            }
+        }
+        if (type == "session" && !opened_) {
+            const std::string chat_id = string_field(event, "chat_id");
+            if (!private_ && !chat_id.empty()) {
+                id_ = chat_id;
+            }
+            opened_ = true;
+            changed_.notify_all();
+        }
+        if (type == "question") {
+            Question question;
+            question.seq = next_seq_;
+            question.kind = string_field(event, "kind");
+            question.tool = string_field(event, "tool");
+            question.target = string_field(event, "target");
+            const auto questions = event.find("questions");
+            if (questions != event.end() && questions->is_array() && !questions->empty()) {
+                question.remaining = questions->size();
+                if ((*questions)[0].is_object()) {
+                    question.header = string_field((*questions)[0], "header");
+                }
+            }
+            question_ = question;
+            answered_.reset();
+            taken_ = false;
+        }
+        (void)record(line, turn, /*parsed_line=*/true);
+        if (type == "result" || type == "error") {
+            open_turn_ = false;
+            question_.reset();
+            flush_held();
+        }
+    }
+
+    void read_events() {
+        std::string pending;
+        std::string chunk;
+        for (;;) {
+            const platform::ReadStatus status = child_->read_stdout(chunk, kSlice);
+            if (status == platform::ReadStatus::Data) {
+                pending += chunk;
+                for (std::size_t end = pending.find('\n'); end != std::string::npos;
+                     end = pending.find('\n')) {
+                    std::string line = pending.substr(0, end);
+                    pending.erase(0, end + 1);
+                    if (!line.empty()) {
+                        handle(line);
+                    }
+                }
+                continue;
+            }
+            if (status == platform::ReadStatus::Eof || status == platform::ReadStatus::Error) {
+                break;
+            }
+        }
+        if (!pending.empty()) {
+            handle(pending);
+        }
+        if (stderr_reader_.joinable()) {
+            stderr_reader_.join();
+        }
+        (void)child_->wait_for_exit(std::chrono::seconds{10});
+        const std::lock_guard lock{mutex_};
+        ended_ = true;
+        question_.reset();
+        held_.clear();
+        for (MachineLink* link : links_) {
+            link->close("the session ended");
+        }
+        links_.clear();
+        changed_.notify_all();
+    }
+
+    void drain_stderr() {
+        std::string chunk;
+        for (;;) {
+            const platform::ReadStatus status = child_->read_stderr(chunk, kSlice);
+            if (status == platform::ReadStatus::Data) {
+                const std::lock_guard lock{tail_mutex_};
+                tail_ += chunk;
+                if (tail_.size() > kTailBytes) {
+                    tail_.erase(0, tail_.size() - kTailBytes);
+                }
+                continue;
+            }
+            if (status == platform::ReadStatus::Eof || status == platform::ReadStatus::Error) {
+                return;
+            }
+        }
+    }
+
+    [[nodiscard]] std::string last_stderr_line() {
+        const std::lock_guard lock{tail_mutex_};
+        std::string_view tail{tail_};
+        while (!tail.empty() &&
+               (tail.back() == '\n' || tail.back() == '\r' || tail.back() == ' ')) {
+            tail.remove_suffix(1);
+        }
+        const std::size_t cut = tail.rfind('\n');
+        return std::string{cut == std::string_view::npos ? tail : tail.substr(cut + 1)};
+    }
+
+    std::string id_;
+    std::string command_;
+    bool private_ = false;
+    const MachineSessionsOptions& options_;
+    std::unique_ptr<platform::ChildProcess> child_;
+
+    std::mutex mutex_;
+    std::condition_variable changed_;
+    bool opened_ = false;
+    bool ended_ = false;
+    bool ending_ = false;
+    std::string session_text_;
+    std::deque<Entry> log_;
+    std::size_t log_bytes_ = 0;
+    std::int64_t next_seq_ = 1;
+    std::vector<MachineLink*> links_;
+    bool open_turn_ = false;
+    std::int64_t current_turn_ = 0;
+    std::optional<Question> question_;
+    /// The last question's `net_answered`, as logged, and whether a device
+    /// has taken it.
+    std::optional<std::string> answered_;
+    bool taken_ = false;
+    std::deque<std::string> held_;
+    std::set<std::string, std::less<>> seen_ids_;
+    std::deque<std::string> id_order_;
+    std::chrono::steady_clock::time_point last_activity_;
+
+    std::mutex tail_mutex_;
+    std::string tail_;
+
+    std::thread reader_;
+    std::thread stderr_reader_;
+};
+
+MachineSessions::MachineSessions(MachineSessionsOptions options) : options_{std::move(options)} {
+    if (!options_.start_child) {
+        options_.start_child = [](const platform::ChildCommand& command, std::string& error) {
+            return platform::start_child(command, error);
+        };
+    }
+}
+
+MachineSessions::~MachineSessions() {
+    end_all();
+}
+
+std::shared_ptr<NetworkSession> MachineSessions::find(const std::string& id) {
+    const std::lock_guard lock{mutex_};
+    std::erase_if(sessions_, [](const auto& entry) { return entry.second->ended(); });
+    const auto found = sessions_.find(id);
+    return found == sessions_.end() ? nullptr : found->second;
+}
+
+std::string MachineSessions::refuse_launch(const nlohmann::json& line, std::string& cwd) const {
+    for (const std::string_view key : {"command", "model", "suite", "permission_mode", "cwd"}) {
+        const auto found = line.find(std::string{key});
+        if (found != line.end() && !found->is_string()) {
+            return "net_connect: '" + std::string{key} + "' must be a string";
+        }
+    }
+    const auto is_private = line.find("private");
+    if (is_private != line.end() && !is_private->is_boolean()) {
+        return "net_connect: 'private' must be true or false";
+    }
+    const std::string command = string_field(line, "command");
+    if (!command.empty() && command != "chat" && command != "execute") {
+        return "net_connect: command must be chat or execute, not '" + command + "'";
+    }
+    if (string_field(line, "permission_mode") == "bypass") {
+        return "net_connect: permission_mode bypass is refused over the network -- nobody at the "
+               "server's keyboard can allow it; choose manual, accept-edits, plan or dont-ask";
+    }
+    if (options_.workspaces.empty()) {
+        return "this server names no workspace for a session to run in (serve --workspace)";
+    }
+    std::filesystem::path folder = string_field(line, "cwd");
+    if (folder.empty()) {
+        folder = options_.workspaces.front();
+    } else if (folder.is_relative()) {
+        folder = options_.workspaces.front() / folder;
+    }
+    if (!under_workspace(folder, options_.workspaces)) {
+        std::string listed;
+        for (const std::filesystem::path& workspace : options_.workspaces) {
+            listed += (listed.empty() ? "" : ", ") + workspace.string();
+        }
+        return "net_connect: cwd " + folder.string() +
+               " is not a folder under one serve --workspace names (" + listed + ")";
+    }
+    cwd = canonical_or_empty(folder).string();
+    return {};
+}
+
+void MachineSessions::connect(MachineLink& link, const nlohmann::json& line,
+                              std::shared_ptr<NetworkSession>& attached) {
+    const std::string requested = string_field(line, "session");
+    if (requested.empty()) {
+        (void)link.send(refused_line(
+            "net_connect needs a session: new, a live session's id, or a saved chat's id"));
+        return;
+    }
+    std::optional<std::int64_t> after;
+    if (const auto found = line.find("after"); found != line.end()) {
+        if (!found->is_number_integer() || found->get<std::int64_t>() < 0) {
+            (void)link.send(refused_line("net_connect: 'after' must be a seq, 0 or more"));
+            return;
+        }
+        after = found->get<std::int64_t>();
+    }
+    if (requested != "new") {
+        if (std::shared_ptr<NetworkSession> live = find(requested)) {
+            live->attach(link, after);
+            attached = std::move(live);
+            if (options_.on_log && !attached->is_private()) {
+                options_.on_log("device " + link.device() + " attached to " + requested);
+            }
+            return;
+        }
+        if (requested.starts_with(kPrivatePrefix)) {
+            (void)link.send(refused_line("a private chat is not saved, so " + requested +
+                                         " cannot be resumed -- start a new one"));
+            return;
+        }
+    }
+    std::string cwd;
+    if (const std::string refusal = refuse_launch(line, cwd); !refusal.empty()) {
+        (void)link.send(refused_line(refusal));
+        return;
+    }
+    {
+        const std::lock_guard lock{mutex_};
+        std::erase_if(sessions_, [](const auto& entry) { return entry.second->ended(); });
+        if (!sessions_.empty()) {
+            (void)link.send(
+                refused_line("one network session at a time on this server -- "
+                             "attach to " +
+                             sessions_.begin()->first + ", or end it"));
+            return;
+        }
+        if (starting_) {
+            (void)link.send(refused_line(
+                "one network session at a time on this server -- one is starting; attach to it "
+                "once it opens"));
+            return;
+        }
+        starting_ = true;
+    }
+    const auto done_starting = [this] {
+        const std::lock_guard lock{mutex_};
+        starting_ = false;
+    };
+
+    const std::string command =
+        string_field(line, "command").empty() ? std::string{"chat"} : string_field(line, "command");
+    const bool private_chat = line.value("private", false);
+    platform::ChildCommand child = options_.child;
+    child.arguments.push_back(command);
+    child.arguments.insert(child.arguments.end(), {"--input-format", "stream-json",
+                                                   "--output-format", "stream-json", "--tools"});
+    // Each option as `--flag=value`: a value can never be read as a flag.
+    if (const std::string model = string_field(line, "model"); !model.empty()) {
+        child.arguments.push_back("--model=" + model);
+    }
+    if (const std::string suite = string_field(line, "suite"); !suite.empty()) {
+        child.arguments.push_back("--suite=" + suite);
+    }
+    if (private_chat) {
+        child.arguments.emplace_back("--private");
+    }
+    if (const std::string mode = string_field(line, "permission_mode"); !mode.empty()) {
+        child.arguments.push_back("--permission-mode=" + mode);
+    }
+    if (requested != "new") {
+        child.arguments.push_back("--resume=" + requested);
+    }
+    child.working_directory = cwd;
+
+    std::string error;
+    std::unique_ptr<platform::ChildProcess> process = options_.start_child(child, error);
+    if (process == nullptr) {
+        done_starting();
+        (void)link.send(refused_line("the session could not start: " + error));
+        return;
+    }
+    // A new session is named by its chat once its child says `session`; a
+    // private one, which has none, keeps an id minted here.
+    const std::string first_id =
+        requested != "new" ? requested : mint_id(private_chat ? kPrivatePrefix : kNewPrefix);
+    auto session = std::make_shared<NetworkSession>(first_id, command, private_chat,
+                                                    std::move(process), options_);
+    std::string why;
+    if (!session->wait_open(options_.open_timeout, why)) {
+        done_starting();
+        (void)link.send(refused_line("the session could not start: " + why));
+        return;
+    }
+    const std::string id = session->id();
+    std::shared_ptr<NetworkSession> existing;
+    {
+        const std::lock_guard lock{mutex_};
+        starting_ = false;
+        const auto found = sessions_.find(id);
+        if (found != sessions_.end() && !found->second->ended()) {
+            existing = found->second;
+        } else {
+            sessions_[id] = session;
+        }
+    }
+    if (existing != nullptr) {
+        // A chat already live, resumed by its name: attached, never started
+        // twice. The second child ends having answered nothing.
+        session->end();
+        session = existing;
+    }
+    session->attach(link, after);
+    attached = std::move(session);
+    if (options_.on_log && !private_chat) {
+        options_.on_log("device " + link.device() + " started " + command + " " + id);
+    }
+}
+
+void MachineSessions::serve(MachineLink& link) {
+    std::shared_ptr<NetworkSession> attached;
+    std::string text;
+    while (!stopping_.load()) {
+        const LinkRead read = link.receive(text, kLinkSlice);
+        if (read == LinkRead::Closed) {
+            break;
+        }
+        if (read == LinkRead::Timeout) {
+            if (attached != nullptr && attached->ended()) {
+                attached.reset();
+            }
+            continue;
+        }
+        if (!link.admitted()) {
+            (void)link.send(refused_line("device revoked"));
+            link.close("device revoked");
+            break;
+        }
+        Ordered line = Ordered::parse(text, nullptr, false);
+        if (line.is_discarded() || !line.is_object() || !line.contains("type") ||
+            !line["type"].is_string()) {
+            (void)link.send(
+                refused_line("a line is one JSON object with a string type, as over stdio"));
+            continue;
+        }
+        std::string line_id;
+        if (const auto found = line.find("line_id"); found != line.end()) {
+            if (found->is_string()) {
+                line_id = found->get<std::string>();
+            }
+            line.erase("line_id");
+        }
+        const std::string type = line["type"].get<std::string>();
+        if (type == "net_connect") {
+            if (attached != nullptr) {
+                attached->detach(link);
+                attached.reset();
+            }
+            connect(link, nlohmann::json::parse(dump(line)), attached);
+            continue;
+        }
+        if (type == "net_leave") {
+            if (attached != nullptr) {
+                attached->detach(link);
+                attached.reset();
+            }
+            continue;
+        }
+        if (type == "net_end") {
+            if (attached == nullptr) {
+                (void)link.send(
+                    refused_line("net_end: this connection is attached to no session", line_id));
+                continue;
+            }
+            // Still attached: what the child says as it closes reaches the
+            // device, and its connection is closed when the session ends.
+            attached->end();
+            continue;
+        }
+        if (attached == nullptr || attached->ended()) {
+            attached.reset();
+            (void)link.send(refused_line(
+                "this connection is attached to no session -- send net_connect first", line_id));
+            continue;
+        }
+        attached->take(link, line, line_id);
+    }
+    if (attached != nullptr) {
+        attached->detach(link);
+    }
+}
+
+nlohmann::json MachineSessions::listing() {
+    std::vector<std::shared_ptr<NetworkSession>> live;
+    {
+        const std::lock_guard lock{mutex_};
+        std::erase_if(sessions_, [](const auto& entry) { return entry.second->ended(); });
+        for (const auto& [id, session] : sessions_) {
+            live.push_back(session);
+        }
+    }
+    nlohmann::json sessions = nlohmann::json::array();
+    for (const std::shared_ptr<NetworkSession>& session : live) {
+        sessions.push_back(session->listed());
+    }
+    return nlohmann::json{{"object", "list"}, {"sessions", std::move(sessions)}};
+}
+
+std::size_t MachineSessions::evict_idle(std::chrono::minutes ttl) {
+    return evict_idle(ttl, std::chrono::steady_clock::now());
+}
+
+std::size_t MachineSessions::evict_idle(std::chrono::minutes ttl,
+                                        std::chrono::steady_clock::time_point now) {
+    if (ttl.count() <= 0) {
+        return 0;
+    }
+    std::vector<std::shared_ptr<NetworkSession>> idle;
+    {
+        const std::lock_guard lock{mutex_};
+        for (const auto& [id, session] : sessions_) {
+            if (session->evictable(ttl, now)) {
+                idle.push_back(session);
+            }
+        }
+    }
+    for (const std::shared_ptr<NetworkSession>& session : idle) {
+        session->end();
+    }
+    return idle.size();
+}
+
+void MachineSessions::end_all(std::chrono::milliseconds budget) {
+    stopping_.store(true);
+    std::map<std::string, std::shared_ptr<NetworkSession>, std::less<>> sessions;
+    {
+        const std::lock_guard lock{mutex_};
+        sessions.swap(sessions_);
+    }
+    for (const auto& [id, session] : sessions) {
+        session->end();
+    }
+    for (const auto& [id, session] : sessions) {
+        session->wait_ended(budget);
+    }
+}
+
+}  // namespace apogee::httpserver

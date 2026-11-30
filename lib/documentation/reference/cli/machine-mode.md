@@ -53,7 +53,7 @@ document last (see [A long job's run](#a-long-jobs-run)) -- and since 55h
 One JSON object per line on stdout. Every object has a `type`.
 
 ```jsonl
-{"type":"session","protocol_version":1,"model":"claude-sonnet-5","chat_id":"20261024-120000-a1b2","next_turn":1,"capabilities":{"events":["session","thinking","…"],"accepts":["user","answer","attach","hello","cancel","detach","set","compact"],"tools":true,"ask":true,"schema":"2026-11-01"}}
+{"type":"session","protocol_version":1,"model":"claude-sonnet-5","chat_id":"20261024-120000-a1b2","next_turn":1,"capabilities":{"events":["session","thinking","…"],"accepts":["user","answer","attach","hello","cancel","detach","set","compact"],"tools":true,"ask":true,"schema":"2026-11-29"}}
 {"type":"thinking"}
 {"type":"thinking_delta","text":"…"}
 {"type":"memory","chats":1,"decisions":1,"sessions":[{"id":"20261019-142233-a1b2c3","name":"asyncio timeouts in the scraper","updated":"2026-10-19T14:40:02Z"}]}
@@ -401,7 +401,7 @@ diagnostics, as ever. Without the flag every verb prints exactly what it did
 before.
 
 ```jsonl
-{"type":"job","verb":"models pull","protocol_version":1,"schema":"2026-11-01"}
+{"type":"job","verb":"models pull","protocol_version":1,"schema":"2026-11-29"}
 {"type":"notice","text":"pulling org/model, then converting it to F16 and registering it"}
 {"type":"stage","index":1,"count":3,"label":"pull org/model's full weights","state":"started"}
 {"type":"bytes","done":67108864,"total":4971201024,"file":"model-00001-of-00002.safetensors","index":1,"count":4}
@@ -412,7 +412,7 @@ before.
 ```
 
 ```jsonl
-{"type":"job","verb":"video compose","protocol_version":1,"schema":"2026-11-01"}
+{"type":"job","verb":"video compose","protocol_version":1,"schema":"2026-11-29"}
 {"type":"notice","text":"plan: \"Tides\" -- 2 scenes, about 5.5 s of video"}
 {"type":"scene","scene":1,"scenes":2,"state":"speaking"}
 {"type":"ready","device":"mps","engine":"torch","scene":1}
@@ -429,7 +429,7 @@ before.
 ```
 
 ```jsonl
-{"type":"job","verb":"datasets pull","protocol_version":1,"schema":"2026-11-01"}
+{"type":"job","verb":"datasets pull","protocol_version":1,"schema":"2026-11-29"}
 {"type":"notice","text":"downloading 2 file(s), 1.2 MiB, into /Users/you/.apogee/training/datasets/raw/org--ds"}
 {"type":"bytes","done":524288,"total":1048576,"file":"data/train.jsonl","index":1,"count":2}
 …
@@ -511,7 +511,7 @@ as well as in the stream's `error`. Without the flag every verb prints exactly
 what it did before.
 
 ```jsonl
-{"type":"job","verb":"train pipeline run","protocol_version":1,"schema":"2026-11-01"}
+{"type":"job","verb":"train pipeline run","protocol_version":1,"schema":"2026-11-29"}
 {"type":"notice","text":"[pipeline] skills as pipe-20261025-120000: 2 stage(s), mlx on aaaaaaaaaaaa; no judge: unmatched items skip"}
 {"type":"stage","index":1,"count":2,"label":"a","state":"pending","pipeline_run_id":"pipe-20261025-120000"}
 {"type":"stage","index":2,"count":2,"label":"b","state":"pending","pipeline_run_id":"pipe-20261025-120000"}
@@ -528,7 +528,7 @@ what it did before.
 ```
 
 ```jsonl
-{"type":"job","verb":"train cycle run","protocol_version":1,"schema":"2026-11-01"}
+{"type":"job","verb":"train cycle run","protocol_version":1,"schema":"2026-11-29"}
 {"type":"pass","state":"collecting","text":"[cycle] directory: 1 file(s) in /Users/you/queue"}
 {"type":"pass","state":"merging","text":"[cycle] 12 example(s) from directory"}
 {"type":"pass","state":"training","text":"[cycle] pipeline cycle-20261025-030000 (nightly): 1 stage(s)"}
@@ -599,6 +599,11 @@ client's types from it, instead of transcribing this page:
 - **Optional is honest**: a field that may be absent — `usage`, a permission
   question's `kind`, every event's `turn` outside a driven chat — is not
   required, so generated types make it optional rather than zero.
+- **Both transports are in it** (59b): the network's own lines are
+  `#/$defs/event_net_*` and `#/$defs/line_net_*`, every event may carry
+  `seq` and every inbound line `line_id` -- optional, so a stdio stream
+  validates as it always did. A stdio session's `capabilities` announces none
+  of them: they are never on stdio ([Two transports](#two-transports-the-machine-mode-over-the-network)).
 - `x-apogee.schema` is the same date `capabilities.schema` announces; a host
   can compare the two to know its generated types match the binary it spawned.
 
@@ -1027,6 +1032,164 @@ A config `deny` refuses in every mode. `bypass` is chosen at launch, or by a
 `set` line in a session launched allowing it: in the terminal and the shell
 `/permission-mode bypass` asks the person once, and a machine-mode child has
 nobody to ask that of.
+
+## Two transports: the machine mode over the network
+
+*Since 59b (2026-11-29).* The protocol above has a second transport: a paired
+device's WebSocket to the person's own `apogee serve`. **One protocol**: the
+events a network device reads are the events a stdio driver reads, byte for
+byte, under the same schema; the lines it sends are the same lines. What the
+network adds is said here, and nothing of it reaches a stdio stream -- the
+stdio transport is unchanged, and `apogee chat`, `execute` and the Mac app
+over pipes never need a server.
+
+**Where.** `GET /v1/harness/machine` on `serve`'s port, upgraded to a
+WebSocket, on the harness plane ([http-api.md](http-api.md#the-harness-plane)):
+only a paired device's `Authorization: Bearer apd_…` is upgraded, on loopback
+too; any other caller gets 59a's `401` and the protocol never switches. Over a
+non-loopback bind it rides TLS (`wss://`), the device trusting the pin it paired
+with. **One WebSocket text message carries one JSONL line, with no newline.**
+A binary message is refused. The server pings every 15 seconds and drops a
+connection that misses two pongs; the session runs on.
+
+**A session is a served child.** It is `apogee chat` or `execute` in this
+mode, `--tools` on, a child of `serve` -- started the way `apogee acp` starts
+one, owned by `serve` and never by a connection -- so a turn outlives the
+connection that sent it. Its id is its `chat_id`: the chat `chats list` lists
+and `--resume` takes (a private chat, which has none, gets a `private-…` id).
+**One live network session at a time on a server** until 59c; attaching to it
+always works.
+
+### Connecting: `net_connect`
+
+The first line on a connection names the session:
+
+```jsonl
+{"type":"net_connect","session":"new","command":"chat","model":"claude","cwd":"/work/app"}
+{"type":"net_connect","session":"20261129-101500-a1b2","after":41}
+```
+
+- **`"session":"new"`** starts one: `command` `chat` (the default) or
+  `execute`, and an allow-list of launch options, each the flag it names --
+  `model` (`-m`), `suite`, `private` (`true` for a chat that writes nothing),
+  `permission_mode` (`bypass` is refused over the network: nobody at the
+  server's keyboard can allow it) and `cwd`, the folder it runs in, which must
+  sit under a folder `serve --workspace` names (the first workspace when
+  absent; by default the folder `serve` started in). A field it does not know
+  is ignored and never reaches the child. Server tools touch the server's files.
+- **A live session's id** attaches to it.
+- **A saved chat's id with no live child** resumes it, started as
+  `--resume <id>` -- execute's own resume, its notices and its fallbacks. A
+  chat already live is attached, never started twice. A private chat is
+  never saved, so it cannot be resumed.
+
+A launch the child refuses -- [the same refusals](#a-launch-refused) -- comes
+back as a `net_refused` carrying the child's own words, and the connection
+stays open for another `net_connect`.
+
+**The answer** is the replay, then `net_connected`: the session's events,
+`session` first, then live events as they come. `net_connected` says which
+session (`session`), its `command`, its `state` (`running`, `waiting` while a
+question is outstanding, `idle`), `last_seq`, this connection's `device` (its
+name in the registry, never its token) and every device attached
+(`devices`).
+
+### The cursor: `seq`, `after` and `net_replay_gap`
+
+On the network every event the session writes carries **`seq`**, its number
+in that session from 1 (the `session` event's is 1). A cursor is "the last
+`seq` I hold": a `net_connect` with `"after":N` replays every event from
+N+1 the server still keeps, once, then goes live. Without `after` it replays
+every event kept. Keep the highest `seq` you have drawn and reconnect with it
+after a drop -- a phone that changed networks loses nothing, and the turn in
+flight runs on, since a drop never closes the child's stdin.
+
+The log keeps the `session` event, every event of the open turn and the most
+recent turns, up to 8 MiB a session. A cursor older than that gets `session`,
+then a `net_replay_gap` -- `from` and `to`, the `seq`s it no longer has, and
+`read`, the read that holds those turns (`apogee chats show <id>
+--output-format json`; absent for a private chat) -- then the events it kept:
+
+```jsonl
+{"type":"net_replay_gap","from":2,"to":388,"read":"apogee chats show 20261129-101500-a1b2 --output-format json"}
+```
+
+A resumed session's earlier turns are a read, as over stdio: `chats show`
+(59d serves it over the network). The replay is the live session's events.
+
+### Lines from several devices: `line_id`, the hold, `net_answered`
+
+Several of the person's devices may attach at once; each gets every event.
+Their lines reach the child in arrival order -- **held while a turn runs**
+and written as it ends, so a line the child would drop while a question waits
+([the between-turns rule](#the-sessions-own-doors-detach-set-compact)) is
+never dropped. A `cancel` and an `answer` go at once.
+
+Any inbound line may carry **`line_id`**, an id the client chooses: the
+server drops a resend of an id it has seen in that session (the last 256),
+and removes `line_id` before the child reads the line. After a reconnect,
+resend what you are unsure of under the id you gave it.
+
+**A question takes the first answer.** The first device to send an `answer`
+for a `question` holds it (every answer that question needs, in order); every
+attached device then gets **`net_answered`** -- `question_seq`, the question's
+`seq`, and the `device` whose answer was taken -- and closes its card. It is
+in the session's log with a `seq` of its own, so a device that attaches later
+sees the question and that it was answered. A later answer from another device
+is not written; it is told `net_answered` again.
+
+```jsonl
+{"type":"net_answered","question_seq":57,"device":"laptop","seq":58}
+```
+
+### Leaving, ending, and questions nobody is there for
+
+- **`{"type":"net_leave"}`** -- or a drop -- detaches this connection. The
+  session runs on; the connection may `net_connect` again. These words avoid
+  `detach`, which detaches an attachment.
+- **`{"type":"net_end"}`** ends the session: its child's stdin is closed, as
+  any driver ends machine mode, and every attached connection is closed once
+  the child has gone.
+
+**A question with no device attached waits**, with no clock, as over stdio.
+`GET /v1/harness/machine/sessions` lists it -- the session `waiting`, and its
+question's `kind`, `tool`, `target`, `header` and `seq` -- and a device that
+attaches later is replayed it and answers it. It ends when answered,
+cancelled or ended, or when `serve` stops, where the turn is rolled back as a
+closed stdin rolls it back and the saved chat stays resumable. A session idle
+with nobody attached is ended after `serve --session-ttl`, never one running
+a turn or waiting on a question. Push notifications are not sent (they need
+the Apple Developer Program, GUI 8c).
+
+### Refusals: `net_refused`
+
+**`net_refused`** says why a line or the connection was refused, in `reason`
+(with the line's `line_id`, when it had one): a launch refused, a line sent
+before `net_connect`, a line that is not one JSON object with a string type,
+a second new session (`one network session at a time on this server -- attach
+to <id>, or end it`). **A device revoked while attached** (`apogee devices
+revoke`) is checked before every event sent and every line taken: it gets
+`net_refused` with `"reason":"device revoked"` and its connection is closed,
+its unsent lines dropped, while the session and every other device go on.
+
+```jsonl
+{"type":"net_refused","reason":"device revoked"}
+```
+
+A session whose child ends closes every connection attached to it, the close
+frame's reason saying so (`the session ended`). The network's own lines --
+`net_connected`, `net_replay_gap`, `net_refused` -- belong to one connection
+and carry no `seq`; `net_answered` is the session's.
+
+| Line | Direction | Meaning |
+|---|---|---|
+| `net_connect` | in | Start (`new`), attach to (a live id) or resume (a saved chat's id) a session, from a cursor (`after`). |
+| `net_leave` | in | Detach this connection; the session runs on. |
+| `net_end` | in | End the session: its child's stdin is closed. |
+| `net_connected` | out | Attached: the replay is sent, and live events follow. |
+| `net_replay_gap` | out | Events the replay no longer keeps; read them with `chats show`. |
+| `net_answered` | out | A question was answered from a device; close its card. |
+| `net_refused` | out | A line or the connection was refused, and why. |
 
 ## Everything else is a CLI command
 
@@ -2042,8 +2205,13 @@ No document carries a key or a token. A command that has no JSON face refuses
 ## What machine mode does not do
 
 - **It opens no sockets.** Not one, ever — asserted in CI with `lsof`. Only
-  `apogee serve` owns a port.
+  `apogee serve` owns a port. *Re-worded 2026-11-29 for the network transport
+  (59b):* a network session's child is the same machine-mode child, holding
+  its three pipes and no socket (`cli.complete_opens_no_listening_socket`
+  samples its process tree); the WebSocket is `serve`'s, on `serve`'s port.
 - **It does not push.** Events arrive in response to turns, never unprompted —
+  over the network too: a waiting question is listed, never pushed to a
+  device that is not attached (59b) —
   and a task's events only on the stdout of the `task run` or `task resume`
   that runs it: a `chat` child never narrates a task it did not start.
 - **It does not represent slash commands.** `/model`, `/compact` and the rest are
