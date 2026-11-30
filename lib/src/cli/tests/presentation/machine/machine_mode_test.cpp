@@ -49,6 +49,7 @@
 #include "operations/collections.h"
 #include "support/env_guard.h"
 #include "support/fake_llama.h"
+#include "support/schema_subset.h"
 #include "tasks/ledger.h"
 #include "tasks/task.h"
 #include "tasks/view.h"
@@ -2354,4 +2355,56 @@ TEST_CASE("a served session says queued, and announces it; a standalone one anno
             declared.fields,
             [&key](const apogee::commands::FieldSpec& field) { return field.name == key; }));
     }
+}
+
+TEST_CASE("the capability document has its definition in the schema, under a moved date (59g)",
+          "[commands][machine][schema][59g]") {
+    const nlohmann::json schema = apogee::commands::machine_schema();
+    // The date moved with the vocabulary's growth: 59b-59f's was 2026-11-29.
+    CHECK(std::string{apogee::commands::kMachineSchemaVersion} >= "2026-11-30");
+    REQUIRE(schema.at("$defs").contains("capability_document"));
+    const nlohmann::json& def = schema.at("$defs").at("capability_document");
+    CHECK(def.at("additionalProperties") == true);
+    // Every declared field is in the definition, and every list is required:
+    // empty is `[]`, never absent.
+    std::set<std::string> declared;
+    for (const apogee::commands::FieldSpec& field :
+         apogee::commands::capability_document_fields()) {
+        declared.insert(std::string{field.name});
+        CHECK(def.at("properties").contains(std::string{field.name}));
+        if (field.type == "array") {
+            INFO(field.name);
+            CHECK(field.required);
+        }
+    }
+    for (const char* key :
+         {"object", "protocol_version", "schema", "version", "caller", "backends", "collections",
+          "graphs", "tools", "mcp_servers", "recipes", "agents", "commands", "problems"}) {
+        INFO(key);
+        CHECK(declared.contains(key));
+    }
+    // A value that may grow is a string, never a closed enum.
+    CHECK_FALSE(def.at("properties").at("caller").at("properties").at("kind").contains("enum"));
+
+    const nlohmann::json sample = nlohmann::json::parse(R"({
+        "object": "capabilities", "protocol_version": 1, "schema": "2026-11-30",
+        "version": "0.2.3", "caller": {"kind": "local"},
+        "backends": [{"name": "mock", "type": "mock", "kind": "local", "default": true,
+                      "generates": true, "embeds": true, "sees": false, "openai": false}],
+        "collections": [{"name": "resumes", "chunks": 1, "sources": 1, "graph": false}],
+        "graphs": [{"name": "work", "collections": ["resumes"]}],
+        "tools": [{"name": "read_file", "description": "Reads", "input_schema": {},
+                   "read_only": true}],
+        "mcp_servers": [{"name": "files"}],
+        "recipes": [{"name": "digest-folder", "description": "d", "input": "", "tools": true}],
+        "agents": [{"name": "security-review", "description": "d", "output_schema": true}],
+        "commands": [{"family": "models", "leaves": ["models list"]}],
+        "problems": [], "a_later_key": 1})");
+    CHECK(apogee::testing::schema_violations(schema, "capability_document", sample).empty());
+    nlohmann::json broken = sample;
+    broken["backends"][0]["embeds"] = "yes";
+    CHECK_FALSE(apogee::testing::schema_violations(schema, "capability_document", broken).empty());
+    broken = sample;
+    broken.erase("problems");
+    CHECK_FALSE(apogee::testing::schema_violations(schema, "capability_document", broken).empty());
 }

@@ -44,7 +44,7 @@ inline constexpr int kMachineProtocolVersion = 1;
 /// tell two builds' streams apart without diffing them. Unlike
 /// `protocol_version` it says nothing about compatibility: every growth is
 /// additive under the stability promise.
-inline constexpr std::string_view kMachineSchemaVersion = "2026-11-29";
+inline constexpr std::string_view kMachineSchemaVersion = "2026-11-30";
 
 struct FieldSpec;
 
@@ -139,6 +139,12 @@ struct LineSpec {
 /// The `type`s of `machine_inbound()`, in order.
 [[nodiscard]] std::span<const std::string_view> machine_inbound_types() noexcept;
 
+/// The capability document's fields (59g): what `apogee __capabilities` and
+/// `GET /v1/harness/capabilities` answer -- one read, not a line of the
+/// stream, so it is `$defs/capability_document` and neither direction's.
+/// Every list is required (`[]` when empty) and every entry an open object.
+[[nodiscard]] std::span<const FieldSpec> capability_document_fields() noexcept;
+
 /// The declaration as a JSON Schema (draft 2020-12): the root validates one
 /// line the child writes -- or, on the network transport (59b), the relay --
 /// and `#/$defs/inbound` one line a driver writes. Both transports' lines are
@@ -147,7 +153,8 @@ struct LineSpec {
 /// as it did. Each
 /// known type is held to its definition, an unknown one only to being an
 /// object with a string `type`; every definition admits fields it does not
-/// name. Carries `kMachineSchemaVersion` as `x-apogee.schema`.
+/// name. Carries `kMachineSchemaVersion` as `x-apogee.schema`, and the
+/// capability document as `$defs/capability_document` (59g).
 [[nodiscard]] nlohmann::json machine_schema();
 
 }  // namespace apogee::commands

@@ -394,6 +394,7 @@ add_library(apogee_tests_presentation OBJECT
     presentation/cli/chat_history_test.cpp
     presentation/cli/check_test.cpp
     presentation/cli/apps_cmd_test.cpp
+    presentation/cli/capabilities_cmd_test.cpp
     presentation/cli/devices_cmd_test.cpp
     presentation/cli/lifecycle_test.cpp
     presentation/cli/reset_test.cpp
@@ -412,6 +413,7 @@ add_library(apogee_tests_presentation OBJECT
     presentation/operations/backend_fields_test.cpp
     presentation/operations/mcp_presets_test.cpp
     presentation/operations/training_reads_test.cpp
+    presentation/operations/capabilities_test.cpp
     presentation/cli/chat_completer_test.cpp
     presentation/cli/chat_roster_test.cpp
     presentation/cli/chat_session_test.cpp
@@ -427,6 +429,7 @@ add_library(apogee_tests_presentation OBJECT
     presentation/httpserver/admin_auth_test.cpp
     presentation/httpserver/admin_devices_test.cpp
     presentation/httpserver/app_scope_test.cpp
+    presentation/httpserver/capabilities_route_test.cpp
     presentation/httpserver/device_auth_test.cpp
     presentation/httpserver/command_door_test.cpp
     presentation/httpserver/served_tasks_test.cpp
@@ -1057,6 +1060,21 @@ if(UNIX)
             ${CMAKE_CURRENT_BINARY_DIR}/apps-scope-home
     )
     set_tests_properties(cli.apps_scope PROPERTIES TIMEOUT 120)
+
+    # What may I use (59g) on the real binary: __capabilities listing both
+    # mock backends and the ingested collections on stdout alone, an app
+    # scoped to mock and resumes reading exactly those on
+    # GET /v1/harness/capabilities under serve --tls on and mock alone on
+    # /v1/models, 401 unpaired and after a revoke, a narrowing seen at the
+    # next read, both renderings validated against $defs/capability_document
+    # (with jsonschema), and no child of serve started by the reads. Needs
+    # curl and python3.
+    add_test(NAME cli.capabilities_discovery
+        COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sh/capabilities.sh"
+            $<TARGET_FILE:apogee>
+            ${CMAKE_CURRENT_BINARY_DIR}/capabilities-home
+    )
+    set_tests_properties(cli.capabilities_discovery PROPERTIES TIMEOUT 120)
 
     # The command door (59d) on the real binary: a paired device's reads byte
     # for byte the local commands' over one home, a refusal's exit and stderr,

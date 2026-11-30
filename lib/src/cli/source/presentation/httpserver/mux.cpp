@@ -474,6 +474,7 @@ struct HarnessPlane {
     const DeviceGate* gate;
     MachineSessions* machine;
     CommandDoor* door;
+    const CapabilityRoute* capabilities;
 };
 
 using HarnessFn = HttpResponse (*)(const HarnessPlane&, const secrets::DeviceView&,
@@ -499,7 +500,7 @@ struct HarnessRoute {
     HarnessFn call;
 };
 
-constexpr std::array<HarnessRoute, 11> kHarnessRoutes{{
+constexpr std::array<HarnessRoute, 12> kHarnessRoutes{{
     {"POST", "/v1/pair", false,
      +[](const HarnessPlane& p, const secrets::DeviceView&, const HttpRequest& r,
          const std::string&) { return p.gate->pair(r); }},
@@ -563,6 +564,15 @@ constexpr std::array<HarnessRoute, 11> kHarnessRoutes{{
      +[](const HarnessPlane& p, const secrets::DeviceView& d, const HttpRequest&,
          const std::string&) {
          return p.door == nullptr ? door_not_mounted() : p.door->commands(d);
+     }},
+    // What may I use (59g): the caller's capability document.
+    {"GET", "/v1/harness/capabilities", true,
+     +[](const HarnessPlane& p, const secrets::DeviceView& d, const HttpRequest&,
+         const std::string&) {
+         return p.capabilities == nullptr
+                    ? error_response(404, "the capability document is not served here",
+                                     kNotFoundError)
+                    : p.capabilities->read(d);
      }},
 }};
 
@@ -828,7 +838,10 @@ HttpResponse Mux::dispatch(const HttpRequest& request) const {
                     return device_unauthorized_response();
                 }
             }
-            return route.call(HarnessPlane{.gate = devices_, .machine = machine_, .door = door_},
+            return route.call(HarnessPlane{.gate = devices_,
+                                           .machine = machine_,
+                                           .door = door_,
+                                           .capabilities = capabilities_},
                               device.value_or(secrets::DeviceView{}), request, *captured);
         }
         if (!allowed.empty()) {

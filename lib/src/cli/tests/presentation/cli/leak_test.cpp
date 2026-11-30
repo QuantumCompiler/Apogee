@@ -32,12 +32,14 @@
 #include "contracts/layout.h"
 #include "contracts/sha256.h"
 #include "contracts/todo.h"
+#include "embedstore/store.h"
 #include "events/bus.h"
 #include "harness/harness.h"
 #include "httpserver/admin_auth_routes.h"
 #include "httpserver/admin_config.h"
 #include "httpserver/admin_devices.h"
 #include "httpserver/admin_tasks.h"
+#include "httpserver/capabilities_route.h"
 #include "httpserver/command_door.h"
 #include "httpserver/device_auth.h"
 #include "httpserver/handler.h"
@@ -45,6 +47,8 @@
 #include "httpserver/mux.h"
 #include "httpserver/scope_file.h"
 #include "logger/operational.h"
+#include "operations/capabilities.h"
+#include "operations/collections.h"
 #include "operations/read_views.h"
 #include "scope/scope.h"
 #include "secrets/devices.h"
@@ -456,6 +460,91 @@ TEST_CASE("an app token reaches no listing, scope, response, scope file, event o
     CHECK(stored.str().find(token) == std::string::npos);
     clean("event bus", drain(subscription));
     clean("operational log", logs_under(world.home.path() / "logs"));
+}
+
+/// The capability document (59g): names, kinds, counts and booleans -- a
+/// planted key, model and projector path, system prompt, MCP env value,
+/// collection path, source file name, recipe path and device and app token
+/// in none of its renderings, the verb's stdout or the route's body.
+TEST_CASE("the capability document carries no key, path, prompt or token",
+          "[secrets][leak][capabilities][59g]") {
+    constexpr std::string_view kPrompt = "PROMPTPROBE-system-prompt";
+    constexpr std::string_view kEnvValue = "ENVPROBE-mcp-value";
+    constexpr std::string_view kDevice =
+        "apd_dddd0000000000000000000000000000000000000000000000000000000000dd";
+    constexpr std::string_view kAppToken =
+        "apa_eeee0000000000000000000000000000000000000000000000000000000000ee";
+    const std::string config = std::string{"models:\n  default: mock\nbackends:\n"} +
+                               "  mock:\n    type: mock\n    system_prompt: \"" +
+                               std::string{kPrompt} + "\"\n" +
+                               "  cloud:\n    type: anthropic\n    model: claude-x\n"
+                               "    api_key: \"" +
+                               std::string{kKey} + "\"\n" +
+                               "  local:\n    type: llamacpp\n"
+                               "    model_path: /planted/weights/MODELPROBE.gguf\n"
+                               "    mmproj_path: /planted/weights/MMPROJPROBE.gguf\n"
+                               "mcp_servers:\n  probe:\n    command: /bin/true\n    env:\n"
+                               "      - \"TOKEN=" +
+                               std::string{kEnvValue} + "\"\n";
+    const apogee::testing::CliHome home{config};
+    {
+        apogee::embedstore::Store store{apogee::commands::collection_path("resumes")};
+        store.replace_source((home.home() / "SOURCEPROBE.md").string(), {"one"});
+    }
+    std::filesystem::create_directories(apogee::harness::recipes_dir());
+    std::ofstream{apogee::harness::recipes_dir() / "probe-recipe.yaml"}
+        << "description: a planted recipe\ngoal: Say hi\n";
+
+    const auto clean = [&](const std::string& surface, const std::string& text) {
+        INFO(surface << ":\n" << text);
+        for (const std::string_view planted :
+             {kKey, kFragment, kPrompt, kEnvValue, std::string_view{"MODELPROBE"},
+              std::string_view{"MMPROJPROBE"}, std::string_view{"/planted/"},
+              std::string_view{"SOURCEPROBE"}, std::string_view{"probe-recipe.yaml"}, kDevice,
+              kAppToken}) {
+            CHECK(text.find(planted) == std::string::npos);
+        }
+        CHECK(text.find(home.home().string()) == std::string::npos);
+        CHECK(text.find(home.config_path().string()) == std::string::npos);
+    };
+
+    std::string out;
+    std::string err;
+    REQUIRE(home.run({"__capabilities"}, &out, &err) == 0);
+    clean("apogee __capabilities", out);
+    CHECK(out.find("probe-recipe") != std::string::npos);  // named, by its name alone
+    CHECK(out.find("resumes") != std::string::npos);
+
+    // The route, for a device and for an app over the same install.
+    const apogee::harness::Config loaded = apogee::harness::load_config(home.config_path());
+    apogee::harness::Harness harness{loaded};
+    apogee::backends::BuildOptions build;
+    build.config_path = home.config_path();
+    (void)apogee::backends::build_providers(harness, build);
+    apogee::secrets::DeviceRegistry registry{apogee::secrets::devices_path(home.config_path())};
+    apogee::secrets::AppScope scope;
+    scope.backends = {"mock"};
+    scope.collections = {"resumes"};
+    scope.tasks = {"recipe:probe-recipe"};
+    (void)registry.add("phone", "phone", kDevice);
+    (void)registry.add_app("portfolio", "this machine", scope, kAppToken);
+    const apogee::httpserver::DeviceGate gate{registry, "sha256//pin"};
+    apogee::httpserver::Handler handler{harness, {}, nullptr};
+    apogee::httpserver::Mux mux{handler};
+    mux.mount_harness(gate);
+    const apogee::httpserver::CapabilityRoute route{apogee::httpserver::CapabilityRouteOptions{
+        .config = &loaded, .harness = &harness, .version = "0"}};
+    mux.mount_capabilities(route);
+    for (const std::string_view token : {kDevice, kAppToken}) {
+        apogee::httpserver::HttpRequest request;
+        request.method = "GET";
+        request.path = "/v1/harness/capabilities";
+        request.remote_address = "127.0.0.1";
+        request.headers["authorization"] = "Bearer " + std::string{token};
+        const apogee::httpserver::HttpResponse response = mux.dispatch(request);
+        REQUIRE(response.status == 200);
+        clean("GET /v1/harness/capabilities", response.body);
+    }
 }
 
 /// The command door (59d): a device's token reaches no door child -- on argv,

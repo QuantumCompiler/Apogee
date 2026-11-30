@@ -585,6 +585,148 @@ constexpr std::array<FieldSpec, 3> kQueued{{
      {}},
 }};
 
+// --- the capability document (59g) ---------------------------------------------
+//
+// One read, not a line of the stream: `$defs/capability_document`. Each
+// entry names a configured thing by name, with kinds, counts and booleans --
+// never a value (a key, a path, a prompt).
+
+constexpr std::array<FieldSpec, 2> kCapCaller{{
+    {"kind",
+     "string",
+     true,
+     "local (the stdio verb), device or app -- a string that may grow.",
+     {},
+     {}},
+    {"name", "string", false, "The paired device's or app's name; absent for local.", {}, {}},
+}};
+
+constexpr std::array<FieldSpec, 9> kCapBackend{{
+    {"name", "string", true, "The backend's key, as a request names it.", {}, {}},
+    {"type", "string", true, "Its type: mock, llamacpp, mlx, anthropic, openai, ...", {}, {}},
+    {"kind",
+     "string",
+     true,
+     "local, api (a provider's API by key) or subscription (a vendor CLI) -- may grow.",
+     {},
+     {}},
+    {"model",
+     "string",
+     false,
+     "The model it names, for an entry that picks its model by name; absent for local weights.",
+     {},
+     {}},
+    {"default", "boolean", true, "Where a request naming no backend lands.", {}, {}},
+    {"generates",
+     "boolean",
+     true,
+     "Whether it answers a chat; false for an embedding-only model.",
+     {},
+     {}},
+    {"embeds", "boolean", true, "Whether it embeds (the Harness's own probe).", {}, {}},
+    {"sees",
+     "boolean",
+     true,
+     "Whether it accepts images; true for a provider that does not declare the capability.",
+     {},
+     {}},
+    {"openai",
+     "boolean",
+     true,
+     "Whether the OpenAI door (/v1/chat/completions) serves it; false on the stdio form.",
+     {},
+     {}},
+}};
+
+constexpr std::array<FieldSpec, 4> kCapCollection{{
+    {"name", "string", true, "The collection's name.", {}, {}},
+    {"chunks", "integer", true, "Its chunks.", {}, {}},
+    {"sources", "integer", true, "Its sources, counted, never named.", {}, {}},
+    {"graph", "boolean", true, "Whether a knowledge graph is built over it.", {}, {}},
+}};
+
+constexpr std::array<FieldSpec, 2> kCapGraph{{
+    {"name", "string", true, "The named graph.", {}, {}},
+    {"collections", "array", true, "Its member collections.", {}, "string"},
+}};
+
+constexpr std::array<FieldSpec, 4> kCapTool{{
+    {"name", "string", true, "The tool's name.", {}, {}},
+    {"description", "string", true, "What it does.", {}, {}},
+    {"input_schema", "object", true, "Its arguments' JSON Schema.", {}, {}},
+    {"read_only", "boolean", true, "Neither writes nor reaches a website.", {}, {}},
+}};
+
+constexpr std::array<FieldSpec, 1> kCapNamed{{
+    {"name", "string", true, "Its name.", {}, {}},
+}};
+
+constexpr std::array<FieldSpec, 4> kCapRecipe{{
+    {"name", "string", true, "The recipe, as task run --recipe names it.", {}, {}},
+    {"description", "string", true, "What it does.", {}, {}},
+    {"input", "string", true, "What --input is for; empty when it takes none.", {}, {}},
+    {"tools", "boolean", true, "Whether its turns are offered tools.", {}, {}},
+}};
+
+constexpr std::array<FieldSpec, 3> kCapAgent{{
+    {"name", "string", true, "The agent.", {}, {}},
+    {"description", "string", true, "What it does.", {}, {}},
+    {"output_schema", "boolean", true, "Whether it answers to an output schema.", {}, {}},
+}};
+
+constexpr std::array<FieldSpec, 2> kCapCommand{{
+    {"family", "string", true, "The command's first word.", {}, {}},
+    {"leaves", "array", true, "The commands of the family the caller may run.", {}, "string"},
+}};
+
+constexpr std::array<FieldSpec, 3> kCapProblem{{
+    {"kind",
+     "string",
+     true,
+     "What could not be read: backend, collection, recipe -- may grow.",
+     {},
+     {}},
+    {"name", "string", false, "Its name, when it has one.", {}, {}},
+    {"message", "string", true, "What happened, never why (a reason may carry a path).", {}, {}},
+}};
+
+constexpr std::array<FieldSpec, 14> kCapabilityDocument{{
+    {"object", "string", true, "Always capabilities.", {}, {}},
+    {"protocol_version", "integer", true, "The machine protocol's version.", {}, {}},
+    {"schema", "string", true, "The vocabulary's version, a date.", {}, {}},
+    {"version", "string", true, "This binary's version.", {}, {}},
+    {"caller", "object", true, "Who asked.", kCapCaller, {}},
+    {"backends", "array", true, "The backends the caller may use.", kCapBackend, {}},
+    {"collections",
+     "array",
+     true,
+     "The collections on disk the caller may read.",
+     kCapCollection,
+     {}},
+    {"graphs", "array", true, "The named graphs over the caller's collections.", kCapGraph, {}},
+    {"tools", "array", true, "The tools Apogee runs for the caller.", kCapTool, {}},
+    {"mcp_servers",
+     "array",
+     true,
+     "The enabled MCP servers, by name; their tools not enumerated.",
+     kCapNamed,
+     {}},
+    {"recipes", "array", true, "The task recipes the caller may run.", kCapRecipe, {}},
+    {"agents", "array", true, "The agents the caller may run.", kCapAgent, {}},
+    {"commands",
+     "array",
+     true,
+     "The command families the caller may run, with their leaves.",
+     kCapCommand,
+     {}},
+    {"problems",
+     "array",
+     true,
+     "Entries that could not be read, left out of their list.",
+     kCapProblem,
+     {}},
+}};
+
 // --- the lines -----------------------------------------------------------------
 
 constexpr std::array<LineSpec, 32> kOutbound{{
@@ -850,6 +992,10 @@ std::span<const LineSpec> machine_network_inbound() noexcept {
     return kNetworkInbound;
 }
 
+std::span<const FieldSpec> capability_document_fields() noexcept {
+    return kCapabilityDocument;
+}
+
 std::span<const std::string_view> machine_event_types() noexcept {
     return kOutboundTypes;
 }
@@ -893,6 +1039,13 @@ nlohmann::json machine_schema() {
     for (const LineSpec& line : kNetworkInbound) {
         defs["line_" + std::string{line.type}] = line_schema(line, false);
     }
+    // The capability document (59g): a read of its own, beside the lines.
+    nlohmann::json capabilities = object_of(kCapabilityDocument);
+    capabilities["description"] =
+        "What the caller may use: apogee __capabilities and GET /v1/harness/capabilities. Every "
+        "list is present ([] when empty); what a scope does not name is absent, never denied.";
+    capabilities["properties"]["object"] = nlohmann::json{{"const", "capabilities"}};
+    defs["capability_document"] = std::move(capabilities);
     schema["$defs"] = std::move(defs);
     schema["$ref"] = "#/$defs/outbound";
     return schema;

@@ -9,7 +9,7 @@
 | **Component** | Reference docs (`reference/cli/apps.md`) and its conformance check |
 | **Labels** | `docs` `app-integration` `compatibility` `conformance` |
 | **Epic** | Track 60 · one tool definition and device tools |
-| **Blocked by** | [59g](../v0.2.3/capability-discovery.md), [60c](app-tools-on-every-door.md), [darwin 7d](../../darwin/v0.2.4/apogeekit-swift-package.md) |
+| **Blocked by** | [60c](app-tools-on-every-door.md), [darwin 7d](../../darwin/v0.2.4/apogeekit-swift-package.md) |
 | **Blocks** | [60e](maintaining-the-app-integration.md) |
 | **Reporter** | The user's goal and the apps-as-clients spike (2026-11-14) |
 | **Created** | 2026-11-14 |
@@ -30,7 +30,7 @@ Tracks 59 and 60 and darwin 7d build what an app needs to use Apogee as its AI b
 
 ### Background
 
-The user's goal, 2026-11-14: other apps use Apogee as their AI back end, the first being Taylor'd Portfolio (QuantumCompiler/Taylor-d-Portfolio), the user's SwiftUI job hunter for macOS. Tracks 59 and 60 and darwin 7d build what such an app needs: a paired app held to a scope ([59f](../../../assistant/cli/MILESTONES.md#2026-11-30--paired-apps-with-scopes-backlog-item-59f-an-app-pairs-like-a-device-and-is-held-to-the-scope-the-person-approves)), capability discovery ([59g](../v0.2.3/capability-discovery.md)), structured output on every door ([59h](../v0.2.3/structured-output-on-every-door.md)), an app's own tools ([60c](app-tools-on-every-door.md)) and ApogeeKit, the client core as a Swift package ([darwin 7d](../../darwin/v0.2.4/apogeekit-swift-package.md)). None of that is useful to an app builder until it is written down for them, and nothing promises that what they build keeps working.
+The user's goal, 2026-11-14: other apps use Apogee as their AI back end, the first being Taylor'd Portfolio (QuantumCompiler/Taylor-d-Portfolio), the user's SwiftUI job hunter for macOS. Tracks 59 and 60 and darwin 7d build what such an app needs: a paired app held to a scope ([59f](../../../assistant/cli/MILESTONES.md#2026-11-30--paired-apps-with-scopes-backlog-item-59f-an-app-pairs-like-a-device-and-is-held-to-the-scope-the-person-approves)), capability discovery ([59g](../../../assistant/cli/MILESTONES.md#2026-11-30--capability-discovery-backlog-item-59g-an-app-asks-once-what-its-scope-lets-it-use)), structured output on every door ([59h](../v0.2.3/structured-output-on-every-door.md)), an app's own tools ([60c](app-tools-on-every-door.md)) and ApogeeKit, the client core as a Swift package ([darwin 7d](../../darwin/v0.2.4/apogeekit-swift-package.md)). None of that is useful to an app builder until it is written down for them, and nothing promises that what they build keeps working.
 
 This item delivers three things:
 
@@ -146,7 +146,7 @@ Guardrails:
 | How does the guide show the OpenAI door, and which of it is checked? | `[default]` | The guide shows the OpenAI door with `curl` and the Python `openai` package's request shape as text. Only the `curl` lines are checked, since the check does not install any client library. |
 | What is the guide's placeholder token, and what does the token-shape scan match? | `[default]` | The placeholder is `apa_PLACEHOLDER`, which no real token can be: an app's token is `apa_`-prefixed ([59f](../../../assistant/cli/MILESTONES.md#2026-11-30--paired-apps-with-scopes-backlog-item-59f-an-app-pairs-like-a-device-and-is-held-to-the-scope-the-person-approves)), a device's `apd_` ([59a](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices)), and both are hex after the prefix. The check's token-shape scan is `ap[ad]_[0-9a-f]{16,}`; if 59f or 59a settles a different prefix, the placeholder and the scan follow it. |
 | The pairing verbs, the scope's vocabulary, how an app's token is minted for a script, and whether a local stdio app is held to a scope | `(consumed decision)` | [59f](../../../assistant/cli/MILESTONES.md#2026-11-30--paired-apps-with-scopes-backlog-item-59f-an-app-pairs-like-a-device-and-is-held-to-the-scope-the-person-approves)'s |
-| The discovery answer's route, fields and machine-mode form | `(consumed decision)` | [59g](../v0.2.3/capability-discovery.md)'s |
+| The discovery answer's route, fields and machine-mode form | `(consumed decision)` | [59g](../../../assistant/cli/MILESTONES.md#2026-11-30--capability-discovery-backlog-item-59g-an-app-asks-once-what-its-scope-lets-it-use)'s |
 | The structured-output flag, field and refusal | `(consumed decision)` | [59h](../v0.2.3/structured-output-on-every-door.md)'s |
 | An app's tools on each door, and the dated revision of [http-api.md](../../../reference/cli/http-api.md):143 and :1626-1627 | `(consumed decision)` | [60c](app-tools-on-every-door.md)'s |
 | ApogeeKit's location, its products, how it is tagged and versioned, and where its example target lives | `(consumed decision)` | [darwin 7d](../../darwin/v0.2.4/apogeekit-swift-package.md)'s |
@@ -179,12 +179,12 @@ Guardrails:
 
 ## Links
 
-- **Blocked by:** [59g](../v0.2.3/capability-discovery.md), [60c](app-tools-on-every-door.md), [darwin 7d](../../darwin/v0.2.4/apogeekit-swift-package.md) · **Blocks:** [60e](maintaining-the-app-integration.md)
+- **Blocked by:** [60c](app-tools-on-every-door.md), [darwin 7d](../../darwin/v0.2.4/apogeekit-swift-package.md) (59g shipped 2026-11-30, [Milestone AU](../../../assistant/cli/MILESTONES.md#2026-11-30--capability-discovery-backlog-item-59g-an-app-asks-once-what-its-scope-lets-it-use)) · **Blocks:** [60e](maintaining-the-app-integration.md)
 - **Built before it in table order:** [59h](../v0.2.3/structured-output-on-every-door.md) and [59e](../../../assistant/cli/MILESTONES.md#2026-11-30--tasks-outlive-the-connection-backlog-item-59e-a-task-runs-on-the-server-whatever-becomes-of-the-connection) (v0.2.3, whose table precedes this one); the item waits if either is still pending.
 - **Follow-on:** [60e](maintaining-the-app-integration.md), the integration's ADR 0013 and contributor rules, which records this guide's promise and names its conformance check.
 - **Relates to (siblings):**
   - [59f](../../../assistant/cli/MILESTONES.md#2026-11-30--paired-apps-with-scopes-backlog-item-59f-an-app-pairs-like-a-device-and-is-held-to-the-scope-the-person-approves), paired apps with scopes.
-  - [59g](../v0.2.3/capability-discovery.md), capability discovery.
+  - [59g](../../../assistant/cli/MILESTONES.md#2026-11-30--capability-discovery-backlog-item-59g-an-app-asks-once-what-its-scope-lets-it-use), capability discovery.
   - [59h](../v0.2.3/structured-output-on-every-door.md), structured output on every door.
   - [60c](app-tools-on-every-door.md), an app's own tools on every door.
   - [darwin 7d](../../darwin/v0.2.4/apogeekit-swift-package.md), ApogeeKit.

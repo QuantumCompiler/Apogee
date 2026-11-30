@@ -206,3 +206,10 @@ TEST_CASE("the classification a device reads is the table's", "[cli][remote][par
     }
     CHECK(saw_reset);
 }
+
+TEST_CASE("the door refuses __capabilities, naming the caller's own route (59g)",
+          "[cli][remote][capabilities][59g]") {
+    const DoorVerdict verdict = apogee::commands::remote_door({"__capabilities"});
+    CHECK(verdict.kind == DoorKind::Refused);
+    CHECK(verdict.reason.find("GET /v1/harness/capabilities") != std::string::npos);
+}

@@ -11,6 +11,7 @@
 #include "cli/apps_cmd.h"
 #include "cli/auth_cmd.h"
 #include "cli/bootstrap_cmd.h"
+#include "cli/capabilities_cmd.h"
 #include "cli/chat.h"
 #include "cli/chat_history.h"
 #include "cli/check.h"
@@ -122,6 +123,8 @@ CommandRegistry default_registry(ShellEntry shell) {
     registry.add(std::make_unique<CompleteProtocolCommand>());
     registry.add(std::make_unique<McpToolsServerCommand>());
     registry.add(std::make_unique<MachineSchemaCommand>());
+    // Hidden too: what a local caller may use (59g).
+    registry.add(std::make_unique<CapabilitiesCommand>());
     // Hidden too: a quantization run as a child of models quantize (57i).
     registry.add(std::make_unique<QuantizeChildCommand>());
     registry.add(std::make_unique<TrainCommand>());

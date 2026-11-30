@@ -38,7 +38,7 @@ using apogee::httpserver::HttpResponse;
 using apogee::httpserver::Mux;
 using apogee::httpserver::RouteSpec;
 
-enum class Kind { Twin, Backfill, CarveOut, Served, ReadOnly };
+enum class Kind { Twin, Backfill, CarveOut, Served, HarnessServed, ReadOnly };
 
 struct Classification {
     Kind kind;
@@ -65,6 +65,13 @@ Classification carve_out(std::string reason) {
 /// same facts from -- a GET, checked as a twin's route is.
 Classification served(std::string path) {
     return Classification{Kind::Served, "GET", std::move(path), {}};
+}
+
+/// A read the harness plane serves to a paired caller (59g), behind the
+/// device gate rather than the admin bearer -- a GET, checked as registered
+/// on that plane.
+Classification harness_served(std::string path) {
+    return Classification{Kind::HarnessServed, "GET", std::move(path), {}};
 }
 
 Classification read_only() {
@@ -296,6 +303,9 @@ const std::map<std::string, Classification>& table() {
         {"tui", read_only()},
         {"__complete", read_only()},
         {"__machine-schema", read_only()},
+        // What may I use (59g): one core, the caller's scope applied on the
+        // harness plane; the local verb is unscoped.
+        {"__capabilities", harness_served("/v1/harness/capabilities")},
         {"__quantize",
          carve_out("a quantization run as a child of models quantize (57i), its progress a "
                    "protocol on this process's own stdout for the apogee that started it")},
@@ -427,6 +437,15 @@ TEST_CASE("every CLI subcommand is classified, and every twin's route is registe
     const std::vector<RouteSpec> routes = Mux::routes();
 
     for (const auto& [name, classification] : table()) {
+        if (classification.kind == Kind::HarnessServed) {
+            // On the harness plane, behind the device gate (59a).
+            INFO("read served on the harness plane for " << name << ": " << classification.path);
+            CHECK(std::any_of(routes.begin(), routes.end(), [&](const RouteSpec& route) {
+                return route.method == classification.method &&
+                       route.pattern == classification.path && route.harness;
+            }));
+            continue;
+        }
         if (classification.kind != Kind::Twin && classification.kind != Kind::Served) {
             continue;
         }

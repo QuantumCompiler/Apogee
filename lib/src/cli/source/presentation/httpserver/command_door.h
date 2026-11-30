@@ -220,6 +220,10 @@ public:
     /// (59f): a row outside its families, or never an app's, `refused`.
     [[nodiscard]] HttpResponse commands() const;
     [[nodiscard]] HttpResponse commands(const secrets::DeviceView& caller) const;
+    /// The rows `commands(caller)` answers: the classification as `caller`
+    /// sees it, an app's scope refusing what it keeps from it. The
+    /// capability document's families read them (59g).
+    [[nodiscard]] nlohmann::json commands_for(const secrets::DeviceView& caller) const;
 
     /// `serve` stops: every job interrupted, recorded cancelled, waited for
     /// `limits.grace` and then terminated; their threads joined.

@@ -42,6 +42,7 @@
 #include "httpserver/admin.h"
 #include "httpserver/admin_auth.h"
 #include "httpserver/admin_config.h"
+#include "httpserver/capabilities_route.h"
 #include "httpserver/command_door.h"
 #include "httpserver/device_auth.h"
 #include "httpserver/handler.h"
@@ -65,6 +66,7 @@
 #include "tls/identity.h"
 #include "tools/todo.h"
 #include "tools/toolsets.h"
+#include "version/version.h"
 
 namespace apogee::commands {
 namespace {
@@ -724,6 +726,24 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         httpserver::CommandDoor door{std::move(door_options)};
         if (machine_served) {
             mux.mount_door(door);
+        }
+        // What may I use (59g): the caller's capability document, from this
+        // server's own config, Harness, served set and offered tools -- an
+        // app's narrowed to its scope at each request -- and the door's
+        // families where a door is served.
+        std::error_code serve_folder_code;
+        const httpserver::CapabilityRoute capabilities{httpserver::CapabilityRouteOptions{
+            .config = &config,
+            .harness = &harness,
+            .served = options.served,
+            .default_backend = options.default_backend,
+            .tools = flags->tools ? &registry : nullptr,
+            .door = machine_served ? &door : nullptr,
+            .version = std::string{version::semantic()},
+            .folders = httpserver::tool_folders(config,
+                                                std::filesystem::current_path(serve_folder_code))}};
+        if (harness_mounted) {
+            mux.mount_capabilities(capabilities);
         }
 
         if (flags->devices_only) {

@@ -1060,8 +1060,12 @@ HttpResponse CommandDoor::commands() const {
 }
 
 HttpResponse CommandDoor::commands(const secrets::DeviceView& caller) const {
+    return json_response(200, nlohmann::json{{"object", "list"}, {"data", commands_for(caller)}});
+}
+
+nlohmann::json CommandDoor::commands_for(const secrets::DeviceView& caller) const {
     if (!caller.is_app()) {
-        return commands();
+        return options_.commands;
     }
     // The app's own classification (59f): what its scope keeps from it is
     // refused, said in the words a run would refuse it with.
@@ -1087,7 +1091,7 @@ HttpResponse CommandDoor::commands(const secrets::DeviceView& caller) const {
         }
         rows.push_back(std::move(row));
     }
-    return json_response(200, nlohmann::json{{"object", "list"}, {"data", rows}});
+    return rows;
 }
 
 void CommandDoor::stop_all() {

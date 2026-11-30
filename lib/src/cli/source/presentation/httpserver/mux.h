@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "httpserver/admin.h"
+#include "httpserver/capabilities_route.h"
 #include "httpserver/command_door.h"
 #include "httpserver/device_auth.h"
 #include "httpserver/handler.h"
@@ -108,6 +109,13 @@ public:
         return door_;
     }
 
+    /// Mounts the capability document (59g) on the harness plane: `GET
+    /// /v1/harness/capabilities`. `route` outlives the mux. Before the first
+    /// request.
+    void mount_capabilities(const CapabilityRoute& route) noexcept {
+        capabilities_ = &route;
+    }
+
     [[nodiscard]] const DeviceGate* device_gate() const noexcept {
         return devices_;
     }
@@ -145,6 +153,7 @@ private:
     const DeviceGate* devices_ = nullptr;
     MachineSessions* machine_ = nullptr;
     CommandDoor* door_ = nullptr;
+    const CapabilityRoute* capabilities_ = nullptr;
     bool devices_only_ = false;
     bool host_check_ = true;
 };

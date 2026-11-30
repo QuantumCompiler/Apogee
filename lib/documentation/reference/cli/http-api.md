@@ -444,6 +444,33 @@ classification: a row outside its command families, or in a family never an
 app's, is `refused` with the `scope_refused` words a run would say, and a
 `task` row is refused to an app granted no kind of task.
 
+### `GET /v1/harness/capabilities`
+
+*(59g, 2026-11-30.)* What may I use: the caller's **capability document**, in
+one read -- the protocol version and schema date, the backends with their kind
+and whether each generates, embeds, sees and is served on this door
+(`openai`), the collections and named graphs, the tools this server's loop
+offers (none without `--tools`), the MCP servers by name, the task recipes and
+agents, and the command families the [command door](#the-command-door) would
+run for the caller, each with its leaves (none where no door is served).
+`{"object":"capabilities","protocol_version":1,"schema":"…","caller":{"kind":"app","name":"portfolio"},"backends":[…],…,"problems":[]}`;
+the shape, each field and the growth rule are in
+[machine-mode.md → What may I use](machine-mode.md#what-may-i-use-the-capability-document),
+and the schema is `$defs/capability_document` in `apogee __machine-schema`.
+
+Behind the device gate before routing, like every harness path: an unpaired
+probe is `401` and learns nothing about what exists. A paired device reads the
+whole harness. A [paired app](#apps-and-their-scopes) reads its scope's alone:
+everything else is **absent**, never listed as denied, so one app never learns
+another's collections. It is computed per request from the server's own
+config, providers and served set -- a scope narrowed or widened since shows at
+the next request, a revoked app gets `401` -- and loads no model, starts no
+child and names nothing by value: no key, path, prompt or token. For one app
+token, the backends it marks `openai: true` are exactly what
+[`GET /v1/models`](#get-v1models) lists. A local app with no server runs
+`apogee __capabilities` for the same document, unscoped; the command door
+refuses that verb, naming this route.
+
 ## Apps and their scopes
 
 *(59f, 2026-11-30.)* Other apps -- Taylor'd Portfolio first -- use the
@@ -666,6 +693,12 @@ with `[DONE]`.
 The served backends, in the OpenAI list shape. Each entry carries two
 extensions: `apogee_backend` (the config key) and `default` (which one answers
 when a request names no model).
+
+With an [app's token](#apps-and-their-scopes) the list holds its scope's
+backends alone (59f) -- today's entries, only fewer, with no field added --
+and they are exactly the backends its
+[capability document](#get-v1harnesscapabilities) marks `openai: true`
+(59g). Without one, the body is what it always was.
 
 ### `GET /v1/model/status`
 

@@ -49,6 +49,12 @@ constexpr std::array kRows{
     // --- another program's stdio protocol: refused ---------------------------
     RemoteRow{"mcp serve", Refused, kProtocol},
     RemoteRow{"__mcp-tools", Refused, kProtocol},
+    // What may I use (59g): a door child runs under serve's root with no
+    // scope of its own, so it would answer the unscoped document; the
+    // caller's own is the route's.
+    RemoteRow{"__capabilities", Refused,
+              "a device or app reads what it may use from GET /v1/harness/capabilities, held "
+              "to its own scope"},
     RemoteRow{"__quantize", Refused,
               "one quantization run as a child of models quantize, its progress a protocol the "
               "parent reads -- run models quantize"},

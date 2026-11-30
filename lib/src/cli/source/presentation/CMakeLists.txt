@@ -77,6 +77,8 @@ apogee_add_module(operations
     operations/backend_fields.cpp
     operations/backend_names.h
     operations/backend_names.cpp
+    operations/capabilities.h
+    operations/capabilities.cpp
     operations/collections.h
     operations/credential_views.h
     operations/credential_views.cpp
@@ -174,6 +176,8 @@ apogee_add_module(httpserver
     httpserver/machine_link.cpp
     httpserver/scope_file.h
     httpserver/scope_file.cpp
+    httpserver/capabilities_route.h
+    httpserver/capabilities_route.cpp
     httpserver/command_door.h
     httpserver/command_door.cpp
     httpserver/served_tasks.h
@@ -299,6 +303,8 @@ apogee_add_module(cli
     cli/auth_cmd.cpp
     cli/machine_schema_cmd.h
     cli/machine_schema_cmd.cpp
+    cli/capabilities_cmd.h
+    cli/capabilities_cmd.cpp
     cli/quantize_child_cmd.h
     cli/quantize_child_cmd.cpp
     cli/provider_offer.h

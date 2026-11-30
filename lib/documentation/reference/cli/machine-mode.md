@@ -53,7 +53,7 @@ document last (see [A long job's run](#a-long-jobs-run)) -- and since 55h
 One JSON object per line on stdout. Every object has a `type`.
 
 ```jsonl
-{"type":"session","protocol_version":1,"model":"claude-sonnet-5","chat_id":"20261024-120000-a1b2","next_turn":1,"capabilities":{"events":["session","thinking","…"],"accepts":["user","answer","attach","hello","cancel","detach","set","compact"],"tools":true,"ask":true,"schema":"2026-11-29"}}
+{"type":"session","protocol_version":1,"model":"claude-sonnet-5","chat_id":"20261024-120000-a1b2","next_turn":1,"capabilities":{"events":["session","thinking","…"],"accepts":["user","answer","attach","hello","cancel","detach","set","compact"],"tools":true,"ask":true,"schema":"2026-11-30"}}
 {"type":"thinking"}
 {"type":"thinking_delta","text":"…"}
 {"type":"memory","chats":1,"decisions":1,"sessions":[{"id":"20261019-142233-a1b2c3","name":"asyncio timeouts in the scraper","updated":"2026-10-19T14:40:02Z"}]}
@@ -103,6 +103,72 @@ it is talking to:
 It names what the binary can do and nothing about this machine — never a key,
 a path into the data directory or a config value. Like every field, more may
 be added.
+
+### What may I use: the capability document
+
+*Since 59g (2026-11-30).* `capabilities` says what the **binary** can do; an
+app that uses Apogee as its back end also needs to know what **this install**
+lets it use -- which backends, collections, tools, recipes -- before it asks,
+so it can offer a choice of model, pick a collection, or hide a feature. That
+is a separate read, never a line of the stream, so the `session` event and its
+"nothing about this machine" rule stay exactly as above:
+
+```bash
+apogee __capabilities            # a local caller: everything the config has
+curl -H "Authorization: Bearer $TOKEN" https://host:port/v1/harness/capabilities
+                                 # a paired device or app (http-api.md)
+```
+
+Both answer one document, built by one core, so the two cannot drift:
+
+```json
+{"object":"capabilities","protocol_version":1,"schema":"2026-11-30","version":"0.2.3",
+ "caller":{"kind":"app","name":"portfolio"},
+ "backends":[{"name":"mock","type":"mock","kind":"local","model":"mock-1","default":true,
+              "generates":true,"embeds":true,"sees":true,"openai":true}],
+ "collections":[{"name":"resumes","chunks":1,"sources":1,"graph":false}],
+ "graphs":[],
+ "tools":[{"name":"read_file","description":"…","input_schema":{…},"read_only":true}],
+ "mcp_servers":[],
+ "recipes":[{"name":"digest-folder","description":"…","input":"…","tools":true}],
+ "agents":[],
+ "commands":[{"family":"models","leaves":["models list"]}],
+ "problems":[]}
+```
+
+| Field | Meaning |
+|---|---|
+| `caller.kind`, `caller.name` | `local` (the verb, no name), `device` or `app`, with the paired caller's name. |
+| `backends[]` | Each backend the caller may use. `kind` is `local` (llamacpp, mlx, mock), `api` (a provider's API, by key) or `subscription` (a vendor CLI) -- a string that may grow. `model` is the model an entry names (absent for local weights). `default` is where a request naming none lands. `generates` is false only for an embedding-only model; `embeds` and `sees` are the harness's own probes -- `sees` is true for a provider that does not declare the capability, as every cloud vendor reads images. `openai` is whether the OpenAI door serves it, so a caller knows which names `/v1/chat/completions` takes: false on the verb, where no door is serving, and false for a backend the harness plane opens but `serve` does not serve. |
+| `collections[]` | The collections on disk, with their `chunks` and `sources` counted and `graph` whether a graph is built over one. |
+| `graphs[]` | The named graphs, with their member `collections`. |
+| `tools[]` | The tools Apogee runs for the caller -- on the verb, the native set a `--tools` run builds from this config; on the route, what `serve`'s loop offers (none without `--tools`), an app's narrowed to its classes -- with `input_schema` and `read_only` (neither writes nor reaches a website). A description says the folders it acts in as `<working folder>` and `<data directory>`. Never an app's own tools. |
+| `mcp_servers[]` | The enabled MCP servers, by name; their tools are not enumerated, since listing them would start them. An app's list is empty: it reaches an MCP tool only as a tool its classes grant. |
+| `recipes[]`, `agents[]` | The task recipes and agents the caller may run; `output_schema` says whether an agent answers to one. |
+| `commands[]` | The command families the caller may run, each with its leaves: on the verb every family a person can type; on the route the command door's rows the caller's classification does not refuse ([Everything else is a CLI command](#everything-else-is-a-cli-command)), none where the server runs no door. |
+| `problems[]` | An entry that could not be read, left out of its list: a backend that could not be started, a collection that could not be opened, recipe files that would not parse. It names the entry, never the reason, which may carry a path -- `apogee check` and `task recipes` say why. |
+
+**Filtered, never redacted.** With an app's scope (59f) every list is narrowed
+before any entry is built: what the scope does not name is **absent**, never
+listed as denied, so one app never learns the names of another's collections.
+A paired device keeps the whole harness. A local caller has no scope and sees
+everything the config has; the verb reads the config and the stores, and never
+the device registry, a scope or the TLS identity. Nothing loads a model,
+starts a child or calls a vendor to answer it, and the document is computed
+per read: a scope narrowed since shows at the next one.
+
+**Names, never values.** No entry has a slot for a key, a model or projector
+path, a system prompt, an MCP server's command or environment, a collection's
+database path or source files, a recipe's path or goal, or an agent's prompts
+and save folder; the data directory, the config path and the caller's token
+never appear.
+
+**It grows by addition.** Every list is present (`[]` when empty) and every
+entry an open object (rule 1): new keys and new entry fields move `schema` and
+nothing else. Its definition is `$defs/capability_document` in the schema
+below. `apogee __capabilities` is hidden from `--help`, like `__machine-schema`;
+its stdout carries the document and nothing else. The network door refuses it
+(a door child would answer the unscoped document), naming the route.
 
 ### Which chat: `chat_id`
 
@@ -446,7 +512,7 @@ diagnostics, as ever. Without the flag every verb prints exactly what it did
 before.
 
 ```jsonl
-{"type":"job","verb":"models pull","protocol_version":1,"schema":"2026-11-29"}
+{"type":"job","verb":"models pull","protocol_version":1,"schema":"2026-11-30"}
 {"type":"notice","text":"pulling org/model, then converting it to F16 and registering it"}
 {"type":"stage","index":1,"count":3,"label":"pull org/model's full weights","state":"started"}
 {"type":"bytes","done":67108864,"total":4971201024,"file":"model-00001-of-00002.safetensors","index":1,"count":4}
@@ -457,7 +523,7 @@ before.
 ```
 
 ```jsonl
-{"type":"job","verb":"video compose","protocol_version":1,"schema":"2026-11-29"}
+{"type":"job","verb":"video compose","protocol_version":1,"schema":"2026-11-30"}
 {"type":"notice","text":"plan: \"Tides\" -- 2 scenes, about 5.5 s of video"}
 {"type":"scene","scene":1,"scenes":2,"state":"speaking"}
 {"type":"ready","device":"mps","engine":"torch","scene":1}
@@ -474,7 +540,7 @@ before.
 ```
 
 ```jsonl
-{"type":"job","verb":"datasets pull","protocol_version":1,"schema":"2026-11-29"}
+{"type":"job","verb":"datasets pull","protocol_version":1,"schema":"2026-11-30"}
 {"type":"notice","text":"downloading 2 file(s), 1.2 MiB, into /Users/you/.apogee/training/datasets/raw/org--ds"}
 {"type":"bytes","done":524288,"total":1048576,"file":"data/train.jsonl","index":1,"count":2}
 …
@@ -556,7 +622,7 @@ as well as in the stream's `error`. Without the flag every verb prints exactly
 what it did before.
 
 ```jsonl
-{"type":"job","verb":"train pipeline run","protocol_version":1,"schema":"2026-11-29"}
+{"type":"job","verb":"train pipeline run","protocol_version":1,"schema":"2026-11-30"}
 {"type":"notice","text":"[pipeline] skills as pipe-20261025-120000: 2 stage(s), mlx on aaaaaaaaaaaa; no judge: unmatched items skip"}
 {"type":"stage","index":1,"count":2,"label":"a","state":"pending","pipeline_run_id":"pipe-20261025-120000"}
 {"type":"stage","index":2,"count":2,"label":"b","state":"pending","pipeline_run_id":"pipe-20261025-120000"}
@@ -573,7 +639,7 @@ what it did before.
 ```
 
 ```jsonl
-{"type":"job","verb":"train cycle run","protocol_version":1,"schema":"2026-11-29"}
+{"type":"job","verb":"train cycle run","protocol_version":1,"schema":"2026-11-30"}
 {"type":"pass","state":"collecting","text":"[cycle] directory: 1 file(s) in /Users/you/queue"}
 {"type":"pass","state":"merging","text":"[cycle] 12 example(s) from directory"}
 {"type":"pass","state":"training","text":"[cycle] pipeline cycle-20261025-030000 (nightly): 1 stage(s)"}
@@ -649,6 +715,10 @@ client's types from it, instead of transcribing this page:
   `seq` and every inbound line `line_id` -- optional, so a stdio stream
   validates as it always did. A stdio session's `capabilities` announces none
   of them: they are never on stdio ([Two transports](#two-transports-the-machine-mode-over-the-network)).
+- **The capability document is in it too** (59g): `#/$defs/capability_document`
+  holds what `apogee __capabilities` and `GET /v1/harness/capabilities` answer
+  ([What may I use](#what-may-i-use-the-capability-document)) -- a read of its
+  own, so the root never validates it as a line.
 - `x-apogee.schema` is the same date `capabilities.schema` announces; a host
   can compare the two to know its generated types match the binary it spawned.
 

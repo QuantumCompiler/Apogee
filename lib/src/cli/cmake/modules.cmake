@@ -74,8 +74,12 @@ set(APOGEE_LINKS_markdown ansi)
 set(APOGEE_LINKS_render contracts)
 set(APOGEE_LINKS_views agentloop ansi contracts markdown platform)
 set(APOGEE_LINKS_machine agent agentloop contracts tasks)
+# The capability document's core (59g) narrows by the one scope (`scope`),
+# reads the recipe book (`tasks`) and stamps the protocol's version
+# (`machine`).
 set(APOGEE_LINKS_operations agentloop backends contracts embedstore graph harness knowledge
-                            logger modelstore platform secrets symphony training)
+                            logger machine modelstore platform scope secrets symphony tasks
+                            training)
 set(APOGEE_LINKS_httpserver agent agentloop backends contracts embedstore events graph harness
                             knowledge logger operations platform scaffold scope secrets symphony
                             tasks tls tools training)
