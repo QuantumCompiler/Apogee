@@ -1777,7 +1777,7 @@ struct ServedHome {
             "  own:\n    backend: embed\n"
             "graphs:\n"
             "  shop:\n    sources:\n      - " +
-            project.generic_string() +  // as graph build --source writes a tree
+            project.string() +  // native, `\` on Windows: found as listed (CLI-M66)
             "\n"
             "  talk:\n    collections: [notes]\n";
         write_file(path, yaml);

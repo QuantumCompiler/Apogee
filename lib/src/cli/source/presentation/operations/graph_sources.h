@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -27,6 +28,19 @@ namespace apogee::commands {
 /// from wherever apogee runs, where a relative path would mean something
 /// else), normalized, no trailing separator, `/`-separated.
 [[nodiscard]] std::string absolute_source_path(std::string_view path);
+
+/// The index in `listed` (a `graphs:` entry's `sources:`, as the config
+/// spells them) of the tree that is the folder `absolute` names -- an
+/// `absolute_source_path` -- or none (CLI-M66). The normal form is tried
+/// first, over every listed tree, so a tree that is not there yet or is gone
+/// still matches by its spelling; then, where both paths exist, the folder
+/// itself (`std::filesystem::equivalent`, which follows a link and folds case
+/// where the filesystem does), an error counting as no match. So a tree
+/// written by hand with a trailing separator, `.`, `..`, Windows'
+/// backslashes or another case is the tree it names, and its spelling is
+/// the person's to keep.
+[[nodiscard]] std::optional<std::size_t> listed_source_tree(const std::vector<std::string>& listed,
+                                                            std::string_view absolute);
 
 /// A source tree's label in the graph -- what its mentions, sites and state
 /// rows are recorded under: the tree's directory name.

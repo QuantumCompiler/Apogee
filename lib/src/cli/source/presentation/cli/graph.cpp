@@ -968,7 +968,9 @@ graph::SourceBuildResult build_code(std::ostream& out, embedstore::Store& store,
             fail_user("--source " + source + ": not a directory");
         }
         const std::string absolute = absolute_source_path(source);
-        if (std::ranges::find(entry.sources, absolute) == entry.sources.end()) {
+        // Found as listed, however the config spells it (CLI-M66): nothing
+        // added, and the person's spelling kept.
+        if (!listed_source_tree(entry.sources, absolute).has_value()) {
             entry.sources.push_back(absolute);
             added.push_back(absolute);
             changed = true;

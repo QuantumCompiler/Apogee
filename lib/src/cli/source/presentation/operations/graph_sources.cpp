@@ -28,6 +28,30 @@ std::string absolute_source_path(std::string_view path) {
     return out;
 }
 
+std::optional<std::size_t> listed_source_tree(const std::vector<std::string>& listed,
+                                              std::string_view absolute) {
+    for (std::size_t index = 0; index < listed.size(); ++index) {
+        if (absolute_source_path(listed[index]) == absolute) {
+            return index;
+        }
+    }
+    // The folder itself, asked only where both paths exist: a link to it, or
+    // another case of it on a filesystem that folds case.
+    std::error_code code;
+    const std::filesystem::path given{std::string{absolute}};
+    if (!std::filesystem::exists(given, code) || code) {
+        return std::nullopt;
+    }
+    for (std::size_t index = 0; index < listed.size(); ++index) {
+        const std::filesystem::path tree{listed[index]};
+        if (std::filesystem::exists(tree, code) && !code &&
+            std::filesystem::equivalent(tree, given, code) && !code) {
+            return index;
+        }
+    }
+    return std::nullopt;
+}
+
 std::string source_member_label(std::string_view source) {
     std::filesystem::path path{std::string{source}};
     path = path.lexically_normal();

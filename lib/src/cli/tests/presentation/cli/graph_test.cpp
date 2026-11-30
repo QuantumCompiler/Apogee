@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -1126,4 +1127,113 @@ TEST_CASE("graph list completes as a verb of graph, its format as every read's",
     CHECK(out == "text\njson\n");
     REQUIRE(fixture.run({"graph", "--help"}, &out, &err) == 0);
     CHECK(out.find("list") != std::string::npos);
+}
+
+namespace {
+
+/// The lines of `text` that `before` does not have, in order.
+[[nodiscard]] std::vector<std::string> lines_added(const std::string& before,
+                                                   const std::string& after) {
+    std::vector<std::string> had;
+    std::istringstream in_before{before};
+    for (std::string line; std::getline(in_before, line);) {
+        had.push_back(line);
+    }
+    std::vector<std::string> added;
+    std::istringstream in_after{after};
+    for (std::string line; std::getline(in_after, line);) {
+        if (const auto at = std::ranges::find(had, line); at != had.end()) {
+            had.erase(at);
+        } else {
+            added.push_back(line);
+        }
+    }
+    return added;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "graph build --source finds a tree the config spells by hand, keeps its spelling, and still "
+    "refuses another folder of the same name",
+    "[commands][graph][sources][M66]") {
+    // CLI-M66, the probe's reproduction: an entry spelling its tree with a
+    // trailing `/`, a `.` or a `..` made `graph build shop --source <dir>`
+    // add the folder again and refuse two trees named `project`, exit 1.
+    const Fixture fixture;
+    const std::filesystem::path home = fixture.home.path();
+    const std::filesystem::path project = home / "project";
+    write(project / "store.py",
+          "class Store:\n    def charge(self, amount):\n        return amount\n");
+    write(project / "app.py",
+          "from store import Store\n\n\ndef checkout():\n    return Store().charge(5)\n");
+    std::filesystem::create_directories(home / "x");
+    const std::string base = bytes(fixture.config_path);
+    const std::string sep{std::filesystem::path::preferred_separator};
+    const auto with_tree = [&](const std::string& spelled) {
+        const std::string config =
+            base + "graphs:\n  shop:\n    sources:\n      - " + spelled + "\n";
+        write(fixture.config_path, config);
+        return config;
+    };
+
+    for (const std::string& spelled :
+         {project.string() + sep, home.string() + sep + "." + sep + "project",
+          home.string() + sep + "x" + sep + ".." + sep + "project"}) {
+        INFO(spelled);
+        std::string out;
+        std::string err;
+        const std::string config = with_tree(spelled);
+        CHECK(fixture.run({"graph", "build", "shop", "--source", project.string(), "-q"}, &out,
+                          &err) == 0);
+        INFO(out << err);
+        CHECK(err.find("two source trees") == std::string::npos);
+        // Found as listed: nothing added, and nothing else asked -- the
+        // config's bytes are unchanged.
+        CHECK(bytes(fixture.config_path) == config);
+        CHECK(out.find("parses source tree") == std::string::npos);
+    }
+
+    SECTION("--mcp-serve update writes its one line and keeps the tree's spelling") {
+        const std::string spelled = project.string() + sep;
+        const std::string config = with_tree(spelled);
+        std::string out;
+        std::string err;
+        REQUIRE(fixture.run({"graph", "build", "shop", "--source", project.string(), "--mcp-serve",
+                             "update", "-q"},
+                            &out, &err) == 0);
+        INFO(out << err);
+        const std::string after = bytes(fixture.config_path);
+        CHECK(lines_added(config, after) == std::vector<std::string>{"    mcp_serve: [update]"});
+        const apogee::harness::Config loaded = apogee::harness::load_config(fixture.config_path);
+        CHECK(loaded.find_graph("shop")->sources == std::vector<std::string>{spelled});
+        CHECK(loaded.find_graph("shop")->mcp_serve == std::vector<std::string>{"update"});
+    }
+
+    SECTION("--lang python writes the grammar and keeps the tree's spelling") {
+        const std::string spelled = home.string() + sep + "." + sep + "project";
+        (void)with_tree(spelled);
+        std::string out;
+        std::string err;
+        REQUIRE(fixture.run({"graph", "build", "shop", "--source", project.string(), "--lang",
+                             "python", "-q"},
+                            &out, &err) == 0);
+        INFO(out << err);
+        const apogee::harness::Config loaded = apogee::harness::load_config(fixture.config_path);
+        CHECK(loaded.find_graph("shop")->sources == std::vector<std::string>{spelled});
+        CHECK(loaded.find_graph("shop")->languages == std::vector<std::string>{"python"});
+    }
+
+    SECTION("another folder named project is still another tree, refused in today's words") {
+        const std::filesystem::path other = home / "else" / "project";
+        write(other / "main.py", "def main():\n    return 0\n");
+        const std::string config = with_tree(project.string());
+        std::string out;
+        std::string err;
+        CHECK(fixture.run({"graph", "build", "shop", "--source", other.string(), "-q"}, &out,
+                          &err) == 1);
+        CHECK(err.find("apogee graph: two source trees are both named 'project' -- a graph's "
+                       "trees need distinct directory names") != std::string::npos);
+        CHECK(bytes(fixture.config_path) == config);
+    }
 }
