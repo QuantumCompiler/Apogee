@@ -336,6 +336,7 @@ add_library(apogee_tests_presentation OBJECT
     presentation/cli/tui_agents_test.cpp
     presentation/cli/tui_doctor_test.cpp
     presentation/cli/tui_knowledge_test.cpp
+    presentation/cli/remote_parity_test.cpp
     presentation/cli/tui_parity_test.cpp
     presentation/cli/tui_runner_test.cpp
     presentation/cli/tui_session_test.cpp
@@ -423,6 +424,8 @@ add_library(apogee_tests_presentation OBJECT
     presentation/httpserver/admin_auth_test.cpp
     presentation/httpserver/admin_devices_test.cpp
     presentation/httpserver/device_auth_test.cpp
+    presentation/httpserver/command_door_test.cpp
+    presentation/httpserver/command_jobs_test.cpp
     presentation/httpserver/machine_sessions_test.cpp
     presentation/httpserver/model_channel_test.cpp
     presentation/httpserver/pair_route_test.cpp
@@ -1034,6 +1037,22 @@ if(UNIX)
             ${CMAKE_CURRENT_BINARY_DIR}/serve-tls-home
     )
     set_tests_properties(cli.serve_tls PROPERTIES TIMEOUT 120)
+
+    # The command door (59d) on the real binary: a paired device's reads byte
+    # for byte the local commands' over one home, a refusal's exit and stderr,
+    # an edit's config byte-identical, the ground under the server refused with
+    # the data directory untouched, a video generate job over the seeded driver
+    # (its event types the local stream's, seq, net_exit, a reconnect after a
+    # cursor, a cancel ending on 130), no socket in a door child's tree, 401
+    # unpaired on every door path, no token in the log. Skips (77) without
+    # python3.
+    add_test(NAME cli.command_door_lifecycle
+        COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sh/command_door_e2e.sh"
+            $<TARGET_FILE:apogee>
+            ${CMAKE_CURRENT_BINARY_DIR}/command-door
+            ${CMAKE_CURRENT_SOURCE_DIR}/business/video/scripts
+    )
+    set_tests_properties(cli.command_door_lifecycle PROPERTIES TIMEOUT 240 SKIP_RETURN_CODE 77)
 
     # The MCP client on the real binary: a scaffolded server created, tested
     # through the production client, connected by a tool-using run, a dying

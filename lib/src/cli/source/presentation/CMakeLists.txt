@@ -172,6 +172,8 @@ apogee_add_module(httpserver
     httpserver/device_auth.cpp
     httpserver/machine_link.h
     httpserver/machine_link.cpp
+    httpserver/command_door.h
+    httpserver/command_door.cpp
     httpserver/machine_sessions.h
     httpserver/machine_sessions.cpp
     httpserver/model_channel.h
@@ -328,6 +330,8 @@ apogee_add_module(cli
     cli/tui_doctor.cpp
     cli/tui_knowledge.h
     cli/tui_knowledge.cpp
+    cli/remote_parity.h
+    cli/remote_parity.cpp
     cli/tui_parity.h
     cli/tui_parity.cpp
     cli/tui_runner.h

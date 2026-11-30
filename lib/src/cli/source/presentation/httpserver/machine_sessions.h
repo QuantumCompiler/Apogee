@@ -5,6 +5,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -140,6 +141,12 @@ private:
     std::size_t starting_ = 0;
     std::atomic<bool> stopping_{false};
 };
+
+/// A child's line with `"seq":N` added last, its own bytes otherwise kept:
+/// never re-serialised, so the network reads exactly what stdio reads (59b;
+/// the command door's job lines too, 59d). A line that is no JSON object is
+/// returned as it is.
+[[nodiscard]] std::string with_seq(std::string_view line, std::int64_t seq);
 
 /// Whether `cwd` sits under one of `workspaces` (each compared by its
 /// canonical path, component by component), for a test.

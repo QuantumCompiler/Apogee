@@ -455,11 +455,23 @@ constexpr std::array<Route, 99> kRoutes{{
 /// the exchange that admits a device. A sibling's route on the plane is a
 /// row here, wherever its path lies (59b's `GET /v1/machine`), so the gate
 /// cannot be left off it. `cli.http_api_conformance` reads these rows too.
-using HarnessFn = HttpResponse (*)(const DeviceGate&, MachineSessions*, const secrets::DeviceView&,
+/// What a harness row is handed: the gate, and each mounted part of the
+/// plane (null when not mounted).
+struct HarnessPlane {
+    const DeviceGate* gate;
+    MachineSessions* machine;
+    CommandDoor* door;
+};
+
+using HarnessFn = HttpResponse (*)(const HarnessPlane&, const secrets::DeviceView&,
                                    const HttpRequest&, const std::string&);
 
 /// The machine mode over the network (59b): the WebSocket's path.
 constexpr std::string_view kMachinePath = "/v1/harness/machine";
+
+HttpResponse door_not_mounted() {
+    return error_response(404, "the command door is not served here", kNotFoundError);
+}
 
 HttpResponse machine_not_mounted() {
     return error_response(404, "the machine mode over the network is not served here",
@@ -474,20 +486,20 @@ struct HarnessRoute {
     HarnessFn call;
 };
 
-constexpr std::array<HarnessRoute, 4> kHarnessRoutes{{
+constexpr std::array<HarnessRoute, 11> kHarnessRoutes{{
     {"POST", "/v1/pair", false,
-     +[](const DeviceGate& g, MachineSessions*, const secrets::DeviceView&, const HttpRequest& r,
-         const std::string&) { return g.pair(r); }},
+     +[](const HarnessPlane& p, const secrets::DeviceView&, const HttpRequest& r,
+         const std::string&) { return p.gate->pair(r); }},
     {"GET", "/v1/harness/device", true,
-     +[](const DeviceGate&, MachineSessions*, const secrets::DeviceView& d, const HttpRequest&,
+     +[](const HarnessPlane&, const secrets::DeviceView& d, const HttpRequest&,
          const std::string&) { return DeviceGate::own_view(d); }},
     // The machine mode over the network (59b). The WebSocket itself is
     // upgraded by serve.cpp once `upgrade_refusal` admits it; a request that
     // reaches this row asked for no upgrade.
     {"GET", "/v1/harness/machine", true,
-     +[](const DeviceGate&, MachineSessions* m, const secrets::DeviceView&, const HttpRequest&,
+     +[](const HarnessPlane& p, const secrets::DeviceView&, const HttpRequest&,
          const std::string&) {
-         if (m == nullptr) {
+         if (p.machine == nullptr) {
              return machine_not_mounted();
          }
          HttpResponse out = error_response(
@@ -498,9 +510,46 @@ constexpr std::array<HarnessRoute, 4> kHarnessRoutes{{
          return out;
      }},
     {"GET", "/v1/harness/machine/sessions", true,
-     +[](const DeviceGate&, MachineSessions* m, const secrets::DeviceView&, const HttpRequest&,
+     +[](const HarnessPlane& p, const secrets::DeviceView&, const HttpRequest&,
          const std::string&) {
-         return m == nullptr ? machine_not_mounted() : json_response(200, m->listing());
+         return p.machine == nullptr ? machine_not_mounted()
+                                     : json_response(200, p.machine->listing());
+     }},
+    // The command door (59d): the commands a person types, run on the server.
+    {"POST", "/v1/harness/run", true,
+     +[](const HarnessPlane& p, const secrets::DeviceView& d, const HttpRequest& r,
+         const std::string&) {
+         return p.door == nullptr ? door_not_mounted() : p.door->run(r, d);
+     }},
+    {"POST", "/v1/harness/jobs", true,
+     +[](const HarnessPlane& p, const secrets::DeviceView& d, const HttpRequest& r,
+         const std::string&) {
+         return p.door == nullptr ? door_not_mounted() : p.door->start_job(r, d);
+     }},
+    {"GET", "/v1/harness/jobs", true,
+     +[](const HarnessPlane& p, const secrets::DeviceView&, const HttpRequest&,
+         const std::string&) {
+         return p.door == nullptr ? door_not_mounted() : p.door->list_jobs();
+     }},
+    {"GET", "/v1/harness/jobs/{id}", true,
+     +[](const HarnessPlane& p, const secrets::DeviceView&, const HttpRequest&,
+         const std::string& id) {
+         return p.door == nullptr ? door_not_mounted() : p.door->get_job(id);
+     }},
+    {"GET", "/v1/harness/jobs/{id}/events", true,
+     +[](const HarnessPlane& p, const secrets::DeviceView&, const HttpRequest& r,
+         const std::string& id) {
+         return p.door == nullptr ? door_not_mounted() : p.door->job_events(r, id);
+     }},
+    {"DELETE", "/v1/harness/jobs/{id}", true,
+     +[](const HarnessPlane& p, const secrets::DeviceView&, const HttpRequest&,
+         const std::string& id) {
+         return p.door == nullptr ? door_not_mounted() : p.door->cancel_job(id);
+     }},
+    {"GET", "/v1/harness/commands", true,
+     +[](const HarnessPlane& p, const secrets::DeviceView&, const HttpRequest&,
+         const std::string&) {
+         return p.door == nullptr ? door_not_mounted() : p.door->commands();
      }},
 }};
 
@@ -766,8 +815,8 @@ HttpResponse Mux::dispatch(const HttpRequest& request) const {
                     return device_unauthorized_response();
                 }
             }
-            return route.call(*devices_, machine_, device.value_or(secrets::DeviceView{}), request,
-                              *captured);
+            return route.call(HarnessPlane{.gate = devices_, .machine = machine_, .door = door_},
+                              device.value_or(secrets::DeviceView{}), request, *captured);
         }
         if (!allowed.empty()) {
             HttpResponse out =

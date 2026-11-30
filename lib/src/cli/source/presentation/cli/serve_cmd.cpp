@@ -23,6 +23,7 @@
 #include "cli/devices_cmd.h"
 #include "cli/helpers.h"
 #include "cli/permissions.h"
+#include "cli/remote_parity.h"
 #include "cli/suite_residency.h"
 #include "cli/tool_vectors.h"
 #include "cli/tui_child.h"
@@ -37,6 +38,8 @@
 #include "harness/roles.h"
 #include "httpserver/admin.h"
 #include "httpserver/admin_auth.h"
+#include "httpserver/admin_config.h"
+#include "httpserver/command_door.h"
 #include "httpserver/device_auth.h"
 #include "httpserver/handler.h"
 #include "httpserver/jobs.h"
@@ -637,6 +640,34 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
             mux.mount_machine(machine);
         }
 
+        // The command door (59d): a paired device's command run as a child of
+        // this binary under this root, in the folder serve started in or one
+        // a --workspace names, classified by the network door's one table.
+        httpserver::CommandDoorOptions door_options;
+        door_options.child = self_command(context, platform::executable_path(), {});
+        door_options.classify = [](const std::vector<std::string>& argv) {
+            return remote_door(argv);
+        };
+        door_options.commands = remote_commands_json();
+        door_options.workspaces = workspaces;
+        door_options.registry = &jobs;
+        door_options.restart_required = [config_path, &config]() {
+            try {
+                return httpserver::config_drifted(config, harness::load_config(config_path));
+            } catch (const std::exception&) {
+                return false;
+            }
+        };
+        if (flags->verbose) {
+            door_options.on_log = [](std::string_view line) {
+                std::cerr << "apogee serve: " << line << "\n";
+            };
+        }
+        httpserver::CommandDoor door{std::move(door_options)};
+        if (machine_served) {
+            mux.mount_door(door);
+        }
+
         if (flags->devices_only) {
             if (!harness_mounted) {
                 fail_user(
@@ -742,10 +773,14 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
                 note("machine sessions over /v1/harness/machine, at most " +
                      std::to_string(flags->max_sessions) +
                      " at once, each on this server's models -- in " + listed);
+                note(
+                    "the command door at /v1/harness/run and /v1/harness/jobs -- a paired "
+                    "device runs this server's commands, each classified "
+                    "(GET /v1/harness/commands)");
             } else {
                 note(
-                    "machine sessions are not served: this platform cannot start a session's "
-                    "child yet");
+                    "machine sessions and the command door are not served: this platform "
+                    "cannot start a session's or a command's child yet");
             }
         } else {
             note(
@@ -762,12 +797,14 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         try {
             httpserver::run_server(mux, handler, serve_options);
         } catch (const std::runtime_error& e) {
+            door.stop_all();
             machine.end_all();
             logger::log(logger::Level::Error, "serve", e.what());
             fail_user(e.what());
         }
         // Every network session ends as a closed stdin ends it: a waiting
         // question's turn rolled back, the saved chat resumable.
+        door.stop_all();
         machine.end_all();
         logger::log(logger::Level::Info, "serve", "stopped");
         note("stopped");

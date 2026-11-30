@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "httpserver/admin.h"
+#include "httpserver/command_door.h"
 #include "httpserver/device_auth.h"
 #include "httpserver/handler.h"
 #include "httpserver/http_types.h"
@@ -96,6 +97,17 @@ public:
         return machine_;
     }
 
+    /// Mounts the command door (59d) on the harness plane: `POST
+    /// /v1/harness/run`, the jobs and `GET /v1/harness/commands`. `door`
+    /// outlives the mux. Before the first request.
+    void mount_door(CommandDoor& door) noexcept {
+        door_ = &door;
+    }
+
+    [[nodiscard]] CommandDoor* command_door() const noexcept {
+        return door_;
+    }
+
     [[nodiscard]] const DeviceGate* device_gate() const noexcept {
         return devices_;
     }
@@ -132,6 +144,7 @@ private:
     std::string admin_token_;
     const DeviceGate* devices_ = nullptr;
     MachineSessions* machine_ = nullptr;
+    CommandDoor* door_ = nullptr;
     bool devices_only_ = false;
     bool host_check_ = true;
 };

@@ -8,17 +8,17 @@ The branch is `v0.2.3`; the last published release is [v0.2.2](https://github.co
 
 **Being built now:** nothing. No item in any queue is marked in progress (🚧).
 
-**Still to build: 5 items.**
-- **The CLI:** 5. Track 59, the harness server: paired apps, reads and commands over the network, tasks that outlive the connection, capability discovery, and structured output on every door.
+**Still to build: 4 items.**
+- **The CLI:** 4. Track 59, the harness server: paired apps, tasks that outlive the connection, capability discovery, and structured output on every door.
 - **The Apple apps:** none in this release; their next is v0.2.4.
 - **The mod:** none in this release; nothing is queued after v0.2.2 yet.
 - **The design:** none planned yet.
 
 Outside the release, no maintenance item is waiting: the last, the CLI's M66, shipped 2026-11-29 ([Milestone AE](../assistant/cli/MILESTONES.md#2026-11-29--graph-build-finds-a-listed-tree-however-it-is-spelled-maintenance-item-m66-graph-build-finds-a-listed-tree-however-it-is-spelled)), specced the same day from v0.2.2's [pull-request run](../assistant/cli/MILESTONES.md#2026-11-29--v022s-pull-request-run-one-rendering-fix-and-the-tests-held-to-every-build) with its sibling M65, which shipped 2026-11-29 too; the Apple apps have none.
 
-**One decision of yours blocks part of an item.** In [CLI 59d](cli/v0.2.3/reads-and-commands-over-the-network.md), training and the other long verbs run from a paired device would revise the SPEC's "Training control is CLI-only over HTTP"; those rows stay refused until you answer. The rest of 59d, and every other item, can be built without it.
+**No decision of yours blocks an item.** CLI 59d's, training and the other long verbs from a paired device, was answered 2026-11-29 ("Yes, door only"), and 59d shipped with it.
 
-**Can start today** (nothing gates them): [CLI 59d](cli/v0.2.3/reads-and-commands-over-the-network.md), [CLI 59e](cli/v0.2.3/tasks-outlive-the-connection.md), [CLI 59f](cli/v0.2.3/paired-apps-with-scopes.md) and [CLI 59h](cli/v0.2.3/structured-output-on-every-door.md); no maintenance item is left. [CLI 59a](../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices), paired devices, shipped 2026-11-29 and released 59b, 59d and 59f; [CLI 59b](../assistant/cli/MILESTONES.md#2026-11-29--machine-mode-over-the-network-backlog-item-59b-one-protocol-two-transports), the machine mode over the network, shipped the same day and released 59e. [CLI 59c](../assistant/cli/MILESTONES.md#2026-11-29--many-sessions-at-once-backlog-item-59c-the-server-runs-many-sessions-at-once), many sessions at once, shipped the same day; it gated nothing.
+**Can start today** (nothing gates them): [CLI 59e](cli/v0.2.3/tasks-outlive-the-connection.md), [CLI 59f](cli/v0.2.3/paired-apps-with-scopes.md) and [CLI 59h](cli/v0.2.3/structured-output-on-every-door.md); no maintenance item is left. [CLI 59a](../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices), paired devices, shipped 2026-11-29 and released 59b, 59d and 59f; [CLI 59b](../assistant/cli/MILESTONES.md#2026-11-29--machine-mode-over-the-network-backlog-item-59b-one-protocol-two-transports), the machine mode over the network, shipped the same day and released 59e. [CLI 59c](../assistant/cli/MILESTONES.md#2026-11-29--many-sessions-at-once-backlog-item-59c-the-server-runs-many-sessions-at-once), many sessions at once, shipped the same day; it gated nothing. [CLI 59d](../assistant/cli/MILESTONES.md#2026-11-30--reads-and-commands-over-the-network-backlog-item-59d-a-paired-device-runs-the-servers-own-commands), reads and commands over the network, shipped 2026-11-30 and released the Apple apps' 7a and the CLI's 62g (v0.2.4); 59g still waits on 59f.
 
 ### The build order
 
@@ -26,23 +26,22 @@ Every item planned for this release, across every product, in the order the work
 
 | Step | Product | # | Item | Status | Waits on |
 |---|---|---|---|---|---|
-| 1 | CLI | 59d | [Reads and commands over the network](cli/v0.2.3/reads-and-commands-over-the-network.md) | 🟢 | — |
 | 1 | CLI | 59e | [Tasks outlive the connection](cli/v0.2.3/tasks-outlive-the-connection.md) | 🟢 | — |
 | 1 | CLI | 59f | [Paired apps, each with a scope](cli/v0.2.3/paired-apps-with-scopes.md) | 🟢 | — |
 | 1 | CLI | 59h | [Structured output on every door](cli/v0.2.3/structured-output-on-every-door.md) | 🟢 | — |
-| 2 | CLI | 59g | [What may I use: capability discovery](cli/v0.2.3/capability-discovery.md) | 🔒 | CLI 59f, CLI 59d |
+| 2 | CLI | 59g | [What may I use: capability discovery](cli/v0.2.3/capability-discovery.md) | 🔒 | CLI 59f |
 
 Maintenance items are outside this order: they belong to no release (see [Any time: maintenance](#any-time-maintenance)).
 
 ### The CLI ([queue](cli/README.md#v023))
 
-**Track 59, the harness server:** `apogee serve` grows from a model server into the harness server for the person's own paired devices and apps, an add-on, never the only way Apogee runs. Devices pair with a one-time code for a per-device token over TLS (59a, shipped 2026-11-29); the stdio machine mode travels over an authenticated WebSocket with a replay cursor (59b, shipped 2026-11-29: [Milestone AU](../assistant/cli/MILESTONES.md#2026-11-29--machine-mode-over-the-network-backlog-item-59b-one-protocol-two-transports)); the server runs many sessions at once, a lane per loaded model (59c, shipped 2026-11-29: [Milestone AU](../assistant/cli/MILESTONES.md#2026-11-29--many-sessions-at-once-backlog-item-59c-the-server-runs-many-sessions-at-once)); a paired device runs any command the person may run, long ones as jobs (59d); a task outlives the connection that started it (59e); other apps pair like devices, each held to a scope the person approves (59f), and ask once what that scope lets them use (59g); and every door takes a JSON Schema for its answer (59h).
+**Track 59, the harness server:** `apogee serve` grows from a model server into the harness server for the person's own paired devices and apps, an add-on, never the only way Apogee runs. Devices pair with a one-time code for a per-device token over TLS (59a, shipped 2026-11-29); the stdio machine mode travels over an authenticated WebSocket with a replay cursor (59b, shipped 2026-11-29: [Milestone AU](../assistant/cli/MILESTONES.md#2026-11-29--machine-mode-over-the-network-backlog-item-59b-one-protocol-two-transports)); the server runs many sessions at once, a lane per loaded model (59c, shipped 2026-11-29: [Milestone AU](../assistant/cli/MILESTONES.md#2026-11-29--many-sessions-at-once-backlog-item-59c-the-server-runs-many-sessions-at-once)); a paired device runs any command the person may run, long ones as jobs (59d, shipped 2026-11-30: [Milestone AU](../assistant/cli/MILESTONES.md#2026-11-30--reads-and-commands-over-the-network-backlog-item-59d-a-paired-device-runs-the-servers-own-commands)); a task outlives the connection that started it (59e); other apps pair like devices, each held to a scope the person approves (59f), and ask once what that scope lets them use (59g); and every door takes a JSON Schema for its answer (59h).
 
 **One step is yours, still open from v0.2.1.** The merge ruleset that makes CI gate merges into `stable` is not in force yet (`required-checks.py --verify`, 2026-11-26, 2026-11-28, and again 2026-11-29 at the roll to v0.2.3: "there is no 'Stable: CI must pass' ruleset"). `lib/scripts/required-checks.py --pr 13 --apply` creates it from v0.2.2's pull request, whose run passed every job of `ci.yml`, `darwin.yml` and `mod.yml`.
 
 ### Ties to later releases
 
-Two items of the Apple apps' v0.2.4 wait on this release: [their 7a](darwin/README.md#v024), the app's connection to your server, on CLI 59d (CLI 59b shipped 2026-11-29), and their 7c, every place working against a server, on CLI 59e.
+One item of the Apple apps' v0.2.4 waits on this release: their 7c, every place working against a server, on CLI 59e. [Their 7a](darwin/README.md#v024), the app's connection to your server, waited on CLI 59d and is ready since it shipped 2026-11-30.
 
 ## Any time: maintenance
 

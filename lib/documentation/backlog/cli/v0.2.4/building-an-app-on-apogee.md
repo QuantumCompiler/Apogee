@@ -191,7 +191,7 @@ Guardrails:
   - [59a](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices), pairing, TLS and the pin.
   - [59b](../../../assistant/cli/MILESTONES.md#2026-11-29--machine-mode-over-the-network-backlog-item-59b-one-protocol-two-transports), the machine mode over the network.
   - [59c](../../../assistant/cli/MILESTONES.md#2026-11-29--many-sessions-at-once-backlog-item-59c-the-server-runs-many-sessions-at-once), many sessions at once.
-  - [59d](../v0.2.3/reads-and-commands-over-the-network.md), reads and commands.
+  - [59d](../../../assistant/cli/MILESTONES.md#2026-11-30--reads-and-commands-over-the-network-backlog-item-59d-a-paired-device-runs-the-servers-own-commands), reads and commands.
   - [59e](../v0.2.3/tasks-outlive-the-connection.md), tasks that outlive the connection.
   - [60a](one-tool-definition.md), one tool definition.
   - [60b](device-tools.md), device tools.

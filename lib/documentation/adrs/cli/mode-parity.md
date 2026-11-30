@@ -6,6 +6,8 @@
 
 *2026-10-14: a session's opening is one path too, and every front end's door calls it: [ADR 0011](one-session-opening.md).*
 
+*2026-11-30: the network is a fifth door (59d): a paired device runs the command itself through `serve`'s command door, as a child of its own binary, and every leaf command is classified for it -- a command, a job, its own door, or refused with its reason -- in `cli/remote_parity.cpp`'s one table, which `remote_parity_test` holds to the live command tree.*
+
 ## Context
 
 The CLI is driven three ways: interactively at a terminal, over the HTTP admin plane (`serve`), and over machine mode (JSONL on the child's pipes — the front-end contract). When two surfaces grow separate implementations of the same resolution logic, the copies disagree — a request runs on one backend from the terminal and another over HTTP. Apogee's `roles.h` exists to make that impossible, and the repo already carries the rule in fragments: config edits over HTTP are byte-identical to the CLI's, machine mode's schema is conformance-pinned to the code, served reads mirror CLI reads.

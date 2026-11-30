@@ -1,0 +1,223 @@
+#pragma once
+
+#include <nlohmann/json.hpp>
+
+#include <chrono>
+#include <condition_variable>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "httpserver/http_types.h"
+#include "httpserver/jobs.h"
+#include "httpserver/machine_sessions.h"
+#include "platform/child_process.h"
+#include "secrets/devices.h"
+
+/// The command door (59d): a paired device runs the commands a person types
+/// after `apogee`, on the server, and gets back the same document and the
+/// same refusals -- by construction, since the door runs the command itself
+/// as a captured child of `serve`'s own binary, never a second
+/// implementation of it (ADR 0002: one core, many renderers).
+///
+/// **A short command** (`POST /v1/harness/run`) answers what `CapturedRun`
+/// holds on the Mac: its exit, its stdout whole (16 MiB, flagged past it),
+/// a 64 KiB stderr tail and whether it ran out of time -- interrupted as
+/// Ctrl-C would be. **A long command runs as a job** (`POST
+/// /v1/harness/jobs`): its stream-json lines, or its text lines relayed as
+/// `notice`s after a `job` line marked `relay`, each numbered with `seq` and
+/// kept (the last 4,096) for a device that reconnects with `after`, the
+/// stream ending on the door's own `net_exit`. It runs on after the device
+/// leaves, is cancelled with the interrupt Ctrl-C sends (SIGTERM ten seconds
+/// later), and is a `command` job in the admin registry too.
+///
+/// **Every word is classified** before anything runs: the classifier
+/// (`cli/remote_parity`, handed in by `serve`) is the door's one source of
+/// refusals -- `403 refused_remotely` in its words, the runner never called.
+///
+/// Socket-free, and free of `cli/`: the runner, the child starter and the
+/// classifier are values `serve_cmd` wires, so every route is tested with a
+/// scripted runner or a scripted child and no port. A door child gets its
+/// three pipes and nothing else (`platform::start_child`), serve's root and
+/// environment, and never a device's token.
+namespace apogee::httpserver {
+
+/// A command's door over the network.
+enum class DoorKind : std::uint8_t {
+    /// Run through `POST /v1/harness/run`, a captured child.
+    Command,
+    /// Run through `POST /v1/harness/jobs`, its stream relayed.
+    Job,
+    /// A session: 59b's machine mode over the network, `/v1/harness/machine`.
+    Session,
+    /// 59e's served task.
+    Task,
+    /// Not run over the network, for the reason recorded.
+    Refused,
+};
+
+[[nodiscard]] std::string_view to_string(DoorKind kind) noexcept;
+
+/// What the classification says of one argv.
+struct DoorVerdict {
+    DoorKind kind = DoorKind::Refused;
+    /// The row's words (`models list`), or empty when none matched.
+    std::string words{};
+    /// Why it is refused or sent elsewhere; empty for a command or a job.
+    std::string reason{};
+    /// A job that runs with `--output-format stream-json`.
+    bool streams = false;
+};
+
+using DoorClassifier = std::function<DoorVerdict(const std::vector<std::string>& argv)>;
+
+/// One short command, as the door runs it.
+struct DoorRequest {
+    std::vector<std::string> argv{};
+    /// Bytes for its stdin, then closed; unset, closed at once.
+    std::optional<std::string> stdin_bytes{};
+    std::chrono::milliseconds timeout{std::chrono::seconds{120}};
+    /// The folder it runs in; empty, where `serve` started.
+    std::filesystem::path cwd{};
+};
+
+/// What one short command left: `CapturedRun`'s fields on the Mac.
+struct DoorResult {
+    /// Its exit code; unset when it could not start.
+    std::optional<int> exit{};
+    /// Set when the door had to end it by signal (`SIGTERM` after the grace).
+    std::string signal{};
+    std::string stdout_text{};
+    bool stdout_truncated = false;
+    std::string stderr_tail{};
+    bool timed_out = false;
+    /// Why it could not start; empty otherwise.
+    std::string error{};
+};
+
+/// Runs one short command to its end.
+using DoorRunner = std::function<DoorResult(const DoorRequest&)>;
+
+/// The door's bounds -- the ticket's defaults.
+struct DoorLimits {
+    std::chrono::milliseconds command_timeout{std::chrono::seconds{120}};
+    std::size_t max_stdout = std::size_t{16} * 1024 * 1024;
+    std::size_t stderr_tail = std::size_t{64} * 1024;
+    std::size_t max_stdin = std::size_t{1024} * 1024;
+    /// Short commands at once; the next waits within its own time limit.
+    std::size_t max_commands = 4;
+    /// Jobs at once; the next is refused `busy`.
+    std::size_t max_jobs = 2;
+    /// The lines a job keeps for a device that reconnects.
+    std::size_t job_lines = 4096;
+    /// How long an interrupted child has before it is terminated.
+    std::chrono::milliseconds grace{std::chrono::seconds{10}};
+};
+
+/// Runs `request` as `base` (the binary under serve's root) with its argv
+/// appended, started by `start` (unset, `platform::start_child`), under
+/// `limits`: stdin written then closed, stdout whole up to the bound,
+/// stderr a tail, the deadline an interrupt and then `SIGTERM`. Stops early,
+/// as at its deadline, once `stopped` says so (serve is stopping).
+[[nodiscard]] DoorResult run_door_command(const platform::ChildCommand& base,
+                                          const ChildStarter& start, const DoorRequest& request,
+                                          const DoorLimits& limits,
+                                          const std::function<bool()>& stopped = {});
+
+struct CommandDoorOptions {
+    /// The binary itself under serve's root (`cli/tui_child`'s
+    /// `self_command`); a request's argv is appended to its arguments.
+    platform::ChildCommand child{};
+    /// Unset, `platform::start_child`. Jobs start through it.
+    ChildStarter start_child{};
+    /// Unset, `run_door_command` over `child` and `start_child`.
+    DoorRunner run{};
+    /// The classification (`cli/remote_parity`'s `remote_door`). Unset,
+    /// everything is refused.
+    DoorClassifier classify{};
+    /// `GET /v1/harness/commands`'s rows.
+    nlohmann::json commands = nlohmann::json::array();
+    /// The config read fresh against what serve started with, as the admin
+    /// plane says it. Unset, false.
+    std::function<bool()> restart_required{};
+    /// The folders a request's `cwd` may sit under (`serve --workspace`).
+    std::vector<std::filesystem::path> workspaces{};
+    DoorLimits limits{};
+    /// Where a job is recorded for the admin plane (kind `command`), or null.
+    JobRegistry* registry = nullptr;
+    /// One line per command run, job started and job ended -- the device by
+    /// its name and the command by its row's words alone, never an operand
+    /// or a token. Unset, nothing.
+    std::function<void(std::string_view)> on_log{};
+    /// Polled by every run: true stops it as a deadline would. Unset,
+    /// `shutdown_requested()`.
+    std::function<bool()> stopping{};
+};
+
+class DoorJob;
+
+class CommandDoor {
+public:
+    explicit CommandDoor(CommandDoorOptions options);
+    /// Stops every job (`stop_all`).
+    ~CommandDoor();
+
+    CommandDoor(const CommandDoor&) = delete;
+    CommandDoor& operator=(const CommandDoor&) = delete;
+    CommandDoor(CommandDoor&&) = delete;
+    CommandDoor& operator=(CommandDoor&&) = delete;
+
+    /// `POST /v1/harness/run`: `{argv, stdin?, timeout_s?, cwd?}`.
+    [[nodiscard]] HttpResponse run(const HttpRequest& request, const secrets::DeviceView& device);
+
+    /// `POST /v1/harness/jobs`: `{argv, cwd?}`, `202 {job_id}`.
+    [[nodiscard]] HttpResponse start_job(const HttpRequest& request,
+                                         const secrets::DeviceView& device);
+
+    /// `GET /v1/harness/jobs`.
+    [[nodiscard]] HttpResponse list_jobs() const;
+
+    /// `GET /v1/harness/jobs/{id}`.
+    [[nodiscard]] HttpResponse get_job(const std::string& id) const;
+
+    /// `GET /v1/harness/jobs/{id}/events?after=N`: SSE, each `data:` one
+    /// line with `seq`, `id:` the `seq`; `Last-Event-ID` read when `after`
+    /// is absent. Ends after `net_exit`.
+    [[nodiscard]] HttpResponse job_events(const HttpRequest& request, const std::string& id) const;
+
+    /// `DELETE /v1/harness/jobs/{id}`: the interrupt.
+    [[nodiscard]] HttpResponse cancel_job(const std::string& id);
+
+    /// `GET /v1/harness/commands`.
+    [[nodiscard]] HttpResponse commands() const;
+
+    /// `serve` stops: every job interrupted, recorded cancelled, waited for
+    /// `limits.grace` and then terminated; their threads joined.
+    void stop_all();
+
+private:
+    [[nodiscard]] std::optional<HttpResponse> refuse(const std::vector<std::string>& argv,
+                                                     DoorVerdict& verdict, bool job) const;
+    [[nodiscard]] std::shared_ptr<DoorJob> find(const std::string& id) const;
+    void log(const std::string& line) const;
+
+    CommandDoorOptions options_;
+    mutable std::mutex mutex_;
+    std::condition_variable slots_;
+    std::size_t running_commands_ = 0;
+    std::map<std::string, std::shared_ptr<DoorJob>, std::less<>> jobs_;
+};
+
+/// `argv` as a JSON body field: an array of strings, at least one -- or why
+/// not.
+[[nodiscard]] std::string argv_refusal(const nlohmann::json& argv);
+
+}  // namespace apogee::httpserver

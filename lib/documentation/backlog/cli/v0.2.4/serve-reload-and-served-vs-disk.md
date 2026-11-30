@@ -150,7 +150,7 @@ All hermetic: a temp `APOGEE_HOME`, the mock backend, handlers driven through `M
 | Who may call `POST /v1/admin/reload` from off the machine? | `(consumed decision)` | [62g](administering-local-and-marked-devices.md)'s. The route is an admin route like any other. |
 | What is the audit record of a reload (actor, trigger, outcome)? | `(consumed decision)` | [62f](audit-log.md)'s. |
 | Can a reload widen a running task's grants or an app's scope? | `(consumed decision)` | A running task keeps the grants it started with ([59e](../v0.2.3/tasks-outlive-the-connection.md)). A reload never widens one. An app's scope is held "never past the config" ([59f](../v0.2.3/paired-apps-with-scopes.md)) against the served set as it is after the reload. |
-| Does a config verb run through 59d's command door reload the server? | `(consumed decision)` | 59d's "the door does not reload anything" ([`reads-and-commands-over-the-network.md`](../v0.2.3/reads-and-commands-over-the-network.md), Open questions, "How is `restart_required` computed?": as the admin plane computes it; the door does not reload anything) stays true of the door. A config verb run through it reloads through the verb, as from a terminal, and whether a device may run one is 62g's. |
+| Does a config verb run through 59d's command door reload the server? | `(consumed decision)` | 59d's "the door does not reload anything" ([59d's record](../../../assistant/cli/MILESTONES.md#2026-11-30--reads-and-commands-over-the-network-backlog-item-59d-a-paired-device-runs-the-servers-own-commands), Open questions, "How is `restart_required` computed?": as the admin plane computes it; the door does not reload anything) stays true of the door. A config verb run through it reloads through the verb, as from a terminal, and whether a device may run one is 62g's. |
 
 ## Decision log
 
@@ -192,7 +192,7 @@ All hermetic: a temp `APOGEE_HOME`, the mock backend, handlers driven through `M
   - [62g](administering-local-and-marked-devices.md), who may reach the admin routes, this one included.
   - [62h](local-admin-reads.md), the JSON policy reads over pipes.
   - [59c](../../../assistant/cli/MILESTONES.md#2026-11-29--many-sessions-at-once-backlog-item-59c-the-server-runs-many-sessions-at-once), the lanes a carried-over provider keeps.
-  - [59d](../v0.2.3/reads-and-commands-over-the-network.md), the command door.
+  - [59d](../../../assistant/cli/MILESTONES.md#2026-11-30--reads-and-commands-over-the-network-backlog-item-59d-a-paired-device-runs-the-servers-own-commands), the command door.
   - [59e](../v0.2.3/tasks-outlive-the-connection.md), whose tasks keep the grants they started with.
   - [59f](../v0.2.3/paired-apps-with-scopes.md), scopes never past the config.
   - darwin [10b](../../darwin/macos/v0.2.4/server-window.md), the server window, which shows the reload line and the drift.

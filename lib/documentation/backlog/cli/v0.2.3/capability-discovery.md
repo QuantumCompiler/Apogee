@@ -9,7 +9,7 @@
 | **Component** | Machine protocol and the harness plane: `apogee __capabilities`, `GET /v1/harness/capabilities`, `GET /v1/models` |
 | **Labels** | `apps-as-clients` `harness-server` `machine-mode` `scopes` |
 | **Epic** | Track 59 · Apps as clients (59f–59h) |
-| **Blocked by** | [59f](paired-apps-with-scopes.md), [59d](reads-and-commands-over-the-network.md) |
+| **Blocked by** | [59f](paired-apps-with-scopes.md) |
 | **Blocks** | [60d](../v0.2.4/building-an-app-on-apogee.md) |
 | **Reporter** | The apps-as-clients spike (2026-11-14), on the user's goal |
 | **Created** | 2026-11-14 |
@@ -118,7 +118,7 @@ Paths under `source/presentation/` unless they start elsewhere.
 **Reference.**
 - Siblings:
   - [59f](paired-apps-with-scopes.md), paired apps and their scopes: the scope vocabulary this item filters by, and how a credential resolves to one.
-  - [59d](reads-and-commands-over-the-network.md), the command door and its network-door classification: the leaves each command family opens.
+  - [59d](../../../assistant/cli/MILESTONES.md#2026-11-30--reads-and-commands-over-the-network-backlog-item-59d-a-paired-device-runs-the-servers-own-commands), the command door and its network-door classification: the leaves each command family opens.
   - [59a](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices), the harness plane, its gate and `/v1/harness/`.
   - [59b](../../../assistant/cli/MILESTONES.md#2026-11-29--machine-mode-over-the-network-backlog-item-59b-one-protocol-two-transports), sessions over the paired connection, whose `session` event this item leaves unchanged.
   - [59h](structured-output-on-every-door.md), structured output on every door.
@@ -223,5 +223,5 @@ The document's shape (the second default above):
 
 ## Links
 
-- **Blocked by:** [59f](paired-apps-with-scopes.md), [59d](reads-and-commands-over-the-network.md) · **Blocks:** [60d](../v0.2.4/building-an-app-on-apogee.md)
+- **Blocked by:** [59f](paired-apps-with-scopes.md) (59d shipped 2026-11-30, [Milestone AU](../../../assistant/cli/MILESTONES.md#2026-11-30--reads-and-commands-over-the-network-backlog-item-59d-a-paired-device-runs-the-servers-own-commands)) · **Blocks:** [60d](../v0.2.4/building-an-app-on-apogee.md)
 - **Relates to:** [59a](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices) (the harness plane and its gate), [59b](../../../assistant/cli/MILESTONES.md#2026-11-29--machine-mode-over-the-network-backlog-item-59b-one-protocol-two-transports), [59h](structured-output-on-every-door.md), [60a](../v0.2.4/one-tool-definition.md), [60c](../v0.2.4/app-tools-on-every-door.md), [60e](../v0.2.4/maintaining-the-app-integration.md), darwin [7d](../../darwin/v0.2.4/apogeekit-swift-package.md), darwin [7a](../../darwin/v0.2.4/app-connection-local-or-server.md); [machine-mode.md](../../../reference/cli/machine-mode.md), [http-api.md](../../../reference/cli/http-api.md), [SPEC.md](../../../assistant/cli/SPEC.md) → Core surfaces 4; ADRs [0001](../../../adrs/cli/layer-enforcement.md), [0002](../../../adrs/cli/mode-parity.md), [0006](../../../adrs/cli/backwards-compatibility.md), [0007](../../../adrs/cli/tab-completion.md), [0008](../../../adrs/cli/module-map.md), [0010](../../../adrs/cli/the-shell-is-a-mode.md), [the GUI's ADR 0003](../../../adrs/gui/parity.md)

@@ -17,6 +17,7 @@
 #include "cli/check.h"
 #include "cli/devices_cmd.h"
 #include "cli/models.h"
+#include "cli/remote_parity.h"
 #include "cli/tui_agents.h"
 #include "cli/tui_doctor.h"
 #include "cli/tui_knowledge.h"
@@ -34,7 +35,11 @@
 #include "httpserver/admin_config.h"
 #include "httpserver/admin_devices.h"
 #include "httpserver/admin_tasks.h"
+#include "httpserver/command_door.h"
 #include "httpserver/device_auth.h"
+#include "httpserver/handler.h"
+#include "httpserver/jobs.h"
+#include "httpserver/mux.h"
 #include "logger/operational.h"
 #include "operations/read_views.h"
 #include "secrets/devices.h"
@@ -42,6 +47,7 @@
 #include "secrets/store.h"
 #include "support/cli_home.h"
 #include "support/env_guard.h"
+#include "support/fake_child.h"
 #include "tasks/ledger.h"
 #include "tls/identity.h"
 #include "tui/progress.h"
@@ -340,6 +346,127 @@ TEST_CASE(
 
     clean("event bus", drain(subscription));
     clean("operational log", logs_under(world.home.path() / "logs"));
+}
+
+/// The command door (59d): a device's token reaches no door child -- on argv,
+/// in its environment, on stdin -- and neither it nor a stored key reaches a
+/// door response the door writes itself, a job's events, its records, the
+/// admin registry's bus events, or the door's log lines.
+TEST_CASE("a device token and a stored key reach no door child, response, event or log",
+          "[secrets][leak][devices][door]") {
+    const World world;
+    apogee::events::Subscription subscription =
+        apogee::events::subscribe(apogee::events::default_bus());
+    apogee::secrets::DeviceRegistry registry{apogee::secrets::devices_path(world.config_path)};
+    const std::string token = apogee::httpserver::mint_device_token();
+    (void)registry.add("phone", "phone", token);
+    const apogee::httpserver::DeviceGate gate{registry, "sha256//pin"};
+
+    std::vector<apogee::platform::ChildCommand> started;
+    std::vector<apogee::httpserver::DoorRequest> ran;
+    std::vector<std::string> logged;
+    apogee::testing::FakeSpawner spawner;
+    spawner.stdout_scripts = {"{\"type\":\"job\",\"verb\":\"models pull\"}\n"};
+    spawner.stderr_script = "apogee models: pulled\n";
+    apogee::httpserver::JobRegistry jobs{apogee::events::default_bus()};
+    apogee::httpserver::CommandDoorOptions options;
+    options.child.program = "/opt/apogee";
+    options.child.extra_environment = {{"APOGEE_HOME", world.home.path().string()}};
+    options.start_child = [&](const apogee::platform::ChildCommand& command, std::string& error) {
+        started.push_back(command);
+        return spawner(command, error);
+    };
+    options.run = [&](const apogee::httpserver::DoorRequest& request) {
+        ran.push_back(request);
+        return apogee::httpserver::DoorResult{.exit = 0, .stdout_text = "{\"data\":[]}\n"};
+    };
+    options.classify = [](const std::vector<std::string>& argv) {
+        return apogee::commands::remote_door(argv);
+    };
+    options.commands = apogee::commands::remote_commands_json();
+    options.registry = &jobs;
+    options.on_log = [&logged](std::string_view line) { logged.emplace_back(line); };
+    apogee::httpserver::CommandDoor door{std::move(options)};
+    apogee::harness::Harness harness{world.config};
+    apogee::httpserver::Handler handler{harness, {}, nullptr};
+    apogee::httpserver::Mux mux{handler};
+    mux.mount_harness(gate);
+    mux.mount_door(door);
+
+    const auto send = [&](std::string method, std::string path, std::string body,
+                          std::string bearer) {
+        apogee::httpserver::HttpRequest request;
+        request.method = std::move(method);
+        request.path = std::move(path);
+        request.remote_address = "192.168.1.9";
+        request.headers["authorization"] = "Bearer " + bearer;
+        request.body = std::move(body);
+        apogee::httpserver::HttpResponse response = mux.dispatch(request);
+        std::string text = response.body;
+        if (response.streamed()) {
+            response.stream([&text](std::string_view bytes) {
+                text += bytes;
+                return true;
+            });
+        }
+        return text;
+    };
+    const auto clean = [&](const std::string& surface, const std::string& text) {
+        INFO(surface << ":\n" << text);
+        CHECK(text.find(token) == std::string::npos);
+        CHECK(text.find(token.substr(4, 16)) == std::string::npos);
+        CHECK(text.find(kKey) == std::string::npos);
+        CHECK(text.find(kFragment) == std::string::npos);
+    };
+
+    clean("POST /v1/harness/run",
+          send("POST", "/v1/harness/run", R"({"argv":["models","list","--output-format","json"]})",
+               token));
+    clean("POST /v1/harness/run, refused",
+          send("POST", "/v1/harness/run", R"({"argv":["auth","add","anthropic"]})", token));
+    clean("POST /v1/harness/run, unpaired",
+          send("POST", "/v1/harness/run", R"({"argv":["models","list"]})",
+               "apd_" + std::string{kKey.substr(3)}));
+    const std::string job =
+        send("POST", "/v1/harness/jobs", R"({"argv":["models","pull","o/m"]})", token);
+    clean("POST /v1/harness/jobs", job);
+    const std::string id = nlohmann::json::parse(job).at("job_id").get<std::string>();
+    clean("GET /v1/harness/jobs/{id}/events",
+          send("GET", "/v1/harness/jobs/" + id + "/events", {}, token));
+    clean("GET /v1/harness/jobs", send("GET", "/v1/harness/jobs", {}, token));
+    clean("GET /v1/harness/jobs/{id}", send("GET", "/v1/harness/jobs/" + id, {}, token));
+    clean("DELETE /v1/harness/jobs/{id}", send("DELETE", "/v1/harness/jobs/" + id, {}, token));
+    clean("GET /v1/harness/commands", send("GET", "/v1/harness/commands", {}, token));
+    door.stop_all();
+
+    // What reached each child: never the token, on argv, in its environment
+    // or on its stdin.
+    REQUIRE(started.size() == 1);
+    REQUIRE(ran.size() == 1);
+    for (const apogee::platform::ChildCommand& command : started) {
+        std::string all = command.program;
+        for (const std::string& word : command.arguments) {
+            all += " " + word;
+        }
+        for (const auto& [name, value] : command.extra_environment) {
+            all += " " + name + "=" + value;
+        }
+        clean("a job's child", all);
+    }
+    for (const apogee::httpserver::DoorRequest& request : ran) {
+        std::string all = request.stdin_bytes.value_or("");
+        for (const std::string& word : request.argv) {
+            all += " " + word;
+        }
+        clean("a command's child", all);
+    }
+    std::string log;
+    for (const std::string& line : logged) {
+        log += line + "\n";
+    }
+    REQUIRE_FALSE(logged.empty());
+    clean("the door's log", log);
+    clean("event bus", drain(subscription));
 }
 
 /// The ledger sweep (27i): a task's declared answer is stored in its ledger

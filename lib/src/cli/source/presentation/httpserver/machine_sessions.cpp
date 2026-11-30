@@ -52,24 +52,6 @@ constexpr std::string_view kPrivatePrefix = "private-";
     return dump(event);
 }
 
-/// The child's line with `"seq":N` added last, its own bytes otherwise kept:
-/// never re-serialised, so the network reads exactly what stdio reads.
-[[nodiscard]] std::string with_seq(std::string_view line, std::int64_t seq) {
-    while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) {
-        line.remove_suffix(1);
-    }
-    if (line.empty() || line.back() != '}') {
-        return std::string{line};
-    }
-    std::string_view head = line.substr(0, line.size() - 1);
-    std::string_view inner = head;
-    while (!inner.empty() && (inner.back() == ' ' || inner.back() == '\t')) {
-        inner.remove_suffix(1);
-    }
-    const bool empty_object = !inner.empty() && inner.back() == '{';
-    return std::string{head} + (empty_object ? "" : ",") + "\"seq\":" + std::to_string(seq) + "}";
-}
-
 [[nodiscard]] std::string string_field(const nlohmann::json& object, std::string_view key) {
     const auto found = object.find(std::string{key});
     return found != object.end() && found->is_string() ? found->get<std::string>() : std::string{};
@@ -95,6 +77,22 @@ constexpr std::string_view kNewPrefix = "net-";
 }
 
 }  // namespace
+
+std::string with_seq(std::string_view line, std::int64_t seq) {
+    while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) {
+        line.remove_suffix(1);
+    }
+    if (line.empty() || line.back() != '}') {
+        return std::string{line};
+    }
+    std::string_view head = line.substr(0, line.size() - 1);
+    std::string_view inner = head;
+    while (!inner.empty() && (inner.back() == ' ' || inner.back() == '\t')) {
+        inner.remove_suffix(1);
+    }
+    const bool empty_object = !inner.empty() && inner.back() == '{';
+    return std::string{head} + (empty_object ? "" : ",") + "\"seq\":" + std::to_string(seq) + "}";
+}
 
 bool under_workspace(const std::filesystem::path& cwd,
                      const std::vector<std::filesystem::path>& workspaces) {

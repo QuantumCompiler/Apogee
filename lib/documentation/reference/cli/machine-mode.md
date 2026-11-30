@@ -1223,6 +1223,12 @@ apogee models
 apogee check
 ```
 
+*Since 59d (2026-11-30)* the same commands run over the network: a paired
+device sends the words after `apogee` to `serve`'s command door, which runs
+exactly that command as a child of its own binary and answers its stdout,
+exit and stderr tail -- a long one as a job relaying its stream-json events
+([http-api.md → The command door](http-api.md#the-command-door)).
+
 The CLI **is** the parity contract, which is why machine mode replaces any
 localhost control plane for local front-ends. Because the GUI performs its own
 mutations, it already knows when it changed something and can re-read; there is

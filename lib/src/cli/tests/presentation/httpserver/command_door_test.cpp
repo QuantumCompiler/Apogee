@@ -1,0 +1,304 @@
+#include "httpserver/command_door.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+
+#include <atomic>
+#include <chrono>
+#include <filesystem>
+#include <future>
+#include <memory>
+#include <mutex>
+#include <random>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "cli/remote_parity.h"
+#include "contracts/config.h"
+#include "harness/harness.h"
+#include "httpserver/device_auth.h"
+#include "httpserver/handler.h"
+#include "httpserver/mux.h"
+#include "secrets/devices.h"
+#include "support/env_guard.h"
+
+/// The command door's short commands (59d), over a scripted runner: argv
+/// passed through verbatim, a refused word answered from the classification
+/// with the runner never called, the run's fields mapped, the slots, and
+/// `401` from an unpaired request on every door path. No child, no port.
+namespace {
+
+using apogee::httpserver::CommandDoor;
+using apogee::httpserver::CommandDoorOptions;
+using apogee::httpserver::DoorRequest;
+using apogee::httpserver::DoorResult;
+using apogee::httpserver::HttpRequest;
+using apogee::httpserver::HttpResponse;
+using apogee::httpserver::Mux;
+
+struct Recorder {
+    std::mutex mutex;
+    std::vector<DoorRequest> calls;
+    DoorResult answer;
+
+    DoorResult operator()(const DoorRequest& request) {
+        const std::lock_guard lock{mutex};
+        calls.push_back(request);
+        return answer;
+    }
+};
+
+struct Fixture {
+    apogee::testing::TempDir home{"command-door-" + std::to_string(std::random_device{}())};
+    apogee::testing::EnvGuard guard{"APOGEE_HOME", home.path().string()};
+    std::filesystem::path config = home.path() / "config" / "config.json";
+    apogee::secrets::DeviceRegistry registry{apogee::secrets::devices_path(config)};
+    apogee::httpserver::DeviceGate gate{registry, "sha256//pin"};
+    apogee::harness::Harness harness{apogee::harness::Config{}};
+    apogee::httpserver::Handler handler{harness, {}, nullptr};
+    std::shared_ptr<Recorder> recorder = std::make_shared<Recorder>();
+    std::vector<std::string> logged;
+    std::unique_ptr<CommandDoor> door;
+    Mux mux{handler};
+    std::string token = apogee::httpserver::mint_device_token();
+    std::filesystem::path workspace = home.path() / "space";
+
+    explicit Fixture(CommandDoorOptions options = {}) {
+        std::filesystem::create_directories(workspace / "project");
+        options.run = [recorder = recorder](const DoorRequest& r) { return (*recorder)(r); };
+        options.classify = [](const std::vector<std::string>& argv) {
+            return apogee::commands::remote_door(argv);
+        };
+        options.commands = apogee::commands::remote_commands_json();
+        options.workspaces = {workspace};
+        options.restart_required = [] { return true; };
+        options.on_log = [this](std::string_view line) { logged.emplace_back(line); };
+        recorder->answer.exit = 0;
+        recorder->answer.stdout_text = "{\"object\":\"list\"}\n";
+        door = std::make_unique<CommandDoor>(std::move(options));
+        mux.mount_harness(gate);
+        mux.mount_door(*door);
+        (void)registry.add("phone", "phone", token);
+    }
+
+    HttpResponse send(std::string method, std::string path, std::string body = {},
+                      bool paired = true) {
+        HttpRequest out;
+        out.method = std::move(method);
+        out.path = std::move(path);
+        out.remote_address = "192.168.1.20";
+        out.headers["host"] = "127.0.0.1:8080";
+        if (paired) {
+            out.headers["authorization"] = "Bearer " + token;
+        }
+        out.body = std::move(body);
+        return mux.dispatch(out);
+    }
+
+    HttpResponse run(const nlohmann::json& body) {
+        return send("POST", "/v1/harness/run", body.dump());
+    }
+};
+
+nlohmann::json parsed(const HttpResponse& response) {
+    const nlohmann::json body = nlohmann::json::parse(response.body, nullptr, false);
+    REQUIRE_FALSE(body.is_discarded());
+    return body;
+}
+
+}  // namespace
+
+TEST_CASE("a command's argv reaches the runner verbatim, and its run comes back whole",
+          "[httpserver][door]") {
+    Fixture fixture;
+    const std::vector<std::string> argv{"models", "list", "--output-format", "json",
+                                        "--a word; $(rm -rf /)"};
+    fixture.recorder->answer.stdout_text = "{\"data\":[]}\n";
+    fixture.recorder->answer.stderr_tail = "apogee models: a note\n";
+    const HttpResponse response = fixture.run({{"argv", argv}});
+    REQUIRE(response.status == 200);
+    REQUIRE(fixture.recorder->calls.size() == 1);
+    CHECK(fixture.recorder->calls.front().argv == argv);
+    CHECK_FALSE(fixture.recorder->calls.front().stdin_bytes.has_value());
+    CHECK(fixture.recorder->calls.front().timeout == std::chrono::seconds{120});
+    CHECK(fixture.recorder->calls.front().cwd.empty());
+    const nlohmann::json body = parsed(response);
+    CHECK(body["exit"] == 0);
+    CHECK(body["stdout"] == "{\"data\":[]}\n");
+    CHECK(body["stdout_truncated"] == false);
+    CHECK(body["stderr_tail"] == "apogee models: a note\n");
+    CHECK(body["timed_out"] == false);
+    CHECK(body["restart_required"] == true);
+    CHECK_FALSE(body.contains("signal"));
+    // The log names the device and the row, never an operand.
+    REQUIRE(fixture.logged.size() == 1);
+    CHECK(fixture.logged.front() == "device phone ran models list -> exit 0");
+}
+
+TEST_CASE("exit, signal, truncation and timeout are mapped as the run left them",
+          "[httpserver][door]") {
+    Fixture fixture;
+    fixture.recorder->answer = DoorResult{.exit = 143,
+                                          .signal = "SIGTERM",
+                                          .stdout_text = "partial",
+                                          .stdout_truncated = true,
+                                          .stderr_tail = "tail",
+                                          .timed_out = true,
+                                          .error = {}};
+    const nlohmann::json body =
+        parsed(fixture.run({{"argv", {"chats", "list"}}, {"timeout_s", 5}, {"stdin", "y\n"}}));
+    CHECK(body["exit"] == 143);
+    CHECK(body["signal"] == "SIGTERM");
+    CHECK(body["stdout"] == "partial");
+    CHECK(body["stdout_truncated"] == true);
+    CHECK(body["timed_out"] == true);
+    CHECK(fixture.recorder->calls.back().timeout == std::chrono::seconds{5});
+    CHECK(fixture.recorder->calls.back().stdin_bytes == std::optional<std::string>{"y\n"});
+
+    // A request may lower the limit, never raise it.
+    (void)fixture.run({{"argv", {"chats", "list"}}, {"timeout_s", 9999}});
+    CHECK(fixture.recorder->calls.back().timeout == std::chrono::seconds{120});
+
+    // A child that could not start is the server's failure, said.
+    fixture.recorder->answer = DoorResult{};
+    fixture.recorder->answer.error = "could not start the command: no such file";
+    const HttpResponse failed = fixture.run({{"argv", {"chats", "list"}}});
+    CHECK(failed.status == 500);
+    CHECK(parsed(failed)["error"]["message"] == "could not start the command: no such file");
+}
+
+TEST_CASE("a refused word is answered 403 refused_remotely in the table's words, never run",
+          "[httpserver][door]") {
+    Fixture fixture;
+    for (const std::vector<std::string>& argv :
+         std::vector<std::vector<std::string>>{{"reset", "--yes"},
+                                               {"uninstall"},
+                                               {"serve"},
+                                               {"mcp", "serve"},
+                                               {"chats", "recall", "x"},
+                                               {"auth", "add", "anthropic", "--stdin"},
+                                               {"chat", "-m", "mock"},
+                                               {"task", "run", "go"},
+                                               {"--config", "/tmp/other.json", "models", "list"}}) {
+        INFO(argv.front());
+        const HttpResponse response = fixture.run({{"argv", argv}});
+        CHECK(response.status == 403);
+        const nlohmann::json body = parsed(response);
+        CHECK(body["error"]["type"] == "refused_remotely");
+        const apogee::httpserver::DoorVerdict verdict = apogee::commands::remote_door(argv);
+        CHECK(body["error"]["message"].get<std::string>().find(verdict.reason) !=
+              std::string::npos);
+        CHECK(body["error"]["door"] == std::string{apogee::httpserver::to_string(verdict.kind)});
+    }
+    CHECK(fixture.recorder->calls.empty());
+    const nlohmann::json chat = parsed(fixture.run({{"argv", {"chat"}}}));
+    CHECK(chat["error"]["message"].get<std::string>().find("/v1/harness/machine") !=
+          std::string::npos);
+
+    // A job's verb is pointed at the jobs route; a malformed body is a 400.
+    const HttpResponse job = fixture.run({{"argv", {"models", "pull", "org/m"}}});
+    CHECK(job.status == 409);
+    CHECK(parsed(job)["error"]["type"] == "runs_as_job");
+    CHECK(fixture.run({{"argv", nlohmann::json::array()}}).status == 400);
+    CHECK(fixture.run({{"argv", {1, 2}}}).status == 400);
+    CHECK(fixture.send("POST", "/v1/harness/run", "not json").status == 400);
+    CHECK(fixture.recorder->calls.empty());
+}
+
+TEST_CASE("cwd sits under a workspace, stdin is bounded, and nothing else reaches the runner",
+          "[httpserver][door]") {
+    CommandDoorOptions options;
+    options.limits.max_stdin = 4;
+    Fixture fixture{std::move(options)};
+    CHECK(fixture.run({{"argv", {"chats", "list"}}, {"cwd", "/"}}).status == 403);
+    CHECK(fixture.run({{"argv", {"chats", "list"}}, {"cwd", "../.."}}).status == 403);
+    CHECK(fixture.run({{"argv", {"chats", "list"}}, {"stdin", "12345"}}).status == 413);
+    CHECK(fixture.recorder->calls.empty());
+    REQUIRE(fixture.run({{"argv", {"chats", "list"}}, {"cwd", "project"}}).status == 200);
+    CHECK(fixture.recorder->calls.back().cwd ==
+          std::filesystem::canonical(fixture.workspace / "project"));
+    // Fields the door does not know -- an environment, a root -- go nowhere.
+    REQUIRE(fixture
+                .run({{"argv", {"chats", "list"}},
+                      {"env", {{"APOGEE_HOME", "/elsewhere"}}},
+                      {"config", "/etc/x.json"}})
+                .status == 200);
+    CHECK(fixture.recorder->calls.back().argv == std::vector<std::string>{"chats", "list"});
+}
+
+TEST_CASE("a fifth command waits for a slot within its own time, then is turned away busy",
+          "[httpserver][door]") {
+    CommandDoorOptions options;
+    options.limits.max_commands = 1;
+    std::promise<void> release;
+    std::shared_future<void> released = release.get_future().share();
+    std::atomic<int> started{0};
+    Fixture fixture{std::move(options)};
+    // The fixture's runner is replaced by one that holds its slot.
+    CommandDoorOptions held;
+    held.run = [released, &started](const DoorRequest&) {
+        ++started;
+        released.wait();
+        return DoorResult{.exit = 0};
+    };
+    held.classify = [](const std::vector<std::string>& argv) {
+        return apogee::commands::remote_door(argv);
+    };
+    held.limits.max_commands = 1;
+    CommandDoor door{std::move(held)};
+    fixture.mux.mount_door(door);
+    auto first = std::async(std::launch::async, [&fixture] {
+        return fixture.run({{"argv", {"chats", "list"}}}).status;
+    });
+    while (started.load() == 0) {
+        std::this_thread::sleep_for(std::chrono::milliseconds{5});
+    }
+    const HttpResponse busy = fixture.run({{"argv", {"chats", "list"}}, {"timeout_s", 0.2}});
+    CHECK(busy.status == 503);
+    CHECK(parsed(busy)["error"]["type"] == "server_busy");
+    auto second = std::async(std::launch::async, [&fixture] {
+        return fixture.run({{"argv", {"chats", "list"}}, {"timeout_s", 30}}).status;
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds{100});
+    release.set_value();
+    CHECK(first.get() == 200);
+    CHECK(second.get() == 200);
+    CHECK(started.load() == 2);
+}
+
+TEST_CASE("every door path is 401 for an unpaired request, and the classification is served",
+          "[httpserver][door]") {
+    Fixture fixture;
+    for (const auto& [method, path] :
+         {std::pair{"POST", "/v1/harness/run"}, std::pair{"POST", "/v1/harness/jobs"},
+          std::pair{"GET", "/v1/harness/jobs"}, std::pair{"GET", "/v1/harness/jobs/job_1"},
+          std::pair{"GET", "/v1/harness/jobs/job_1/events"},
+          std::pair{"DELETE", "/v1/harness/jobs/job_1"},
+          std::pair{"GET", "/v1/harness/commands"}}) {
+        CAPTURE(method, path);
+        const HttpResponse response =
+            fixture.send(method, path, R"({"argv":["reset"]})", /*paired=*/false);
+        CHECK(response.status == 401);
+        CHECK(response.body.find("reset") == std::string::npos);
+    }
+    CHECK(fixture.recorder->calls.empty());
+    const HttpResponse listed = fixture.send("GET", "/v1/harness/commands");
+    REQUIRE(listed.status == 200);
+    CHECK(parsed(listed)["data"] == apogee::commands::remote_commands_json());
+    CHECK(fixture.send("GET", "/v1/harness/jobs/job_none").status == 404);
+
+    // No door mounted: the plane says so.
+    apogee::harness::Harness harness{apogee::harness::Config{}};
+    apogee::httpserver::Handler handler{harness, {}, nullptr};
+    Mux bare{handler};
+    bare.mount_harness(fixture.gate);
+    HttpRequest request;
+    request.method = "POST";
+    request.path = "/v1/harness/run";
+    request.headers["authorization"] = "Bearer " + fixture.token;
+    request.body = R"({"argv":["chats","list"]})";
+    const HttpResponse unmounted = bare.dispatch(request);
+    CHECK(unmounted.status == 404);
+    CHECK(parsed(unmounted)["error"]["message"] == "the command door is not served here");
+}

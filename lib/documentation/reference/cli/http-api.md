@@ -267,6 +267,141 @@ or answering a question nobody is attached for:
 question, which can hold a path, a command or a diff, is never listed on the
 open `GET /v1/sessions`**.
 
+## The command door
+
+*(59d, 2026-11-30.)* **A paired device runs the commands a person types
+after `apogee`, on the server**, and gets back the same document and the same
+refusals -- by construction, since the door runs the command itself as a
+captured child of `serve`'s own binary, never a second implementation (ADR
+0002: one core, many renderers). Every route is on the harness plane, behind
+its gate before routing: an unpaired request gets `401` on every door path
+and learns nothing about which commands exist. The door is mounted with the
+machine mode -- wherever the harness plane is and the platform can start a
+child; elsewhere every door path is `404 the command door is not served here`.
+
+**What a door child gets.** The binary itself, under `serve`'s root -- its
+`--config` and data directory, each made absolute -- and `serve`'s
+environment, its three pipes and nothing else: never a device's token, on
+argv or in its environment. It runs in the folder `serve` started in, or in a
+request's `cwd` when that sits, by its canonical path, under a folder `serve
+--workspace` names (a relative one read against the first). A request cannot
+pass a root flag (`--config`, `--custom`, a channel, `--version`) or an
+environment: a first word that is a flag is refused, and a field the door
+does not know reaches nothing.
+
+**The classification.** Every leaf command has a door (`cli/remote_parity`,
+held to the live command tree by a test): a **command**, run by `run`; a
+**job**, run by `jobs`; a **session**, refused here naming
+`/v1/harness/machine`; a **task**, `task run` and `task resume`, refused
+naming 59e's served task until it ships; or **refused**, with its reason --
+the ground under the server (`serve`, `reset`, `uninstall`, `update`, `config
+init`), another program's stdio protocol (`mcp serve`, `__mcp-tools`,
+`__quantize`, `acp` and its `registration`), a terminal (`tui`, `agents
+edit`, `symphonies edit`), `chats recall` (26l), `auth add` (a literal secret
+from a non-loopback peer, as `PUT /v1/admin/auth/{id}` refuses it) and
+`devices pair` (a code is never minted over the network). It is matched by
+word prefix, the longest row first, as the shell's exec line matches its
+refusals; words no row begins are refused naming no command. A refusal is
+`403`:
+
+```json
+{"error":{"message":"refused: 'reset' -- deletes the data directory the running server stands on -- run it at the server's prompt, with the server stopped","type":"refused_remotely","words":"reset","door":"refused"}}
+```
+
+The host's own facts run as commands, since the device's person owns the
+host: `check` and `check --fix`, `providers scan|register`, `config
+scan|migrate|upgrade`. So do `task halt|cancel|status|list`, `__complete` (a
+device's command line completes from the server's live state) and
+`__machine-schema` (the schema of the build the device talks to). **The
+training precedent's verbs run as jobs through this door alone** (the user's
+call, 2026-11-29): `train` (`setup`, `run`, `eval`, `promote`, `rollback`,
+`pipeline run|resume`, `regime run`, `cycle run|halt|resume`), `bootstrap`,
+`video generate|compose`, `voice say`, `symphonies play`, `review mr|sweep`,
+`review targets add|delete` and `config set-default-video`. The admin
+plane's carve-outs are unchanged: no REST route runs any of them.
+
+### `POST /v1/harness/run`
+
+A short command. Body: `{"argv": ["models", "list", "--output-format",
+"json"], "stdin": "…", "timeout_s": 60, "cwd": "project"}` -- `argv` the
+words after `apogee`, with `--output-format json` when the device wants a
+document (there is no separate read route); the rest optional. `200`
+whatever the command's exit:
+
+```json
+{"object":"harness.run","exit":0,"stdout":"{\"object\":\"list\",…}\n","stdout_truncated":false,"stderr_tail":"","timed_out":false,"restart_required":false}
+```
+
+`stdout` is the command's whole stdout up to 16 MiB, `stdout_truncated` past
+it; `stderr_tail` its last 64 KiB of stderr; `signal` (`SIGTERM`) is there
+only when the door had to end the child after the interrupt's grace. A
+command runs 120 s at most, which `timeout_s` may lower and never raise; past
+it the child is interrupted as Ctrl-C would, ten seconds later terminated,
+and answered `timed_out: true` with what it wrote. `stdin` is up to 1 MiB
+(`413` past it), written and then closed; without it stdin is closed at
+once, so a command that would ask a question declines, as on the Mac's
+pipes. `restart_required` is the admin plane's: the config read fresh against
+what `serve` started with. Four commands run at once; the next waits for a
+slot within its own time limit, then is `503 server_busy`. A job's verb is
+`409 runs_as_job`, naming the jobs route. `500` when the child could not
+start.
+
+### `POST /v1/harness/jobs`
+
+A long command, run on after the device leaves. Body: `{"argv": […], "cwd":
+"…"}`. `202 {"job_id": "job_…", "object": "harness.job"}`. A verb that takes
+`--output-format stream-json` runs with it (added when the argv names no
+format; another format is `400`), and its lines are relayed verbatim; a long
+verb that prints text is relayed as a `notice` per stdout line after a first
+line `{"type":"job","verb":…,"relay":true}`, and each stderr line it says in
+the house voice (`apogee <verb>: …`) is relayed as a `notice` as it is
+written. A command's verb may run as a job too, relayed the same way. Two
+jobs run at once; a third is `409` `busy`, naming the running ones. A job is
+also an admin job of kind `command` (`GET /v1/admin/jobs`, its `admin.job.*`
+events), its fields the argv and the device's name. Jobs live for the
+process: a stopping `serve` interrupts every one, recorded cancelled.
+
+### `GET /v1/harness/jobs`
+
+Every job, newest first: `{"object":"list","data":[…]}`, each as below.
+
+### `GET /v1/harness/jobs/{id}`
+
+```json
+{"id":"job_1a2b3c4d5e6f","object":"harness.job","argv":["video","generate","a heron","--output-format","stream-json"],"words":"video generate","stream":"stream-json","device":"phone","status":"succeeded","started":"…","finished":"…","exit":0,"last_seq":14,"document":{…}}
+```
+
+`status` is `running`, `succeeded`, `failed` or `cancelled` (cancel wins: a
+cancelled job stays cancelled however its child then ends); `stream` is
+`stream-json` or `relay`; `document` is the stream's last `document`, kept
+for the job's life; `last_seq` the last line's number.
+
+### `GET /v1/harness/jobs/{id}/events`
+
+Server-Sent Events: each line of the job's stream as one frame, `id:` its
+`seq` and `data:` the line with `"seq":N` added to its own bytes (59b's
+convention, so the stdio stream is unchanged). `?after=N` (or
+`Last-Event-ID`) replays exactly the lines after `N`, then goes live. A job
+keeps its last 4,096 lines; a cursor older than that gets 59b's
+`{"type":"net_replay_gap","from":…,"to":…,"read":"GET /v1/harness/jobs/<id>"}`
+first, with no `id:`, then the kept lines. Every stream ends with the door's
+own `{"type":"net_exit","code":…,"signal":…,"stderr_tail":…,"seq":N}` --
+`code` null when the child never started, `signal` only when the door ended
+it -- and the response then ends. A `: heartbeat` comment every 15 s keeps
+an idle stream open.
+
+### `DELETE /v1/harness/jobs/{id}`
+
+The interrupt Ctrl-C sends; `SIGTERM` ten seconds later if the child is
+still running. A verb that handles it ends on its own terms -- a stream-json
+verb's stream on its `error`, exit `130` -- then `net_exit`. Answers the
+record, `200`; `404` for an unknown id.
+
+### `GET /v1/harness/commands`
+
+The classification itself, so a device can say a refusal before it asks:
+`{"object":"list","data":[{"words":"models list","door":"command"},{"words":"models pull","door":"job","stream":"stream-json"},{"words":"reset","door":"refused","reason":"…"},…]}`.
+
 ## Errors
 
 Every refusal is the OpenAI error envelope, so a stock client library turns it
@@ -1965,5 +2100,10 @@ after a successful ingest, the twin of `apogee embed ingest --graph`.
   served request has nobody to ask, so `ask` is deny there. *Since 59b
   (2026-11-29)* a paired device's [machine session](#get-v1harnessmachine)
   is the door for that: its cards are answered on the device.
+- **It does not reimplement a command for the network.** *Since 59d
+  (2026-11-30)* a paired device runs the command itself through
+  [the command door](#the-command-door), a child of `serve`'s own binary --
+  the training precedent's verbs among them, as jobs, through that door
+  alone; the admin plane still has no route that runs one.
 - **It does not run tools the client defines.** The loop is the server's; a
   request with `tools` is refused rather than silently ignored.

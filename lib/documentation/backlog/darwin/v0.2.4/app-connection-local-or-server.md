@@ -4,12 +4,12 @@
 |---|---|
 | **Type** | ✨ Feature |
 | **Project** | Apple apps |
-| **Status** | 🔒 Blocked |
+| **Status** | 🟢 Ready |
 | **Fix version** | v0.2.4 |
 | **Component** | The client core's transport (`ChildSpawner`) · Settings › Connections · the shell's connection indicator |
 | **Labels** | `networking` `pairing` `transport` `settings` |
 | **Epic** | Track 7 · the Mac as a client |
-| **Blocked by** | [CLI 59d](../../cli/v0.2.3/reads-and-commands-over-the-network.md) (CLI [59a](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices) through it) |
+| **Blocked by** | — |
 | **Blocks** | [7b](../macos/v0.2.4/mac-offers-its-files-and-shell.md), [7c](every-place-against-a-server.md), [7d](apogeekit-swift-package.md), [8a](../v0.2.5/app-builds-for-ios-and-ipados.md) |
 | **Reporter** | The Apple-platforms spike and brainstorm (2026-11-07), on the user's vision |
 | **Created** | 2026-11-07 |
@@ -115,7 +115,7 @@ Planned paths, all under `lib/src/darwin/` (the design spec excepted, at its own
 - The CLI's half, which this item builds against:
   - [59a](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices): pairing and the device credential.
   - [59b](../../../assistant/cli/MILESTONES.md#2026-11-29--machine-mode-over-the-network-backlog-item-59b-one-protocol-two-transports): the session stream.
-  - [59d](../../cli/v0.2.3/reads-and-commands-over-the-network.md): reads and commands.
+  - [59d](../../../assistant/cli/MILESTONES.md#2026-11-30--reads-and-commands-over-the-network-backlog-item-59d-a-paired-device-runs-the-servers-own-commands): reads and commands.
 - Adjacent CLI work:
   - [59c](../../../assistant/cli/MILESTONES.md#2026-11-29--many-sessions-at-once-backlog-item-59c-the-server-runs-many-sessions-at-once): until it lands, a server runs one live network session at a time, and a second new one is refused by name while attaching to the live one works (59b's default).
   - [59e](../../cli/v0.2.3/tasks-outlive-the-connection.md): tasks that outlive the connection.
@@ -186,5 +186,5 @@ No **[user]** call blocks this item.
 
 ## Links
 
-- **Blocked by:** [CLI 59d](../../cli/v0.2.3/reads-and-commands-over-the-network.md) (CLI 59b shipped 2026-11-29, [Milestone AU](../../../assistant/cli/MILESTONES.md#2026-11-29--machine-mode-over-the-network-backlog-item-59b-one-protocol-two-transports); CLI [59a](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices) through it) · **Blocks:** [7b](../macos/v0.2.4/mac-offers-its-files-and-shell.md), [7c](every-place-against-a-server.md), [7d](apogeekit-swift-package.md), [8a](../v0.2.5/app-builds-for-ios-and-ipados.md)
+- **Blocked by:** — (CLI 59d shipped 2026-11-30, [Milestone AU](../../../assistant/cli/MILESTONES.md#2026-11-30--reads-and-commands-over-the-network-backlog-item-59d-a-paired-device-runs-the-servers-own-commands); CLI 59b shipped 2026-11-29, [Milestone AU](../../../assistant/cli/MILESTONES.md#2026-11-29--machine-mode-over-the-network-backlog-item-59b-one-protocol-two-transports); CLI [59a](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices) through it) · **Blocks:** [7b](../macos/v0.2.4/mac-offers-its-files-and-shell.md), [7c](every-place-against-a-server.md), [7d](apogeekit-swift-package.md), [8a](../v0.2.5/app-builds-for-ios-and-ipados.md)
 - **Relates to:** CLI [59c](../../../assistant/cli/MILESTONES.md#2026-11-29--many-sessions-at-once-backlog-item-59c-the-server-runs-many-sessions-at-once) and [59e](../../cli/v0.2.3/tasks-outlive-the-connection.md); M18 [Milestone A](../../../assistant/darwin/MILESTONES.md#2026-11-21--app-dev-channel-maintenance-item-m18-a-development-build-of-the-app-runs-on-the-dev-channel); 8b and 9a (the phones' live camera scan reuses `PairingCode`); the precedents 1b, M6 and 4k; the CLI's [ADR 0006](../../../adrs/cli/backwards-compatibility.md) and [ADR 0002](../../../adrs/cli/mode-parity.md); the GUI's [ADR 0001](../../../adrs/gui/layer-enforcement.md) and [ADR 0003](../../../adrs/gui/parity.md); darwin's [ADR 0002](../../../adrs/darwin/presentation-mvvm.md); [CLAUDE.md → The GUI is a machine-mode client](../../../assistant/darwin/CLAUDE.md)
