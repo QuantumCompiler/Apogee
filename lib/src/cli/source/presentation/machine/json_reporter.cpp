@@ -83,6 +83,11 @@ void JsonReporter::begin_session(std::string_view model, const MachineCapabiliti
     for (const std::string_view type : machine_event_types()) {
         announced["events"].push_back(std::string{type});
     }
+    if (capabilities.served) {
+        for (const LineSpec& line : machine_channel_events()) {
+            announced["events"].push_back(std::string{line.type});
+        }
+    }
     announced["accepts"] = nlohmann::json::array();
     for (const std::string_view type : capabilities.accepts) {
         announced["accepts"].push_back(std::string{type});
@@ -186,6 +191,14 @@ void JsonReporter::on_notice(std::string_view text) {
     }
     nlohmann::json object = event("notice");
     object["text"] = std::string{text};
+    write(object);
+}
+
+void JsonReporter::on_queued(const harness::StatusEvent& status) {
+    nlohmann::json object = event("queued");
+    object["backend"] = status.name;
+    object["position"] = status.position.value_or(0);
+    object["reason"] = status.detail.empty() ? std::string{"busy"} : status.detail;
     write(object);
 }
 

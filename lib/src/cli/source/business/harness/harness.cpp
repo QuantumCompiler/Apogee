@@ -297,6 +297,86 @@ LLMProvider& SimpleRouter::route(std::string_view model) const {
 // Harness
 // ---------------------------------------------------------------------------
 
+/// An embedder behind its backend's lane (59c): what `embedder_for` hands
+/// out while lanes are set, so an embedding waits its turn as a chat does.
+class Harness::LanedEmbedder final : public EmbeddingCapable {
+public:
+    LanedEmbedder(const Harness& harness, LLMProvider& provider, EmbeddingCapable& inner)
+        : harness_{harness}, provider_{provider}, inner_{inner} {}
+
+    [[nodiscard]] std::vector<std::vector<float>> embed(
+        const std::vector<std::string>& inputs, const CancellationToken& cancellation) override {
+        const Lanes::Ticket ticket = harness_.take_lane(provider_, {}, cancellation);
+        return inner_.embed(inputs, cancellation);
+    }
+
+    [[nodiscard]] std::size_t embedding_dimensions() const noexcept override {
+        return inner_.embedding_dimensions();
+    }
+
+    [[nodiscard]] std::string embedding_model_name() const override {
+        return inner_.embedding_model_name();
+    }
+
+    [[nodiscard]] bool embedding_is_metered() const noexcept override {
+        return inner_.embedding_is_metered();
+    }
+
+private:
+    const Harness& harness_;
+    LLMProvider& provider_;
+    EmbeddingCapable& inner_;
+};
+
+/// The server's models as the memory check sees them (59c).
+class Harness::Residents final : public AdmissionHost {
+public:
+    explicit Residents(const Harness& harness) : harness_{harness} {}
+
+    [[nodiscard]] std::vector<ResidentModel> resident_models(
+        std::string_view except) const override {
+        std::vector<ResidentModel> out;
+        for (const auto& [name, provider] : harness_.providers_) {
+            if (provider == nullptr || name == except || harness_.resident(name) != true) {
+                continue;
+            }
+            ResidentModel model{.backend = name};
+            const auto* holding = dynamic_cast<const ResidencyHolding*>(provider.get());
+            model.held =
+                harness_.hold_every_model_ || (holding != nullptr && holding->held_resident());
+            const LaneLoad load = harness_.lanes_->load(harness_.lane_for(name).key);
+            model.busy = load.running > 0 || load.waiting > 0;
+            {
+                const std::lock_guard lock{*harness_.state_};
+                if (const auto used = harness_.last_used_.find(name);
+                    used != harness_.last_used_.end()) {
+                    model.last_used = used->second;
+                }
+            }
+            out.push_back(std::move(model));
+        }
+        return out;
+    }
+
+    bool release(std::string_view backend) override {
+        const auto found = harness_.providers_.find(std::string{backend});
+        if (found == harness_.providers_.end() || found->second == nullptr) {
+            return false;
+        }
+        auto* holding = dynamic_cast<ResidencyHolding*>(found->second.get());
+        if (holding == nullptr) {
+            return false;
+        }
+        bool released = false;
+        const bool idle = harness_.lanes_->run_if_idle(harness_.lane_for(backend).key,
+                                                       [&] { released = holding->release_now(); });
+        return idle && released;
+    }
+
+private:
+    const Harness& harness_;
+};
+
 Harness::Harness(Config config) : config_{std::move(config)} {}
 
 Harness::~Harness() = default;
@@ -324,6 +404,7 @@ void Harness::note_skipped(std::string name, std::string reason) {
 
 void Harness::attach_residency(const std::string& name, LLMProvider& provider) const {
     if (auto* holding = dynamic_cast<ResidencyHolding*>(&provider); holding != nullptr) {
+        const std::lock_guard lock{*state_};
         holding->hold_resident(held_.contains(name));
     }
     if (auto* reporting = dynamic_cast<StatusReporting*>(&provider); reporting != nullptr) {
@@ -413,6 +494,7 @@ void Harness::heard(const LLMProvider& provider) const noexcept {
         return;
     }
     try {
+        const std::lock_guard lock{*state_};
         for (const auto& [name, registered] : providers_) {
             if (registered.get() == &provider) {
                 turn_observer_(name);
@@ -428,6 +510,7 @@ ChatResponse Harness::chat(const ChatRequest& request,
                            const CancellationToken& cancellation) const {
     const std::optional<ChatRequest> sent = mended(request);
     LLMProvider& provider = route(request.model);
+    const Lanes::Ticket lane = take_lane(provider, {}, cancellation);
     ChatResponse response =
         as_text(provider.chat(sent.has_value() ? *sent : request, cancellation));
     heard(provider);
@@ -464,6 +547,7 @@ ChatResponse Harness::stream_chat(const ChatRequest& request, const StreamOption
     }
     const std::optional<ChatRequest> sent = mended(request);
     LLMProvider& provider = route(request.model);
+    const Lanes::Ticket lane = take_lane(provider, options.on_status, options.cancellation);
     ChatResponse response = provider.stream_chat(sent.has_value() ? *sent : request, whole);
     // A stream that ended inside a character ends in U+FFFD, said as its
     // last piece -- the same text the response and history keep.
@@ -481,6 +565,7 @@ ChatResponse Harness::complete(const ChatRequest& request,
                                const CancellationToken& cancellation) const {
     const std::optional<ChatRequest> sent = mended(request);
     LLMProvider& provider = route(request.model);
+    const Lanes::Ticket lane = take_lane(provider, {}, cancellation);
     ChatResponse response =
         as_text(provider.complete(sent.has_value() ? *sent : request, cancellation));
     heard(provider);
@@ -513,8 +598,22 @@ EmbeddingCapable* Harness::embedder_for(std::string_view model) const noexcept {
     try {
         // The one place a capability cast lives. Callers ask can_embed() /
         // embedder_for() and never learn that a cast was involved.
-        return dynamic_cast<EmbeddingCapable*>(&route(model));
+        LLMProvider& provider = route(model);
+        auto* embedder = dynamic_cast<EmbeddingCapable*>(&provider);
+        if (embedder == nullptr || lanes_ == nullptr) {
+            return embedder;
+        }
+        // Served: the same embedder behind its lane (59c), one per backend.
+        const std::string name = registered_name(provider);
+        const std::lock_guard lock{*state_};
+        std::unique_ptr<LanedEmbedder>& laned = laned_embedders_[name];
+        if (laned == nullptr) {
+            laned = std::make_unique<LanedEmbedder>(*this, provider, *embedder);
+        }
+        return laned.get();
     } catch (const HarnessError&) {
+        return nullptr;
+    } catch (const std::exception&) {
         return nullptr;
     }
 }
@@ -543,10 +642,14 @@ bool Harness::uses_in_text_tool_calls(std::string_view model) const noexcept {
 std::optional<std::int64_t> Harness::count_prompt_tokens(
     std::string_view model, const ChatRequest& request) const noexcept {
     try {
-        auto* counter = dynamic_cast<TokenCounting*>(&route(model));
+        LLMProvider& provider = route(model);
+        auto* counter = dynamic_cast<TokenCounting*>(&provider);
         if (counter == nullptr) {
             return std::nullopt;
         }
+        // A count reads the model too: it takes the lane (59c). Turned away
+        // or cancelled, the caller estimates, as it does for any "not now".
+        const Lanes::Ticket lane = take_lane(provider, {}, {});
         const std::int64_t tokens = counter->count_prompt_tokens(request);
         // A provider signals "not right now" with a negative count rather than
         // by throwing: an unloaded model is an ordinary state, not an error,
@@ -697,6 +800,7 @@ bool Harness::preload_model(std::string_view backend_name, const StatusSink& on_
 }
 
 void Harness::hold_in_use(const std::vector<std::string>& backends) {
+    const std::lock_guard lock{*state_};
     held_.clear();
     for (const std::string& name : backends) {
         // A provider is registered under the config's key, which a member
@@ -712,6 +816,7 @@ void Harness::hold_in_use(const std::vector<std::string>& backends) {
 }
 
 std::vector<std::string> Harness::held() const {
+    const std::lock_guard lock{*state_};
     return {held_.begin(), held_.end()};
 }
 
@@ -725,6 +830,7 @@ void Harness::hold_active_suite(bool on) {
 }
 
 void Harness::release_holds() noexcept {
+    const std::lock_guard lock{*state_};
     holding_suite_ = false;
     held_.clear();
     for (const auto& [name, provider] : providers_) {
@@ -836,6 +942,86 @@ std::int64_t Harness::context_window_for_model(std::string_view model) const {
     const std::string_view model_name =
         backend != nullptr && !backend->model.empty() ? std::string_view{backend->model} : name;
     return resolve_context_window(configured, model_name);
+}
+
+// ---------------------------------------------------------------------------
+// Lanes (59c)
+// ---------------------------------------------------------------------------
+
+void Harness::set_lanes(Lanes* lanes) noexcept {
+    lanes_ = lanes;
+}
+
+void Harness::set_admission(const Admission* admission, bool hold_every_model) noexcept {
+    admission_ = admission;
+    hold_every_model_ = hold_every_model;
+}
+
+std::string Harness::registered_name(const LLMProvider& provider) const {
+    for (const auto& [name, registered] : providers_) {
+        if (registered.get() == &provider) {
+            return name;
+        }
+    }
+    return std::string{provider.backend_name()};
+}
+
+Lane Harness::lane_for(std::string_view backend) const {
+    const auto found = providers_.find(std::string{backend});
+    if (found != providers_.end() && found->second != nullptr) {
+        if (const auto* concurrent = dynamic_cast<const ConcurrentCalls*>(found->second.get());
+            concurrent != nullptr) {
+            Lane lane = concurrent->lane();
+            if (!lane.key.empty()) {
+                return lane;
+            }
+        }
+    }
+    // The safe default: its own entry's lane, one call at a time.
+    return Lane{.key = "backend:" + std::string{backend}, .width = 1, .cloud = false};
+}
+
+std::optional<LaneLoad> Harness::lane_load(std::string_view backend) const {
+    if (lanes_ == nullptr || !providers_.contains(std::string{backend})) {
+        return std::nullopt;
+    }
+    return lanes_->load(lane_for(backend).key);
+}
+
+std::string Harness::lane_refusal(std::string_view model) const noexcept {
+    if (lanes_ == nullptr) {
+        return {};
+    }
+    try {
+        const std::string name = registered_name(route(model));
+        if (!lanes_->full(lane_for(name))) {
+            return {};
+        }
+        return name + ": " + std::to_string(lanes_->options().queue_limit) +
+               " calls are waiting (the queue limit) -- try again";
+    } catch (const std::exception&) {
+        return {};
+    }
+}
+
+Lanes::Ticket Harness::take_lane(const LLMProvider& provider, const StatusSink& on_status,
+                                 const CancellationToken& cancellation) const {
+    if (lanes_ == nullptr) {
+        return {};
+    }
+    const std::string name = registered_name(provider);
+    const StatusSink& said = on_status ? on_status : current_status_sink();
+    Lanes::Ticket ticket =
+        lanes_->acquire(lane_for(name), name, current_caller(), said, cancellation);
+    if (admission_ != nullptr && ticket.held() && resident(name) == false) {
+        Residents residents{*this};
+        admission_->admit(residents, name, said, cancellation);
+    }
+    {
+        const std::lock_guard lock{*state_};
+        last_used_[name] = std::chrono::steady_clock::now();
+    }
+    return ticket;
 }
 
 // ---------------------------------------------------------------------------

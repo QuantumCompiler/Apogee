@@ -350,6 +350,92 @@ kill -TERM "$PROXIED" 2>/dev/null
 wait "$PROXIED" 2>/dev/null
 PROXIED=""
 
+# --- many sessions at once (59c): W3's probe ----------------------------------
+# Two mock backends whose script pauses 400 ms per chunk: two requests at once,
+# one to each, both finish near one turn's time -- no server-wide lock -- and
+# seventeen across the two take about half of seventeen turns; a mock as wide
+# as --cloud-parallel, about a quarter. A lane at its bound is a 503
+# server_busy in the OpenAI envelope.
+if command -v python3 >/dev/null 2>&1; then
+    printf '{"turns": [{"text": "sixteen chars..", "delay_ms": 400}]}' >"$WORK_DIR/slow.json"
+    printf '{"parallel": 4, "turns": [{"text": "sixteen chars..", "delay_ms": 400}]}' \
+        >"$WORK_DIR/wide.json"
+    for name in slowa slowb; do
+        "$APOGEE_BIN" config add-backend "$name" --type mock --model "$name" \
+            --model-path "$WORK_DIR/slow.json" >/dev/null || fail "add-backend $name"
+    done
+    "$APOGEE_BIN" config add-backend wide --type mock --model wide \
+        --model-path "$WORK_DIR/wide.json" >/dev/null || fail "add-backend wide"
+    "$APOGEE_BIN" serve --port 0 --all-backends --cloud-parallel 4 --queue-limit 16 \
+        >"$WORK_DIR/lanes.out" 2>"$WORK_DIR/lanes.err" </dev/null &
+    LANES=$!
+    LANES_PORT=""
+    for _ in $(seq 1 100); do
+        LANES_PORT="$(grep -o 'listening on http://127.0.0.1:[0-9]*' "$WORK_DIR/lanes.err" 2>/dev/null | grep -o '[0-9]*$' || true)"
+        [ -n "$LANES_PORT" ] && break
+        kill -0 "$LANES" 2>/dev/null || fail "the lanes server exited: $(cat "$WORK_DIR/lanes.err")"
+        sleep 0.1
+    done
+    [ -n "$LANES_PORT" ] || fail "the lanes server never reported a port"
+    grep -q 'lanes: a local model runs one call at a time' "$WORK_DIR/lanes.err" \
+        || fail "the start notes do not name the lanes: $(cat "$WORK_DIR/lanes.err")"
+    if ! python3 - "http://127.0.0.1:$LANES_PORT" <<'PY'
+import json, sys, threading, time, urllib.error, urllib.request
+
+base = sys.argv[1]
+
+def ask(model):
+    body = json.dumps({"model": model, "messages": [{"role": "user", "content": "hi"}]})
+    request = urllib.request.Request(base + "/v1/chat/completions", body.encode(),
+                                     {"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=60) as reply:
+            return reply.status, json.loads(reply.read())
+    except urllib.error.HTTPError as error:
+        return error.code, json.loads(error.read())
+
+def at_once(models):
+    finished = []
+    def one(model):
+        start = time.monotonic()
+        status, body = ask(model)
+        finished.append((time.monotonic() - start, status, body))
+    threads = [threading.Thread(target=one, args=(m,)) for m in models]
+    start = time.monotonic()
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    return time.monotonic() - start, finished
+
+single, _ = at_once(["slowa"])
+both, finished = at_once(["slowa", "slowb"])
+problems = []
+if any(status != 200 for _, status, _ in finished):
+    problems.append(f"a request failed: {finished}")
+if both > 1.2 * single:
+    problems.append(f"two at once on two backends took {both:.2f}s, one alone {single:.2f}s")
+seventeen, finished = at_once(["slowa", "slowb"] * 8 + ["slowa"])
+if seventeen > 0.65 * 17 * single:
+    problems.append(f"seventeen across two took {seventeen:.2f}s (one {single:.2f}s)")
+wide, finished = at_once(["wide"] * 17)
+if wide > 0.4 * 17 * single:
+    problems.append(f"seventeen on a 4-wide mock took {wide:.2f}s (one {single:.2f}s)")
+if any(status != 200 for _, status, _ in finished):
+    problems.append("a call on the wide mock failed")
+print(f"lanes: one {single:.2f}s, two {both:.2f}s, seventeen {seventeen:.2f}s, wide {wide:.2f}s")
+if problems:
+    print("\n".join(problems), file=sys.stderr)
+    sys.exit(1)
+PY
+    then
+        kill -KILL "$LANES" 2>/dev/null
+        fail "the lanes did not let backends answer side by side"
+    fi
+    kill -TERM "$LANES" 2>/dev/null
+    wait "$LANES" 2>/dev/null
+fi
+
 # --- SIGTERM stops it cleanly ------------------------------------------------
 kill -TERM "$SERVER"
 for _ in $(seq 1 100); do

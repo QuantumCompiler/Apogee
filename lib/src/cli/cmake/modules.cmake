@@ -49,7 +49,7 @@ set(APOGEE_LINKS_backends contracts events logger modelstore platform secrets tr
 set(APOGEE_LINKS_tls contracts)
 
 # ---- Business ---------------------------------------------------------------
-set(APOGEE_LINKS_harness contracts)
+set(APOGEE_LINKS_harness contracts modelstore)
 set(APOGEE_LINKS_agent contracts)
 set(APOGEE_LINKS_agentloop agent contracts embedstore harness logger platform)
 set(APOGEE_LINKS_knowledge agentloop contracts embedstore harness)
@@ -73,9 +73,9 @@ set(APOGEE_LINKS_views agentloop ansi contracts markdown platform)
 set(APOGEE_LINKS_machine agent agentloop contracts tasks)
 set(APOGEE_LINKS_operations agentloop backends contracts embedstore graph harness knowledge
                             logger modelstore platform secrets symphony training)
-set(APOGEE_LINKS_httpserver agent agentloop contracts embedstore events graph harness knowledge
-                            logger operations platform scaffold secrets symphony tasks tls tools
-                            training)
+set(APOGEE_LINKS_httpserver agent agentloop backends contracts embedstore events graph harness
+                            knowledge logger operations platform scaffold secrets symphony tasks tls
+                            tools training)
 set(APOGEE_LINKS_tui agentloop ansi contracts markdown operations platform views)
 set(APOGEE_LINKS_acp platform version)
 set(APOGEE_LINKS_cli acp agent agentloop ansi backends contracts embedstore events forge graph

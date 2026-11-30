@@ -45,6 +45,7 @@ add_library(apogee_tests_infrastructure OBJECT
     support/temp_mode_watch.h
     support/temp_mode_watch.cpp
     support/fake_child.h
+    support/memory_pipe.h
     support/fake_mlx_driver.h
     support/fake_ffmpeg.h
     support/fake_xcode.h
@@ -118,6 +119,7 @@ add_library(apogee_tests_data OBJECT
     data/backends/codex_cli_test.cpp
     data/backends/gemini_cli_test.cpp
     data/backends/mlx_protocol_test.cpp
+    data/backends/channel_provider_test.cpp
     data/backends/mlx_local_test.cpp
     data/backends/mlx_driver_test.cpp
     data/backends/mlx_embed_test.cpp
@@ -170,6 +172,8 @@ target_link_libraries(apogee_tests_data PRIVATE apogee_data apogee_infrastructur
 
 add_library(apogee_tests_business OBJECT
     business/harness/harness_test.cpp
+    business/harness/lanes_test.cpp
+    business/harness/admission_test.cpp
     business/harness/factory_harness_test.cpp
     business/harness/provider_capability_test.cpp
     business/harness/llamacpp_harness_test.cpp
@@ -420,6 +424,7 @@ add_library(apogee_tests_presentation OBJECT
     presentation/httpserver/admin_devices_test.cpp
     presentation/httpserver/device_auth_test.cpp
     presentation/httpserver/machine_sessions_test.cpp
+    presentation/httpserver/model_channel_test.cpp
     presentation/httpserver/pair_route_test.cpp
     presentation/httpserver/admin_config_test.cpp
     presentation/httpserver/admin_events_test.cpp

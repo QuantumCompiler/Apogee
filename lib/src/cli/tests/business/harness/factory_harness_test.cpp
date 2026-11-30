@@ -641,3 +641,43 @@ TEST_CASE("the user's run: a vendor CLI default that could not start is refused 
                 .constructed);
     CHECK(harness.route("").backend_name() == "claude");
 }
+
+TEST_CASE("each built provider says its lane, and the harness is the one that asks",
+          "[backends][factory][lanes][capability]") {
+    // 59c: asked of providers the factory BUILT, no type named -- a cloud API
+    // is a cloud lane the server sizes, a mock as wide as its script says.
+    const apogee::testing::TempDir dir{"lanes-" + std::to_string(std::random_device{}())};
+    const std::filesystem::path wide = dir.path() / "wide.json";
+    std::ofstream{wide} << R"({"parallel": 4, "turns": [{"text": "hi"}]})";
+    Harness harness{config_from(R"(
+backends:
+  claude:
+    type: anthropic
+    api_key: sk-test
+  gpt:
+    type: openai
+    api_key: sk-test
+  gemini:
+    type: google
+    api_key: sk-test
+  plain:
+    type: mock
+  wide:
+    type: mock
+    model_path: )" + wide.string() +
+                                R"(
+)")};
+    (void)build_providers(harness, no_env());
+    for (const std::string name : {"claude", "gpt", "gemini"}) {
+        const apogee::harness::Lane lane = harness.lane_for(name);
+        CHECK(lane.cloud);
+        CHECK(lane.width == 0);
+        CHECK(lane.key.find(name) != std::string::npos);
+    }
+    CHECK(harness.lane_for("plain").width == 1);
+    CHECK(harness.lane_for("wide").width == 4);
+    CHECK(harness.lane_for("wide").key != harness.lane_for("plain").key);
+    const apogee::harness::Lanes lanes{apogee::harness::LanesOptions{.cloud_width = 2}};
+    CHECK(lanes.width(harness.lane_for("wide")) == 2);
+    CHECK(lanes.width(harness.lane_for("claude")) == 2);
+}

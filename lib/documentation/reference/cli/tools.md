@@ -949,7 +949,9 @@ a member with a 4K window help a root with a 32K one.
 | The member's window | its own | A question and answer that would not fit are refused. |
 
 A refusal is a result the model reads, never an error that ends the turn.
-Consults run one at a time, each a line in the thinking block --
+Consults run one at a time -- on `serve` (59c), one at a time per turn, two
+sessions' consults taking their members' lanes side by side -- each a line in
+the thinking block --
 `consult — asking utility (helper): …` -- and in machine mode a
 `tool_status`.
 

@@ -60,7 +60,8 @@ class LlamaCppProvider final : public harness::LLMProvider,
                                public harness::AudioCapable,
                                public harness::VideoCapable,
                                public harness::ConversationCaching,
-                               public harness::ResidencyHolding {
+                               public harness::ResidencyHolding,
+                               public harness::ConcurrentCalls {
 public:
     /// Reads the wall clock. Injected so the idle-unload policy is testable
     /// without a test that sleeps.
@@ -316,6 +317,14 @@ public:
     /// with other providers (53d) stays while any of them holds it.
     void hold_resident(bool held) noexcept override;
     [[nodiscard]] bool held_resident() const noexcept override;
+
+    /// Unloads now, for a server's memory check (59c): true when it held its
+    /// model. Called only while no call of its runs.
+    bool release_now() noexcept override;
+
+    /// Its base's lane, one call at a time (59c): entries on one base share
+    /// it, as they share the loaded model -- one context runs at a time.
+    [[nodiscard]] harness::Lane lane() const override;
 
     /// Whether this provider holds its model right now: its share in the
     /// base, and its adapters over it. For tests and diagnostics.

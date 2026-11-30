@@ -84,10 +84,12 @@ models::SuiteFootprint price_suite(const harness::Config& config, std::string_vi
     return footprint;
 }
 
-std::string admission_line(const models::SuiteFootprint& footprint, bool forced) {
+std::string admission_line(const models::SuiteFootprint& footprint, bool forced,
+                           std::string_view subject) {
+    const std::string named = subject.empty() ? "suite " + footprint.suite : std::string{subject};
     const models::Admission admission = footprint.admission();
     if (admission == models::Admission::NothingHeld) {
-        return "suite " + footprint.suite + ": no member holds memory on this machine";
+        return named + ": no member holds memory on this machine";
     }
     std::string parts;
     std::int64_t sum = 0;
@@ -115,8 +117,8 @@ std::string admission_line(const models::SuiteFootprint& footprint, bool forced)
     sum += margin;
     parts += " + " + std::to_string(margin) + " margin";
 
-    std::string line = "suite " + footprint.suite + " needs " +
-                       (footprint.has_unknown() ? "at least " : "") + std::to_string(sum) + " MiB";
+    std::string line = named + " needs " + (footprint.has_unknown() ? "at least " : "") +
+                       std::to_string(sum) + " MiB";
     if (footprint.machine.bytes.has_value()) {
         line +=
             " of this machine's " + std::to_string(whole_mib(*footprint.machine.bytes)) + " MiB";

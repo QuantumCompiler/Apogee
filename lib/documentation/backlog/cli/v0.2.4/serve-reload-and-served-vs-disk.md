@@ -191,7 +191,7 @@ All hermetic: a temp `APOGEE_HOME`, the mock backend, handlers driven through `M
   - [62f](audit-log.md), the audit log, which records each reload.
   - [62g](administering-local-and-marked-devices.md), who may reach the admin routes, this one included.
   - [62h](local-admin-reads.md), the JSON policy reads over pipes.
-  - [59c](../v0.2.3/many-sessions-at-once.md), the lanes a carried-over provider keeps.
+  - [59c](../../../assistant/cli/MILESTONES.md#2026-11-29--many-sessions-at-once-backlog-item-59c-the-server-runs-many-sessions-at-once), the lanes a carried-over provider keeps.
   - [59d](../v0.2.3/reads-and-commands-over-the-network.md), the command door.
   - [59e](../v0.2.3/tasks-outlive-the-connection.md), whose tasks keep the grants they started with.
   - [59f](../v0.2.3/paired-apps-with-scopes.md), scopes never past the config.

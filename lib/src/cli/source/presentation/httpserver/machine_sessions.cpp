@@ -130,12 +130,13 @@ public:
 
     NetworkSession(std::string id, std::string command, bool private_chat,
                    std::unique_ptr<platform::ChildProcess> child,
-                   const MachineSessionsOptions& options)
+                   const MachineSessionsOptions& options, std::shared_ptr<void> channel = nullptr)
         : id_{std::move(id)},
           command_{std::move(command)},
           private_{private_chat},
           options_{options},
           child_{std::move(child)},
+          channel_{std::move(channel)},
           last_activity_{std::chrono::steady_clock::now()} {
         stderr_reader_ = std::thread{[this] { drain_stderr(); }};
         reader_ = std::thread{[this] { read_events(); }};
@@ -152,6 +153,8 @@ public:
         if (stderr_reader_.joinable()) {
             stderr_reader_.join();
         }
+        // The channel's host goes before the child it reads (59c).
+        channel_.reset();
     }
 
     NetworkSession(const NetworkSession&) = delete;
@@ -596,6 +599,8 @@ private:
     bool private_ = false;
     const MachineSessionsOptions& options_;
     std::unique_ptr<platform::ChildProcess> child_;
+    /// What serves its model channel, when it has one (59c).
+    std::shared_ptr<void> channel_;
 
     std::mutex mutex_;
     std::condition_variable changed_;
@@ -724,24 +729,22 @@ void MachineSessions::connect(MachineLink& link, const nlohmann::json& line,
     {
         const std::lock_guard lock{mutex_};
         std::erase_if(sessions_, [](const auto& entry) { return entry.second->ended(); });
-        if (!sessions_.empty()) {
-            (void)link.send(
-                refused_line("one network session at a time on this server -- "
-                             "attach to " +
-                             sessions_.begin()->first + ", or end it"));
-            return;
-        }
-        if (starting_) {
+        if (sessions_.size() + starting_ >= options_.max_sessions) {
             (void)link.send(refused_line(
-                "one network session at a time on this server -- one is starting; attach to it "
-                "once it opens"));
+                "this server runs at most " + std::to_string(options_.max_sessions) +
+                " network session" + (options_.max_sessions == 1 ? "" : "s") +
+                " at once (serve --max-sessions) -- attach to a live one, or end one"));
             return;
         }
-        starting_ = true;
+        ++starting_;
     }
-    const auto done_starting = [this] {
+    bool still_starting = true;
+    const auto done_starting = [this, &still_starting] {
         const std::lock_guard lock{mutex_};
-        starting_ = false;
+        if (still_starting) {
+            still_starting = false;
+            --starting_;
+        }
     };
 
     const std::string command =
@@ -768,6 +771,14 @@ void MachineSessions::connect(MachineLink& link, const nlohmann::json& line,
         child.arguments.push_back("--resume=" + requested);
     }
     child.working_directory = cwd;
+    if (options_.channel) {
+        // Its model calls through the server's own providers and lanes (59c).
+        child.arguments.emplace_back("--model-channel");
+        child.channel_variable = "APOGEE_MODEL_CHANNEL";
+        child.unset_environment.insert(child.unset_environment.end(),
+                                       options_.channel_unset.begin(),
+                                       options_.channel_unset.end());
+    }
 
     std::string error;
     std::unique_ptr<platform::ChildProcess> process = options_.start_child(child, error);
@@ -780,8 +791,11 @@ void MachineSessions::connect(MachineLink& link, const nlohmann::json& line,
     // private one, which has none, keeps an id minted here.
     const std::string first_id =
         requested != "new" ? requested : mint_id(private_chat ? kPrivatePrefix : kNewPrefix);
-    auto session = std::make_shared<NetworkSession>(first_id, command, private_chat,
-                                                    std::move(process), options_);
+    // Served before the child opens: it waits for the describe to start.
+    std::shared_ptr<void> channel =
+        options_.channel ? options_.channel(*process, "net:" + first_id) : nullptr;
+    auto session = std::make_shared<NetworkSession>(
+        first_id, command, private_chat, std::move(process), options_, std::move(channel));
     std::string why;
     if (!session->wait_open(options_.open_timeout, why)) {
         done_starting();
@@ -792,7 +806,10 @@ void MachineSessions::connect(MachineLink& link, const nlohmann::json& line,
     std::shared_ptr<NetworkSession> existing;
     {
         const std::lock_guard lock{mutex_};
-        starting_ = false;
+        if (still_starting) {
+            still_starting = false;
+            --starting_;
+        }
         const auto found = sessions_.find(id);
         if (found != sessions_.end() && !found->second->ended()) {
             existing = found->second;

@@ -4,12 +4,14 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <filesystem>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <random>
 #include <string>
 #include <string_view>
@@ -31,6 +33,7 @@
 #include "contracts/errors.h"
 #include "embedstore/store.h"
 #include "harness/harness.h"
+#include "harness/lanes.h"
 #include "httpserver/mux.h"
 #include "logger/session.h"
 #include "support/env_guard.h"
@@ -1782,4 +1785,208 @@ TEST_CASE("a served session keeps a todo: a meta-frame on the stream, saved with
     const apogee::logger::Session saved = apogee::logger::load(id, {}).session;
     CHECK(saved.todo == apogee::harness::TodoList{
                             {.text = "Fix it", .state = apogee::harness::TodoState::Active}});
+}
+
+// ---------------------------------------------------------------------------
+// Many sessions at once (59c)
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/// A gate a provider's call holds at, with a bounded wait so a server that
+/// still serialises fails the case rather than hanging it.
+struct Hold {
+    std::mutex mutex;
+    std::condition_variable changed;
+    int entered = 0;
+    bool released = false;
+
+    void hold() {
+        std::unique_lock<std::mutex> lock{mutex};
+        ++entered;
+        changed.notify_all();
+        changed.wait_for(lock, std::chrono::seconds{10}, [this] { return released; });
+    }
+
+    [[nodiscard]] bool wait_entered(int count) {
+        std::unique_lock<std::mutex> lock{mutex};
+        return changed.wait_for(lock, std::chrono::seconds{3},
+                                [this, count] { return entered >= count; });
+    }
+
+    void release() {
+        const std::lock_guard<std::mutex> lock{mutex};
+        released = true;
+        changed.notify_all();
+    }
+};
+
+/// A mock named `name` whose every call holds at `gate`.
+std::shared_ptr<MockProvider> held_mock(Hold& gate, const std::string& name) {
+    MockProvider::Options options;
+    options.backend_name = name;
+    options.turns = {text_turn("A<{{last_user}}>")};
+    options.on_request = [&gate](const apogee::harness::ChatRequest&) { gate.hold(); };
+    return std::make_shared<MockProvider>(std::move(options));
+}
+
+}  // namespace
+
+TEST_CASE("two requests on two backends run at once; a server without lanes still answers",
+          "[httpserver][lanes][concurrency]") {
+    Hold first;
+    Hold second;
+    Fixture fixture{{text_turn("unused")}, served_default(), false, held_mock(first, "mock")};
+    fixture.harness->register_provider("second", held_mock(second, "second"));
+    fixture.harness->use_default_router();
+    apogee::harness::Lanes lanes;
+    fixture.harness->set_lanes(&lanes);
+
+    HttpResponse a;
+    HttpResponse b;
+    std::thread one{[&] { a = fixture.send(post("/v1/chat/completions", chat_body("one"))); }};
+    std::thread two{[&] {
+        nlohmann::json body = chat_body("two");
+        body["model"] = "second";
+        b = fixture.send(post("/v1/chat/completions", body));
+    }};
+    // Both are inside their model calls at once: no server-wide lock.
+    const bool both = first.wait_entered(1) && second.wait_entered(1);
+    first.release();
+    second.release();
+    one.join();
+    two.join();
+    CHECK(both);
+    CHECK(parsed(a)["choices"][0]["message"]["content"] == "A<one>");
+    CHECK(parsed(b)["choices"][0]["message"]["content"] == "A<two>");
+}
+
+TEST_CASE("two sessions on one lane alternate; one session's requests stay in order",
+          "[httpserver][lanes][concurrency]") {
+    Hold gate;
+    Fixture fixture{{text_turn("unused")}, served_default(), false, held_mock(gate, "mock")};
+    apogee::harness::Lanes lanes;
+    fixture.harness->set_lanes(&lanes);
+
+    HttpResponse a;
+    HttpResponse b;
+    std::thread one{[&] { a = fixture.send(post("/v1/chat/completions", chat_body("one"))); }};
+    REQUIRE(gate.wait_entered(1));
+    std::thread two{[&] { b = fixture.send(post("/v1/chat/completions", chat_body("two"))); }};
+    // The second waits on the lane, never inside the model.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{3};
+    while (lanes.load("mock:mock").waiting == 0 && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds{2});
+    }
+    CHECK(lanes.load("mock:mock").waiting == 1);
+    CHECK(lanes.load("mock:mock").running == 1);
+    gate.release();
+    one.join();
+    two.join();
+    CHECK(parsed(b)["choices"][0]["message"]["content"] == "A<two>");
+    CHECK(lanes.load("mock:mock").running == 0);
+}
+
+TEST_CASE("a lane at its bound is a 503 server_busy in the OpenAI envelope, streamed or not",
+          "[httpserver][lanes][errors]") {
+    Hold gate;
+    Fixture fixture{{text_turn("unused")}, served_default(), false, held_mock(gate, "mock")};
+    apogee::harness::Lanes lanes{apogee::harness::LanesOptions{.queue_limit = 0}};
+    fixture.harness->set_lanes(&lanes);
+
+    std::thread one{[&] { (void)fixture.send(post("/v1/chat/completions", chat_body("one"))); }};
+    REQUIRE(gate.wait_entered(1));
+    for (const bool stream : {false, true}) {
+        nlohmann::json body = chat_body("two");
+        body["stream"] = stream;
+        const HttpResponse busy = fixture.send(post("/v1/chat/completions", body));
+        CHECK(busy.status == 503);
+        const nlohmann::json error = parsed(busy)["error"];
+        CHECK(error["type"] == "server_busy");
+        CHECK(error["message"] == "mock: 0 calls are waiting (the queue limit) -- try again");
+    }
+    const HttpResponse completion =
+        fixture.send(post("/v1/completions", nlohmann::json{{"prompt", "hi"}}));
+    CHECK(completion.status == 503);
+    gate.release();
+    one.join();
+}
+
+TEST_CASE("a waiting streamed request hears queued only with apogee_events",
+          "[httpserver][lanes][events]") {
+    for (const bool events : {true, false}) {
+        Hold gate;
+        Fixture fixture{{text_turn("unused")}, served_default(), false, nullptr};
+        // A held mock under the default's name, and the plain one behind it.
+        fixture.harness->register_provider("mock", held_mock(gate, "mock"));
+        fixture.harness->use_default_router();
+        apogee::harness::Lanes lanes;
+        fixture.harness->set_lanes(&lanes);
+
+        std::thread one{
+            [&] { (void)fixture.send(post("/v1/chat/completions", chat_body("one"))); }};
+        REQUIRE(gate.wait_entered(1));
+        nlohmann::json body = chat_body("two");
+        body["stream"] = true;
+        body["apogee_events"] = events;
+        const HttpResponse reply = fixture.send(post("/v1/chat/completions", body));
+        std::string sse;
+        std::thread two{[&] { sse = collect(reply); }};
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{3};
+        while (lanes.load("mock:mock").waiting == 0 &&
+               std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds{2});
+        }
+        gate.release();
+        one.join();
+        two.join();
+        const Frames parsed_frames = frames(sse);
+        CHECK(content_of(parsed_frames) == "A<two>");
+        const std::vector<nlohmann::json> meta_frames = metas(parsed_frames);
+        if (!events) {
+            // A stock client sees no new frame.
+            CHECK(meta_frames.empty());
+            continue;
+        }
+        std::vector<nlohmann::json> queued;
+        std::size_t first_content = parsed_frames.data.size();
+        for (std::size_t i = 0; i < parsed_frames.data.size(); ++i) {
+            const nlohmann::json& frame = parsed_frames.data[i];
+            if (frame.contains("meta") && frame["meta"]["type"] == "queued") {
+                queued.push_back(frame["meta"]);
+                CHECK(i < first_content);
+            }
+            const nlohmann::json& delta = frame["choices"][0]["delta"];
+            if (first_content == parsed_frames.data.size() && delta.contains("content") &&
+                delta["content"].is_string() && !delta["content"].get<std::string>().empty()) {
+                first_content = i;
+            }
+        }
+        REQUIRE(queued.size() >= 2);
+        CHECK(queued.front()["phase"] == "start");
+        CHECK(queued.front()["position"] == 0);
+        CHECK(queued.front()["name"] == "mock");
+        CHECK(queued.front()["detail"] == "busy");
+        CHECK(queued.back()["phase"] == "done");
+        CHECK(queued.back()["position"] == 0);
+        // Its place and its backend, never another request's.
+        for (const nlohmann::json& meta : queued) {
+            CHECK(meta.dump().find("\"one\"") == std::string::npos);
+            CHECK(meta.size() == 5);  // type, phase, name, detail, position
+        }
+    }
+}
+
+TEST_CASE("model status names what each lane runs and holds waiting", "[httpserver][lanes]") {
+    // The mock reports no load state, so a local entry is stood in for by
+    // asking the harness directly: the new fields ride the status a local
+    // backend reports.
+    Fixture fixture;
+    apogee::harness::Lanes lanes;
+    fixture.harness->set_lanes(&lanes);
+    const std::optional<apogee::harness::LaneLoad> load = fixture.harness->lane_load("mock");
+    REQUIRE(load.has_value());
+    CHECK(load->running == 0);
+    CHECK(load->waiting == 0);
+    CHECK_FALSE(fixture.harness->lane_load("ghost").has_value());
 }

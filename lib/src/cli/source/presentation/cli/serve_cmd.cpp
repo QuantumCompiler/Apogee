@@ -19,9 +19,11 @@
 #include "agentloop/rerank.h"
 #include "agentloop/retriever.h"
 #include "backends/factory.h"
+#include "backends/model_channel_protocol.h"
 #include "cli/devices_cmd.h"
 #include "cli/helpers.h"
 #include "cli/permissions.h"
+#include "cli/suite_residency.h"
 #include "cli/tool_vectors.h"
 #include "cli/tui_child.h"
 #include "contracts/config.h"
@@ -29,7 +31,9 @@
 #include "contracts/paths.h"
 #include "contracts/suggested_command.h"
 #include "events/bus.h"
+#include "harness/admission.h"
 #include "harness/harness.h"
+#include "harness/lanes.h"
 #include "harness/roles.h"
 #include "httpserver/admin.h"
 #include "httpserver/admin_auth.h"
@@ -37,15 +41,18 @@
 #include "httpserver/handler.h"
 #include "httpserver/jobs.h"
 #include "httpserver/machine_sessions.h"
+#include "httpserver/model_channel.h"
 #include "httpserver/mux.h"
 #include "httpserver/serve.h"
 #include "logger/operational.h"
 #include "mcp/registry.h"
 #include "mcp/types.h"
+#include "modelstore/footprint.h"
 #include "operations/suites.h"
 #include "platform/child_process.h"
 #include "platform/platform.h"
 #include "secrets/devices.h"
+#include "secrets/resolve.h"
 #include "tls/identity.h"
 #include "tools/todo.h"
 #include "tools/toolsets.h"
@@ -80,7 +87,25 @@ struct ServeFlags {
     /// The folders a network machine session may run in (59b); empty, the
     /// folder serve started in.
     std::vector<std::string> workspaces;
+    /// How many calls a cloud backend runs at once (59c).
+    int cloud_parallel = 4;
+    /// How many calls may wait on one lane before the next is turned away.
+    int queue_limit = 16;
+    /// How many network machine sessions may run at once.
+    int max_sessions = 16;
 };
+
+/// `loading big beside small` -- what a server's memory check prices, as
+/// its arithmetic says it (59c).
+std::string load_subject(const models::SuiteFootprint& footprint) {
+    std::string beside;
+    for (const models::MemberFootprint& member : footprint.members) {
+        if (member.local && member.backend != footprint.suite) {
+            beside += (beside.empty() ? "" : ", ") + member.backend;
+        }
+    }
+    return "loading " + footprint.suite + (beside.empty() ? "" : " beside " + beside);
+}
 
 /// The `--tls` words, in the order help lists them.
 const std::vector<std::string>& tls_modes() {
@@ -288,6 +313,18 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
                     "session's own when it names none)")
         ->type_name(kPathValue);
 
+    cmd->add_option("--cloud-parallel", flags->cloud_parallel,
+                    "How many calls one cloud backend runs at once (default 4); a local model "
+                    "runs one at a time, its sessions taking turns")
+        ->check(CLI::Range(1, 256));
+    cmd->add_option("--queue-limit", flags->queue_limit,
+                    "How many calls may wait on one backend before the next is turned away "
+                    "busy (default 16)")
+        ->check(CLI::Range(0, 4096));
+    cmd->add_option("--max-sessions", flags->max_sessions,
+                    "How many paired devices' machine sessions may run at once (default 16)")
+        ->check(CLI::Range(1, 1024));
+
     cmd->callback([&context, flags]() {
         harness::Config config;
         std::filesystem::path config_path;
@@ -456,6 +493,30 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
             }
         }
 
+        // Many sessions at once (59c): a lane per loaded model, a bounded,
+        // fair line, cloud backends side by side, and the memory check
+        // before another local model loads. Composed here alone: no
+        // standalone surface has anything to schedule.
+        harness::Lanes lanes{
+            harness::LanesOptions{.queue_limit = static_cast<std::size_t>(flags->queue_limit),
+                                  .cloud_width = static_cast<std::size_t>(flags->cloud_parallel)}};
+        const harness::Admission admission{harness::AdmissionOptions{
+            .price =
+                [&config](const std::vector<std::string>& resident, std::string_view candidate) {
+                    return models::served_footprint(config, resident, candidate,
+                                                    commands::machine_budget());
+                },
+            .describe =
+                [](const models::SuiteFootprint& footprint) {
+                    return admission_line(footprint, false, load_subject(footprint));
+                },
+            .on_log =
+                [](std::string_view line) {
+                    logger::log(logger::Level::Info, "serve", std::string{line});
+                }}};
+        harness.set_lanes(&lanes);
+        harness.set_admission(&admission, flags->ignore_timeout);
+
         httpserver::Handler handler{harness, options, flags->tools ? &registry : nullptr};
 
         // The control plane, on the same listener, behind the bearer. Its
@@ -533,6 +594,39 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         httpserver::MachineSessionsOptions machine_options;
         machine_options.child = self_command(context, platform::executable_path(), {});
         machine_options.workspaces = workspaces;
+        machine_options.max_sessions = static_cast<std::size_t>(flags->max_sessions);
+        // Each session's child answers through this server's providers and
+        // lanes over a pipe pair of its own (59c): one copy of each model,
+        // no key in the child. Every backend that started is served to it,
+        // vendor CLIs aside, as the server itself would call them.
+        std::vector<std::string> channel_backends;
+        for (const backends::BackendStatus& status : built.statuses) {
+            const harness::BackendConfig* entry = config.find_backend(status.name);
+            if (status.constructed &&
+                (entry == nullptr || !httpserver::is_vendor_cli(entry->type))) {
+                channel_backends.push_back(status.name);
+            }
+        }
+        for (const harness::BackendType type :
+             {harness::BackendType::Anthropic, harness::BackendType::OpenAI,
+              harness::BackendType::Google}) {
+            for (const std::string_view variable : secrets::conventional_variables(type)) {
+                machine_options.channel_unset.emplace_back(variable);
+            }
+        }
+        machine_options.channel = [&harness, channel_backends](platform::ChildProcess& child,
+                                                               const std::string& caller) {
+            return std::make_shared<httpserver::ModelChannelHost>(
+                harness,
+                backends::channel::Pipe{
+                    .write =
+                        [&child](std::string_view bytes) { return child.write_channel(bytes); },
+                    .read =
+                        [&child](std::string& out, std::chrono::milliseconds timeout) {
+                            return child.read_channel(out, timeout);
+                        }},
+                caller, channel_backends);
+        };
         if (flags->verbose) {
             machine_options.on_log = [](std::string_view line) {
                 std::cerr << "apogee serve: " << line << "\n";
@@ -623,6 +717,12 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
             .rag = rag_choice,
             .session_ttl_minutes = flags->session_ttl});
         note(summary);
+        note(
+            "lanes: a local model runs one call at a time, its sessions taking turns; a cloud "
+            "backend " +
+            std::to_string(flags->cloud_parallel) + " at once (--cloud-parallel); at most " +
+            std::to_string(flags->queue_limit) +
+            " waiting on each (--queue-limit), the next turned away busy");
         note("/v1/admin enabled -- bearer token required; '" + harness::printed_program() +
              " serve --print-admin-token' prints it");
         if (identity.has_value() && identity->generated) {
@@ -639,7 +739,9 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
                 for (const std::filesystem::path& folder : workspaces) {
                     listed += (listed.empty() ? "" : ", ") + folder.string();
                 }
-                note("machine sessions over /v1/harness/machine, one at a time -- in " + listed);
+                note("machine sessions over /v1/harness/machine, at most " +
+                     std::to_string(flags->max_sessions) +
+                     " at once, each on this server's models -- in " + listed);
             } else {
                 note(
                     "machine sessions are not served: this platform cannot start a session's "

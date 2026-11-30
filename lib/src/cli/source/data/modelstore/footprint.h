@@ -196,4 +196,16 @@ struct SuiteFootprint {
 [[nodiscard]] SuiteFootprint suite_footprint(const harness::Config& config, std::string_view suite,
                                              const MachineBudget& machine);
 
+/// What a server's resident set and one more model take of `machine` (59c):
+/// `resident`, the backends whose models are in memory now, and
+/// `candidate`, the one about to load, priced as `suite_footprint` prices a
+/// suite's members -- each entry as it runs now, one base counted once
+/// (53d), a drafter counted (M25), an unknown said and never the reason for
+/// a refusal. `suite` names the candidate; a member's roles are `resident`
+/// or `loading`. No new estimator.
+[[nodiscard]] SuiteFootprint served_footprint(const harness::Config& config,
+                                              const std::vector<std::string>& resident,
+                                              std::string_view candidate,
+                                              const MachineBudget& machine);
+
 }  // namespace apogee::models

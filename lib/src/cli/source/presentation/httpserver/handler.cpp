@@ -17,6 +17,7 @@
 #include "agentloop/thinking.h"
 #include "contracts/errors.h"
 #include "events/bus.h"
+#include "harness/lanes.h"
 #include "harness/roles.h"
 #include "httpserver/sse_reporter.h"
 #include "httpserver/sse_writer.h"
@@ -241,6 +242,18 @@ struct Handler::TurnOutcome {
     std::string session_id;
 };
 
+std::shared_ptr<std::mutex> Handler::session_lock(const std::string& id) {
+    const std::lock_guard lock{session_locks_mutex_};
+    std::erase_if(session_locks_, [](const auto& entry) { return entry.second.expired(); });
+    std::weak_ptr<std::mutex>& slot = session_locks_[id];
+    std::shared_ptr<std::mutex> held = slot.lock();
+    if (held == nullptr) {
+        held = std::make_shared<std::mutex>();
+        slot = held;
+    }
+    return held;
+}
+
 Handler::Handler(const harness::Harness& harness, HandlerOptions options,
                  const agent::ToolRegistry* tools)
     : harness_{&harness}, options_{std::move(options)}, tools_{tools} {}
@@ -374,8 +387,26 @@ Handler::TurnPlan Handler::plan_turn(const ChatCall& call) {
 Handler::TurnOutcome Handler::run_turn(TurnPlan& plan, agentloop::Reporter& reporter,
                                        SseReporter* sse,
                                        const harness::CancellationToken& cancellation) {
-    // One turn at a time, from the first model call to the persisted result.
-    const std::lock_guard<std::mutex> lock{turn_mutex_};
+    // One session's turns in arrival order (59c): its lock, from the first
+    // model call to the persisted result. The model calls themselves take
+    // their lanes in the Harness, for this session or this request alone,
+    // and a call that waits is told through the reporter.
+    std::shared_ptr<std::mutex> ordered;
+    std::unique_lock<std::mutex> lock;
+    if (plan.session.has_value()) {
+        ordered = session_lock(plan.session->chat_id);
+        lock = std::unique_lock{*ordered};
+    }
+    const harness::CallerScope caller{
+        plan.session.has_value() ? "session:" + plan.session->chat_id
+                                 : "request:" + plan.identity.id,
+        [&reporter](const harness::StatusEvent& event) {
+            if (event.type == harness::StatusEvent::Type::Queued) {
+                reporter.on_queued(event);
+            } else if (event.type == harness::StatusEvent::Type::Notice && !event.detail.empty()) {
+                reporter.on_notice(event.detail);
+            }
+        }};
     // The session as it stands NOW, under the lock (57n): the copy the plan
     // took predates any turn this request waited behind, and building on it
     // dropped that turn's exchange from context and from the commit. Turns
@@ -642,6 +673,9 @@ void Handler::stream_turn(TurnPlan& plan, const WriteFn& write) {
         (void)writer.send(last);
     } catch (const HttpError& e) {
         (void)writer.send(error_json(e));
+    } catch (const harness::ServerBusyError& e) {
+        // Turned away at a lane's bound, or by memory (59c).
+        (void)writer.send(error_body(e.what(), kServerBusy));
     } catch (const harness::CancelledError&) {
         // The client went away mid-turn. There is nobody to tell, but the
         // operator may want to know the slot was spent on nothing.
@@ -693,12 +727,21 @@ HttpResponse Handler::chat_completions(const HttpRequest& request) {
         call.rerank = request.query_value("rerank");
 
         TurnPlan plan = plan_turn(call);
+        // A lane already at its bound turns the request away before anything
+        // runs (59c): an OpenAI error a stock client reads, streamed or not.
+        if (const std::string busy = harness_->lane_refusal(plan.backend); !busy.empty()) {
+            throw HttpError{
+                .status = kUnavailable, .message = busy, .type = std::string{kServerBusy}};
+        }
 
         if (!plan.stream) {
             agentloop::NullReporter quiet;
             TurnOutcome outcome;
             try {
                 outcome = run_turn(plan, quiet, nullptr, {});
+            } catch (const harness::ServerBusyError& e) {
+                throw HttpError{
+                    .status = kUnavailable, .message = e.what(), .type = std::string{kServerBusy}};
             } catch (const harness::NoAvailableBackendError& e) {
                 throw HttpError{.message = e.what()};
             } catch (const harness::HarnessError& e) {
@@ -775,6 +818,10 @@ HttpResponse Handler::completions(const HttpRequest& request) {
         }
         const std::string backend = resolve_served(optional_string(body, "model"));
         const bool stream = optional_bool(body, "stream");
+        if (const std::string busy = harness_->lane_refusal(backend); !busy.empty()) {
+            throw HttpError{
+                .status = kUnavailable, .message = busy, .type = std::string{kServerBusy}};
+        }
 
         harness::ChatRequest chat_request;
         chat_request.model = backend;
@@ -801,8 +848,12 @@ HttpResponse Handler::completions(const HttpRequest& request) {
         if (!stream) {
             harness::ChatResponse response;
             try {
-                const std::lock_guard<std::mutex> lock{turn_mutex_};
+                // Its own caller (59c): it waits for nobody but its lane.
+                const harness::CallerScope caller{"request:" + identity.id};
                 response = harness_->chat(chat_request, {});
+            } catch (const harness::ServerBusyError& e) {
+                throw HttpError{
+                    .status = kUnavailable, .message = e.what(), .type = std::string{kServerBusy}};
             } catch (const harness::NoAvailableBackendError& e) {
                 throw HttpError{.message = e.what()};
             } catch (const harness::HarnessError& e) {
@@ -832,7 +883,7 @@ HttpResponse Handler::completions(const HttpRequest& request) {
             const harness::CancellationToken cancellation = harness::CancellationToken::create();
             SseWriter writer{write, cancellation};
             try {
-                const std::lock_guard<std::mutex> lock{turn_mutex_};
+                const harness::CallerScope caller{"request:" + identity.id};
                 harness::StreamOptions stream_options;
                 stream_options.cancellation = cancellation;
                 stream_options.on_token = [&](std::string_view chunk) {
@@ -846,6 +897,8 @@ HttpResponse Handler::completions(const HttpRequest& request) {
                     harness_->stream_chat(chat_request, stream_options);
                 (void)writer.send(completion_chunk(
                     identity, "", std::string{openai_finish_reason(response.finish_reason)}));
+            } catch (const harness::ServerBusyError& e) {
+                (void)writer.send(error_body(e.what(), kServerBusy));
             } catch (const harness::CancelledError&) {
                 logger::log(logger::Level::Info, "serve",
                             "client disconnected mid-completion; turn cancelled");
@@ -886,6 +939,15 @@ HttpResponse Handler::list_models(const HttpRequest& /*request*/) {
     return json_response(200, nlohmann::json{{"object", "list"}, {"data", std::move(data)}});
 }
 
+void Handler::add_lane_load(nlohmann::json& entry, const std::string& backend) const {
+    // What its lane runs and holds waiting (59c): new fields, so a client
+    // that reads the old ones reads them unchanged.
+    if (const std::optional<harness::LaneLoad> load = harness_->lane_load(backend)) {
+        entry["running"] = load->running;
+        entry["waiting"] = load->waiting;
+    }
+}
+
 HttpResponse Handler::model_status(const HttpRequest& request) {
     if (request.has_query("backend")) {
         const std::string name = request.query_value("backend");
@@ -897,12 +959,14 @@ HttpResponse Handler::model_status(const HttpRequest& request) {
         }
         nlohmann::json out = status_event_json(*status);
         out["backend"] = name;
+        add_lane_load(out, name);
         return json_response(200, out);
     }
     nlohmann::json backends = nlohmann::json::object();
     for (const std::string& name : options_.served) {
         if (const std::optional<harness::StatusEvent> status = harness_->model_status(name)) {
             backends[name] = status_event_json(*status);
+            add_lane_load(backends[name], name);
         }
     }
     return json_response(200, nlohmann::json{{"backends", std::move(backends)}});

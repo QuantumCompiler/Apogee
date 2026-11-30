@@ -93,6 +93,9 @@ struct MachineCapabilities {
     std::vector<std::string_view> accepts;
     bool tools = false;
     bool ask = false;
+    /// Whether its model calls go through a server's lanes (59c, a session
+    /// child on `--model-channel`): it then announces `queued` too.
+    bool served = false;
 };
 
 class JsonReporter final : public agentloop::Reporter {
@@ -156,6 +159,8 @@ public:
     void on_tool_call(const agent::ToolCallReport& report) override;
     /// A `notice` event: `{"type":"notice","text":...}`.
     void on_notice(std::string_view text) override;
+    /// A served session's model call waits, or runs now (59c): `queued`.
+    void on_queued(const harness::StatusEvent& status) override;
     void on_clear_status() override;
     void on_answer_start() override;
     void on_answer_token(std::string_view chunk) override;

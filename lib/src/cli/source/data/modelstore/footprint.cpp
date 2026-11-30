@@ -224,27 +224,18 @@ MemberFootprint gguf_member_footprint(const harness::SuiteBackend& member,
     return out;
 }
 
-SuiteFootprint suite_footprint(const harness::Config& config, std::string_view suite,
-                               const MachineBudget& machine) {
-    SuiteFootprint out;
-    out.machine = machine;
-    const auto entry = config.suites.find(suite);
-    if (entry == config.suites.end()) {
-        out.suite = std::string{suite};
-        return out;
-    }
-    out.suite = entry->first;
+namespace {
 
-    // Priced at the windows THIS suite pins, active or not: the entry as it
-    // would run were the suite active, read through the one reader of a
-    // member's pins.
-    harness::Config under = config;
-    under.models.default_suite = entry->first;
-
+/// Prices `members` of `config` into `out`, each entry as it runs under
+/// `under` -- the suite's pricing walk, shared by a suite and a server's
+/// resident set (59c): one base counted once, a drafter counted, unknown
+/// said.
+void price_members(const harness::Config& config, const harness::Config& under,
+                   const std::vector<harness::SuiteBackend>& members, SuiteFootprint& out) {
     // The first member on each base, which counts its weights (53d).
     std::map<BaseKey, std::string> owners;
 
-    for (harness::SuiteBackend member : harness::suite_backends(entry->second)) {
+    for (harness::SuiteBackend member : members) {
         const auto backend = config.backends.find(member.backend);
         if (backend == config.backends.end()) {
             out.members.push_back(
@@ -315,6 +306,47 @@ SuiteFootprint suite_footprint(const harness::Config& config, std::string_view s
                 break;
         }
     }
+}
+
+}  // namespace
+
+SuiteFootprint suite_footprint(const harness::Config& config, std::string_view suite,
+                               const MachineBudget& machine) {
+    SuiteFootprint out;
+    out.machine = machine;
+    const auto entry = config.suites.find(suite);
+    if (entry == config.suites.end()) {
+        out.suite = std::string{suite};
+        return out;
+    }
+    out.suite = entry->first;
+
+    // Priced at the windows THIS suite pins, active or not: the entry as it
+    // would run were the suite active, read through the one reader of a
+    // member's pins.
+    harness::Config under = config;
+    under.models.default_suite = entry->first;
+    price_members(config, under, harness::suite_backends(entry->second), out);
+    return out;
+}
+
+SuiteFootprint served_footprint(const harness::Config& config,
+                                const std::vector<std::string>& resident,
+                                std::string_view candidate, const MachineBudget& machine) {
+    SuiteFootprint out;
+    out.suite = std::string{candidate};
+    out.machine = machine;
+    // Priced as each entry runs now, under the config's own suite: the
+    // windows the server built them at.
+    std::vector<harness::SuiteBackend> members;
+    for (const std::string& name : resident) {
+        if (name != candidate) {
+            members.push_back(harness::SuiteBackend{.backend = name, .roles = {"resident"}});
+        }
+    }
+    members.push_back(
+        harness::SuiteBackend{.backend = std::string{candidate}, .roles = {"loading"}});
+    price_members(config, config, members, out);
     return out;
 }
 

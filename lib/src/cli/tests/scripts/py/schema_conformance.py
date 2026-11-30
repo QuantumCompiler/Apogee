@@ -19,6 +19,9 @@ code and the document, its tolerance and its strictness checked with a stock
 validator when one is installed (said when not). Since M27 the binary's reads
 too: every command it names as printing a JSON document is described.
 
+Since 59c `kChannelOutbound` too: the events only a served session's emitter
+writes, held to the emitter beside kOutbound and to the schema.
+
 Since 59b the network transport's own lines too: `kNetworkOutbound` and
 `kNetworkInbound`, held to what serve's relay (`httpserver/machine_sessions.cpp`)
 writes and reads, to the document, and to the schema.
@@ -78,6 +81,9 @@ def main():
 
     declared_out = declared("kOutbound")
     declared_in = declared("kInbound")
+    # The events only a served session writes (59c): written by the same
+    # emitter, declared apart so a standalone session announces none of them.
+    declared_channel = declared("kChannelOutbound")
 
     # The network transport's own lines (59b): declared beside the stdio
     # vocabulary, written and read by serve's relay, never by the child.
@@ -101,10 +107,15 @@ def main():
     for field in ("seq", "line_id"):
         if f"`{field}`" not in prose:
             failures.append(f"the network's '{field}' is never named in {document}")
-    for kind in sorted(emitted - declared_out):
-        failures.append(f"the emitter produces '{kind}' but kOutbound never declares it")
+    for kind in sorted(emitted - declared_out - declared_channel):
+        failures.append(f"the emitter produces '{kind}' but neither kOutbound nor "
+                        f"kChannelOutbound declares it")
     for kind in sorted(declared_out - emitted):
         failures.append(f"kOutbound declares '{kind}' but nothing emits it")
+    for kind in sorted(declared_channel - emitted):
+        failures.append(f"kChannelOutbound declares '{kind}' but nothing emits it")
+    for kind in sorted(declared_channel & declared_out):
+        failures.append(f"'{kind}' is declared in both kOutbound and kChannelOutbound")
     for kind in sorted(accepted ^ declared_in):
         failures.append(f"'{kind}' is in one of kInbound and the parser but not the other")
 

@@ -58,6 +58,13 @@ struct ChildCommand {
     /// Everything the child starts in turn inherits it. A folder that does not
     /// exist fails the start, naming it.
     std::string working_directory{};
+
+    /// When set, a pipe pair of the child's own beside its three (59c, the
+    /// model channel): the child reads descriptor 3 and writes descriptor 4,
+    /// named to it by this variable as `3,4`; the parent reaches them through
+    /// `write_channel` and `read_channel`. Inherited by the child alone --
+    /// closed on exec for anything it starts (`open_inherited_channel`).
+    std::string channel_variable{};
 };
 
 /// Why a read stopped.
@@ -119,6 +126,23 @@ public:
     /// Terminates the child. Last resort — see close_stdin.
     virtual void terminate() = 0;
 
+    /// Writes to the child's channel (`ChildCommand::channel_variable`).
+    /// False when it has none, or it is closed. Callers serialise their
+    /// writes, as with stdin.
+    [[nodiscard]] virtual bool write_channel(std::string_view bytes) {
+        (void)bytes;
+        return false;
+    }
+
+    /// Reads whatever the child wrote on its channel, waiting up to
+    /// `timeout`; `Eof` when it has none.
+    [[nodiscard]] virtual ReadStatus read_channel(std::string& out,
+                                                  std::chrono::milliseconds timeout) {
+        (void)timeout;
+        out.clear();
+        return ReadStatus::Eof;
+    }
+
     /// Interrupts the child as Ctrl-C at its terminal would (SIGINT): a child
     /// that handles it ends on its own terms -- Apogee's own commands record a
     /// run as cancelled (37f). A child that cannot be interrupted is
@@ -135,6 +159,33 @@ public:
 /// gap — the same discipline the PTY tests and the `lsof` check follow.
 [[nodiscard]] std::unique_ptr<ChildProcess> start_child(const ChildCommand& command,
                                                         std::string& error);
+
+/// The channel a parent started this process with (59c): the pipe pair the
+/// variable `variable` names (`<read>,<write>`), each end marked
+/// close-on-exec at once so nothing this process starts inherits it.
+class InheritedChannel {
+public:
+    InheritedChannel() = default;
+    virtual ~InheritedChannel() = default;
+    InheritedChannel(const InheritedChannel&) = delete;
+    InheritedChannel& operator=(const InheritedChannel&) = delete;
+    InheritedChannel(InheritedChannel&&) = delete;
+    InheritedChannel& operator=(InheritedChannel&&) = delete;
+
+    /// Writes all of `bytes`; false once the parent is gone. Callers
+    /// serialise their writes.
+    [[nodiscard]] virtual bool write(std::string_view bytes) = 0;
+    /// Reads what the parent wrote, waiting up to `timeout`.
+    [[nodiscard]] virtual ReadStatus read(std::string& out, std::chrono::milliseconds timeout) = 0;
+    /// Closes both ends: the parent reads end of stream.
+    virtual void close() = 0;
+};
+
+/// Opens the channel `variable` names, or returns nullptr with `error` saying
+/// why: no such variable, a malformed one, or descriptors this process does
+/// not hold. Always nullptr on Windows, which starts no child yet.
+[[nodiscard]] std::unique_ptr<InheritedChannel> open_inherited_channel(std::string_view variable,
+                                                                       std::string& error);
 
 /// Whether this build can spawn a child process at all.
 [[nodiscard]] bool supports_child_processes() noexcept;

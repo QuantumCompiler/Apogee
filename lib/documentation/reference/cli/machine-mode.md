@@ -1057,8 +1057,27 @@ mode, `--tools` on, a child of `serve` -- started the way `apogee acp` starts
 one, owned by `serve` and never by a connection -- so a turn outlives the
 connection that sent it. Its id is its `chat_id`: the chat `chats list` lists
 and `--resume` takes (a private chat, which has none, gets a `private-…` id).
-**One live network session at a time on a server** until 59c; attaching to it
-always works.
+**Many live network sessions at once** (59c, 2026-11-29; 59b ran one): at
+most `serve --max-sessions` (default 16), the next `net_connect` that would
+start one refused by name; attaching to a live one always works. **Each
+child uses the server's models**: it runs on the **model channel**, a pipe
+pair of its own between `serve` and the child (never a port), through which
+every model call it makes is answered by `serve`'s providers and lanes -- one
+copy of each local model, no key in the child's argv or environment. So its
+model calls take turns with every other session's, and one that has to wait
+says so with a **`queued`** event:
+
+```jsonl
+{"type":"queued","turn":3,"backend":"local","position":1,"reason":"busy"}
+{"type":"queued","turn":3,"backend":"local","position":0,"reason":"busy"}
+```
+
+`backend` is the backend it waits for, `position` how many calls are ahead of
+it (0 once it runs, said once when it does), `reason` `busy` (the lane is in
+use) or `memory` (its load waits for room). It names no other session, device
+or call. Only a served session says it, and only such a session's
+`capabilities.events` names it; a stdio session announces exactly what it did,
+and a host that does not know the type ignores it.
 
 ### Connecting: `net_connect`
 
@@ -1166,8 +1185,9 @@ the Apple Developer Program, GUI 8c).
 **`net_refused`** says why a line or the connection was refused, in `reason`
 (with the line's `line_id`, when it had one): a launch refused, a line sent
 before `net_connect`, a line that is not one JSON object with a string type,
-a second new session (`one network session at a time on this server -- attach
-to <id>, or end it`). **A device revoked while attached** (`apogee devices
+a new session past the bound (`this server runs at most 16 network sessions
+at once (serve --max-sessions) -- attach to a live one, or end one`, since 59c;
+59b's was one at a time). **A device revoked while attached** (`apogee devices
 revoke`) is checked before every event sent and every line taken: it gets
 `net_refused` with `"reason":"device revoked"` and its connection is closed,
 its unsent lines dropped, while the session and every other device go on.
@@ -1190,6 +1210,7 @@ and carry no `seq`; `net_answered` is the session's.
 | `net_replay_gap` | out | Events the replay no longer keeps; read them with `chats show`. |
 | `net_answered` | out | A question was answered from a device; close its card. |
 | `net_refused` | out | A line or the connection was refused, and why. |
+| `queued` | out | A served session's model call waits its turn on the server, or runs now (59c). |
 
 ## Everything else is a CLI command
 

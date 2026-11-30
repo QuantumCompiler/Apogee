@@ -3,12 +3,15 @@
 #include <algorithm>
 #include <array>
 #include <exception>
+#include <map>
+#include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <utility>
 
 #include "agentloop/content.h"
 #include "contracts/errors.h"
+#include "harness/lanes.h"
 
 namespace apogee::agentloop {
 namespace {
@@ -25,6 +28,24 @@ constexpr std::array<harness::ModelRole, 6> kRoles{
 /// members never generate at once on a member call's account (27f).
 std::mutex& member_call_gate() {
     static std::mutex gate;
+    return gate;
+}
+
+/// On a server (59c), one gate per turn: a turn's member calls still never
+/// overlap (27f), while two sessions' take their members' lanes side by
+/// side. A turn is its caller's -- one session runs one turn at a time.
+/// Held weakly, so a gate goes with the last call through it.
+std::shared_ptr<std::mutex> turn_gate(const std::string& caller) {
+    static std::mutex registry_lock;
+    static std::map<std::string, std::weak_ptr<std::mutex>, std::less<>> gates;
+    const std::lock_guard lock{registry_lock};
+    std::erase_if(gates, [](const auto& entry) { return entry.second.expired(); });
+    std::weak_ptr<std::mutex>& slot = gates[caller];
+    std::shared_ptr<std::mutex> gate = slot.lock();
+    if (gate == nullptr) {
+        gate = std::make_shared<std::mutex>();
+        slot = gate;
+    }
     return gate;
 }
 
@@ -173,8 +194,16 @@ MemberAnswer call_member(const harness::Harness& harness, const MemberCall& call
         return out;
     }
 
-    // One member call at a time, whoever makes it.
-    const std::scoped_lock gate{member_call_gate()};
+    // One member call at a time, whoever makes it -- on a server, one at a
+    // time per turn, the lanes keeping two turns' members apart (59c).
+    std::shared_ptr<std::mutex> per_turn;
+    std::unique_lock<std::mutex> gate;
+    if (harness.has_lanes()) {
+        per_turn = turn_gate(harness::current_caller());
+        gate = std::unique_lock{*per_turn};
+    } else {
+        gate = std::unique_lock{member_call_gate()};
+    }
     cancellation.throw_if_cancelled();
     SideCallScope said{narrate, call.label, member_call_detail(role, out.backend, call.brief)};
     harness::ChatResponse response;

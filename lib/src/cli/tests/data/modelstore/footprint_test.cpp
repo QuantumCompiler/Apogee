@@ -631,3 +631,86 @@ suites:
         CHECK(footprint.known_bytes() == rooted);
     }
 }
+
+TEST_CASE("a server's resident set and one more model: one base once, a drafter, an unknown",
+          "[models][footprint][served]") {
+    // 59c: before another model loads beside the resident ones, the set is
+    // priced as a suite is -- the same walk, never a second estimator.
+    const Store store;
+    const std::string base = store.model("base", llama_3b(), 1926 * kMiB);
+    const std::string other = store.model("other", llama_1b(), 770 * kMiB);
+    const std::filesystem::path drafter = store.dir.path() / "drafter";
+    std::filesystem::create_directories(drafter);
+    sized(drafter / "model.safetensors", 3 * kMiB);
+    const Config config = parse(R"(models:
+  default: root
+backends:
+  root:
+    type: llamacpp
+    model_path: )" + base + R"(
+  helper:
+    type: llamacpp
+    model_path: )" + base + R"(
+    context_size: 4096
+  apart:
+    type: llamacpp
+    model_path: )" + other + R"(
+  vision:
+    type: mlx
+    model_path: )" + drafter.string() +
+                                R"(
+    draft: )" + drafter.string() +
+                                R"(
+  cloud:
+    type: mock
+)");
+    const MachineBudget machine{.bytes = 96 * kGiB};
+
+    SECTION("a model on a resident base adds its cache alone") {
+        const SuiteFootprint footprint =
+            apogee::models::served_footprint(config, {"root"}, "helper", machine);
+        CHECK(footprint.suite == "helper");
+        REQUIRE(footprint.members.size() == 2);
+        CHECK(member(footprint, "root").roles == std::vector<std::string>{"resident"});
+        CHECK(member(footprint, "helper").roles == std::vector<std::string>{"loading"});
+        CHECK(member(footprint, "helper").shares == "root");
+        CHECK(member(footprint, "helper").bytes() == 238 * kMiB);
+        CHECK(footprint.known_bytes() == (1926 + 1904 + 238) * kMiB);
+        CHECK(footprint.admission() == Admission::Fits);
+    }
+
+    SECTION("a model on its own base counts its weights; a cloud entry costs nothing") {
+        const SuiteFootprint footprint =
+            apogee::models::served_footprint(config, {"root", "cloud"}, "apart", machine);
+        CHECK(member(footprint, "apart").shares.empty());
+        CHECK(member(footprint, "apart").bytes() == (770 + 544) * kMiB);
+        CHECK_FALSE(member(footprint, "cloud").local);
+        CHECK(footprint.known_bytes() == (1926 + 1904 + 770 + 544) * kMiB);
+    }
+
+    SECTION("over a small budget it is over; the candidate alone is priced alone") {
+        const MachineBudget small{.bytes = 4 * kGiB};
+        CHECK(apogee::models::served_footprint(config, {"root"}, "apart", small).admission() ==
+              Admission::OverBudget);
+        CHECK(apogee::models::served_footprint(config, {}, "apart", small).admission() ==
+              Admission::Fits);
+    }
+
+    SECTION("an unknown member is said, its drafter counted, and never the reason to refuse") {
+        const SuiteFootprint footprint =
+            apogee::models::served_footprint(config, {"root"}, "vision", machine);
+        const MemberFootprint vision = member(footprint, "vision");
+        CHECK(vision.local);
+        CHECK_FALSE(vision.bytes().has_value());
+        CHECK(vision.drafter_bytes == 3 * kMiB);
+        CHECK(footprint.has_unknown());
+        CHECK(footprint.known_bytes() == (1926 + 1904 + 3) * kMiB);
+        CHECK(footprint.admission() == Admission::FitsAsFarAsKnown);
+    }
+
+    SECTION("the candidate named among the resident is priced once") {
+        const SuiteFootprint footprint =
+            apogee::models::served_footprint(config, {"root", "apart"}, "apart", machine);
+        CHECK(footprint.members.size() == 2);
+    }
+}

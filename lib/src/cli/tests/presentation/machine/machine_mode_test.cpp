@@ -2254,6 +2254,7 @@ TEST_CASE("the schema is generated from the declaration and keeps the promise",
     // An unknown type is held to nothing but being an object with a string type.
     CHECK(defs.at("outbound").at("allOf").size() ==
           apogee::commands::machine_events().size() +
+              apogee::commands::machine_channel_events().size() +
               apogee::commands::machine_network_events().size());
     CHECK(defs.at("outbound").at("properties").at("type").at("type") == "string");
     // A value that may grow is a string, never a closed enum.
@@ -2299,8 +2300,56 @@ TEST_CASE("the network transport's lines are declared beside the stdio vocabular
     }
     CHECK(defs.at("outbound").at("allOf").size() ==
           apogee::commands::machine_events().size() +
+              apogee::commands::machine_channel_events().size() +
               apogee::commands::machine_network_events().size());
     CHECK(defs.at("inbound").at("allOf").size() ==
           apogee::commands::machine_inbound().size() +
               apogee::commands::machine_network_inbound().size());
+}
+
+TEST_CASE("a served session says queued, and announces it; a standalone one announces nothing new",
+          "[commands][machine][queued]") {
+    // 59c: only a session whose model calls go through serve's lanes says it.
+    const auto announced = [](bool served) {
+        std::ostringstream out;
+        JsonReporter reporter{out};
+        reporter.begin_session(
+            "m", apogee::commands::MachineCapabilities{.accepts = {}, .served = served});
+        return events(out.str()).front().at("capabilities").at("events");
+    };
+    const nlohmann::json standalone = announced(false);
+    CHECK(std::ranges::find(standalone, "queued") == standalone.end());
+    CHECK(standalone.size() == apogee::commands::machine_events().size());
+    const nlohmann::json served = announced(true);
+    CHECK(std::ranges::find(served, "queued") != served.end());
+
+    std::ostringstream out;
+    JsonReporter reporter{out};
+    apogee::harness::StatusEvent waiting;
+    waiting.type = apogee::harness::StatusEvent::Type::Queued;
+    waiting.phase = apogee::harness::StatusEvent::Phase::Start;
+    waiting.name = "local";
+    waiting.detail = "busy";
+    waiting.position = 2;
+    reporter.on_queued(waiting);
+    waiting.phase = apogee::harness::StatusEvent::Phase::Done;
+    waiting.position = 0;
+    reporter.on_queued(waiting);
+    const std::vector<nlohmann::json> said = events(out.str());
+    REQUIRE(said.size() == 2);
+    CHECK(said[0] ==
+          nlohmann::json{
+              {"type", "queued"}, {"backend", "local"}, {"position", 2}, {"reason", "busy"}});
+    CHECK(said[1].at("position") == 0);
+    // Every field it writes is declared.
+    const apogee::commands::LineSpec& declared = apogee::commands::machine_channel_events().front();
+    CHECK(declared.type == "queued");
+    for (const auto& [key, value] : said[0].items()) {
+        if (key == "type") {
+            continue;
+        }
+        CHECK(std::ranges::any_of(
+            declared.fields,
+            [&key](const apogee::commands::FieldSpec& field) { return field.name == key; }));
+    }
 }

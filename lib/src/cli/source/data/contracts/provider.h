@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -190,6 +191,45 @@ public:
 
     /// Whether it is held now.
     [[nodiscard]] virtual bool held_resident() const noexcept = 0;
+
+    /// Gives the model back now, as its idle clock would (59c): what a
+    /// server's memory check asks of an idle, unheld model to make room for
+    /// another. The next request loads again. False when this provider
+    /// cannot free its model on request, the default -- it is then never
+    /// counted on to make room. Called only while no call of its runs.
+    virtual bool release_now() noexcept {
+        return false;
+    }
+};
+
+/// What a provider can run at once (59c): its lane, the key a server's
+/// scheduler queues its calls under and how many may run together.
+struct Lane {
+    /// Calls on one key share one line. Two entries on one loaded base
+    /// answer the same key, so they take turns on it.
+    std::string key{};
+    /// How many calls may run at once; 0 for a cloud lane, which takes the
+    /// server's cloud width.
+    std::size_t width = 1;
+    /// A service that runs elsewhere (a cloud API): its width is the
+    /// server's to set (`serve --cloud-parallel`), capped by `width` when
+    /// that is set.
+    bool cloud = false;
+};
+
+/// Implemented by a provider that says what it can run at once (59c). A
+/// provider that does not is its own entry's lane, one call at a time -- the
+/// safe default. Discovered by the Harness, which is the only reader.
+class ConcurrentCalls {
+public:
+    ConcurrentCalls() = default;
+    virtual ~ConcurrentCalls() = default;
+    ConcurrentCalls(const ConcurrentCalls&) = delete;
+    ConcurrentCalls& operator=(const ConcurrentCalls&) = delete;
+    ConcurrentCalls(ConcurrentCalls&&) = delete;
+    ConcurrentCalls& operator=(ConcurrentCalls&&) = delete;
+
+    [[nodiscard]] virtual Lane lane() const = 0;
 };
 
 /// Implemented by a provider that embeds tool calls inside the text stream

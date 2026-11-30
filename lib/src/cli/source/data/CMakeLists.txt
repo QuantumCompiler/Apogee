@@ -233,6 +233,10 @@ apogee_add_module(backends
     backends/llamacpp.cpp
     backends/mlx_protocol.h
     backends/mlx_protocol.cpp
+    backends/model_channel_protocol.h
+    backends/model_channel_protocol.cpp
+    backends/channel_provider.h
+    backends/channel_provider.cpp
     backends/mlx_local.h
     backends/mlx_local.cpp
     backends/mlx_embed.h

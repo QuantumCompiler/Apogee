@@ -13,6 +13,10 @@ apogee_add_module(harness
     harness/context_windows.cpp
     harness/harness.h
     harness/harness.cpp
+    harness/lanes.h
+    harness/lanes.cpp
+    harness/admission.h
+    harness/admission.cpp
 )
 
 apogee_add_module(agent

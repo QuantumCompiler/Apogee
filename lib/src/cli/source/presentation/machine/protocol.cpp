@@ -3,6 +3,7 @@
 #include <nlohmann/json.hpp>
 
 #include <array>
+#include <initializer_list>
 #include <string>
 #include <vector>
 
@@ -531,6 +532,22 @@ constexpr std::array<FieldSpec, 2> kNetRefused{{
     {"line_id", "string", false, "The refused line's line_id, when it carried one.", {}, {}},
 }};
 
+constexpr std::array<FieldSpec, 3> kQueued{{
+    {"backend", "string", true, "The backend the model call waits for.", {}, {}},
+    {"position",
+     "integer",
+     true,
+     "How many calls are ahead of it; 0 once it runs (said once, when it does).",
+     {},
+     {}},
+    {"reason",
+     "string",
+     true,
+     "busy (the backend's lane is in use) or memory (its load waits for room).",
+     {},
+     {}},
+}};
+
 // --- the lines -----------------------------------------------------------------
 
 constexpr std::array<LineSpec, 32> kOutbound{{
@@ -600,6 +617,13 @@ constexpr std::array<LineSpec, 4> kNetworkOutbound{{
              "A question was answered from a device: close its card. In the session's log.",
              kNetAnswered},
     LineSpec{"net_refused", "A line or the connection refused, and why.", kNetRefused},
+}};
+
+constexpr std::array<LineSpec, 1> kChannelOutbound{{
+    LineSpec{"queued",
+             "A served session's model call waits its turn on the server, or runs now: only a "
+             "session whose model calls go through serve's lanes (a network session) says it.",
+             kQueued},
 }};
 
 constexpr std::array<LineSpec, 3> kNetworkInbound{{
@@ -726,9 +750,8 @@ nlohmann::json object_of(std::span<const FieldSpec> fields,
 
 /// One direction: an object with a string `type`, and a known type held to
 /// its definition -- an unknown one validates, as the promise says it must.
-[[nodiscard]] nlohmann::json direction(std::span<const LineSpec> lines,
-                                       std::span<const LineSpec> network, std::string_view prefix,
-                                       std::string_view description) {
+[[nodiscard]] nlohmann::json direction(std::initializer_list<std::span<const LineSpec>> groups,
+                                       std::string_view prefix, std::string_view description) {
     nlohmann::json schema = nlohmann::json::object();
     schema["description"] = std::string{description};
     schema["type"] = "object";
@@ -736,11 +759,10 @@ nlohmann::json object_of(std::span<const FieldSpec> fields,
     schema["properties"] = nlohmann::json{{"type", {{"type", "string"}}}};
     nlohmann::json each = nlohmann::json::array();
     std::vector<const LineSpec*> all;
-    for (const LineSpec& line : lines) {
-        all.push_back(&line);
-    }
-    for (const LineSpec& line : network) {
-        all.push_back(&line);
+    for (const std::span<const LineSpec> group : groups) {
+        for (const LineSpec& line : group) {
+            all.push_back(&line);
+        }
     }
     for (const LineSpec* known : all) {
         const LineSpec& line = *known;
@@ -769,6 +791,10 @@ std::span<const LineSpec> machine_network_events() noexcept {
     return kNetworkOutbound;
 }
 
+std::span<const LineSpec> machine_channel_events() noexcept {
+    return kChannelOutbound;
+}
+
 std::span<const LineSpec> machine_network_inbound() noexcept {
     return kNetworkInbound;
 }
@@ -795,12 +821,16 @@ nlohmann::json machine_schema() {
     schema["x-apogee"] = nlohmann::json{{"protocol_version", kMachineProtocolVersion},
                                         {"schema", std::string{kMachineSchemaVersion}}};
     nlohmann::json defs = nlohmann::json::object();
-    defs["outbound"] = direction(kOutbound, kNetworkOutbound, "event_", "A line Apogee writes.");
-    defs["inbound"] = direction(kInbound, kNetworkInbound, "line_", "A line a driver writes.");
+    defs["outbound"] = direction({kOutbound, kChannelOutbound, kNetworkOutbound}, "event_",
+                                 "A line Apogee writes.");
+    defs["inbound"] = direction({kInbound, kNetworkInbound}, "line_", "A line a driver writes.");
     for (const LineSpec& line : kOutbound) {
         defs["event_" + std::string{line.type}] = line_schema(line, true);
     }
     for (const LineSpec& line : kNetworkOutbound) {
+        defs["event_" + std::string{line.type}] = line_schema(line, true);
+    }
+    for (const LineSpec& line : kChannelOutbound) {
         defs["event_" + std::string{line.type}] = line_schema(line, true);
     }
     for (const LineSpec& line : kInbound) {

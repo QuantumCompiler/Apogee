@@ -51,6 +51,10 @@ nlohmann::json status_event_json(const harness::StatusEvent& event) {
     if (event.usage_percent.has_value()) {
         out["usage_percent"] = *event.usage_percent;
     }
+    if (event.position.has_value()) {
+        // A waiting call's place in line (59c): how many are ahead of it.
+        out["position"] = *event.position;
+    }
     return out;
 }
 

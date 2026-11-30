@@ -53,6 +53,9 @@ public:
     void on_thinking_budget_reached() override;
     void on_tool_status(std::string_view detail) override;
     /// A `notice` meta-frame, `detail` the line.
+    /// A waiting call's place in line (59c): a `queued` meta-frame, with
+    /// `apogee_events` only.
+    void on_queued(const harness::StatusEvent& event) override;
     void on_notice(std::string_view text) override;
     /// A `todo` meta-frame (41d), the list whole.
     void on_todo(const harness::TodoList& todo) override;

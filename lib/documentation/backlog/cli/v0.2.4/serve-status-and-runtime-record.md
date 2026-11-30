@@ -203,7 +203,7 @@ Hermetic: a temp `APOGEE_HOME`, the mock backend, handlers driven through `Mux::
   - [62g](administering-local-and-marked-devices.md), administering local plus the devices you mark.
   - [62h](local-admin-reads.md), what a local admin screen reads.
   - [59a](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices), paired devices and TLS: the record's scheme and pin.
-  - [59c](../v0.2.3/many-sessions-at-once.md), many sessions at once.
+  - [59c](../../../assistant/cli/MILESTONES.md#2026-11-29--many-sessions-at-once-backlog-item-59c-the-server-runs-many-sessions-at-once), many sessions at once.
   - [59d](../v0.2.3/reads-and-commands-over-the-network.md), the network door that classifies every command.
   - [59f](../v0.2.3/paired-apps-with-scopes.md), paired apps with scopes.
   - GUI: [darwin 10a](../../darwin/macos/v0.2.4/design-the-server-window.md) draws the window's status states, and [darwin 10b](../../darwin/macos/v0.2.4/server-window.md), gated on this item, reads `serve status --output-format json` to decide whether this Mac serves. [7a](../../darwin/v0.2.4/app-connection-local-or-server.md) is the client side, which never connects to this Mac's own server.

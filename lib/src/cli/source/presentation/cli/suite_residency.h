@@ -44,8 +44,12 @@ using MachineBudgetSource = std::function<models::MachineBudget()>;
 /// MiB saved)` (53d). A member's drafter is in its figure; where the rest of
 /// the member is unknown, the drafter is added on its own -- `e4b unknown
 /// (...) + e4b's drafter 300` -- since its size is known (M25).
+///
+/// `subject`, when given, says what is priced in place of `suite <name>` --
+/// a server's load beside its resident models (59c): `loading big beside
+/// small needs ...`.
 [[nodiscard]] std::string admission_line(const models::SuiteFootprint& footprint,
-                                         bool forced = false);
+                                         bool forced = false, std::string_view subject = {});
 
 /// Why selecting `footprint`'s suite is refused -- its arithmetic, and
 /// `way_out` (`--force`, or `/suite <name> --force`) -- or empty when it is

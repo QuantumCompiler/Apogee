@@ -489,6 +489,11 @@ RunResult run(const harness::Harness& harness, std::vector<harness::ChatMessage>
             // Only notices, progress notes and a vendor's own tool lines cross
             // here: a model's load progress is the surface's own business,
             // reported before the turn.
+            if (event.type == harness::StatusEvent::Type::Queued) {
+                // A server's lane (59c): the call waits, or runs now.
+                reporter.on_queued(event);
+                return;
+            }
             if (event.detail.empty()) {
                 return;
             }

@@ -1,10 +1,12 @@
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
@@ -16,6 +18,8 @@
 #include "contracts/config.h"
 #include "contracts/provider.h"
 #include "contracts/types.h"
+#include "harness/admission.h"
+#include "harness/lanes.h"
 
 /// The registry and router: the harness proper.
 ///
@@ -388,6 +392,42 @@ public:
     [[nodiscard]] WarmResult warm(const std::vector<std::string>& backends,
                                   const WarmProgress& progress) const;
 
+    // --- Lanes (59c) -----------------------------------------------------------
+    //
+    // Only `serve` sets lanes. With them, every model call -- `chat`,
+    // `stream_chat`, `complete`, an embedding through `embedder_for`, a
+    // token count -- takes its backend's lane for that one call, for the
+    // caller the thread's `CallerScope` names, and tells a call that waits
+    // through its own status sink, else the scope's. With none, every call
+    // runs as it always has: nothing is queued, priced or said.
+
+    /// Schedules every model call through `lanes`; null takes none. Not
+    /// owned; set before the first request. Call it before serving.
+    void set_lanes(Lanes* lanes) noexcept;
+
+    /// Prices a local model's load before it runs beside the others
+    /// (`admission`); null prices none. `hold_every_model` treats every
+    /// model as held (`serve --ignore-timeout`), so none is freed for another.
+    void set_admission(const Admission* admission, bool hold_every_model = false) noexcept;
+
+    /// Whether lanes are set.
+    [[nodiscard]] bool has_lanes() const noexcept {
+        return lanes_ != nullptr;
+    }
+
+    /// The lane `backend`'s calls take: what its provider says through
+    /// `ConcurrentCalls`, else its own entry's, one call at a time.
+    [[nodiscard]] Lane lane_for(std::string_view backend) const;
+
+    /// What `backend`'s lane runs and holds waiting now; nullopt with no
+    /// lanes or no such backend.
+    [[nodiscard]] std::optional<LaneLoad> lane_load(std::string_view backend) const;
+
+    /// Why one more call on the backend serving `model` would be turned away
+    /// now -- the line at its bound, in the words a call that waits would be
+    /// turned away in -- or empty. Empty with no lanes.
+    [[nodiscard]] std::string lane_refusal(std::string_view model) const noexcept;
+
     /// The effective context window for `model`: the backend entry's
     /// `context_size` when set, else the window the backend reports sizing
     /// itself (`ContextWindowReporting`), else the compiled fallback table.
@@ -395,6 +435,17 @@ public:
     [[nodiscard]] std::int64_t context_window_for_model(std::string_view model) const;
 
 private:
+    class LanedEmbedder;
+    class Residents;
+
+    /// The name `provider` is registered under, or its own.
+    [[nodiscard]] std::string registered_name(const LLMProvider& provider) const;
+
+    /// A place on `provider`'s lane for one call, and its load priced when
+    /// it is a local model not in memory; an empty ticket with no lanes.
+    [[nodiscard]] Lanes::Ticket take_lane(const LLMProvider& provider, const StatusSink& on_status,
+                                          const CancellationToken& cancellation) const;
+
     /// Applies the hold and the load listener to one provider.
     void attach_residency(const std::string& name, LLMProvider& provider) const;
 
@@ -419,6 +470,17 @@ private:
     /// Whether a session holds the active suite (`hold_active_suite`).
     bool holding_suite_ = false;
     LoadListener load_listener_;
+    /// Guards what a served call touches beside its provider (59c): the
+    /// held set, the turn observer's record, each backend's last use and the
+    /// laned embedders. The router and `providers_` are read-only once
+    /// serving starts.
+    std::unique_ptr<std::mutex> state_ = std::make_unique<std::mutex>();
+    Lanes* lanes_ = nullptr;
+    const Admission* admission_ = nullptr;
+    bool hold_every_model_ = false;
+    /// Each backend's last call, for the memory check's order.
+    mutable std::map<std::string, std::chrono::steady_clock::time_point, std::less<>> last_used_;
+    mutable std::map<std::string, std::unique_ptr<LanedEmbedder>, std::less<>> laned_embedders_;
 };
 
 /// A session's in-use hold on its suite's members (27e): while it lives, the

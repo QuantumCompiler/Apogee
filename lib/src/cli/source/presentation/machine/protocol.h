@@ -117,6 +117,12 @@ struct LineSpec {
 /// so a stdio session's `capabilities` does not announce them.
 [[nodiscard]] std::span<const LineSpec> machine_network_events() noexcept;
 
+/// The events only a served session writes (59c): `queued`, said by a
+/// session whose model calls go through `serve`'s lanes over the model
+/// channel. In the schema; announced in `capabilities` only by such a
+/// session, so a standalone one announces exactly what it did.
+[[nodiscard]] std::span<const LineSpec> machine_channel_events() noexcept;
+
 /// The network transport's own lines (59b): what a device sends the relay
 /// beside the session's lines, which the relay reads and never writes to the
 /// child.

@@ -19,7 +19,9 @@ standard library (`ws_client.py`), as GUI 7a will drive it:
   * a device revoked while attached: `net_refused` (`device revoked`) and its
     socket closed, the session running on;
   * the device tokens never in an event, a listing or serve's `-v` log;
-  * the same over `wss://` under `--tls on`.
+  * the same over `wss://` under `--tls on`;
+  * since 59c, two sessions at once, each child on serve's model channel,
+    its answer the server's mock, its argv and environment carrying no key.
 
 Usage: machine_network_check.py <apogee-binary> <work-dir>
 """
@@ -36,6 +38,10 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ws_client  # noqa: E402
+
+
+# A key in serve's environment that no session child may carry (59c).
+KEY = "sk-ant-channel-probe-59c"
 
 
 def write_script(path, turns):
@@ -147,6 +153,8 @@ def run(apogee, work):
     env = dict(os.environ, APOGEE_HOME=home, APOGEE_NO_UPDATE_CHECK="1", HOME=work)
     for key in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"):
         env.pop(key, None)
+    # serve's own environment holds a key (59c): none of it reaches a child.
+    serve_env = dict(env, ANTHROPIC_API_KEY=KEY)
 
     write_script(os.path.join(work, "slow.json"),
                  [{"text": "a slow answer, streamed in small pieces " * 3, "delay_ms": 60}])
@@ -156,6 +164,7 @@ def run(apogee, work):
         {"tool_calls": [dict(write, id="w-2")]}, {"text": "2: {{last_tool_result}}"},
     ]
     write_script(os.path.join(work, "writer.json"), writer)
+    write_script(os.path.join(work, "writer2.json"), writer)
     write_script(os.path.join(work, "helper.json"), [{"text": "the search query"}])
 
     def apogee_run(*args, check=True):
@@ -168,6 +177,8 @@ def run(apogee, work):
                   "--model-path", os.path.join(work, "slow.json")],
                  ["config", "add-backend", "writer", "--type", "mock", "--model", "mock-w",
                   "--model-path", os.path.join(work, "writer.json")],
+                 ["config", "add-backend", "writer2", "--type", "mock", "--model", "mock-w",
+                  "--model-path", os.path.join(work, "writer2.json")],
                  ["config", "add-backend", "helper", "--type", "mock", "--model", "mock-h",
                   "--model-path", os.path.join(work, "helper.json")],
                  ["config", "set-default", "mock"],
@@ -188,7 +199,7 @@ def run(apogee, work):
         seen.extend(events)
         return events
 
-    server = Server(apogee, env, work, "--workspace", space)
+    server = Server(apogee, serve_env, work, "--workspace", space)
     try:
         # --- unpaired: 401 before routing, no upgrade, no listing -------------
         try:
@@ -234,6 +245,7 @@ def run(apogee, work):
                             f"{kinds(stdio)}")
         if results(stdio) != results(network_events):
             failures.append("network and stdio results differ")
+        stdio_answer = results(stdio)[-1] if results(stdio) else None
         status, body = server.get("/v1/harness/machine/sessions", tokens["phone"])
         listed = json.loads(body)["sessions"] if status == 200 else []
         seen.append(body)
@@ -251,6 +263,48 @@ def run(apogee, work):
             pass
         except TimeoutError:
             failures.append("net_end did not end the session's connection")
+
+        # --- many sessions at once, each on serve's models (59c) ----------------
+        # Two devices, two new sessions, both live: 59b's one-session default
+        # is lifted. Each child is serve's own, on the model channel: its argv
+        # names --model-channel, and its environment and argv carry no key --
+        # serve's own environment holds one, and the child holds none of it.
+        phone = server.connect(tokens["phone"])
+        laptop = server.connect(tokens["laptop"])
+        phone.send({"type": "net_connect", "session": "new"})
+        first = record(phone.until_type("net_connected"))
+        laptop.send({"type": "net_connect", "session": "new"})
+        second = record(laptop.until_type("net_connected"))
+        if first[-1].get("session") == second[-1].get("session"):
+            failures.append("two new sessions were one")
+        announced = first[0].get("capabilities", {}).get("events", [])
+        if "queued" not in announced:
+            failures.append(f"a served session does not announce queued: {announced}")
+        laptop.send({"type": "user", "text": "from the laptop"})
+        answered = record(laptop.until_type("result"))
+        if answered[-1].get("text") != stdio_answer:
+            failures.append(f"the laptop's answer is not the server's mock: {answered[-1]}")
+        status, body = server.get("/v1/harness/machine/sessions", tokens["phone"])
+        seen.append(body)
+        if status != 200 or len(json.loads(body)["sessions"]) != 2:
+            failures.append(f"two live sessions are not listed: {status} {body}")
+        children = subprocess.run(["pgrep", "-P", str(server.process.pid)], capture_output=True,
+                                  text=True).stdout.split()
+        if len(children) < 2:
+            failures.append(f"serve has {len(children)} session children, not 2")
+        for pid in children:
+            shown = subprocess.run(["ps", "-E", "-ww", "-o", "command=", "-p", pid],
+                                   capture_output=True, text=True).stdout
+            if "--model-channel" not in shown:
+                failures.append(f"a session child is not on the model channel: {shown}")
+            if KEY in shown:
+                failures.append("a session child's argv or environment carries serve's key")
+        for device in (phone, laptop):
+            device.send({"type": "net_end"})
+            try:
+                device.until(lambda e: False, timeout=10)
+            except (ws_client.Closed, TimeoutError):
+                pass
 
         # --- a drop mid-turn and a reconnect from the cursor --------------------
         phone = server.connect(tokens["phone"])
@@ -313,9 +367,10 @@ def run(apogee, work):
             pass
 
         # --- an unattended question, and two devices ----------------------------
-        write_script(os.path.join(work, "writer.json"), writer)
+        # A backend of its own: since 59c the mock is serve's, one provider
+        # for every session, so a script's place is kept across sessions.
         phone = server.connect(tokens["phone"])
-        phone.send({"type": "net_connect", "session": "new", "model": "writer"})
+        phone.send({"type": "net_connect", "session": "new", "model": "writer2"})
         record(phone.until_type("net_connected"))
         phone.send({"type": "user", "text": "write it"})
         phone.send({"type": "net_leave"})

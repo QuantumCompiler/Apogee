@@ -33,9 +33,39 @@ apogee serve --all-backends --rag notes        # every servable backend, retriev
 | `--tls-cert PATH` / `--tls-key PATH` | Present this certificate and key in place of the self-signed identity — both or neither, the flags winning over the config's `serve.tls_cert`/`serve.tls_key`. A key readable beyond its owner is refused, naming `chmod 600`. |
 | `--workspace DIR` | A folder a paired device's [machine session](#get-v1harnessmachine) may run in, and anything below it (59b, 2026-11-29). Repeatable; by default the folder `serve` starts in, and the first is a session's own when it names none. A folder that is not one is refused at the start. |
 | `--devices-only` | Put the inference plane behind the [device gate](#the-harness-plane) too: a stock OpenAI client then sends a paired device's token as its API key (its usual `Authorization: Bearer`). Off by default; refused with `--tls off` on a non-loopback bind, which mounts no gate. |
+| `--cloud-parallel N` | How many calls one cloud backend runs at once (59c, 2026-11-29; default 4). A local model runs one call at a time, its sessions taking turns. |
+| `--queue-limit N` | How many calls may wait on one backend's lane (default 16); the next is turned away `503 server_busy`. |
+| `--max-sessions N` | How many paired devices' [machine sessions](#get-v1harnessmachine) may run at once (default 16); the next `net_connect` is refused by name. |
 
-The server serves **one inference at a time**. A second chat request waits for
-the first; `/health`, `/v1/models` and the session routes answer meanwhile.
+**Many sessions at once** (59c, 2026-11-29; until then the server served one
+inference at a time). Every model call takes its backend's **lane** for that
+one call -- never across a tool call, a permission wait or a member call:
+
+- **A local model is one lane**, one call at a time (its one context), and two
+  entries on one loaded base share it. Its callers -- each served session,
+  each stateless request, each network session's child -- take turns **round
+  robin**, so a five-call turn never holds back another session's one-call
+  turn until it ends.
+- **A cloud backend's lane runs `--cloud-parallel` calls at once** (default
+  4), so cloud backends answer side by side, and beside the local ones.
+- **The line is bounded** (`--queue-limit`, default 16 per lane): the next
+  call is `503 server_busy` -- `slowa: 16 calls are waiting (the queue limit)
+  -- try again` -- with no `Retry-After`. A client that hangs up while it
+  waits leaves the line.
+- **A waiting turn is told its place**, on a stream that asked for
+  `apogee_events`, as a [`queued` meta-frame](#meta-frames-apogee_events); a
+  stock client sees no new frame, and a non-streamed request hears nothing.
+- **Before another local model loads beside the ones in memory, it is
+  priced** with the footprint's arithmetic (the store's own records, one base
+  counted once, a drafter counted): what fits loads; what does not frees the
+  least recently used idle model nobody holds (`--ignore-timeout` holds every
+  model), said in the log and as a `notice` to the waiting turn; while another
+  model is busy the load waits (`queued`, reason `memory`) up to 120 seconds,
+  then is `503 server_busy` with the arithmetic; a model that can never fit,
+  even alone, is refused at once with it. An unknown budget or size loads,
+  and says so. A load is never made over a known budget.
+
+`/health`, `/v1/models` and the session routes answer beside the lanes.
 **Turns on one session run in arrival order, each on the last one's history**:
 a request that waited behind another turn on its session reads the session
 when its own turn starts, so it answers with that exchange in context and
@@ -256,6 +286,7 @@ into its usual typed exception:
 | 501 | `backend_unavailable` | An admin route that needs a generation backend on a server that serves none (`/v1/admin/knowledge/capture`) |
 | 502 | `backend_error` | The provider failed -- since 57c a connection that could not be made or was dropped, a stream cut before its end, a Gemini prompt blocked, and a llama.cpp context or decode refused among them, never a 500 or an answer finished with `stop`; the knowledge clerk returned no record |
 | 503 | `backend_unavailable` | A backend that is configured but could not be built, with its reason |
+| 503 | `server_busy` | A backend's lane is at its bound (`--queue-limit`), or a load waited past 120 seconds for memory (59c): try again |
 
 On a streamed response an error arrives as a `data:` frame carrying the same
 `error` object, and the stream still ends with `[DONE]`.
@@ -363,6 +394,7 @@ indicator. The vocabulary is the same one the terminal status line shows.
 | `tool_call` | `start` / `done` | `name` = tool | A server-side tool call. |
 | `todo` | — | `items`, an array of `{text, state}` (`pending`, `active`, `done`) | The session's todo, whole, each time the model rewrites it with `todo_write` (41d): a served request with tools keeps it on its session, saved there, and a stateless one only for its turn. Draw it in place of the last. |
 | `token_count` | `done` | `tokens`, `tokens_per_second`, `detail: "estimated"` when estimated | After the answer. |
+| `queued` | `start` / `done` | `name` = backend, `position` (the calls ahead of it), `detail` (`busy`, or `memory` for a load waiting for room) | A model call waits for its backend's lane (59c): said when it starts waiting and again when its place moves, then `done` with `position: 0` as it runs, before its content. It never names another request, session or device. |
 
 ### `POST /v1/completions`
 
@@ -381,7 +413,8 @@ when a request names no model).
 
 Load state for served backends that report one — local models. `?backend=NAME`
 asks about one (404 when it reports none). A cloud backend never appears here:
-it has nothing to load.
+it has nothing to load. Since 59c each entry also carries `running` and `waiting`:
+the calls its lane runs and holds in line now.
 
 ### `GET /health`
 

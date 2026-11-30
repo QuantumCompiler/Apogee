@@ -351,7 +351,10 @@ struct Fixture {
     Spawner spawner;
     std::unique_ptr<MachineSessions> sessions;
 
-    explicit Fixture(std::size_t replay_bytes = std::size_t{8} * 1024 * 1024) {
+    explicit Fixture(
+        std::size_t replay_bytes = std::size_t{8} * 1024 * 1024, std::size_t max_sessions = 16,
+        std::function<std::shared_ptr<void>(apogee::platform::ChildProcess&, const std::string&)>
+            channel = {}) {
         std::filesystem::create_directories(work.path() / "project" / "sub");
         std::filesystem::create_directories(work.path() / "elsewhere");
         MachineSessionsOptions options;
@@ -360,6 +363,8 @@ struct Fixture {
         options.workspaces = {work.path() / "project"};
         options.replay_bytes = replay_bytes;
         options.open_timeout = 5s;
+        options.max_sessions = max_sessions;
+        options.channel = std::move(channel);
         options.start_child = [this](const apogee::platform::ChildCommand& command,
                                      std::string& error) { return spawner.start(command, error); };
         sessions = std::make_unique<MachineSessions>(std::move(options));
@@ -773,9 +778,9 @@ TEST_CASE("the launch is held to its allow-list", "[httpserver][machine_network]
                                       fixture.work.path() / "project" / "sub"));
 }
 
-TEST_CASE("one network session at a time: a second new one is refused by name",
-          "[httpserver][machine_network][59b]") {
-    Fixture fixture;
+TEST_CASE("past --max-sessions a new one is refused by name, and attaching still works",
+          "[httpserver][machine_network][59b][59c]") {
+    Fixture fixture{std::size_t{8} * 1024 * 1024, 1};
     Served phone{*fixture.sessions, "phone"};
     std::shared_ptr<ChildState> child = fixture.open(phone);
     Served laptop{*fixture.sessions, "laptop"};
@@ -783,7 +788,8 @@ TEST_CASE("one network session at a time: a second new one is refused by name",
     const std::optional<json> refused = laptop->wait_type("net_refused");
     REQUIRE(refused);
     CHECK((*refused)["reason"] ==
-          "one network session at a time on this server -- attach to c1, or end it");
+          "this server runs at most 1 network session at once (serve --max-sessions) -- attach "
+          "to a live one, or end one");
     // Attaching to the live one always works.
     laptop->push(json{{"type", "net_connect"}, {"session", "c1"}});
     CHECK(laptop->wait_type("net_connected"));
@@ -930,4 +936,32 @@ TEST_CASE("a question of several parts stays with the device that began answerin
     REQUIRE(second);
     CHECK((*second)["text"] == "two");
     CHECK(child->written() == 3);
+}
+
+TEST_CASE("many network sessions at once, each child on the server's model channel",
+          "[httpserver][machine_network][59c]") {
+    // 59c lifts 59b's one-session default: each session a child of its own,
+    // its model calls the server's, served from before the child opens.
+    std::mutex mutex;
+    std::vector<std::string> callers;
+    Fixture fixture{std::size_t{8} * 1024 * 1024, 16,
+                    [&](apogee::platform::ChildProcess&, const std::string& caller) {
+                        const std::lock_guard lock{mutex};
+                        callers.push_back(caller);
+                        return std::make_shared<int>(0);
+                    }};
+    Served phone{*fixture.sessions, "phone"};
+    (void)fixture.open(phone, json::object(), "c1");
+    Served laptop{*fixture.sessions, "laptop"};
+    (void)fixture.open(laptop, json::object(), "c2");
+    CHECK(fixture.spawner.count() == 2);
+    const std::lock_guard lock{fixture.spawner.mutex};
+    for (const apogee::platform::ChildCommand& command : fixture.spawner.commands) {
+        CHECK(command.arguments.back() == "--model-channel");
+        CHECK(command.channel_variable == "APOGEE_MODEL_CHANNEL");
+    }
+    const std::lock_guard heard{mutex};
+    REQUIRE(callers.size() == 2);
+    CHECK(callers[0] != callers[1]);
+    CHECK(callers[0].starts_with("net:"));
 }

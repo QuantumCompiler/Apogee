@@ -165,12 +165,20 @@ def drive_network(apogee, env, work, prompts):
 
 
 def stripped(events):
-    """What a stream says with the network's numbering and ids taken off."""
+    """What a stream says with the network's numbering and ids taken off --
+    and, since 59c, what only a served session says: its `queued` events
+    and their announcement in `capabilities.events`, its model calls being
+    serve's own over the model channel."""
     out = []
     for event in events:
-        if event.get("type", "").startswith("net_"):
+        if event.get("type", "").startswith("net_") or event.get("type") == "queued":
             continue
-        out.append({k: v for k, v in event.items() if k not in ("seq", "chat_id")})
+        kept = {k: v for k, v in event.items() if k not in ("seq", "chat_id")}
+        announced = kept.get("capabilities", {}).get("events")
+        if isinstance(announced, list) and "queued" in announced:
+            kept["capabilities"] = dict(kept["capabilities"],
+                                        events=[e for e in announced if e != "queued"])
+        out.append(kept)
     return out
 
 

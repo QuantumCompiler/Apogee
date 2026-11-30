@@ -71,6 +71,21 @@ struct MachineSessionsOptions {
     std::chrono::milliseconds open_timeout{std::chrono::seconds{60}};
     /// Unset, `platform::start_child`.
     ChildStarter start_child{};
+    /// The most live network sessions at once (`serve --max-sessions`, 59c);
+    /// the next `net_connect` that would start one is refused by name. The
+    /// lanes bound the work; this bounds the processes.
+    std::size_t max_sessions = 16;
+    /// Serves a session child's model channel (59c): given the child and its
+    /// caller's name, what keeps the channel served for the child's life.
+    /// Set, each child is started with `--model-channel` and a pipe pair of
+    /// its own, so it uses the server's resident models and holds no key;
+    /// unset, a child loads its own, as before.
+    std::function<std::shared_ptr<void>(platform::ChildProcess&, const std::string& caller)>
+        channel{};
+    /// The variables a channel's child does not inherit (59c): the
+    /// conventional key variables, so a child on the channel holds no key in
+    /// its environment either. `serve` names them from the one key resolver.
+    std::vector<std::string> channel_unset{};
     /// One line per device attached, left or refused -- the device by its
     /// name, never its token; nothing of a private chat. Unset, nothing.
     std::function<void(std::string_view)> on_log{};
@@ -121,9 +136,8 @@ private:
     MachineSessionsOptions options_;
     std::mutex mutex_;
     std::map<std::string, std::shared_ptr<NetworkSession>, std::less<>> sessions_;
-    /// A session's child is starting: counted as live by the one-at-a-time
-    /// rule.
-    bool starting_ = false;
+    /// Sessions whose children are starting: counted as live by the bound.
+    std::size_t starting_ = 0;
     std::atomic<bool> stopping_{false};
 };
 

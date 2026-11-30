@@ -22,6 +22,7 @@
 #include "contracts/layout.h"
 #include "events/bus.h"
 #include "logger/operational.h"
+#include "modelstore/footprint.h"
 #include "modelstore/gguf_inspect.h"
 
 namespace apogee::backends {
@@ -902,6 +903,29 @@ void LlamaCppProvider::hold_resident(bool held) noexcept {
 
 bool LlamaCppProvider::held_resident() const noexcept {
     return held_.load();
+}
+
+bool LlamaCppProvider::release_now() noexcept {
+    if (base_ == nullptr) {
+        return false;
+    }
+    try {
+        unload();
+    } catch (...) {
+        return false;
+    }
+    return true;
+}
+
+harness::Lane LlamaCppProvider::lane() const {
+    const models::BaseKey base = models::base_key(options_.model_path, options_.mmproj_path,
+                                                  options_.cache_type, options_.cache_type_named);
+    return harness::Lane{.key = "llama:" + base.model + "|" + base.projector + "|" +
+                                std::to_string(static_cast<int>(base.cache_type)) +
+                                (base.cache_type_named ? "!" : "") + "|" +
+                                std::to_string(options_.gpu_layers),
+                         .width = 1,
+                         .cloud = false};
 }
 
 void LlamaCppProvider::expire_if_idle() {
