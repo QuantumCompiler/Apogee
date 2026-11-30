@@ -79,6 +79,15 @@ struct ChildState {
         return json::parse(lines[n]);
     }
 
+    /// The same line as the relay wrote it, byte for byte.
+    std::optional<std::string> raw_line(std::size_t n) {
+        std::unique_lock lock{mutex};
+        if (!changed.wait_for(lock, kWait, [&] { return lines.size() > n; })) {
+            return std::nullopt;
+        }
+        return lines[n];
+    }
+
     std::size_t written() {
         const std::lock_guard lock{mutex};
         return lines.size();
@@ -1157,4 +1166,22 @@ TEST_CASE("a narrowed scope shuts the app out of its live session at the next ev
     again->set_view(app_view("portfolio", {"mock"}));
     again->push(json{{"type", "net_connect"}, {"session", "c-wide"}});
     CHECK(again->wait_type("net_refused"));
+}
+
+TEST_CASE("a user line's schema rides the network to the child as its author wrote it (59h)",
+          "[httpserver][machine_network][59h]") {
+    // The relay reads lines in order and writes them in order: a schema's key
+    // order -- which a local model's grammar answers in (26f) -- survives.
+    Fixture fixture;
+    Served phone{*fixture.sessions, "phone"};
+    std::shared_ptr<ChildState> child = fixture.open(phone);
+    phone->push_raw(
+        R"({"type":"user","text":"who?","schema":{"type":"object","properties":{"zeta":{"type":"string"},"alpha":{"type":"string"}}},"line_id":"s1"})");
+    const std::optional<std::string> written = child->raw_line(0);
+    REQUIRE(written);
+    CHECK(
+        written->find(
+            R"("schema":{"type":"object","properties":{"zeta":{"type":"string"},"alpha":{"type":"string"}}})") !=
+        std::string::npos);
+    CHECK(written->find("line_id") == std::string::npos);
 }

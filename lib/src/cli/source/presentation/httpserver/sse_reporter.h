@@ -37,6 +37,11 @@ public:
         /// call, the status clearing, the answer starting -- then emits
         /// `model_ready`, once.
         bool model_loading_pending = false;
+
+        /// Hold the answer back (59h): a turn held to a schema streams its
+        /// content only once its verdict is in, through `send_content`, so
+        /// no chunk ever carries an attempt that was discarded.
+        bool hold_answer = false;
     };
 
     SseReporter(SseWriter& writer, StreamIdentity identity, Options options);
@@ -68,6 +73,10 @@ public:
     /// emits its own frames (retrieval, context) through here so the opt-in
     /// is honoured in exactly one place.
     void emit_meta(const harness::StatusEvent& event);
+
+    /// Sends `text` as the answer's content chunk -- what a held answer
+    /// (`hold_answer`) streams once it is decided.
+    void send_content(std::string_view text);
 
     /// Tool names in the order they ran.
     [[nodiscard]] const std::vector<std::string>& tools_used() const noexcept {

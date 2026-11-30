@@ -16,7 +16,7 @@ namespace {
 // Each event's fields beside `type`. Every event but `session` may also carry
 // `turn` (28f): added once, where the schema is rendered, not restated here.
 
-constexpr std::array<FieldSpec, 5> kCapabilities{{
+constexpr std::array<FieldSpec, 6> kCapabilities{{
     {"events", "array", true, "Every event type this build can write.", {}, "string"},
     {"accepts", "array", true, "The line types this session reads on stdin.", {}, "string"},
     {"tools", "boolean", true, "Whether the model can call tools in this session.", {}, {}},
@@ -27,6 +27,12 @@ constexpr std::array<FieldSpec, 5> kCapabilities{{
      {},
      {}},
     {"schema", "string", true, "The vocabulary's version, a date.", {}, {}},
+    {"structured_output",
+     "boolean",
+     true,
+     "Whether a user line may carry a schema for its answer (59h).",
+     {},
+     {}},
 }};
 
 constexpr std::array<FieldSpec, 8> kSession{{
@@ -133,7 +139,7 @@ constexpr std::array<FieldSpec, 2> kUsage{{
     {"output_tokens", "integer", true, "Tokens generated.", {}, {}},
 }};
 
-constexpr std::array<FieldSpec, 4> kResult{{
+constexpr std::array<FieldSpec, 8> kResult{{
     {"text", "string", true, "The whole answer, reasoning never in it.", {}, {}},
     {"model", "string", true, "The model that answered.", {}, {}},
     {"finish_reason",
@@ -149,6 +155,32 @@ constexpr std::array<FieldSpec, 4> kResult{{
      "Absent when the provider reported none -- absent is not zero.",
      kUsage,
      {}},
+    {"json",
+     "object|array",
+     false,
+     "A turn that carried a schema (59h): the answer parsed, conforming or not; absent when it "
+     "did not parse.",
+     {},
+     {}},
+    {"conforms",
+     "boolean",
+     false,
+     "A turn that carried a schema: whether the final answer conforms to it.",
+     {},
+     {}},
+    {"attempts",
+     "integer",
+     false,
+     "A turn that carried a schema: model answers taken, 1, or 2 after the one correction.",
+     {},
+     {}},
+    {"errors",
+     "array",
+     false,
+     "A turn that carried a schema: the validator's complaints about the final answer, pointer "
+     "first; empty when it conforms.",
+     {},
+     "string"},
 }};
 
 constexpr std::array<FieldSpec, 2> kOption{{
@@ -397,8 +429,15 @@ constexpr std::array<FieldSpec, 1> kDocument{{
 
 // Inbound lines.
 
-constexpr std::array<FieldSpec, 1> kUserLine{{
+constexpr std::array<FieldSpec, 2> kUserLine{{
     {"text", "string", true, "The user's message: one turn.", {}, {}},
+    {"schema",
+     "object",
+     false,
+     "A JSON Schema (draft-07) this turn's answer must satisfy (59h): checked, corrected once, "
+     "and the verdict on its result.",
+     {},
+     {}},
 }};
 
 constexpr std::array<FieldSpec, 1> kAnswerLine{{

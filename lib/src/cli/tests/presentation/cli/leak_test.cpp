@@ -14,6 +14,7 @@
 
 #include "agentloop/reasoning_summary.h"
 #include "backends/factory.h"
+#include "backends/mock.h"
 #include "cli/apps_cmd.h"
 #include "cli/auth_cmd.h"
 #include "cli/check.h"
@@ -879,4 +880,81 @@ TEST_CASE("a task's declared answer is found only where it belongs", "[tasks][le
     served("task run --output-format stream-json (stdout)", stream);
     clean("task run --output-format stream-json (stderr)", err);
     clean("event bus, after the surfaces", drain(subscription));
+}
+
+TEST_CASE("a response_format's schema and its answer reach no log line or event (59h)",
+          "[leak][structured][59h]") {
+    // Request data, never secrets -- but never logged either: serve's log
+    // stays method, path and status, and the turn's line names the backend.
+    constexpr std::string_view kSchemaProbe = "SCHEMAPROBE-2b8e4f1a";
+    constexpr std::string_view kAnswerText = "ANSWERTEXTPROBE-9c3d5e7f";
+    const apogee::testing::TempDir home{"structured-leak-" +
+                                        std::to_string(std::random_device{}())};
+    const apogee::testing::EnvGuard guard{"APOGEE_HOME", home.path().string()};
+    std::filesystem::create_directories(home.path() / "logs");
+    apogee::events::Subscription subscription =
+        apogee::events::subscribe(apogee::events::default_bus());
+    apogee::logger::set_enabled(true);
+
+    struct Restore {
+        Restore() = default;
+
+        ~Restore() {
+            apogee::logger::set_enabled(false);
+        }
+
+        Restore(const Restore&) = delete;
+        Restore& operator=(const Restore&) = delete;
+        Restore(Restore&&) = delete;
+        Restore& operator=(Restore&&) = delete;
+    } restore;
+
+    const std::string conforming = R"({"probe": ")" + std::string{kAnswerText} + R"("})";
+    apogee::backends::MockProvider::Options options;
+    options.backend_name = "mock";
+    // Conforming; then twice prose, for the 502; then conforming, streamed.
+    options.turns = {{conforming, {}, apogee::harness::FinishReason::Stop, {}},
+                     {std::string{kAnswerText}, {}, apogee::harness::FinishReason::Stop, {}},
+                     {std::string{kAnswerText}, {}, apogee::harness::FinishReason::Stop, {}},
+                     {conforming, {}, apogee::harness::FinishReason::Stop, {}}};
+    apogee::harness::Harness harness{apogee::harness::parse_config(
+        "models:\n  default: mock\nbackends:\n  mock:\n    type: mock\n", "test")};
+    harness.register_provider("mock",
+                              std::make_shared<apogee::backends::MockProvider>(std::move(options)));
+    harness.use_default_router();
+    apogee::httpserver::HandlerOptions served;
+    served.served = {"mock"};
+    served.default_backend = "mock";
+    apogee::httpserver::Handler handler{harness, served, nullptr};
+    const apogee::httpserver::Mux mux{handler};
+
+    nlohmann::json body = nlohmann::json::parse(
+        R"({"messages": [{"role": "user", "content": "who?"}], "response_format": {"type":
+        "json_schema", "json_schema": {"name": "probe", "schema": {"type": "object"}}}})");
+    body["response_format"]["json_schema"]["schema"]["description"] = std::string{kSchemaProbe};
+    apogee::httpserver::HttpRequest request;
+    request.method = "POST";
+    request.path = "/v1/chat/completions";
+    request.body = body.dump();
+    CHECK(mux.dispatch(request).status == 200);
+    CHECK(mux.dispatch(request).status == 502);
+    body["stream"] = true;
+    request.body = body.dump();
+    const apogee::httpserver::HttpResponse streamed = mux.dispatch(request);
+    REQUIRE(streamed.streamed());
+    std::string frames;
+    streamed.stream([&frames](std::string_view piece) {
+        frames += piece;
+        return true;
+    });
+    CHECK(frames.find(kAnswerText) != std::string::npos);  // the client got it
+
+    const std::string bus = drain(subscription);
+    const std::string logs = logs_under(home.path() / "logs");
+    INFO(logs);
+    CHECK_FALSE(logs.empty());
+    for (const std::string_view probe : {kSchemaProbe, kAnswerText}) {
+        CHECK(logs.find(probe) == std::string::npos);
+        CHECK(bus.find(probe) == std::string::npos);
+    }
 }

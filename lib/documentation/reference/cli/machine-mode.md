@@ -82,7 +82,7 @@ One JSON object per line on stdout. Every object has a `type`.
 | `todo` | The session's todo, whole (41d): `items`, an array of `{text, state}` -- `state` `pending`, `active` (being done now) or `done` -- in the model's order, empty when it cleared it. Sent each time the model rewrites it with `todo_write` (a session with tools), and once as a resumed session opens, right after `session`, when it was left holding one. Draw it in place of the last: it is the plan, not a log. |
 | `answer_start` / `answer_end` | Bracket one answer's deltas. |
 | `answer_delta` | A chunk of answer text. Concatenate in order. |
-| `result` | Ends a turn. Carries the whole answer, so a driver that dropped every delta still has it. `usage` is **absent** when the provider reported none — absent is not zero. A turn ended by a `cancel` ends here too, with `finish_reason: "cancelled"` and the text streamed before it. |
+| `result` | Ends a turn. Carries the whole answer, so a driver that dropped every delta still has it. `usage` is **absent** when the provider reported none — absent is not zero. A turn ended by a `cancel` ends here too, with `finish_reason: "cancelled"` and the text streamed before it. A turn held to a schema (59h) adds its verdict -- `json`, `conforms`, `attempts` and `errors` -- and only such a turn ([Holding a turn to a schema](#holding-a-turn-to-a-schema-userschema)). |
 | `question` | `ask_user`. Expects a reply; see below. |
 | `error` | A turn failed — it ends the turn in place of a `result`. The machine-readable half of a diagnostic. A vendor CLI's failure says the CLI's own words (57b): `gem: the Gemini CLI reported an error: You have exhausted your daily quota…`, `claude: the Claude CLI reported an error: Failed to authenticate: … -- run claude in a terminal and sign in again with /login` (the way back in added for an expired login alone, and only for a `claude-cli` entry in `subscription` mode: `bare` never reads that login, so its failure is Claude Code's words alone, M34), an Ollama run's `Error:` line. A direct-API or local backend's failure ends its turn here too, never the session (57c) -- the next `user` line is served: a connection refused, dropped or unresolved in curl's words (`claude: request failed: Couldn't connect to server`), an OpenAI stream's own code and message (`gpt: server_error: …`, never `HTTP 0`), a Gemini prompt blocked (`gem: the prompt was blocked (SAFETY)`), a stream cut before its end (`claude: the response stream ended before the answer finished`), a llama.cpp context or decode refused. The session is saved after a failed turn as after any; what failed or was cut is never saved as an answer. |
 
@@ -99,6 +99,7 @@ it is talking to:
 | `capabilities.tools` | Whether the model can call tools in this session. |
 | `capabilities.ask` | Whether `ask_user` and the permission prompt reach the driver as `question` events. Without it nothing is asked: `ask` resolves to deny and the tool is never offered. |
 | `capabilities.schema` | The vocabulary's version, a date: moved when a release grows the vocabulary (a new type, a new field, a new inbound line). Two builds with the same `schema` speak the same vocabulary. |
+| `capabilities.structured_output` | Since 59h: whether a `user` line may carry a `schema` for its turn's answer ([Holding a turn to a schema](#holding-a-turn-to-a-schema-userschema)) -- `true` on a driven `chat` or `execute` session, `false` where no `user` line is read. An older binary does not send it, and drops a `schema` it does not know without a word: this field is how a driver knows before it sends one, and a `result` without `conforms` is how it knows after. |
 
 It names what the binary can do and nothing about this machine — never a key,
 a path into the data directory or a config value. Like every field, more may
@@ -743,6 +744,85 @@ One JSON object per line on stdin.
 
 An unrecognised line is ignored rather than fatal — the tolerance this protocol
 asks of drivers, honoured in the other direction.
+
+### Holding a turn to a schema: `user.schema`
+
+*Since 59h (2026-11-30).* A `user` line may carry a JSON Schema (draft-07) its
+turn's answer must satisfy, when the session announces
+`capabilities.structured_output: true`:
+
+```jsonl
+{"type":"user","text":"Extract the posting.","schema":{"type": "object", "properties": {"title": {"type": "string"}, "company": {"type": "string"}}, "required": ["title"]}}
+{"type":"result","turn":1,"text":"{\"title\": \"Engineer\", \"company\": \"Acme\"}","model":"claude","finish_reason":"stop","json":{"company":"Acme","title":"Engineer"},"conforms":true,"attempts":1,"errors":[]}
+```
+
+The turn runs Apogee's one structured-output machinery, the one `analyze`'s
+agents have always used: a backend with a native mode holds the answer to the
+schema that way (OpenAI's `text.format`, Gemini's `responseSchema`,
+Anthropic's structured outputs or one forced tool, a local model's grammar),
+and every backend -- a vendor CLI included -- is given the schema in words, an
+`OUTPUT FORMAT` block on that turn's requests alone, never the transcript.
+Whatever the backend, the answer is then **checked by Apogee**: its JSON found
+(a code fence or prose around it tolerated) and validated, and an answer that
+does not conform gets **exactly one** corrective turn carrying the validator's
+words. Both attempts stream, each in its own `answer_start`/`answer_end`, and
+the correction is part of the same turn: one `result`, its `turn` the line's.
+The correction stays in the conversation's history, so the model's context
+stays coherent and a saved chat shows why a second answer exists.
+
+The `result` then carries the verdict:
+
+| Field | Meaning |
+|---|---|
+| `result.json` | The answer parsed -- an object or an array -- conforming or not; **absent** when it held no JSON at all. |
+| `result.conforms` | Whether the final answer conforms to the schema. |
+| `result.attempts` | Model answers taken: `1`, or `2` after the correction. |
+| `result.errors` | The validator's complaints about the final answer, each a JSON pointer first (`/title: required property 'title' not found`); `[]` when it conforms. |
+| `result.text` | As on every `result`: the final answer as the model wrote it, raw. |
+
+A final answer that still does not conform is **still a `result`**, with
+`conforms: false` -- never an `error`: the turn happened, its history holds
+it, and a `user` line ends in exactly one `result` or `error` as always. The
+`schema` covers its own turn only: the next line without one is an ordinary
+turn whose `result` carries none of the four fields.
+
+A `schema` that cannot be honored -- not an object, not a valid draft-07
+schema, or over 64 KiB -- ends its turn in an `error` naming why
+(`schema: the schema is not a valid JSON Schema (draft-07): …`) before any
+model call, and so does one on a `/play` line, whose stages keep their own
+output. `schema: null` is the same as none. Over the network (59b) the line
+rides the paired connection unchanged.
+
+The same verdict ends `complete --json-schema SCHEMA --output-format
+stream-json` (the schema given on the command line, its `capabilities.structured_output`
+`false` since it reads no `user` line) and, since 59h, `analyze
+--output-format stream-json` with an agent's schema.
+
+### One document: `complete --output-format json`
+
+*Since 59h.* `apogee complete` also takes `--output-format json`: no stream,
+and when the run ends one document on stdout -- the `result` event's object
+without `type` (`text`, `model`, `finish_reason`, `usage` when reported, and
+with `--json-schema` the verdict's four fields):
+
+```bash
+apogee complete -m claude --json-schema posting.json --output-format json "Extract: …"
+```
+
+```json
+{"attempts":1,"conforms":true,"errors":[],"finish_reason":"stop","json":{"title":"Engineer"},"model":"claude","text":"{\"title\": \"Engineer\"}"}
+```
+
+Without `--json-schema` it is the plain answer's document. With one, an answer
+that never conformed still prints its document (`conforms: false`, `text`
+raw), and the exit code is `2`. `--json-schema` takes inline JSON (a value
+starting with `{`) or a path to a `.json` file; one that cannot be honored
+exits `1` naming the reason, before any backend is built. In the text format,
+`complete --json-schema` prints the conforming JSON alone, compact, so
+`| jq .` reads it; when it never conforms stdout stays empty and stderr says
+the validator's errors and the raw answer (cut at 4 KiB), exit `2`. One
+document cannot hold several answers: `--output-format json` with
+`--all-backends` exits `1`.
 
 ### Stopping a turn: `cancel`
 

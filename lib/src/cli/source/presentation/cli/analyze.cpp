@@ -298,6 +298,8 @@ struct TurnOutput {
     bool conforms = true;
     std::vector<std::string> errors;
     bool hit_limit = false;
+    /// The structured run's verdict (59h), for the stream's `result`.
+    std::optional<agentloop::StructuredResult> verdict;
 };
 
 std::string render_output(const TurnOutput& turn, Rendering rendering) {
@@ -702,6 +704,7 @@ void AnalyzeCommand::bind(CLI::App& root, const RootContext& context) {
                 turn.conforms = result.conforms;
                 turn.errors = result.errors;
                 turn.hit_limit = result.run.hit_iteration_limit;
+                turn.verdict = result;
             } else {
                 const agentloop::RunResult result =
                     agentloop::run(harness, history, options, reporter);
@@ -766,7 +769,9 @@ void AnalyzeCommand::bind(CLI::App& root, const RootContext& context) {
                 harness::ChatResponse response;
                 response.message = harness::ChatMessage::assistant(turn.answer);
                 response.model = model;
-                reporter.emit_result(response);
+                // The verdict on the result (59h), as every door's: the exit
+                // code stays 0, as before.
+                reporter.emit_result(response, turn.verdict.has_value() ? &*turn.verdict : nullptr);
                 if (will_save) {
                     const Rendering rendering =
                         resolve_rendering(flags->json, flags->text, flags->markdown,

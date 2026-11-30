@@ -15,6 +15,7 @@
 #include "agent/tool.h"
 #include "agentloop/question.h"
 #include "agentloop/reporter.h"
+#include "agentloop/structured.h"
 #include "contracts/types.h"
 #include "machine/protocol.h"
 #include "tasks/ledger.h"
@@ -90,12 +91,15 @@ struct MachineCapabilities {
     /// The inbound types this session reads -- a driven chat all four, a
     /// one-shot `complete` reading its prompt on stdin only `hello`, a task
     /// none.
-    std::vector<std::string_view> accepts;
+    std::vector<std::string_view> accepts{};
     bool tools = false;
     bool ask = false;
     /// Whether its model calls go through a server's lanes (59c, a session
     /// child on `--model-channel`): it then announces `queued` too.
     bool served = false;
+    /// Whether a `user` line may carry a `schema` (59h): a driven chat's or
+    /// execute session's, read per turn. A driver knows before it sends one.
+    bool structured_output = false;
 };
 
 class JsonReporter final : public agentloop::Reporter {
@@ -171,7 +175,12 @@ public:
     /// Carries the answer text so a driver that dropped every delta still has
     /// the whole answer — the same reason `stream_chat` returns the complete
     /// response alongside streaming it.
-    void emit_result(const harness::ChatResponse& response);
+    ///
+    /// A turn that carried a schema (59h) passes its verdict: the result then
+    /// carries `json` (when the answer parsed), `conforms`, `attempts` and
+    /// `errors` -- and only then, so a plain turn's result is as it was.
+    void emit_result(const harness::ChatResponse& response,
+                     const agentloop::StructuredResult* structured = nullptr);
 
     /// Emits a `question` event: `ask_user`, over the protocol.
     ///
@@ -424,7 +433,17 @@ struct DriverMessage {
     /// neither a string nor a number.
     std::vector<std::pair<std::string, std::string>> settings;
     std::vector<std::string> refused;
+    /// A `user` line's `schema` (59h), as its author wrote it -- the key order
+    /// kept, for a grammar (26f); absent when the line sent none or `null`. A
+    /// value that is not an object arrives as its JSON, to be refused by name.
+    std::optional<std::string> schema;
 };
+
+/// A `result` event's fields without its `type` (59h): what `emit_result`
+/// writes, and the one document `complete --output-format json` prints -- one
+/// shape for every Apogee door.
+[[nodiscard]] nlohmann::json result_fields(const harness::ChatResponse& response,
+                                           const agentloop::StructuredResult* structured = nullptr);
 
 /// The run settings a `set` line moves (52d), in the order they apply:
 /// exactly the ones the session's slash commands move -- since 56a the

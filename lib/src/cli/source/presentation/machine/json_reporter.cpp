@@ -94,6 +94,7 @@ void JsonReporter::begin_session(std::string_view model, const MachineCapabiliti
     }
     announced["tools"] = capabilities.tools;
     announced["ask"] = capabilities.ask;
+    announced["structured_output"] = capabilities.structured_output;
     announced["schema"] = std::string{kMachineSchemaVersion};
     object["capabilities"] = std::move(announced);
     if (next_turn.has_value()) {
@@ -250,8 +251,16 @@ void JsonReporter::on_answer_end() {
     write(event("answer_end"));
 }
 
-void JsonReporter::emit_result(const harness::ChatResponse& response) {
+void JsonReporter::emit_result(const harness::ChatResponse& response,
+                               const agentloop::StructuredResult* structured) {
     nlohmann::json object = event("result");
+    object.update(result_fields(response, structured));
+    write(object);
+}
+
+nlohmann::json result_fields(const harness::ChatResponse& response,
+                             const agentloop::StructuredResult* structured) {
+    nlohmann::json object = nlohmann::json::object();
     // The whole answer, so a driver that dropped every delta still has it --
     // the same reason stream_chat returns the complete response as well as
     // streaming it. Reasoning is NOT here: `plain_text()` is the answer, and
@@ -266,7 +275,18 @@ void JsonReporter::emit_result(const harness::ChatResponse& response) {
         usage["output_tokens"] = response.usage.completion_tokens;
         object["usage"] = std::move(usage);
     }
-    write(object);
+    if (structured != nullptr) {
+        // The verdict (59h), on a turn that carried a schema and no other:
+        // the parsed answer when it parsed at all, conforming or not, and
+        // `text` above is the raw final answer either way.
+        if (structured->json.has_value()) {
+            object["json"] = *structured->json;
+        }
+        object["conforms"] = structured->conforms;
+        object["attempts"] = structured->attempts;
+        object["errors"] = structured->errors;
+    }
+    return object;
 }
 
 void JsonReporter::emit_question(const agentloop::QuestionRequest& request) {
@@ -747,6 +767,14 @@ DriverMessage parse_driver_line(std::string_view line) {
     }
 
     message.text = root.value("text", std::string{});
+    if (const auto schema = root.find("schema"); schema != root.end() && !schema->is_null()) {
+        // Read again, ordered (59h): the parsed line sorts an object's keys,
+        // and a grammar writes the answer in the order its schema lists them
+        // (26f). The line parsed above, so this one does too.
+        const nlohmann::ordered_json ordered = nlohmann::ordered_json::parse(line, nullptr, false);
+        message.schema =
+            ordered.at("schema").dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+    }
     return message;
 }
 

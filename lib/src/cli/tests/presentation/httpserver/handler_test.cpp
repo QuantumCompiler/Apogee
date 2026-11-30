@@ -1990,3 +1990,168 @@ TEST_CASE("model status names what each lane runs and holds waiting", "[httpserv
     CHECK(load->waiting == 0);
     CHECK_FALSE(fixture.harness->lane_load("ghost").has_value());
 }
+
+// --- response_format: honored, a no-op, or refused, never ignored (59h) ---------
+
+namespace {
+
+nlohmann::json with_format(nlohmann::json body, const nlohmann::json& format) {
+    body["response_format"] = format;
+    return body;
+}
+
+nlohmann::json person_format() {
+    return nlohmann::json::parse(R"({"type": "json_schema", "json_schema": {"name": "person",
+        "strict": true, "schema": {"type": "object", "properties": {"name": {"type": "string"}},
+        "required": ["name"]}}})");
+}
+
+/// A body without the fields a run mints afresh: what "byte-identical" means
+/// between two requests.
+nlohmann::json without_identity(nlohmann::json body) {
+    body.erase("id");
+    body.erase("created");
+    return body;
+}
+
+}  // namespace
+
+TEST_CASE("response_format json_schema answers the conforming JSON, compact (59h)",
+          "[serve][handler][structured][59h]") {
+    const Fixture fixture{{text_turn("{ \"name\" : \"Ada\" }")}};
+    // The body as a client writes it, its schema's keys in the author's order.
+    HttpRequest request = post("/v1/chat/completions", chat_body("who?"));
+    request.body =
+        R"({"messages": [{"role": "user", "content": "who?"}], "response_format": {"type":
+        "json_schema", "json_schema": {"name": "person", "strict": true, "schema": {"type":
+        "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}}}})";
+    const HttpResponse response = fixture.send(request);
+    REQUIRE(response.status == 200);
+    const nlohmann::json body = parsed(response);
+    CHECK(body.at("choices")[0].at("message").at("content") == R"({"name":"Ada"})");
+    // The schema reached the backend: natively, as its author wrote it...
+    const apogee::harness::ChatRequest& sent = fixture.provider->requests().front();
+    CHECK(sent.transient.response_schema ==
+          R"({"type":"object","properties":{"name":{"type":"string"}},"required":["name"]})");
+    // ...and in words, for a backend with no native mode.
+    bool instructed = false;
+    for (const ChatMessage& message : sent.messages) {
+        instructed =
+            instructed || (message.role == Role::System &&
+                           message.content.plain_text().find("OUTPUT FORMAT") != std::string::npos);
+    }
+    CHECK(instructed);
+}
+
+TEST_CASE("response_format json_object holds the answer to an object (59h)",
+          "[serve][handler][structured][59h]") {
+    const Fixture fixture{{text_turn("Here: {\"ok\": true} -- done.")}};
+    const HttpResponse response = fixture.send(
+        post("/v1/chat/completions", with_format(chat_body("go"), {{"type", "json_object"}})));
+    REQUIRE(response.status == 200);
+    CHECK(parsed(response).at("choices")[0].at("message").at("content") == R"({"ok":true})");
+    CHECK(fixture.provider->requests().front().transient.response_schema == R"({"type":"object"})");
+}
+
+TEST_CASE("response_format text, or none, answers byte for byte as before (59h)",
+          "[serve][handler][structured][59h]") {
+    const Fixture plain{{text_turn("prose answer")}};
+    const Fixture texted{{text_turn("prose answer")}};
+    const HttpResponse before = plain.send(post("/v1/chat/completions", chat_body("hi")));
+    const HttpResponse after =
+        texted.send(post("/v1/chat/completions", with_format(chat_body("hi"), {{"type", "text"}})));
+    REQUIRE(before.status == 200);
+    REQUIRE(after.status == 200);
+    CHECK(without_identity(parsed(before)) == without_identity(parsed(after)));
+    CHECK(before.headers == after.headers);
+    CHECK(texted.provider->requests().front().transient.response_schema.empty());
+    CHECK(plain.provider->requests().front().messages.size() ==
+          texted.provider->requests().front().messages.size());
+}
+
+TEST_CASE("response_format conforming after one correction, and a 502 after two misses (59h)",
+          "[serve][handler][structured][59h]") {
+    SECTION("corrected") {
+        const Fixture fixture{{text_turn("Ada, I think."), text_turn(R"({"name": "Ada"})")}};
+        const HttpResponse response = fixture.send(
+            post("/v1/chat/completions", with_format(chat_body("who?"), person_format())));
+        REQUIRE(response.status == 200);
+        CHECK(parsed(response).at("choices")[0].at("message").at("content") == R"({"name":"Ada"})");
+        CHECK(fixture.provider->requests().size() == 2);
+    }
+    SECTION("never conforming") {
+        const Fixture fixture{{text_turn("Ada, I think."), text_turn("Still Ada.")}};
+        const HttpResponse response = fixture.send(
+            post("/v1/chat/completions", with_format(chat_body("who?"), person_format())));
+        CHECK(response.status == 502);
+        const nlohmann::json error = parsed(response).at("error");
+        CHECK(error.at("type") == "backend_error");
+        CHECK(error.at("message").get<std::string>().find("does not conform") != std::string::npos);
+        CHECK(error.at("apogee_errors") ==
+              nlohmann::json::array({"/: the answer is not a JSON object"}));
+        CHECK(error.at("apogee_raw") == "Still Ada.");
+    }
+}
+
+TEST_CASE("a response_format the door cannot honor is a 400 that says why (59h)",
+          "[serve][handler][structured][59h]") {
+    const Fixture fixture;
+    const auto refused = [&fixture](const nlohmann::json& format) {
+        const HttpResponse response =
+            fixture.send(post("/v1/chat/completions", with_format(chat_body("hi"), format)));
+        CHECK(response.status == 400);
+        return parsed(response).at("error").at("message").get<std::string>();
+    };
+    const std::string unknown = refused({{"type", "nonsense"}});
+    CHECK(unknown.find("json_schema") != std::string::npos);
+    CHECK(unknown.find("json_object") != std::string::npos);
+    CHECK(refused(nlohmann::json::parse(R"({"type": "json_schema", "json_schema": {"name": "x",
+        "schema": {"type": 7}}})"))
+              .find("not a valid JSON Schema") != std::string::npos);
+    CHECK(refused(nlohmann::json::parse(R"({"type": "json_schema", "json_schema": {"name": "x"}})"))
+              .find("json_schema.schema") != std::string::npos);
+    CHECK_FALSE(refused("json").empty());
+    CHECK_FALSE(refused(nlohmann::json::object()).empty());
+    // Nothing was asked of the model.
+    CHECK(fixture.provider->requests().empty());
+
+    // The legacy completions door has no response_format to honor.
+    nlohmann::json legacy{{"prompt", "hi"}, {"response_format", {{"type", "json_object"}}}};
+    const HttpResponse completions = fixture.send(post("/v1/completions", legacy));
+    CHECK(completions.status == 400);
+    CHECK(parsed(completions)
+              .at("error")
+              .at("message")
+              .get<std::string>()
+              .find("/v1/chat/completions") != std::string::npos);
+    CHECK(fixture.provider->requests().empty());
+}
+
+TEST_CASE("a streamed response_format holds the answer until its verdict (59h)",
+          "[serve][handler][structured][59h]") {
+    SECTION("corrected: no chunk carries the discarded attempt") {
+        const Fixture fixture{{text_turn("Ada, I think."), text_turn(R"({"name": "Ada"})")}};
+        nlohmann::json body = with_format(chat_body("who?"), person_format());
+        body["stream"] = true;
+        const std::string sse = collect(fixture.send(post("/v1/chat/completions", body)));
+        CHECK(sse.find("I think") == std::string::npos);
+        const Frames parsed_frames = frames(sse);
+        CHECK(parsed_frames.done);
+        CHECK(content_of(parsed_frames) == R"({"name":"Ada"})");
+        CHECK(parsed_frames.data.back().at("choices")[0].at("finish_reason") == "stop");
+    }
+    SECTION("never conforming: the error frame, and no attempt's text") {
+        const Fixture fixture{{text_turn("Ada, I think."), text_turn("Still Ada.")}};
+        nlohmann::json body = with_format(chat_body("who?"), person_format());
+        body["stream"] = true;
+        const std::string sse = collect(fixture.send(post("/v1/chat/completions", body)));
+        CHECK(sse.find("I think") == std::string::npos);
+        const Frames parsed_frames = frames(sse);
+        CHECK(content_of(parsed_frames).empty());
+        REQUIRE_FALSE(parsed_frames.data.empty());
+        const nlohmann::json& last = parsed_frames.data.back();
+        REQUIRE(last.contains("error"));
+        CHECK(last.at("error").at("type") == "backend_error");
+        CHECK(last.at("error").at("apogee_raw") == "Still Ada.");
+    }
+}

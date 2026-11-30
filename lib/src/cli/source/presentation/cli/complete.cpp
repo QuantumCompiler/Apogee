@@ -3,11 +3,13 @@
 #include <CLI/CLI.hpp>
 
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <memory>
 #include <optional>
 #include <random>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -18,6 +20,7 @@
 #include "agentloop/rag.h"
 #include "agentloop/reporter.h"
 #include "agentloop/retriever.h"
+#include "agentloop/structured.h"
 #include "ansi/ansi.h"
 #include "backends/factory.h"
 #include "cli/chat_attachments.h"
@@ -28,6 +31,7 @@
 #include "contracts/errors.h"
 #include "contracts/paths.h"
 #include "contracts/suggested_command.h"
+#include "contracts/utf8.h"
 #include "harness/harness.h"
 #include "harness/roles.h"
 #include "logger/operational.h"
@@ -83,6 +87,13 @@ struct CompleteFlags {
     bool no_color = false;
     bool raw = false;
     OutputFormat output_format = OutputFormat::Text;
+    /// `--output-format json` (59h): one document, the `result` event's
+    /// object without `type`, printed when the run ends.
+    bool document = false;
+    /// `--json-schema` as given: inline JSON, or a path to a `.json` file.
+    std::string json_schema;
+    /// The schema read from it, as written -- set once the flag is accepted.
+    std::string schema_text;
 
     CLI::Option* temperature_option = nullptr;
     CLI::Option* max_tokens_option = nullptr;
@@ -237,6 +248,71 @@ ChatAttachments::Turn attach_for_prompt(OneShotAttachments& attachments, const C
     return attachments.attached().for_turn(user_message, prompt, budget, flags.rag_limit, {});
 }
 
+/// The most of a non-conforming answer said on stderr (59h).
+constexpr std::size_t kRawAnswerShown = 4U * 1024U;
+
+/// `--json-schema`'s value read (59h): inline JSON when it starts with `{`,
+/// else a file's text; refused naming the reader's reason, before anything
+/// is built or asked.
+std::string read_json_schema(const std::string& value) {
+    std::string text;
+    const std::size_t first = value.find_first_not_of(" \t\r\n");
+    if (first != std::string::npos && value[first] == '{') {
+        text = value;
+    } else {
+        std::ifstream in{platform::path_from_utf8(value), std::ios::binary};
+        std::error_code code;
+        if (!in || std::filesystem::is_directory(platform::path_from_utf8(value), code)) {
+            fail_user("--json-schema: " + value +
+                      ": cannot read the file (give a schema inline as {...}, or a path to a "
+                      ".json file)");
+        }
+        // One byte past the bound is enough to refuse it by its size.
+        text.resize(agentloop::kRequestSchemaMaxBytes + 1);
+        in.read(text.data(), static_cast<std::streamsize>(text.size()));
+        text.resize(static_cast<std::size_t>(in.gcount()));
+    }
+    agentloop::RequestSchema parsed = agentloop::parse_request_schema(text);
+    if (!parsed.refusal.empty()) {
+        fail_user("--json-schema: " + parsed.refusal);
+    }
+    return std::move(parsed.text);
+}
+
+/// The OUTPUT FORMAT block at the end of the run's system prompt (59h), as
+/// `analyze` writes it for an agent: the backends with a native mode hold
+/// the answer that way too, and every other -- a vendor CLI -- reads it here.
+void end_system_prompt_with_schema(std::vector<harness::ChatMessage>& messages,
+                                   const std::string& schema_text) {
+    const std::string block = agentloop::schema_instruction({schema_text}, /*markdown=*/false);
+    for (harness::ChatMessage& message : messages) {
+        if (message.role == harness::Role::System) {
+            message = harness::ChatMessage::system(message.content.plain_text() + "\n\n" + block);
+            return;
+        }
+    }
+    messages.insert(messages.begin(), harness::ChatMessage::system(block));
+}
+
+/// A run held to a schema that never conformed (59h): its verdict and its raw
+/// answer, cut, on stderr; exit 2, "malformed response", worth retrying.
+[[noreturn]] void fail_not_conforming(const agentloop::StructuredResult& structured) {
+    std::string why;
+    for (const std::string& error : structured.errors) {
+        why += why.empty() ? "" : "; ";
+        why += error;
+    }
+    std::string raw = structured.answer;
+    if (raw.size() > kRawAnswerShown) {
+        raw = harness::valid_utf8(std::string_view{raw}.substr(0, kRawAnswerShown)) + " [cut]";
+    }
+    std::cerr << "apogee complete: the answer does not conform to the schema after "
+              << structured.attempts << (structured.attempts == 1 ? " attempt: " : " attempts: ")
+              << why << "\n";
+    std::cerr << "apogee complete: the answer as given: " << raw << "\n";
+    throw CLI::RuntimeError(kBackendError);
+}
+
 /// Runs one prompt against one backend, streaming to stdout.
 /// Returns the finish reason so a caller can note truncation.
 harness::ChatResponse run_one(const harness::Harness& harness, const harness::Config& config,
@@ -266,6 +342,25 @@ harness::ChatResponse run_one(const harness::Harness& harness, const harness::Co
                                                     : harness::effort_from_string(flags.effort)});
     const bool attaching = !flags.attach.empty() || !flags.images.empty();
     const std::optional<std::int64_t> max_tokens = shot.options.max_tokens;
+    // A schema for this one request (59h): the one machinery, at every door.
+    const bool structured = !flags.schema_text.empty();
+    std::vector<harness::ChatMessage> messages = shot.messages;
+    if (structured) {
+        end_system_prompt_with_schema(messages, flags.schema_text);
+    }
+    // The loop, or the loop held to the schema: checked, corrected once, and
+    // the verdict kept for whichever face reports it.
+    std::optional<agentloop::StructuredResult> verdict;
+    const auto run_turn = [&](std::vector<harness::ChatMessage>& history,
+                              const agentloop::Options& options,
+                              agentloop::Reporter& reporter) -> agentloop::RunResult {
+        if (!structured) {
+            return agentloop::run(harness, history, options, reporter);
+        }
+        verdict = agentloop::run_structured(harness, history, options, reporter,
+                                            std::string_view{flags.schema_text});
+        return verdict->run;
+    };
     const PermissionPresets presets{
         .allow = flags.allow, .deny = flags.deny, .allow_hosts = flags.allow_hosts};
     if (!flags.tools && !presets.empty()) {
@@ -386,16 +481,18 @@ harness::ChatResponse run_one(const harness::Harness& harness, const harness::Co
             // never advertised, rather than advertised and unanswerable.
         }
 
-        std::vector<harness::ChatMessage> machine_history = shot.messages;
+        std::vector<harness::ChatMessage> machine_history = messages;
         try {
             const agentloop::RunResult result =
-                agentloop::run(harness, machine_history, machine_options, reporter);
+                run_turn(machine_history, machine_options, reporter);
 
             harness::ChatResponse response;
             response.message = harness::ChatMessage::assistant(result.answer);
             response.model = model;
-            reporter.emit_result(response);
-            return response;
+            reporter.emit_result(response, verdict.has_value() ? &*verdict : nullptr);
+            if (!verdict.has_value() || verdict->conforms) {
+                return response;
+            }
         } catch (const harness::CancelledError&) {
             reporter.emit_error("cancelled");
             throw CLI::RuntimeError(kCancelled);
@@ -412,6 +509,8 @@ harness::ChatResponse run_one(const harness::Harness& harness, const harness::Co
             reporter.emit_error(e.what());
             fail_backend(e.what());
         }
+        // The result said it did not conform; the exit code says it too (59h).
+        throw CLI::RuntimeError(kBackendError);
     }
 
     // One Reporter implementation for every surface. `complete` was retrofitted
@@ -421,8 +520,10 @@ harness::ChatResponse run_one(const harness::Harness& harness, const harness::Co
     TerminalWriter status_writer{std::cerr};
 
     CliReporter::Options reporter_options;
-    reporter_options.answer_stream = &std::cout;
-    reporter_options.decorate = decorate;
+    // Held to a schema, or one document (59h): stdout carries what the run
+    // ends in, never the answer as it streams.
+    reporter_options.answer_stream = structured || flags.document ? nullptr : &std::cout;
+    reporter_options.decorate = decorate && !flags.document;
     reporter_options.verbosity = flags.verbose ? ansi::Verbosity::Verbose
                                  : flags.quiet ? ansi::Verbosity::Quiet
                                                : ansi::Verbosity::Line;
@@ -583,11 +684,10 @@ harness::ChatResponse run_one(const harness::Harness& harness, const harness::Co
         }
     }
 
-    std::vector<harness::ChatMessage> history = shot.messages;
+    std::vector<harness::ChatMessage> history = messages;
 
     try {
-        const agentloop::RunResult result =
-            agentloop::run(harness, history, loop_options, reporter);
+        const agentloop::RunResult result = run_turn(history, loop_options, reporter);
         if (result.hit_iteration_limit) {
             reporter.status().print_line(reporter_options.style.tag(ansi::Role::Warning) +
                                          " tool-call limit reached; answered without tools");
@@ -596,7 +696,22 @@ harness::ChatResponse run_one(const harness::Harness& harness, const harness::Co
         harness::ChatResponse response;
         response.message = harness::ChatMessage::assistant(result.answer);
         response.model = model;
-        return response;
+        response.finish_reason = result.finish_reason;
+        response.usage = result.usage;
+        if (flags.document) {
+            // One document (59h), on failure too: a decoder reads `conforms`.
+            write_document(std::cout,
+                           result_fields(response, verdict.has_value() ? &*verdict : nullptr));
+        } else if (verdict.has_value() && verdict->conforms && verdict->json.has_value()) {
+            // The conforming JSON, compact, and nothing else: `| jq` works.
+            std::cout << verdict->json->dump(-1, ' ', false,
+                                             nlohmann::json::error_handler_t::replace)
+                      << "\n";
+            std::cout.flush();
+        }
+        if (!verdict.has_value() || verdict->conforms) {
+            return response;
+        }
     } catch (const harness::CancelledError&) {
         throw CLI::RuntimeError(kCancelled);
     } catch (const harness::NoAvailableBackendError& e) {
@@ -608,6 +723,8 @@ harness::ChatResponse run_one(const harness::Harness& harness, const harness::Co
         logger::log(logger::Level::Error, "complete", e.what());
         fail_backend(e.what());
     }
+    // Said outside the run's catch: a refusal is no backend failure to wrap.
+    fail_not_conforming(*verdict);
 }
 
 }  // namespace
@@ -742,15 +859,25 @@ void CompleteCommand::bind(CLI::App& root, const RootContext& context) {
     cmd->add_option_function<std::string>(
            "--output-format",
            [flags](const std::string& value) {
-               const std::optional<OutputFormat> parsed = output_format_from_string(value);
+               // `json` is complete's alone (59h): one document when the run
+               // ends. chat, execute and task keep refusing it.
+               const std::optional<JobFormat> parsed = job_format_from_string(value);
                if (!parsed.has_value()) {
                    throw CLI::ValidationError("--output-format",
-                                              "expected 'text' or 'stream-json'");
+                                              "expected 'text', 'json' or 'stream-json'");
                }
-               flags->output_format = *parsed;
+               flags->document = *parsed == JobFormat::Json;
+               flags->output_format =
+                   *parsed == JobFormat::StreamJson ? OutputFormat::StreamJson : OutputFormat::Text;
            },
-           "Output format: text (default) or stream-json for a machine driver")
-        ->type_name(words_value(format_names()));
+           "Output format: text (default), json for one document when the run ends, or "
+           "stream-json for a machine driver")
+        ->type_name(words_value(job_format_names(/*document=*/true)));
+    cmd->add_option("--json-schema", flags->json_schema,
+                    "Hold the answer to a JSON Schema: inline JSON ({...}) or a .json file. "
+                    "Checked, corrected once, and stdout the conforming JSON alone; exit 2 "
+                    "when it never conforms")
+        ->type_name(kPathValue);
     cmd->add_flag("--search", flags->search,
                   "Enable the provider's own server-side web search, where it has one");
 
@@ -788,6 +915,17 @@ void CompleteCommand::bind(CLI::App& root, const RootContext& context) {
             config.backends.at(named.backend).model = named.pinned;
             std::cerr << "model '" << named.pinned << "' -- " << roster_pin_note(named) << "\n";
             flags->model = named.backend;
+        }
+        // A schema for this request (59h), read and checked before any
+        // backend is built: one that cannot be honored is refused, exit 1,
+        // with no model call.
+        if (!flags->json_schema.empty()) {
+            flags->schema_text = read_json_schema(flags->json_schema);
+        }
+        if (flags->document && flags->all_backends) {
+            fail_user(
+                "--output-format json prints one document; --all-backends answers once per "
+                "backend -- use text or stream-json");
         }
         harness::Harness harness{config};
         backends::BuildOptions build_options;

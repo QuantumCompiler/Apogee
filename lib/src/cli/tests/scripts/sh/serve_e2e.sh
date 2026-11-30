@@ -55,6 +55,17 @@ mode_of() {
 "$APOGEE_BIN" config set-default mock >/dev/null || fail "set-default"
 # A vendor-CLI entry beside it: refused by type, whether or not it builds.
 "$APOGEE_BIN" config add-backend claude-sub --type claude-cli >/dev/null || fail "add-backend claude-sub"
+# Structured output's scripted entries (59h): prose then JSON, prose twice, and
+# one that echoes the schema and the system prompt its request carried.
+printf '%s' '{"turns":[{"text":"Let me see."},{"text":"{\"name\": \"Ada\"}"}]}' >"$WORK_DIR/so-late.json"
+printf '%s' '{"turns":[{"text":"Ada, I think."},{"text":"Still Ada."}]}' >"$WORK_DIR/so-never.json"
+printf '%s' '{"turns":[{"text":"{\"schema\": {{response_schema:json}}, \"system\": {{system:json}}}"}]}' \
+    >"$WORK_DIR/so-echo.json"
+printf '%s' '{"turns":[{"text":"Let me see."},{"text":"{\"name\": \"Ada\"}"}]}' >"$WORK_DIR/so-sdk.json"
+for entry in so-late so-never so-echo so-sdk; do
+    "$APOGEE_BIN" config add-backend "$entry" --type mock --model-path "$WORK_DIR/$entry.json" \
+        >/dev/null || fail "add-backend $entry"
+done
 
 # --- fail-closed: a non-loopback bind needs --allow-remote ------------------
 if "$APOGEE_BIN" serve --bind 0.0.0.0 --port 0 >"$WORK_DIR/closed.out" 2>"$WORK_DIR/closed.err" </dev/null; then
@@ -169,6 +180,54 @@ grep -q "vendor CLI" "$WORK_DIR/cli.json" || fail "the refusal did not say why: 
 CODE="$(curl -s -o "$WORK_DIR/404.json" -w '%{http_code}' "$BASE/nope")"
 [ "$CODE" = "404" ] || fail "an unknown route was not a 404 (got $CODE)"
 grep -q '"error":{' "$WORK_DIR/404.json" || fail "the 404 was not in the error shape"
+
+# --- response_format (59h): honored, or refused out loud, never ignored ------
+PERSON='{"type":"json_schema","json_schema":{"name":"person","strict":true,"schema":{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}}}'
+so_post() {  # <model> <response_format> <out> [extra json fields] -> the status
+    curl -s -o "$3" -w '%{http_code}' -H 'Content-Type: application/json' \
+        -d "{\"model\":\"$1\",\"messages\":[{\"role\":\"user\",\"content\":\"who?\"}],\"response_format\":$2${4:-}}" \
+        "$BASE/v1/chat/completions"
+}
+CODE="$(so_post so-late "$PERSON" "$WORK_DIR/so-late.out")"
+[ "$CODE" = "200" ] || fail "a json_schema request answered $CODE: $(cat "$WORK_DIR/so-late.out")"
+grep -q '"content":"{\\"name\\":\\"Ada\\"}"' "$WORK_DIR/so-late.out" \
+    || fail "not the conforming JSON after one correction: $(cat "$WORK_DIR/so-late.out")"
+CODE="$(so_post so-never '{"type":"json_object"}' "$WORK_DIR/so-never.out")"
+[ "$CODE" = "502" ] || fail "an answer that never conformed answered $CODE: $(cat "$WORK_DIR/so-never.out")"
+grep -q '"apogee_raw":"Still Ada."' "$WORK_DIR/so-never.out" || fail "the 502 carried no raw answer"
+CODE="$(so_post so-never '{"type":"json_object"}' "$WORK_DIR/so-stream.out" ',"stream":true')"
+[ "$CODE" = "200" ] || fail "the streamed miss answered $CODE"
+grep -q 'Ada, I think' "$WORK_DIR/so-stream.out" && fail "a discarded attempt was streamed"
+grep -q '"type":"backend_error"' "$WORK_DIR/so-stream.out" || fail "the streamed miss carried no error frame"
+for refused in '{"type":"nonsense"}' '{"type":"json_schema","json_schema":{"name":"x","schema":{"type":7}}}'; do
+    CODE="$(so_post mock "$refused" "$WORK_DIR/so-400.out")"
+    [ "$CODE" = "400" ] || fail "response_format $refused answered $CODE, not 400"
+done
+CODE="$(curl -s -o "$WORK_DIR/so-legacy.out" -w '%{http_code}' -H 'Content-Type: application/json' \
+    -d '{"prompt":"x","response_format":{"type":"json_object"}}' "$BASE/v1/completions")"
+[ "$CODE" = "400" ] || fail "response_format on /v1/completions answered $CODE, not 400"
+CODE="$(so_post so-echo '{"type":"json_schema","json_schema":{"name":"e","schema":{"type":"object","properties":{"schema":{"type":"string"},"system":{"type":"string"}}}}}' "$WORK_DIR/so-echo.out")"
+[ "$CODE" = "200" ] || fail "the echoing request answered $CODE: $(cat "$WORK_DIR/so-echo.out")"
+python3 - "$WORK_DIR/so-echo.out" <<'PY' || fail "the schema did not reach the backend: $(cat "$WORK_DIR/so-echo.out")"
+import json, sys
+seen = json.loads(json.load(open(sys.argv[1]))["choices"][0]["message"]["content"])
+assert seen["schema"] == '{"type":"object","properties":{"schema":{"type":"string"},"system":{"type":"string"}}}', seen
+assert "OUTPUT FORMAT" in seen["system"], seen
+PY
+# A stock OpenAI client library, unmodified: its own structured-output call.
+SDK_PYTHON=""
+for candidate in python3 python3.14 python3.13 python3.12 python3.11 python3.10; do
+    if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c 'import openai, pydantic' 2>/dev/null; then
+        SDK_PYTHON="$candidate"
+        break
+    fi
+done
+if [ -n "$SDK_PYTHON" ]; then
+    "$SDK_PYTHON" "$(dirname "$0")/../py/openai_structured_client.py" "$BASE" so-sdk \
+        >"$WORK_DIR/so-sdk.out" 2>&1 || fail "the openai library's structured call: $(cat "$WORK_DIR/so-sdk.out")"
+else
+    echo "serve_e2e: no python here has the openai and pydantic packages; the stock-client case is skipped"
+fi
 
 # --- the control plane: gated, and byte-identical to the CLI -----------------
 TOKEN="$("$APOGEE_BIN" serve --print-admin-token </dev/null 2>/dev/null)"

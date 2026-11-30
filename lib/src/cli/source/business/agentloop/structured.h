@@ -2,6 +2,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -53,6 +54,26 @@ struct ValidationResult {
 
 /// The one corrective message a non-conforming answer earns.
 [[nodiscard]] std::string correction_message(const std::vector<std::string>& errors);
+
+/// The most a caller's schema may weigh (59h): a flag's, a driver line's or a
+/// request body's alike. A schema is a contract, not a document.
+inline constexpr std::size_t kRequestSchemaMaxBytes = 64U * 1024U;
+
+/// A schema a caller handed one request (59h), read by the one entry every
+/// door uses -- `complete --json-schema`, a machine-mode `user` line's
+/// `schema`, the OpenAI door's `response_format`.
+struct RequestSchema {
+    /// The schema as its author wrote it, mended to UTF-8 -- so the 26f
+    /// overload keeps its order. Empty when refused.
+    std::string text;
+    /// Why it was refused, in words a caller can show: empty when accepted.
+    std::string refusal;
+};
+
+/// Reads a caller's schema: mended to UTF-8 where it enters, bounded at
+/// `kRequestSchemaMaxBytes`, parsed, required to be an object and a valid
+/// draft-07 schema (`validate_schema`). Never throws.
+[[nodiscard]] RequestSchema parse_request_schema(std::string_view text);
 
 struct StructuredResult {
     RunResult run;

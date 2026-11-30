@@ -28,6 +28,7 @@
 #include "agentloop/rerank.h"
 #include "agentloop/retriever.h"
 #include "agentloop/review_context.h"
+#include "agentloop/structured.h"
 #include "agentloop/validate.h"
 #include "ansi/ansi.h"
 #include "ansi/inert.h"
@@ -1852,7 +1853,9 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
                 .accepts = {machine_inbound_types().begin(), machine_inbound_types().end()},
                 .tools = tools_on(),
                 .ask = flags->tools,
-                .served = flags->model_channel},
+                .served = flags->model_channel,
+                // A user line may carry a schema for its turn (59h).
+                .structured_output = true},
             next_turn, flags->private_chat, session.chat_id, config.models.default_suite,
             mode == SessionMode::Execute ? std::optional<bool>{orchestrates()} : std::nullopt);
         // A chat deleted outside while this session runs stays deleted
@@ -2086,6 +2089,23 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
             const std::optional<SlashCommand> command = parse_slash(message.text);
             const ChatCommandSpec* spec =
                 command.has_value() ? find_chat_command(command->name, mode) : nullptr;
+            // The line's schema (59h), read by the one entry every door uses:
+            // one that cannot be honored ends the turn in an `error` naming
+            // why, before any model call -- never dropped.
+            agentloop::RequestSchema schema;
+            if (message.schema.has_value()) {
+                schema = agentloop::parse_request_schema(*message.schema);
+                if (schema.refusal.empty() && spec != nullptr && spec->id == ChatVerb::Play) {
+                    schema.refusal =
+                        "a /play line plays a symphony, whose stages keep their own output; a "
+                        "schema goes with a prompt";
+                }
+                if (!schema.refusal.empty()) {
+                    machine_reporter.emit_error("schema: " + schema.refusal);
+                    close_turn();
+                    continue;
+                }
+            }
             if (spec != nullptr && spec->id == ChatVerb::Play) {
                 attached.settle();
                 const PlayTurnResult played =
@@ -2132,7 +2152,7 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
                                       : agent::ConfirmFn{},
                          approvals},
                 machine_reporter, machine_notice, rag_settings, review_note, &attached, &recall,
-                got->turn, /*summarize_reasoning=*/false, standing);
+                got->turn, /*summarize_reasoning=*/false, standing, schema.text);
             say_deleted();
             if (outcome.cancelled) {
                 cancelled_result();
@@ -2157,7 +2177,8 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
             response.message = session.messages.empty() ? harness::ChatMessage::assistant("")
                                                         : session.messages.back();
             response.model = session.backend;
-            machine_reporter.emit_result(response);
+            machine_reporter.emit_result(
+                response, outcome.structured.has_value() ? &*outcome.structured : nullptr);
             close_turn();
         }
 

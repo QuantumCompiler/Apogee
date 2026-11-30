@@ -39,6 +39,8 @@ constexpr std::string_view kOverflowNoToolsWhy = "not sent: the context window w
             return "the standing context";
         case InjectedSource::Delegate:
             return "the delegate's notes";
+        case InjectedSource::Format:
+            return "the output format";
     }
     return "the injected context";
 }

@@ -14,8 +14,10 @@
 #include "agentloop/query_rewrite.h"
 #include "agentloop/rag.h"
 #include "agentloop/retriever.h"
+#include "agentloop/structured.h"
 #include "agentloop/thinking.h"
 #include "contracts/errors.h"
+#include "contracts/utf8.h"
 #include "events/bus.h"
 #include "harness/lanes.h"
 #include "harness/roles.h"
@@ -265,6 +267,9 @@ struct Handler::ChatCall {
     std::string rerank;
     /// Who asked (59f).
     Caller caller;
+    /// `response_format`'s schema as its author wrote it (59h); empty for
+    /// prose -- no `response_format`, or `text`.
+    std::string response_schema;
 };
 
 /// Everything one turn needs, decided before any model is called.
@@ -288,6 +293,8 @@ struct Handler::TurnPlan {
     /// keeps from it (`rag:<collection>`).
     Caller caller;
     std::vector<std::string> withheld;
+    /// The schema the answer is held to (59h); empty for prose.
+    std::string response_schema;
 };
 
 struct Handler::TurnOutcome {
@@ -297,6 +304,9 @@ struct Handler::TurnOutcome {
     harness::FinishReason finish_reason = harness::FinishReason::Stop;
     bool hit_iteration_limit = false;
     std::string session_id;
+    /// A turn held to a schema (59h): its verdict. `answer` is then the
+    /// conforming JSON, compact.
+    std::optional<agentloop::StructuredResult> structured;
 };
 
 std::shared_ptr<std::mutex> Handler::session_lock(const std::string& id) {
@@ -416,6 +426,66 @@ namespace {
     }
 }
 
+/// `response_format` read (59h): honored for `json_schema` and
+/// `json_object`, a no-op for `text`, and anything else a 400 that says
+/// why -- never ignored. The schema's text is read from the body as written,
+/// so its order rides the request (26f).
+[[nodiscard]] std::string response_format_schema(const std::string& body_text) {
+    const nlohmann::ordered_json body = nlohmann::ordered_json::parse(body_text, nullptr, false);
+    const auto format = body.find("response_format");
+    if (format == body.end() || format->is_null()) {
+        return {};
+    }
+    constexpr std::string_view kAccepted = "(accepted: text, json_object, json_schema)";
+    if (!format->is_object() || !format->contains("type") || !format->at("type").is_string()) {
+        throw HttpError{.message = "response_format must be an object with a type " +
+                                   std::string{kAccepted}};
+    }
+    const std::string type = format->at("type").get<std::string>();
+    std::string text;
+    if (type == "text") {
+        return {};
+    }
+    if (type == "json_object") {
+        text = R"({"type":"object"})";
+    } else if (type == "json_schema") {
+        // `name`, `description` and `strict` are accepted; `strict` is moot,
+        // since every answer is checked, and is not passed on.
+        const auto wrapper = format->find("json_schema");
+        if (wrapper == format->end() || !wrapper->is_object() || !wrapper->contains("schema")) {
+            throw HttpError{.message =
+                                "response_format json_schema needs json_schema.schema: the JSON "
+                                "Schema the answer must satisfy"};
+        }
+        text = wrapper->at("schema").dump(-1, ' ', false,
+                                          nlohmann::ordered_json::error_handler_t::replace);
+    } else {
+        throw HttpError{.message = "response_format: unknown type '" + harness::valid_utf8(type) +
+                                   "' " + std::string{kAccepted}};
+    }
+    agentloop::RequestSchema parsed = agentloop::parse_request_schema(text);
+    if (!parsed.refusal.empty()) {
+        throw HttpError{.message = "response_format: " + parsed.refusal};
+    }
+    return std::move(parsed.text);
+}
+
+/// The 502 for an answer that did not conform after its correction (59h),
+/// as the knowledge clerk's empty record is one: what the validator said,
+/// and the raw answer, so a client can see what came back.
+[[nodiscard]] HttpError not_conforming(const agentloop::StructuredResult& structured) {
+    std::string why;
+    for (std::size_t i = 0; i < structured.errors.size() && i < 3; ++i) {
+        why += (i == 0 ? "" : "; ") + structured.errors[i];
+    }
+    return HttpError{.status = kBadGateway,
+                     .message = "the answer does not conform to response_format's schema after " +
+                                std::to_string(structured.attempts) + " attempts: " + why,
+                     .type = std::string{kBackendError},
+                     .extra = nlohmann::json{{"apogee_errors", structured.errors},
+                                             {"apogee_raw", structured.answer}}};
+}
+
 }  // namespace
 
 Handler::TurnPlan Handler::plan_turn(const ChatCall& call) {
@@ -426,6 +496,7 @@ Handler::TurnPlan Handler::plan_turn(const ChatCall& call) {
     plan.stream = call.stream;
     plan.events = call.events;
     plan.tool_mode = call.tool_mode;
+    plan.response_schema = call.response_schema;
 
     const harness::Config& config = harness_->config();
     plan.temperature = call.temperature.has_value()
@@ -697,9 +768,26 @@ Handler::TurnOutcome Handler::run_turn(TurnPlan& plan, agentloop::Reporter& repo
     const tools::TodoScope todo_scope{tools::TodoBoard{
         .list = plan.session.has_value() ? &plan.session->todo : &unsaved,
         .changed = [&reporter](const harness::TodoList& todo) { reporter.on_todo(todo); }}};
+    // A turn held to a schema (59h): its OUTPUT FORMAT block rides this
+    // turn's requests -- a backend with no native mode reads it there -- and
+    // never the session's history.
+    if (!plan.response_schema.empty()) {
+        loop_options.transient_prefix.insert(
+            loop_options.transient_prefix.begin(),
+            agentloop::Injected{
+                .message = harness::ChatMessage::system(
+                    agentloop::schema_instruction({plan.response_schema}, /*markdown=*/false)),
+                .source = agentloop::InjectedSource::Format});
+    }
     agentloop::RunResult result;
     try {
-        result = agentloop::run(*harness_, history, loop_options, reporter);
+        if (plan.response_schema.empty()) {
+            result = agentloop::run(*harness_, history, loop_options, reporter);
+        } else {
+            outcome.structured = agentloop::run_structured(
+                *harness_, history, loop_options, reporter, std::string_view{plan.response_schema});
+            result = outcome.structured->run;
+        }
     } catch (...) {
         events::emit(events::kAgentRunCompleted,
                      nlohmann::json{{"model", plan.backend}, {"ok", false}});
@@ -707,6 +795,12 @@ Handler::TurnOutcome Handler::run_turn(TurnPlan& plan, agentloop::Reporter& repo
     }
     events::emit(events::kAgentRunCompleted, nlohmann::json{{"model", plan.backend}, {"ok", true}});
     outcome.answer = result.answer;
+    if (outcome.structured.has_value() && outcome.structured->conforms &&
+        outcome.structured->json.has_value()) {
+        // The parsed object, compact: no fence and no prose (59h).
+        outcome.answer = outcome.structured->json->dump(-1, ' ', false,
+                                                        nlohmann::json::error_handler_t::replace);
+    }
     outcome.usage = result.usage;
     outcome.finish_reason = result.finish_reason;
     outcome.hit_iteration_limit = result.hit_iteration_limit;
@@ -746,9 +840,10 @@ void Handler::stream_turn(TurnPlan& plan, const WriteFn& write) {
     const std::optional<harness::StatusEvent> status = harness_->model_status(plan.backend);
     const bool loading =
         status.has_value() && status->type == harness::StatusEvent::Type::ModelLoading;
-    SseReporter reporter{
-        writer, plan.identity,
-        SseReporter::Options{.emit_events = plan.events, .model_loading_pending = loading}};
+    SseReporter reporter{writer, plan.identity,
+                         SseReporter::Options{.emit_events = plan.events,
+                                              .model_loading_pending = loading,
+                                              .hold_answer = !plan.response_schema.empty()}};
     if (loading) {
         reporter.emit_meta(simple_event(harness::StatusEvent::Type::ModelLoading,
                                         harness::StatusEvent::Phase::Start, plan.backend));
@@ -760,6 +855,14 @@ void Handler::stream_turn(TurnPlan& plan, const WriteFn& write) {
 
     try {
         const TurnOutcome outcome = run_turn(plan, reporter, &reporter, cancellation);
+        if (outcome.structured.has_value()) {
+            // Held until its verdict (59h): the conforming JSON as content,
+            // or the stream's error frame -- never an attempt's text.
+            if (!outcome.structured->conforms) {
+                throw not_conforming(*outcome.structured);
+            }
+            reporter.send_content(outcome.answer);
+        }
 
         if (plan.events) {
             harness::StatusEvent count = simple_event(harness::StatusEvent::Type::TokenCount,
@@ -837,6 +940,9 @@ HttpResponse Handler::chat_completions(const HttpRequest& request) {
         call.tool_mode = *parsed_mode;
         call.events = optional_bool(body, "apogee_events");
         call.session_id = optional_string(body, "session_id");
+        // Honored, a no-op, or refused (59h); independent of `tools`, so an
+        // app's own tools (60c) compose with it: it governs the final answer.
+        call.response_schema = response_format_schema(request.body);
 
         call.retriever = request.query_value("retriever");
         if (!call.retriever.empty() && !agentloop::valid_retriever(call.retriever)) {
@@ -875,6 +981,9 @@ HttpResponse Handler::chat_completions(const HttpRequest& request) {
                     .status = kBadGateway, .message = e.what(), .type = std::string{kBackendError}};
             }
 
+            if (outcome.structured.has_value() && !outcome.structured->conforms) {
+                throw not_conforming(*outcome.structured);
+            }
             nlohmann::json message{{"role", "assistant"}, {"content", outcome.answer}};
             nlohmann::json choice{
                 {"index", 0},
@@ -946,6 +1055,14 @@ HttpResponse Handler::completions(const HttpRequest& request) {
         const std::string prompt = prompt_field->get<std::string>();
         if (prompt.empty()) {
             throw HttpError{.message = "prompt is required"};
+        }
+        // Refused, never ignored (59h): the legacy door holds no answer to a
+        // schema.
+        if (const auto format = body.find("response_format");
+            format != body.end() && !format->is_null()) {
+            throw HttpError{.message =
+                                "response_format is not taken by /v1/completions -- send it to "
+                                "/v1/chat/completions, which holds the answer to it"};
         }
         const std::string backend = resolve_for(optional_string(body, "model"), request.caller);
         const bool stream = optional_bool(body, "stream");

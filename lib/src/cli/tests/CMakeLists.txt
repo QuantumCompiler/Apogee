@@ -364,6 +364,7 @@ add_library(apogee_tests_presentation OBJECT
     presentation/cli/job_stream_test.cpp
     presentation/cli/notes_test.cpp
     presentation/cli/complete_sources_test.cpp
+    presentation/cli/complete_structured_test.cpp
     presentation/cli/models_test.cpp
     presentation/cli/suite_residency_test.cpp
     presentation/cli/config_cmd_test.cpp
@@ -740,6 +741,14 @@ add_test(NAME cli.one_role_resolver
     COMMAND "${CMAKE_COMMAND}"
         -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/../source
         -P "${CMAKE_CURRENT_SOURCE_DIR}/scripts/cmake/one_role_resolver.cmake"
+)
+
+# One JSON Schema validator, and only one (59h): every door's structured
+# output is checked by agentloop/structured. See the file.
+add_test(NAME cli.one_validator
+    COMMAND "${CMAKE_COMMAND}"
+        -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/../source
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/scripts/cmake/one_validator.cmake"
 )
 
 # One key-resolution chain, and only one: the same bug class, for secrets.

@@ -562,7 +562,7 @@ into its usual typed exception:
 
 | Status | `type` | When |
 |---|---|---|
-| 400 | `invalid_request_error` | A malformed body, an unknown or unserved model, a vendor-CLI backend, client-side `tools`, a bad `tool_mode` or `?retriever=`, an explicit retriever that cannot run |
+| 400 | `invalid_request_error` | A malformed body, an unknown or unserved model, a vendor-CLI backend, client-side `tools`, a bad `tool_mode` or `?retriever=`, an explicit retriever that cannot run; since 59h a `response_format` the door cannot honor -- an unknown `type`, a `json_schema` without its `schema` or with one that is not a valid draft-07 schema (or over 64 KiB), and any `response_format` sent to `/v1/completions` |
 | 403 | `forbidden` | A request from a page on another site, or one addressed to a loopback-bound server without `--allow-remote` by a name that is not loopback ([Browsers and DNS rebinding](#browsers-and-dns-rebinding)), refused before any route runs; on the admin plane, a literal secret from a non-loopback peer |
 | 403 | `scope_refused` | A [paired app](#apps-and-their-scopes) asked for something outside its scope -- a backend, `?rerank=`, a command family -- named with the `apps scope` line that would grant it (59f) |
 | 404 | `not_found_error` | No such route, or a backend that reports no load state |
@@ -570,6 +570,7 @@ into its usual typed exception:
 | 405 | `invalid_request_error` | Wrong method; the `Allow` header names the right one |
 | 501 | `backend_unavailable` | An admin route that needs a generation backend on a server that serves none (`/v1/admin/knowledge/capture`) |
 | 502 | `backend_error` | The provider failed -- since 57c a connection that could not be made or was dropped, a stream cut before its end, a Gemini prompt blocked, and a llama.cpp context or decode refused among them, never a 500 or an answer finished with `stop`; the knowledge clerk returned no record |
+| 502 | `backend_error` | Since 59h: an answer held to `response_format`'s schema that still did not conform after its one correction. The message names the validator's first errors; the error object adds `apogee_errors` (every one, pointer first) and `apogee_raw` (the final answer as written). A client's own retry is a fresh request with its own correction |
 | 503 | `backend_unavailable` | A backend that is configured but could not be built, with its reason |
 | 503 | `server_busy` | A backend's lane is at its bound (`--queue-limit`), or a load waited past 120 seconds for memory (59c): try again |
 
@@ -593,7 +594,9 @@ The standard request, plus Apogee's extensions:
   "system": "be terse",
   "tool_mode": "all",
   "apogee_events": true,
-  "session_id": "new"
+  "session_id": "new",
+  "response_format": {"type": "json_schema", "json_schema": {"name": "posting",
+    "schema": {"type": "object", "properties": {"title": {"type": "string"}}, "required": ["title"]}}}
 }
 ```
 
@@ -607,6 +610,7 @@ The standard request, plus Apogee's extensions:
 | `tool_mode` | `all` (default: whatever `--tools` enabled) or `none`. **A client cannot send `tools`** — the server runs its own loop and returns only the final answer; a request with `tools` is a 400. |
 | `apogee_events` | With `stream`, interleave status meta-frames (below). |
 | `session_id` | `"new"` to mint a server-side session, a known id to continue one, absent to stay stateless. See **Sessions**. |
+| `response_format` | Since 59h, honored or refused -- never ignored: `json_schema` holds the answer to `json_schema.schema` (`name`, `description` and `strict` accepted; `strict` is moot, since Apogee checks every answer, and is not passed on), `json_object` to `{"type":"object"}`, `text` is today's prose, and anything else is a 400 naming the accepted types. See [Structured output](#structured-output-response_format). |
 
 Query parameters: `?retriever=lexical|vector|hybrid|auto` and `?rerank=BACKEND|on|off`
 override the server's retrieval settings for one request, through the same
@@ -654,6 +658,38 @@ Reasoning never appears in a served response, streamed or not: a local model's
 thinking is filtered at the source, and a cloud model's arrives on its own
 channel and is dropped here.
 
+#### Structured output: `response_format`
+
+*Since 59h (2026-11-30).* A request with `response_format` `json_schema` or
+`json_object` runs Apogee's one structured-output machinery -- the one a
+driven chat's `user.schema` and `apogee complete --json-schema` run
+([machine-mode.md](machine-mode.md#holding-a-turn-to-a-schema-userschema)):
+the schema asked of the backend natively where it has a mode for it, an
+`OUTPUT FORMAT` block on the turn's requests for every backend (never the
+session's history), the answer checked by Apogee, and **one** corrective turn
+carrying the validator's words when it does not conform. The correction is
+part of the same request: one response, one lane occupancy.
+
+- **The conforming answer's `content` is the parsed JSON, re-serialized
+  compactly** -- no fence, no prose -- so a client decodes it as it decodes
+  OpenAI's. Key order is not part of JSON's meaning.
+- **Streamed, the answer is held until its verdict**: `apogee_events`
+  meta-frames still flow live, then the conforming JSON goes out as content
+  chunks and the stream ends as any other. No chunk ever carries an attempt
+  that was discarded.
+- **An answer that still does not conform is a 502 `backend_error`**
+  ([Errors](#errors)), with `apogee_errors` and `apogee_raw`; streamed, it is
+  the stream's error frame.
+- **A request without `response_format`, or with `text`, is answered byte for
+  byte as before.**
+- With `tools` (the server's own, `tool_mode`), the schema governs the final
+  answer only.
+
+A stock OpenAI client library's own structured-output call -- the Python
+library's `chat.completions.parse(response_format=MyModel)` -- decodes the
+answer unmodified (`cli.serve_lifecycle` runs it where the library is
+installed).
+
 #### Meta-frames (`apogee_events`)
 
 With `"stream": true, "apogee_events": true`, status rides the stream as
@@ -686,7 +722,8 @@ indicator. The vocabulary is the same one the terminal status line shows.
 The legacy text-completion shape: `prompt` (one string), `model`, `stream`,
 `temperature`, `max_tokens`. One user message, no tools, no retrieval, no
 session. Answers a `text_completion` object, or `text_completion` chunks ending
-with `[DONE]`.
+with `[DONE]`. It holds no answer to a schema: a `response_format` here is a 400
+naming `/v1/chat/completions` (59h), never ignored.
 
 ### `GET /v1/models`
 
@@ -2298,3 +2335,8 @@ after a successful ingest, the twin of `apogee embed ingest --graph`.
   there are no push notifications.
 - **It does not run tools the client defines.** The loop is the server's; a
   request with `tools` is refused rather than silently ignored.
+- **It does not ignore a field it was asked to honor.** *Since 59h
+  (2026-11-30)* `response_format` is honored (`json_schema`, `json_object`), a
+  no-op (`text`), or refused with a 400 -- until then it was silently
+  ignored, every type answering `200` with prose. Other standard fields it
+  does not name (`n`, `stop`, `seed`, …) are still ignored.
