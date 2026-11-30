@@ -507,8 +507,11 @@ and `restart_required: true` — servers connect at startup. `409` (`type:
 conflict`) on a name that collides, case-folded, with an entry, or an entry
 or a scaffold folder that exists without `force`; `400` (`type:
 invalid_request_error`) on a name that is not a server name or one the
-config cannot hold, a new scaffolded name past 200 bytes, or a malformed
-body; `500` (`type: config_error`) when a scaffold's config cannot be read
+config cannot hold, a new scaffolded name past 200 bytes, on Windows a
+scaffold whose folder or files would pass the path limit (CLI-M65: `MCP
+server name '<name>' needs <path> (<n> characters with its temporary
+suffix), <e> past the 259 Windows holds a path to -- a name of at most <k>
+bytes fits this home`, a replaced name too), or a malformed body; `500` (`type: config_error`) when a scaffold's config cannot be read
 (a registration, which writes no file, answers that `400` in the edit's own
 words). Since CLI-M52 a scaffold says each of these before anything is
 written, so a refused one leaves no `mcp/<name>/`; only trouble after the
@@ -561,7 +564,11 @@ collides, case-folded, with an entry (`agent 'FOO' collides with existing
 'foo'`), or the agent or its files exist without `force`; `400` (`type:
 invalid_request_error`) on an invalid name, policy, format, or body, a name
 the config cannot hold (`agent name '-x' is not one both config formats can
-edit -- …`), a new name past 200 bytes, and on a `collection` written as a
+edit -- …`), a new name past 200 bytes, on Windows a name whose prompt or
+schema would pass the path limit, its temporary file included (CLI-M65:
+`agent name '<name>' needs <path> (…), <e> past the 259 Windows holds a path
+to -- a name of at most <k> bytes fits this home`, a replaced name too), and
+on a `collection` written as a
 path (CLI-M45), in the CLI's words (`'../x' is not a plain collection
 name`), or a new collection the config cannot hold, with no store on disk
 and no other reference in the config (CLI-M46); `500` (`type: config_error`)

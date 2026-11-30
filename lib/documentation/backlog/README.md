@@ -14,11 +14,11 @@ The branch is `v0.2.3`; the last published release is [v0.2.2](https://github.co
 - **The mod:** none in this release; nothing is queued after v0.2.2 yet.
 - **The design:** none planned yet.
 
-Outside the release, 2 maintenance items can be picked up any time: the CLI's M65 and M66, both specced 2026-11-29 from v0.2.2's [pull-request run](../assistant/cli/MILESTONES.md#2026-11-29--v022s-pull-request-run-one-rendering-fix-and-the-tests-held-to-every-build); the Apple apps have none. Neither waits on another item, and neither waits on a decision from you.
+Outside the release, 1 maintenance item can be picked up any time: the CLI's M66, specced 2026-11-29 from v0.2.2's [pull-request run](../assistant/cli/MILESTONES.md#2026-11-29--v022s-pull-request-run-one-rendering-fix-and-the-tests-held-to-every-build) (its sibling M65 shipped the same day); the Apple apps have none. It waits on no other item and on no decision from you.
 
 **One decision of yours blocks part of an item.** In [CLI 59d](cli/v0.2.3/reads-and-commands-over-the-network.md), training and the other long verbs run from a paired device would revise the SPEC's "Training control is CLI-only over HTTP"; those rows stay refused until you answer. The rest of 59d, and every other item, can be built without it.
 
-**Can start today** (nothing gates them): [CLI 59a](cli/v0.2.3/paired-devices.md), [CLI 59c](cli/v0.2.3/many-sessions-at-once.md) and [CLI 59h](cli/v0.2.3/structured-output-on-every-door.md); and the maintenance items below, which wait on nothing: the CLI's M65 and M66.
+**Can start today** (nothing gates them): [CLI 59a](cli/v0.2.3/paired-devices.md), [CLI 59c](cli/v0.2.3/many-sessions-at-once.md) and [CLI 59h](cli/v0.2.3/structured-output-on-every-door.md); and the maintenance item below, which waits on nothing: the CLI's M66.
 
 ### The build order
 
@@ -53,7 +53,6 @@ Maintenance items aren't tied to a release; any one can be picked up by name.
 
 | Product | # | Item | Status | Waits on |
 |---|---|---|---|---|
-| CLI | M65 | [A Windows scaffold fits its paths before any file](cli/maintenance/a-windows-scaffold-fits-its-paths-before-any-file.md) | 🟢 | — |
 | CLI | M66 | [`graph build` finds a listed tree however it is spelled](cli/maintenance/graph-build-finds-a-listed-tree-however-it-is-spelled.md) | 🟢 | — |
 
 ## Later releases

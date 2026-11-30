@@ -16,6 +16,7 @@
 #include <span>
 #include <sstream>
 #include <system_error>
+#include <type_traits>
 #include <utility>
 
 #include "contracts/config_yaml.h"
@@ -4460,10 +4461,13 @@ void write_file_atomically(const std::filesystem::path& path, std::string_view c
         throw ConfigEditError(directory.string() + ": cannot create directory: " + ec.message());
     }
 
-    // A unique sibling name, so two concurrent writers cannot collide on it.
+    // A unique sibling name, so two concurrent writers cannot collide on it,
+    // no wider than `kAtomicTempSuffixMax` says (CLI-M65).
+    static_assert(std::is_same_v<std::random_device::result_type, unsigned int>);
     std::random_device entropy;
     const fs::path temp_path =
-        directory / (path.filename().string() + ".tmp." + std::to_string(entropy()));
+        directory /
+        (path.filename().string() + std::string{kAtomicTempInfix} + std::to_string(entropy()));
 
     // The mode the file ends with (57e): private, or the mode the file it
     // replaces has -- a config chmodded 0600 for the key it holds stays 0600

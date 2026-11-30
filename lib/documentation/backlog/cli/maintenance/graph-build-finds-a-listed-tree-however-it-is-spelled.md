@@ -150,6 +150,6 @@ Hermetic: a scratch home, a two-file project, no model.
 ## Links
 
 - **Blocked by:** — · **Blocks:** —
-- **Sibling:** [CLI-M65](a-windows-scaffold-fits-its-paths-before-any-file.md), the other path finding from the same run.
+- **Sibling:** [CLI-M65](../../../assistant/cli/MILESTONES.md#2026-11-29--a-windows-scaffold-fits-its-paths-before-any-file-maintenance-item-m65-a-windows-scaffold-fits-its-paths-before-any-file), the other path finding from the same run (shipped 2026-11-29).
 - **Follows from:** [v0.2.2's pull-request run](../../../assistant/cli/MILESTONES.md#2026-11-29--v022s-pull-request-run-one-rendering-fix-and-the-tests-held-to-every-build) (commit 371635ca), its **Not done**.
 - **Relates to:** [27k](../../../assistant/cli/MILESTONES.md#2026-10-05--code-graph-extraction-backlog-item-27k-tree-sitter-into-the-one-graph-layer-model-free-end-to-end), the source trees and their labels.

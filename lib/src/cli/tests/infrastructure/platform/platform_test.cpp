@@ -314,6 +314,62 @@ TEST_CASE("a path built from UTF-8 names those characters", "[platform][utf8][57
     CHECK(utf8_of(name) == "Jos\xC3\xA9");
 }
 
+TEST_CASE("a path is measured against Windows' limits at their boundaries", "[platform][M65]") {
+    // MAX_PATH is 260 with the NUL, so 259 characters; `CreateDirectoryW`
+    // leaves room for an 8.3 name, so 247 (CLI-M65). Applied on every host.
+    using apogee::platform::kWindowsPathLimits;
+    using apogee::platform::path_length_excess;
+    CHECK(kWindowsPathLimits.file == 259);
+    CHECK(kWindowsPathLimits.directory == 247);
+    const std::filesystem::path file{std::string(259, 'f')};
+    CHECK(path_length_excess(file, false, kWindowsPathLimits) == 0);
+    CHECK(path_length_excess(std::filesystem::path{std::string(260, 'f')}, false,
+                             kWindowsPathLimits) == 1);
+    // A temporary suffix the writer will add counts too.
+    CHECK(path_length_excess(file, false, kWindowsPathLimits, 15) == 15);
+    const std::filesystem::path folder{std::string(247, 'd')};
+    CHECK(path_length_excess(folder, true, kWindowsPathLimits) == 0);
+    CHECK(path_length_excess(std::filesystem::path{std::string(248, 'd')}, true,
+                             kWindowsPathLimits) == 1);
+    // A directory of 248 is a file Windows can still hold.
+    CHECK(path_length_excess(std::filesystem::path{std::string(248, 'd')}, false,
+                             kWindowsPathLimits) == 0);
+}
+
+TEST_CASE("a path is counted in UTF-16 units, as Windows counts it", "[platform][utf8][M65]") {
+    // `é` is two UTF-8 bytes and one UTF-16 unit; an emoji is four bytes and
+    // two units (a surrogate pair). Where the native path is wide this is its
+    // length; elsewhere the same count is worked from the UTF-8 bytes.
+    using apogee::platform::kWindowsPathLimits;
+    using apogee::platform::path_length_excess;
+    using apogee::platform::utf16_length;
+    const std::string accented = "Jos\xC3\xA9";    // 4 units, 5 bytes
+    const std::string emoji = "\xF0\x9F\x98\x80";  // 2 units, 4 bytes
+    CHECK(utf16_length(apogee::platform::path_from_utf8(accented)) == 4);
+    CHECK(utf16_length(apogee::platform::path_from_utf8(emoji)) == 2);
+    // 6 units of home, then a file to 259 units: 268 bytes, and it fits.
+    const std::string home = accented + emoji;
+    const std::filesystem::path fits =
+        apogee::platform::path_from_utf8(home + std::string(253, 'f'));
+    CHECK(utf16_length(fits) == 259);
+    CHECK(path_length_excess(fits, false, kWindowsPathLimits) == 0);
+    const std::filesystem::path passes =
+        apogee::platform::path_from_utf8(home + std::string(254, 'f'));
+    CHECK(path_length_excess(passes, false, kWindowsPathLimits) == 1);
+}
+
+TEST_CASE("this platform's path limits are Windows' there and none elsewhere", "[platform][M65]") {
+    const apogee::platform::PathLimits limits = apogee::platform::native_path_limits();
+    if (apogee::platform::host_os() == apogee::platform::OperatingSystem::Windows) {
+        CHECK(limits.file == apogee::platform::kWindowsPathLimits.file);
+        CHECK(limits.directory == apogee::platform::kWindowsPathLimits.directory);
+    } else {
+        const std::filesystem::path deep{std::string(4096, 'p')};
+        CHECK(apogee::platform::path_length_excess(deep, false, limits) == 0);
+        CHECK(apogee::platform::path_length_excess(deep, true, limits) == 0);
+    }
+}
+
 TEST_CASE("an exclusive file is created under its non-ASCII name", "[platform][utf8][57j]") {
     // The owner marker beside a staging folder: `CreateFileA` named it in the
     // ANSI code page, so on Windows it landed under a mis-decoded name.

@@ -1,8 +1,10 @@
 #pragma once
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -88,6 +90,40 @@ enum class Architecture : std::uint8_t { X64, Arm64 };
 /// older than 10 version 1903 ignores that -- `apogee check` warns, and
 /// nothing refuses to run. Always empty elsewhere.
 [[nodiscard]] std::string text_encoding_gap();
+
+// --- How long a path this platform holds (CLI-M65) --------------------------
+//
+// POSIX bounds each name (NAME_MAX, 255 bytes), which the scaffolds' 200-byte
+// cap on a new name already fits. Windows bounds the whole path instead:
+// MAX_PATH is 260 including the terminating NUL, so 259 characters, and
+// `CreateDirectoryW` leaves room for an 8.3 name, so 247 for a folder. The
+// binary's manifest declares no `longPathAware`, so these hold for every file
+// call this process makes, whatever the machine's registry says.
+
+/// The longest path, in UTF-16 units, a file and a directory may have. The
+/// default is no limit.
+struct PathLimits {
+    std::size_t file = std::numeric_limits<std::size_t>::max();
+    std::size_t directory = std::numeric_limits<std::size_t>::max();
+};
+
+/// Windows' limits, named so a test applies them on any host.
+inline constexpr PathLimits kWindowsPathLimits{.file = 259, .directory = 247};
+
+/// This platform's: `kWindowsPathLimits` on Windows, no limit elsewhere.
+[[nodiscard]] PathLimits native_path_limits() noexcept;
+
+/// `path`'s length as Windows counts it, in UTF-16 units: on Windows the wide
+/// native form's size, elsewhere the same count worked from the UTF-8 bytes
+/// (a byte that starts no UTF-8 sequence counts one), so an accented or emoji
+/// name is measured the same on every host.
+[[nodiscard]] std::size_t utf16_length(const std::filesystem::path& path);
+
+/// The units by which `path`, with `appended` more units after it (a writer's
+/// temporary suffix), passes its limit -- the directory limit when
+/// `is_directory`, else the file limit -- or 0 when it fits.
+[[nodiscard]] std::size_t path_length_excess(const std::filesystem::path& path, bool is_directory,
+                                             const PathLimits& limits, std::size_t appended = 0);
 
 /// Absolute path of the running executable, or empty when the platform will
 /// not say.

@@ -13,7 +13,9 @@
 #include "cli/agents_cmd.h"
 #include "cli/registry.h"
 #include "cli/root.h"
+#include "contracts/assets.h"
 #include "contracts/config.h"
+#include "platform/platform.h"
 #include "support/env_guard.h"
 
 /// `apogee agents` in-process: create scaffolds a runnable agent, list sees
@@ -222,4 +224,68 @@ TEST_CASE("a purged file that cannot be removed is a note on stderr, and the del
     CHECK(std::filesystem::exists(prompt));
     CHECK_FALSE(std::filesystem::exists(schema));
 #endif
+}
+
+TEST_CASE("create names its files as the platform spells a path", "[commands][agents][M65]") {
+    // The entry's relative `prompts/late.txt` joined to the home kept its `/`
+    // on Windows (`…\.apogee\prompts/late.txt`): now `\` throughout there, and
+    // byte for byte today's join everywhere else (CLI-M65).
+    const Home home;
+    std::string out;
+    int code = -1;
+    {
+        const Captured captured;
+        code = home.run({"agents", "create", "late"});
+        out = captured.out.str();
+    }
+    INFO(out);
+    REQUIRE(code == 0);
+    const std::filesystem::path prompt =
+        home.root.path() / apogee::harness::bundled_prompt_relative_path("late");
+    const std::filesystem::path schema =
+        home.root.path() / apogee::harness::bundled_schema_relative_path("late");
+    if (apogee::platform::host_os() == apogee::platform::OperatingSystem::Windows) {
+        const std::string prompt_line =
+            "  prompt: " + std::filesystem::path{prompt}.make_preferred().string() + "\n";
+        const std::string schema_line =
+            "  schema: " + std::filesystem::path{schema}.make_preferred().string() + "\n";
+        CHECK(out.find(prompt_line) != std::string::npos);
+        CHECK(out.find(schema_line) != std::string::npos);
+        CHECK(prompt_line.ends_with("\\prompts\\late.txt\n"));
+        CHECK(schema_line.ends_with("\\schemas\\late-output.json\n"));
+        CHECK(prompt_line.find('/') == std::string::npos);
+    } else {
+        CHECK(out.starts_with("created agent 'late'\n  prompt: " + prompt.string() +
+                              "\n  schema: " + schema.string() +
+                              "\n  config: " + home.config.string() + "\n"));
+    }
+}
+
+TEST_CASE("a name whose files this home cannot hold is the run's last stderr line",
+          "[commands][agents][M65]") {
+    // On Windows a 200-byte name passes 259 characters under any temporary
+    // folder of this suite's: refused in the house voice, nothing written.
+    // Elsewhere NAME_MAX is the bound, and the name is created as today.
+    const Home home;
+    const std::string bytes = home.bytes();
+    const std::string name(200, 'n');
+    std::string err;
+    int code = -1;
+    {
+        const Captured captured;
+        code = home.run({"agents", "create", name});
+        err = captured.err.str();
+    }
+    INFO(err);
+    if (apogee::platform::host_os() == apogee::platform::OperatingSystem::Windows) {
+        CHECK(code != 0);
+        CHECK(err.starts_with("apogee agents: agent name '" + name + "' needs "));
+        CHECK(err.find(" Windows holds a path to -- a name of at most ") != std::string::npos);
+        CHECK(err.find('\n') == err.size() - 1);
+        CHECK(home.bytes() == bytes);
+        CHECK_FALSE(std::filesystem::exists(home.root.path() / "prompts" / (name + ".txt")));
+    } else {
+        CHECK(code == 0);
+        CHECK(std::filesystem::exists(home.root.path() / "schemas" / (name + "-output.json")));
+    }
 }

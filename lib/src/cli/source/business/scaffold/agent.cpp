@@ -10,6 +10,7 @@
 #include "contracts/collection_name.h"
 #include "contracts/config_edit.h"
 #include "contracts/paths.h"
+#include "scaffold/path_fit.h"
 
 namespace apogee::scaffold {
 namespace {
@@ -106,7 +107,7 @@ std::vector<std::filesystem::path> agent_files(const std::filesystem::path& conf
 }
 
 AgentResult create_agent(const std::filesystem::path& config_path, const AgentSpec& spec,
-                         std::chrono::milliseconds lock_wait) {
+                         std::chrono::milliseconds lock_wait, const platform::PathLimits& limits) {
     AgentResult result;
     result.name = sanitize_agent_name(spec.name);
     result.config_path = config_path;
@@ -176,6 +177,19 @@ AgentResult create_agent(const std::filesystem::path& config_path, const AgentSp
         }
         (void)harness::parse_edited_config(
             harness::append_agent(text, result.name, entry, spec.force));
+        // Every file this create writes, its temporary sibling included,
+        // fits the platform's path limit (CLI-M65): on Windows a whole path
+        // is bounded, so a home can hold a prompt and not its schema. A
+        // replaced name is measured too.
+        std::vector<PlannedPath> planned{{.path = home / prompt_relative}};
+        if (!spec.no_schema) {
+            planned.push_back({.path = home / schema_relative});
+        }
+        if (const std::string refused =
+                path_fit_refusal("agent name", result.name, planned, limits);
+            !refused.empty()) {
+            throw std::runtime_error(refused);
+        }
     } catch (const std::exception& e) {
         throw std::runtime_error(naming_both(e.what(), spec.name, result.name));
     }
@@ -183,14 +197,16 @@ AgentResult create_agent(const std::filesystem::path& config_path, const AgentSp
     // After the dry run, so a seeded or edited prompt with no entry is never
     // overwritten without force (Milestone X), and a case variant is told of
     // the collision before the file check speaks for the other agent's file.
-    result.prompt_path = home / prompt_relative;
+    // Spelled as the platform spells a path: the relative path's `/` is the
+    // config's, and on Windows a printed path is `\` throughout (CLI-M65).
+    result.prompt_path = (home / prompt_relative).make_preferred();
     std::error_code code;
     if (!spec.force && std::filesystem::exists(result.prompt_path, code)) {
         throw std::runtime_error("prompt file already exists: " + result.prompt_path.string() +
                                  " (use --force to overwrite)");
     }
     if (!spec.no_schema) {
-        result.schema_path = home / schema_relative;
+        result.schema_path = (home / schema_relative).make_preferred();
         if (!spec.force && std::filesystem::exists(result.schema_path, code)) {
             throw std::runtime_error("schema file already exists: " + result.schema_path.string() +
                                      " (use --force to overwrite)");

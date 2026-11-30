@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <random>
@@ -17,6 +18,7 @@
 #include "contracts/config.h"
 #include "contracts/config_edit.h"
 #include "contracts/layout.h"
+#include "platform/platform.h"
 #include "support/env_guard.h"
 #include "support/text_edits.h"
 
@@ -52,9 +54,44 @@ std::string read(const std::filesystem::path& path) {
     return out.str();
 }
 
+/// A path as the scaffold measures and names it: absolute, in the
+/// platform's own separators (CLI-M65).
+std::filesystem::path measured(const std::filesystem::path& path) {
+    return std::filesystem::absolute(path).make_preferred();
+}
+
+/// A home whose absolute path is exactly `length` UTF-16 units -- the
+/// temporary folder, then one padding folder -- so Windows' limits are passed
+/// by a known count on any host (CLI-M65).
+struct PaddedTree {
+    apogee::testing::TempDir home{"scaffold-agent-pad-" + std::to_string(std::random_device{}())};
+    std::filesystem::path root;
+    std::filesystem::path config;
+
+    explicit PaddedTree(std::size_t length) {
+        const std::size_t taken = apogee::platform::utf16_length(measured(home.path()));
+        if (length <= taken + 1 || length - taken - 1 > 200) {
+            SKIP("the temporary folder is " + std::to_string(taken) +
+                 " characters, too long to pad to " + std::to_string(length));
+        }
+        root = home.path() / std::string(length - taken - 1, 'p');
+        config = root / "config" / "config.yaml";
+        std::filesystem::create_directories(config.parent_path());
+        std::ofstream{config} << apogee::harness::config_template();
+    }
+
+    [[nodiscard]] std::string bytes() const {
+        std::ifstream in{config, std::ios::binary};
+        std::ostringstream out;
+        out << in.rdbuf();
+        return out.str();
+    }
+};
+
 /// Every file under the home but the config itself, sorted: what a refused
 /// create must leave as it found it (CLI-M52).
-std::vector<std::filesystem::path> files_besides_config(const Tree& tree) {
+template <typename AnyTree>
+std::vector<std::filesystem::path> files_besides_config(const AnyTree& tree) {
     std::vector<std::filesystem::path> files;
     std::error_code code;
     for (const auto& entry :
@@ -77,6 +114,30 @@ std::string refusal(const Tree& tree, const AgentSpec& spec) {
     }
     FAIL("'" + spec.name + "' was created, not refused");
     return {};
+}
+
+/// The same, with `limits` in place of the platform's (CLI-M65).
+std::string refusal(const std::filesystem::path& config, const AgentSpec& spec,
+                    const apogee::platform::PathLimits& limits) {
+    try {
+        (void)create_agent(config, spec, apogee::harness::kConfigLockWait, limits);
+    } catch (const std::runtime_error& e) {
+        return e.what();
+    }
+    FAIL("'" + spec.name + "' was created, not refused");
+    return {};
+}
+
+/// The longest name a path refusal says this home holds (CLI-M65).
+std::size_t longest_fitting(const std::string& words) {
+    const std::string marker = "a name of at most ";
+    const std::size_t at = words.find(marker);
+    REQUIRE(at != std::string::npos);
+    return std::stoul(words.substr(at + marker.size()));
+}
+
+bool on_windows() {
+    return apogee::platform::host_os() == apogee::platform::OperatingSystem::Windows;
 }
 
 }  // namespace
@@ -358,7 +419,7 @@ TEST_CASE("an entry whose files are gone is refused as existing, and nothing is 
 }
 
 TEST_CASE("a new name past 200 bytes is refused before any file; 200 is created",
-          "[scaffold][agent][M52]") {
+          "[scaffold][agent][M52][M65]") {
     // `<name>-output.json.tmp.<10 digits>` must fit NAME_MAX's 255: a
     // 232-byte name once left its prompt behind when the schema's temporary
     // file could not be made.
@@ -371,12 +432,24 @@ TEST_CASE("a new name past 200 bytes is refused before any file; 200 is created"
     CHECK(files_besides_config(tree).empty());
     CHECK(tree.bytes() == bytes);
     spec.name = std::string(200, 'n');
-    // Windows bounds a whole path at 260 characters (MAX_PATH), not each name
-    // at 255 bytes: under the runner's temporary folder a 200-byte name passes
-    // it, so the create is checked where NAME_MAX is the bound.
-#if !defined(_WIN32)
+    if (on_windows()) {
+        // Windows bounds a whole path at 259 characters (MAX_PATH), not each
+        // name at 255 bytes: under any temporary folder of this suite's a
+        // 200-byte name's schema passes it, so the dry run refuses it before
+        // any file (CLI-M65), and the longest name it says fits is created --
+        // its schema's temporary file at most exactly the limit.
+        const std::string path_words = refusal(tree, spec);
+        CHECK(path_words.starts_with(
+            "agent name '" + spec.name + "' needs " +
+            measured(tree.home.path() / "schemas" / (spec.name + "-output.json")).string()));
+        CHECK(path_words.find(" past the 259 Windows holds a path to -- a name of at most ") !=
+              std::string::npos);
+        CHECK(files_besides_config(tree).empty());
+        CHECK(tree.bytes() == bytes);
+        spec.name = std::string(longest_fitting(path_words), 'n');
+    }
     CHECK(create_agent(tree.config, spec).name == spec.name);
-#endif
+    CHECK(std::filesystem::exists(tree.home.path() / "schemas" / (spec.name + "-output.json")));
 }
 
 TEST_CASE("a lock held past the wait keeps the files, and the words name every one",
@@ -395,10 +468,13 @@ TEST_CASE("a lock held past the wait keeps the files, and the words name every o
         const std::string words = e.what();
         CHECK(words.starts_with("updating config: another edit of "));
         // Each file as the core names it: the home joined to the entry's
-        // own relative path.
+        // own relative path, spelled as the platform spells a path: on
+        // Windows `\` throughout, never the entry's `/` (CLI-M65).
         CHECK(words.find((tree.home.path() / apogee::harness::bundled_prompt_relative_path("late"))
+                             .make_preferred()
                              .string()) != std::string::npos);
         CHECK(words.find((tree.home.path() / apogee::harness::bundled_schema_relative_path("late"))
+                             .make_preferred()
                              .string()) != std::string::npos);
         CHECK(words.ends_with("; run it again with --force to replace them)"));
     }
@@ -425,7 +501,7 @@ TEST_CASE("a config link that leads nowhere is refused before any file", "[scaff
 }
 
 TEST_CASE("a hand-written entry past 200 bytes is not new: it lists, and force replaces it",
-          "[scaffold][agent][M52]") {
+          "[scaffold][agent][M52][M65]") {
     // The cap is for new names only (ADR 0006): an existing entry with a
     // longer name keeps loading, and `--force` (or a PUT) still edits it.
     const Tree tree;
@@ -440,14 +516,103 @@ TEST_CASE("a hand-written entry past 200 bytes is not new: it lists, and force r
     spec.no_schema = true;
     CHECK(refusal(tree, spec).find("already exists; pass --force") != std::string::npos);
     spec.force = true;
-    // Windows bounds a whole path at 260 characters (MAX_PATH), not each name
-    // at 255 bytes: under the runner's temporary folder a 210-byte name passes
-    // it, so the create is checked where NAME_MAX is the bound.
-#if !defined(_WIN32)
-    CHECK(create_agent(tree.config, spec).name == name);
-    CHECK(std::filesystem::exists(tree.home.path() / "prompts" / (name + ".txt")));
-#endif
+    if (on_windows()) {
+        // The cap exempts an existing name; Windows' path limit cannot
+        // (CLI-M65): under any temporary folder of this suite's the 210-byte
+        // prompt passes 259 characters, so the replacement is refused before
+        // any file and the entry is kept as it was.
+        const std::string bytes = tree.bytes();
+        const std::string words = refusal(tree, spec);
+        CHECK(words.starts_with("agent name '" + name + "' needs " +
+                                measured(tree.home.path() / "prompts" / (name + ".txt")).string()));
+        CHECK(words.find(" past the 259 Windows holds a path to -- ") != std::string::npos);
+        CHECK(files_besides_config(tree).empty());
+        CHECK(tree.bytes() == bytes);
+    } else {
+        CHECK(create_agent(tree.config, spec).name == name);
+        CHECK(std::filesystem::exists(tree.home.path() / "prompts" / (name + ".txt")));
+    }
     CHECK(apogee::harness::load_config(tree.config).find_agent(name) != nullptr);
+}
+
+TEST_CASE("a home that holds a prompt and not its schema is refused before any file",
+          "[scaffold][agent][M65]") {
+    // Windows' limits on every host, with the home padded so a 20-byte
+    // name's schema -- `schemas/<name>-output.json` and the writer's widest
+    // `.tmp.<10 digits>` -- is 262 characters, 3 past 259, while its prompt
+    // is 254 and would fit: no prompt is written, and the longest name that
+    // fits, 17 bytes, is then created with its schema at exactly the limit.
+    const PaddedTree tree{206};
+    const std::string bytes = tree.bytes();
+    AgentSpec spec;
+    spec.name = std::string(20, 'w');
+    const std::string schema =
+        measured(tree.root / "schemas" / (spec.name + "-output.json")).string();
+    CHECK(refusal(tree.config, spec, apogee::platform::kWindowsPathLimits) ==
+          "agent name '" + spec.name + "' needs " + schema +
+              " (262 characters with its temporary suffix), 3 past the 259 Windows holds a path "
+              "to -- a name of at most 17 bytes fits this home");
+    CHECK(files_besides_config(tree).empty());
+    CHECK(tree.bytes() == bytes);
+
+    spec.name = std::string(17, 'w');
+    const apogee::scaffold::AgentResult made = create_agent(
+        tree.config, spec, apogee::harness::kConfigLockWait, apogee::platform::kWindowsPathLimits);
+    CHECK(apogee::platform::utf16_length(measured(made.schema_path)) +
+              apogee::harness::kAtomicTempSuffixMax ==
+          259);
+    CHECK(std::filesystem::exists(made.prompt_path));
+    CHECK(std::filesystem::exists(made.schema_path));
+}
+
+TEST_CASE("a prose-only agent is measured by its prompt alone", "[scaffold][agent][M65]") {
+    // No schema is written, so the prompt is the bound: 30 bytes is 264
+    // characters with its suffix under this home, 5 past; 25 fits.
+    const PaddedTree tree{206};
+    AgentSpec spec;
+    spec.name = std::string(30, 'q');
+    spec.no_schema = true;
+    CHECK(refusal(tree.config, spec, apogee::platform::kWindowsPathLimits) ==
+          "agent name '" + spec.name + "' needs " +
+              measured(tree.root / "prompts" / (spec.name + ".txt")).string() +
+              " (264 characters with its temporary suffix), 5 past the 259 Windows holds a path "
+              "to -- a name of at most 25 bytes fits this home");
+    CHECK(files_besides_config(tree).empty());
+    spec.name = std::string(25, 'q');
+    CHECK_NOTHROW(create_agent(tree.config, spec, apogee::harness::kConfigLockWait,
+                               apogee::platform::kWindowsPathLimits));
+}
+
+TEST_CASE("force over an existing entry whose files cannot fit is refused the same way",
+          "[scaffold][agent][M65]") {
+    // The cap exempts an existing name (ADR 0006); the path limit cannot.
+    const PaddedTree tree{206};
+    const std::string name(20, 'h');
+    apogee::harness::AgentConfig hand;
+    hand.prompts = {"prompts/" + name + ".txt"};
+    std::ofstream{tree.config, std::ios::binary}
+        << apogee::harness::append_agent(tree.bytes(), name, hand, false);
+    const std::string bytes = tree.bytes();
+    AgentSpec spec;
+    spec.name = name;
+    spec.force = true;
+    CHECK(refusal(tree.config, spec, apogee::platform::kWindowsPathLimits) ==
+          "agent name '" + name + "' needs " +
+              measured(tree.root / "schemas" / (name + "-output.json")).string() +
+              " (262 characters with its temporary suffix), 3 past the 259 Windows holds a path "
+              "to -- a name of at most 17 bytes fits this home");
+    CHECK(files_besides_config(tree).empty());
+    CHECK(tree.bytes() == bytes);
+}
+
+TEST_CASE("a home that holds no name says so, naming the typed form", "[scaffold][agent][M65]") {
+    const Tree tree;
+    AgentSpec spec;
+    spec.name = "a.b";
+    const std::string words = refusal(tree.config, spec, {.file = 40, .directory = 40});
+    CHECK(words.starts_with("agent name 'a.b' (as 'a-b') needs "));
+    CHECK(words.ends_with(" Windows holds a path to -- no agent name fits this home"));
+    CHECK(files_besides_config(tree).empty());
 }
 
 TEST_CASE("a layout the YAML editor refuses is said before any file", "[scaffold][agent][M52]") {

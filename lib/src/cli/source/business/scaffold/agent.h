@@ -9,6 +9,7 @@
 
 #include "contracts/config.h"
 #include "contracts/config_edit.h"
+#include "platform/platform.h"
 
 /// The TTY-free core that creates an agent: the same function `apogee agents
 /// create` and `POST /v1/admin/agents` call, so an agent made over HTTP is
@@ -56,8 +57,10 @@ struct AgentResult {
 
 /// The longest new agent name, in bytes (CLI-M52, CLI-M46's cap): the
 /// schema's temporary file, `<name>-output.json.tmp.<10 digits>`, then fits
-/// NAME_MAX's 255. An existing entry with a longer name keeps working, and is
-/// replaced under `force`.
+/// NAME_MAX's 255, which bounds each name on POSIX. An existing entry with a
+/// longer name keeps working, and is replaced under `force`. Windows bounds
+/// the whole path instead (MAX_PATH), so there every file is also measured
+/// against `platform::native_path_limits()` before any is written (CLI-M65).
 inline constexpr std::size_t kNewAgentNameMax = 200;
 
 /// Throws std::runtime_error with the reason on any refusal: an empty or
@@ -68,12 +71,19 @@ inline constexpr std::size_t kNewAgentNameMax = 200;
 /// missing or broken config, the name rule, a case-folded collision, an
 /// existing entry without `force` -- is found by running that add on the
 /// config's text first, so it writes nothing (CLI-M52); when the sanitizer
-/// mapped the name, the words name both forms. Only trouble after that --
-/// a write failure, a lock held past `lock_wait`, an edit raced in between
-/// -- leaves files, and the words name every one written.
+/// mapped the name, the words name both forms. Then, new name or replaced,
+/// the prompt and the schema are measured against `limits`, each with the
+/// writer's temporary suffix, and a path past them is refused before any
+/// file, naming the longest name this home holds (CLI-M65, `path_fit.h`):
+/// the cap exempts an existing name, the path limit cannot. Only trouble
+/// after that -- a write failure, a lock held past `lock_wait`, an edit raced
+/// in between -- leaves files, and the words name every one written. The
+/// result's paths are spelled as the platform spells them (`\` on Windows).
+/// `limits` is the platform's; a test passes Windows' on any host.
 [[nodiscard]] AgentResult create_agent(
     const std::filesystem::path& config_path, const AgentSpec& spec,
-    std::chrono::milliseconds lock_wait = harness::kConfigLockWait);
+    std::chrono::milliseconds lock_wait = harness::kConfigLockWait,
+    const platform::PathLimits& limits = platform::native_path_limits());
 
 /// `.` and `:` become `-`; anything outside letters, digits, `_`, `-` is
 /// refused -- the same rule as an MCP server name, so a name that is one

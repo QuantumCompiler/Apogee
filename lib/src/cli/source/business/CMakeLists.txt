@@ -357,6 +357,8 @@ apogee_add_module(scaffold
     scaffold/mcp_server.cpp
     scaffold/agent.h
     scaffold/agent.cpp
+    scaffold/path_fit.h
+    scaffold/path_fit.cpp
     scaffold/symphony.h
     scaffold/symphony.cpp
 )
