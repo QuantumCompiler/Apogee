@@ -1442,6 +1442,18 @@ The whole suite, on the same tree with only the real-binary pass skipped (it run
 
 **Not done.** CI's macOS row, which runs on the release pull request.
 
+### 2026-11-30 — `devices` and `apps` have their places, and their `pair` verbs are refused (from CLI-59a, 59f, 59g)
+
+**Why.** The CLI's v0.2.3 adds `apogee devices` (59a) and `apogee apps` (59f), and its shell's exec line refuses `devices pair` and `apps pair`, whose code or token is a live credential said once at a prompt (`tui_parity.cpp`'s `kRefusals`); 59g adds the hidden `__capabilities`. v0.2.3's pull-request run (#14) failed `ParityTests.refusalSetIsTheExecLines` on the macOS row: the app's refusals lacked the two `pair` verbs.
+
+- [x] **The rows.** `ParityTable` gains `devices` and `apps` as console commands (list, revoke, and `apps scope`, run there as typed) and `__capabilities` as plumbing.
+- [x] **The refusals.** `devices pair` and `apps pair`, after the `$EDITOR` verbs, each in the app's own words: "mints a live pairing code[, or an app's token], said once -- run it at the server's own prompt".
+- [x] **The words.** `tests/presentation/shell/Fixtures/command-words.txt` refreshed by `scripts/refresh-parity-fixture.sh` against the branch's build-tree binary (`apogee 0.2.3`, `417943c7`) under `env -i` with a scratch home: 33 words, `apps` and `devices` the new ones.
+
+Decisions (2026-11-30), for veto: **console commands, not screens or carve-outs.** Listing, scoping and revoking read and change the server Mac's registry and run in the console as typed; the server window that will show them is darwin 10a–10b (v0.2.4). Pairing alone is refused, as the shell refuses it.
+
+**Verified.** Red first: CI's run failed the exec-line case; with the rows and no refreshed fixture, five more `ParityTests` cases failed by name (the places law on `devices` and `apps`, the census, the refusal order). With the fixture and the census pinned at four console commands and four plumbing rows, `PresentationShellTests` passed 34 of 34, and `PresentationConsoleTests` with `ArchitectureLayeringTests` (which reads the fixture) 106 of 106. The whole suite was not run locally (its real-binary pass drives the installed binary); CI's macOS row runs it.
+
 ## Milestone D — MLX kinds in the app
 
 **Goal.** The app follows the CLI's MLX-for-every-kind track (its 53e–53m, from the 2026-10-21 spike the user asked for). That track makes MLX directories of six kinds (`chat`, `vision`, `embedding`, `drafter`, `video`, `voice`), and adds an MLX engine for clips and voice, and drafters for Gemma 4. The app shows what each set is and offers only what runs it, and its sheets say which engine and converter a run uses. ADR 0003's parity holds: what the CLI does, the app does.

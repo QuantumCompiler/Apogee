@@ -79,6 +79,8 @@ public enum ParityTable {
         // --- the console's: run there as typed ----------------------------------
         CommandPlace("analyze", .console, "a one-shot agent workflow over an input"),
         CommandPlace("complete", .console, "a one-shot completion for scripts; a session is the conversation's place"),
+        CommandPlace("devices", .console, "the devices paired to this Mac's server (the CLI's 59a): list and revoke; pair is refused -- its code is a live credential, said once at a prompt"),
+        CommandPlace("apps", .console, "the apps paired to this Mac's server, each with its scope (the CLI's 59f): list, scope and revoke; pair is refused -- its code or token is a live credential, said once at a prompt"),
         // --- carved out: no place, refused with the reason ----------------------
         CommandPlace("serve", .carvedOut(reason: "a daemon the app would orphan when it quits -- run it at a prompt, or under a service manager"), "a server deployment's daemon"),
         CommandPlace("acp", .carvedOut(reason: "speaks the Agent Client Protocol to the agent host that starts it over its own stdio, such as Xcode, and the app never starts it -- the fields Xcode's Add an Agent takes are in Settings › Xcode, and print at a prompt (apogee acp registration)"), "the agent an ACP host such as Xcode runs over its own stdio (GUI 5a): its registration, acp registration, read for Settings › Xcode (PresentationSettings) and refused here with it"),
@@ -88,6 +90,7 @@ public enum ParityTable {
         // --- plumbing: protocols, not pages -------------------------------------
         CommandPlace("__complete", .plumbing, "the completion protocol the console's Tab asks"),
         CommandPlace("__mcp-tools", .plumbing, "the MCP stdio server a client spawns"),
+        CommandPlace("__capabilities", .plumbing, "what a caller may use, as one document (the CLI's 59g) -- served to paired devices and apps, never a page"),
         CommandPlace("__machine-schema", .plumbing, "the machine protocol's JSON Schema: read by the app at launch, and again when the binary changes, for what the binary can do -- never a page"),
     ]
 
@@ -107,6 +110,10 @@ public enum ParityTable {
         // The `$EDITOR` wall: the editor needs a terminal.
         Refusal("agents edit", "opens your $EDITOR, which needs a terminal the console doesn't have -- run it at a prompt"),
         Refusal("symphonies edit", "opens your $EDITOR, which needs a terminal the console doesn't have -- run it at a prompt"),
+        // A live credential (the CLI's 59a, 59f): said once at a prompt the
+        // person sees, never into the console's scrollback.
+        Refusal("devices pair", "mints a live pairing code, said once -- run it at the server's own prompt"),
+        Refusal("apps pair", "mints a live pairing code or an app's token, said once -- run it at the server's own prompt"),
     ] + places.compactMap { place -> Refusal? in
         // The carve-outs: each refused by its row's reason.
         if case .carvedOut(let reason) = place.kind { Refusal(place.command, reason) } else { nil }
