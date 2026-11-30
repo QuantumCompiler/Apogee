@@ -34,8 +34,47 @@ struct DatasetInfo {
     std::string shape;
 };
 
-/// Letters, digits, `-`, `_` and `.`, not starting with a dot, at most 128.
+/// Letters, digits, `-`, `_` and `.`, not starting with a dot, at most 128
+/// bytes: the character-set half of the create rule, and the floor `write`
+/// keeps for every caller (CLI-M56). No reader asks it.
 [[nodiscard]] bool valid_dataset_name(std::string_view name) noexcept;
+
+/// **A dataset is named, not pathed** (CLI-M55): why `name` cannot name a
+/// dataset to read, or empty when it can. One trailing `.jsonl` is dropped,
+/// as `write` drops it, and what is left is asked the escape check every
+/// collection reader asks (`harness::name_leaves_folder`, CLI-M45): the
+/// empty name, `..`, a `/` or a `\` on every platform, a NUL, a root name.
+/// Never a character set or a length, so every dataset `list` shows keeps
+/// reading (`my set`, `café`, `.hidden`, `-h`, a 130-byte name). Every
+/// reader asks it -- the store's `exists`, `info` and `remove`, `datasets
+/// info` and `delete`, the HTTP GET and DELETE, and train's name branches --
+/// so no reader joins a refused name to the folder.
+[[nodiscard]] std::string dataset_read_error(std::string_view name);
+
+/// Why `write` refuses `name`, or empty: its floor, `valid_dataset_name`
+/// after one `.jsonl` is dropped, in today's words. Narrower than the read
+/// rule and wider than the create rule, so a regime's work folder, which
+/// `write` also fills with `<kit name>.jsonl` and reads by path, takes a kit
+/// named `-x` as before (CLI-M56).
+[[nodiscard]] std::string dataset_write_error(std::string_view name);
+
+/// **A new dataset name is one every verb reads as a name** (CLI-M56): why
+/// `name` cannot name a NEW dataset in `training/datasets/`, or empty when
+/// it can. One trailing `.jsonl` is dropped, as `write` drops it, and what
+/// is left is judged in order: the read rule (in its own words); the first
+/// character neither `-` (every verb reads it as an option) nor `.`; the
+/// character set and the 128-byte cap (`valid_dataset_name`); no Windows
+/// device name (`harness::windows_device_name`, the list CLI-M46's
+/// collection rule asks); no `.eval` ending, case-folded (the eval-suite
+/// slot `train eval --suite` reads and `datasets prepare --as-eval`
+/// fills); and no `.jsonl` left over, which would be another dataset.
+/// Every other refusal is `'<name>' is not a dataset name: ` and the clause
+/// the name breaks, and no clause says `already exists`, which HTTP answers
+/// with a 409. Asked by every door that names a new dataset, before any other
+/// work -- `create_dataset` (both create doors), synth's first check on the
+/// CLI and over HTTP, and `prepare`'s derived name -- and by no reader, so
+/// every dataset already on disk keeps reading whatever its name.
+[[nodiscard]] std::string dataset_create_error(std::string_view name);
 
 /// The shape of a JSONL file's lines, and their count.
 [[nodiscard]] std::string dataset_shape(const std::filesystem::path& path, int& lines);
@@ -48,14 +87,18 @@ public:
         return dir_;
     }
 
-    /// `<dir>/<name>.jsonl`; a name already ending in `.jsonl` is kept.
+    /// `<dir>/<name>.jsonl`; a name already ending in `.jsonl` is kept. The
+    /// join itself checks nothing: a caller asks `dataset_read_error` (or
+    /// `exists`, which asks it) first (CLI-M55).
     [[nodiscard]] std::filesystem::path path_for(std::string_view name) const;
 
+    /// False for a name the read rule refuses, before any file is looked at.
     [[nodiscard]] bool exists(std::string_view name) const;
 
     /// Every dataset, sorted by name. A missing directory lists as empty.
     [[nodiscard]] std::vector<DatasetInfo> list() const;
 
+    /// Nothing for a name the read rule refuses, as for an absent one.
     [[nodiscard]] std::optional<DatasetInfo> info(std::string_view name) const;
 
     /// Writes `lines` -- each one JSON object, a newline appended -- through a
@@ -64,7 +107,8 @@ public:
     [[nodiscard]] std::string write(std::string_view name, const std::vector<std::string>& lines,
                                     bool force, std::filesystem::path* out = nullptr) const;
 
-    /// Removes the dataset. The error text, or empty.
+    /// Removes the dataset. The error text -- the read rule's words for a
+    /// name it refuses -- or empty.
     [[nodiscard]] std::string remove(std::string_view name) const;
 
 private:

@@ -257,8 +257,9 @@ launch is refused for, among others:
 - a suite that does not fit this machine: `suite vast needs 247056 MiB of this
   machine's 110100 MiB: … -- it does not fit; --force runs it anyway`, and a
   suite that does not exist, `--suite: no suite named 'nope' (configured: …)`;
-- a chat that cannot be resumed (`no chat named '…'`), flags that cannot go
-  together, and no backend that started at all.
+- a chat that cannot be resumed (`no chat named '…'`, or since CLI-M57 `<file>
+  is not a chat this home saved: its id names another file`), flags that
+  cannot go together, and no backend that started at all.
 
 Once `session` is out, what the session says for the user is on the stream;
 stderr keeps its diagnostics.
@@ -1043,6 +1044,25 @@ localhost control plane for local front-ends. Because the GUI performs its own
 mutations, it already knows when it changed something and can re-read; there is
 no push channel in v1.
 
+A command run in text mode says its **result on stdout** -- its outcome, a
+listing, a count, a read's qualifier, a dry run's prediction -- and each
+**note** about the finished run -- a skip, a degraded mode, a non-fatal
+failure -- as one stderr line in the house voice, `apogee <verb>: <words>`. A
+note never changes the exit code, and a refusal is the last stderr line of a
+run that fails. *Since CLI-M58 (2026-11-27)* this holds for `graph build`,
+`graph update`, `graph communities`, `embed ingest`, `knowledge capture`,
+`knowledge reindex` and `agents delete` too, whose notes were stdout lines
+before (`[graph] …`, `warning: …`, `Note: …`, `(could not remove …)`). *Since
+CLI-M60 (2026-11-28)* it holds for the models verbs too -- `models pull`,
+`convert`, `quantize`, `migrate` and the register chain -- whose notes and
+warnings were stdout lines and are now `apogee models: note: …` and
+`apogee models: warning: …`, a two-line one joined into one line with ` -- `.
+On a job's stream (`models pull --output-format stream-json`) each such note
+is one `notice` of its words instead, and stderr carries none of it. A host
+keeps the outcome line and shows the `apogee <verb>: ` lines as the run's
+notes. The verb is the producer's -- `embed ingest --graph`'s build says
+`apogee graph: …`.
+
 A read a host renders takes `--output-format json` and prints **one JSON
 document** of the same facts as the human view — never a stream, and stdout
 carries nothing else (diagnostics to stderr, exit codes as ever). Today that is
@@ -1255,6 +1275,29 @@ typed -- `brew install ffmpeg-full && brew unlink ffmpeg; brew link --force
 ffmpeg-full` on a Mac with Homebrew whose ffmpeg cannot burn captions, null
 where it is skipped.
 
+Since 64a whether an update is out is one too -- `update --check`'s, which
+looks the latest release up and changes nothing:
+
+```bash
+apogee update --check --output-format json   # {"object":"apogee.update",…}
+```
+
+It is `channel` (the build's: `release`, `dev` or `test`), `installed` (this
+binary's version), `latest` (the latest release's version, as its tag names
+it), `tag` (`v0.2.2`) and `update_available` (whether `latest` is newer than
+`installed`). The lookup is GitHub's anonymous release API, so a refusal --
+no network, no release, the anonymous rate limit spent and when to try again
+-- prints no document, one line on stderr, exit `1`. An update itself has no
+document: `update --output-format json` without `--check` is refused, since
+an update narrates its steps and runs the new binary's `check --fix` and
+`bootstrap`, whose own output it passes on.
+
+The update notifier (64a) -- once a day, at a terminal of the release
+channel, one stderr line when a newer release is out -- never speaks to a
+driver: it is silent off a terminal, under any `--output-format` but `text`,
+under `--input-format`, and in `serve`, `mcp serve` and `acp`, and
+`APOGEE_NO_UPDATE_CHECK=1` or `config set update.check false` turns it off.
+
 Since 50c a composed video is a document too -- its project, kept beside the
 video as `<video>.json` from the first step and printed when the run ends:
 
@@ -1422,8 +1465,10 @@ apogee providers register <id> --output-format json  # {"object":"provider.regis
 apogee system --output-format json          # {"cpu":{…},"memory":{…},"apogee":{…},"gpu":{…},"disk":{…}}
 apogee knowledge list --output-format json  # {"object":"list","db":…,"data":[records]}
 apogee knowledge info <id> --output-format json      # the record, as --json prints it
+apogee knowledge query "<question>" --output-format json   # {"object":"knowledge.query","db",…,"records":[{"record","score"}],"retriever","reranked"}
 apogee embed list --output-format json      # {"object":"list","data":[{"name","chunks","sources","error"?}]}
 apogee embed info <name> --output-format json        # {"collection","path","schema","chunks","vectors":{…}|null,"index","sources":[…]}
+apogee graph list --output-format json      # {"object":"list","data":[{"name","kind","built","nodes","edges","last_build",…}]}
 apogee graph stats <name> --output-format json       # {"object":"graph.stats","graph","kind","built",…}
 apogee graph show <name> <entity> --output-format json   # {"object":"graph.show","match",…,"data":[entities]}
 apogee train status --output-format json    # byte for byte GET /v1/admin/training/status
@@ -1440,16 +1485,27 @@ apogee train pipeline show <name> --output-format json   # {"object":"training.p
 apogee auth list --output-format json       # byte for byte GET /v1/admin/auth: metadata only
 ```
 
-Five of these are also MCP tools since 54a: `apogee mcp serve` answers
-`models_list`, `models_status`, `train_status`, `train_versions` and `check`
-with these same documents, byte for byte, less the newline that ends the
-command's stdout ([tools.md](tools.md#apogee-as-an-mcp-server-apogee-mcp-serve)).
+Eleven of these are also MCP tools. Since 54a `apogee mcp serve` answers
+`models_list`, `models_status`, `train_status`, `train_versions` and `check`,
+and since 58b `list_graphs`, `graph_stats`, `knowledge_list`,
+`knowledge_info` and `knowledge_query` (`graph list`, `graph stats`,
+`knowledge list`, `knowledge info` and `knowledge query --rerank off`), with
+these same documents, byte for byte, less the newline that ends the
+command's stdout; and `graph_report` with the Markdown `graph report` prints
+the same way ([tools.md](tools.md#apogee-as-an-mcp-server-apogee-mcp-serve)).
+The refreshes a config lists (58d), `graph_update` and `collection_refresh`,
+are calls, not reads: they answer with `graph update`'s and the ingest's
+text, never a document here ([tools.md](tools.md#refreshing-what-you-list-graph_update-and-collection_refresh)).
 
 - **`models list`**: one object per row the table shows — `backend`,
   `backend_type`, `model`, `roles`, `source`, `architecture`, `profile`,
   `state`, `verified`, and `note`, `format`, `quant`, `window` where the row has
   them — the very object each line of `--output-format stream-json` carries
-  (which stays, a row per line). A snapshot a conversion consumed is folded as
+  (which stays, a row per line). A model an entry runs from its type's roster
+  says its own provenance: `source` `roster` with `verified` `fetched <date>`,
+  or `built in` with `reviewed <date>` for a list Apogee carries -- since
+  CLI-M63 both under a Gemini CLI entry, its fetched ids first and the CLI's
+  aliases after them. A snapshot a conversion consumed is folded as
   the table folds it, and `folded` counts them. Since 49a a stored diffusion
   pipeline is a row of its own (`format` and `group` `pipeline`, `state`
   `pipeline` or `cannot load`, `architecture` its pipeline class) carrying two
@@ -1642,7 +1698,12 @@ command's stdout ([tools.md](tools.md#apogee-as-an-mcp-server-apogee-mcp-serve))
   only when they are set. `backend` is `""` where the text
   says `(default)`. A name no chat answers is refused as the text refuses it:
   `apogee chats: no chat named '<name>'` on stderr, exit `1`, nothing on
-  stdout.
+  stdout -- and so, since CLI-M57, is a session file whose `chat_id` does not
+  name that very file (a hand edit, a copy, a synced folder), in its own
+  words: `apogee chats: <file> is not a chat this home saved: its id names
+  another file`. A name is joined to `sessions/` only when it is a plain id,
+  never a path; any other is looked up as a custom name or title. `chats
+  list` leaves such a file out, as it leaves out one that does not parse.
 - **`chats recall`** (since M31): the summaries recall holds of earlier
   chats, newest first by `updated` (undated last) -- each `chat` (the id
   `chats show` and `--resume` take), the `name` and `updated` time the index
@@ -1670,8 +1731,16 @@ command's stdout ([tools.md](tools.md#apogee-as-an-mcp-server-apogee-mcp-serve))
   `runnable` says whether this machine can run it; when it cannot, `missing`
   says what is lacking and `remedy` the command that provides it. A
   registrable preset carries `register` (`apogee mcp create code --from
-  code-exec`), and `self` its `refusal` instead. Each carries `host_entry`,
+  code-exec`), and `self` its `refusal` instead. Since CLI-M49 a preset's
+  `remedy` begins with the binary and root that printed it: `apogee-dev`
+  from a dev build, `apogee --dev` or `apogee --custom <file>` from a run
+  given that flag; a release build with no flag prints `apogee`, as before. Each carries `host_entry`,
   `{"name", "server": {"command", "args"}}`: the entry another MCP host takes.
+  Since CLI 58c `self` also carries `coding_host_entry`, the same shape: the
+  entry a coding host takes, its `args` `["mcp", "serve", "--profile",
+  "knowledge"]` -- the server without the file and git tools that host has
+  ([tools.md](tools.md#a-lighter-set-for-a-coding-host---profile-knowledge));
+  no other row carries it, and `host_entry` is unchanged.
   Since 56d a third preset, `xcode` -- `xcrun mcpbridge`, `xcrun` by its
   absolute path, `runnable` on macOS only (`missing`: `Xcode runs on macOS
   only`) -- and a preset that needs something done outside Apogee carries
@@ -1710,7 +1779,26 @@ command's stdout ([tools.md](tools.md#apogee-as-an-mcp-server-apogee-mcp-serve))
   scale the loader refuses, or pinned to other weights than the base holds
   now; `skipped` when the base cannot be read to check its pin -- each failure's
   `remedy` its doors, `, or `-joined, each a command before ` to <what it
-  does>`. Since M23 the `MLX` section's `runtime`, `vision` and `embeddings`
+  does>`. Since CLI-M48 a door's words may be quoted as a POSIX shell reads
+  them (PowerShell's spelling on Windows) -- `"my notes"`, `'$HOME'` -- and a
+  dash-led name may follow `--`, so a host reads ` to ` and `, or ` outside
+  quotes. Since CLI-M49 a door names the binary and root that printed it --
+  `apogee-dev config migrate` from a dev build, `apogee --dev …` under
+  `--dev` -- so a host that runs a door through the binary strips the program
+  word it finds, not `apogee` alone. Since CLI-M61 (2026-11-28) every door
+  goes through the same renderer -- one completed by a name
+  (`apogee models repair <name>`, `apogee config delete-mcp-server -- -m`)
+  included -- so a door begins with the build's program word whatever it
+  names. Since
+  CLI-M50, for a backend whose name is outside the add rule (`-x`, `a b`,
+  `qwen@home`: written by hand, or kept from a config older than 2026-10-25,
+  which every editor refuses), a door naming `config set-backend` or
+  `config delete-backend` chains `config rename-backend <name> <new name>`
+  before its command with ` && ` -- `apogee config rename-backend -- -gone
+  <new name> && apogee config set-backend <new name> --model-path <an
+  existing .gguf> to repoint it` -- `<new name>` a blank the person fills,
+  so a host splits a door's commands at ` && ` outside quotes, and still
+  reads one door before its ` to `. Since M23 the `MLX` section's `runtime`, `vision` and `embeddings`
   rows say each set's installed version against its floor, and two rows join
   them, `video` (mlx-video, its commit against its pin) and `voice`
   (mlx-audio) -- read from the environment's `*.dist-info` records, nothing
@@ -1740,7 +1828,7 @@ command's stdout ([tools.md](tools.md#apogee-as-an-mcp-server-apogee-mcp-serve))
   ignores the manifest, its detail naming the code page in use -- with no
   `remedy`, the fix being a newer Windows rather than a command. Never
   `fail`. macOS and Linux have no such row.
-- **`providers scan`** (since 37b): a row per provider in the knowledge table, as the human scan prints them -- `provider` (`claude`), `type` (`claude-cli`), `label` (`Claude CLI`), `tier` (`credentials found`, `verified 2026-10-06`, `not found`), `backend` (which configured backends reach it, `not registered` when it could be, else empty) and `evidence`, a line each. It is the explicit scan, so it may start a vendor's binary for its version as the human scan does. With `--register`, what registering did is the document's `registration` and the rosters it fetched its `rosters`, a line each; with `--refresh`, the rosters re-fetched are `rosters` too.
+- **`providers scan`** (since 37b): a row per provider in the knowledge table, as the human scan prints them -- `provider` (`claude`), `type` (`claude-cli`), `label` (`Claude CLI`), `tier` (`credentials found`, `verified 2026-10-06`, `not found`), `backend` (which configured backends reach it, `not registered` when it could be, else empty) and `evidence`, a line each. It is the explicit scan, so it may start a vendor's binary for its version as the human scan does. With `--register`, what registering did is the document's `registration` and the rosters it fetched its `rosters`, a line each; with `--refresh`, the rosters re-fetched are `rosters` too. A fetch may run a vendor CLI: Codex's `codex debug models`, and since CLI-M63 the Gemini CLI's `gemini --version` and, at 0.70.0 or later, `gemini models list --output-format json`; an older Gemini CLI's line says it lists no models before 0.70.0 and that its aliases stand.
 - **`providers register <id>`** (since M33): one provider the last scan found, registered by the pass `scan --register` runs -- the core the shell's Providers view runs on `r` -- over the provider cache, never a scan of its own. Its document is `object` (`provider.registration`), `provider` (the id), and `scan --register`'s `registration` and `rosters`, a line each: `registered claude (claude-cli)`, `models.default set to 'claude' (none was set)` when the config set none, or `claude: already registered as 'claude' -- nothing written`; when it registers, the rosters of the configured types not yet fetched are fetched on this word, as M13 rules and `scan --register` does. An id the knowledge table does not hold, a machine never scanned, or no config file is refused on stderr, exit `1`, nothing written; no key passes through it -- keys stay `apogee auth add`'s.
 - **`knowledge list`** and **`knowledge info`** (since 37c): the records the
   human list counts, newest first and kept to `--status`/`--discipline` as it
@@ -1760,6 +1848,23 @@ command's stdout ([tools.md](tools.md#apogee-as-an-mcp-server-apogee-mcp-serve))
   more than one) or `null` when it has none, its lexical `index` (`ok`,
   `FAILED -- <reason>`, or since 57s `not checked -- the collection is being
   written` while an ingest holds its write lock), and its `sources`.
+- **`knowledge query`** (since 58b): the object `--json` prints -- `records`,
+  each the `record` as `--json` prints one and its `score` on the retriever
+  that ran, `retriever` (`lexical`, `vector` or `hybrid`), `reranked`, and
+  the decision's `notes` when there are any; `--graph`'s walk as `graph`
+  (`context`, `entities`, a `note`) -- one line, with `object`
+  (`knowledge.query`) and `db`, the collection searched. `--status` keeps to
+  shipped records unless given, as the text does. The text is unchanged.
+- **`graph list`** (since 58b): every graph a name reaches, graphs-first --
+  each named graph in the config's order, then each collection holding a
+  graph of its own that no named graph's name shadows; a collection with no
+  graph is not listed. Each row is `name`, `kind` (`named` or `collection`,
+  so `graph_query`'s `graph` or `collection` can be filled from it), a named
+  graph's entry's `collections` and `sources`, `built`, `nodes`, `edges` and
+  `last_build` -- the newest time a build extracted or parsed a source, RFC
+  3339 UTC, `null` when none recorded one -- and, for a store that cannot be
+  read, its `error`. A named graph not built yet is a row with `"built":
+  false`. A config that will not load exits `1` with the message on stderr.
 - **`graph stats`** (since 37c): the counts the text prints, whole --
   `kind` (`named` or `collection`), `built`, `nodes` with `nodes_by_type`,
   `edges` with their `edges_extracted`/`edges_inferred` origin, `mentions`,
@@ -1928,7 +2033,8 @@ context -- retrieved excerpts, an inlined attachment's text, recall. The
 system prompt is a setting, not a turn. A private chat (`chat --private`) is
 never written, so there is nothing to show. A name no chat answers is refused
 as `chats info` refuses it: `apogee chats: no chat named '<name>'` on stderr,
-exit `1`, nothing on stdout.
+exit `1`, nothing on stdout, and a file whose id names another file in
+`chats info`'s words for it (CLI-M57).
 
 No document carries a key or a token. A command that has no JSON face refuses
 `--output-format json` and names the commands that have one.

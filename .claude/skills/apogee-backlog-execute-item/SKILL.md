@@ -32,6 +32,7 @@ Read `lib/documentation/backlog/<app>/README.md` (`lib/documentation/backlog/<ap
 
 - **The next item** is the topmost 🟢 row per the home README's own rule (🔒 rows wait on the items their Status cell names; every pending item assumes everything already shipped, and needs only its own gate chain).
 - If the user named a specific item, take that one instead — but verify its gate is satisfied and say so if it isn't.
+- **Mark it taken at once**, before reading further or asking anything, so no parallel session takes it while its questions are settled. Re-read the live index first (another session may have just taken it). Its index row is marked **in progress** in the backlog README so parallel sessions see it's taken, and its header's **Status** (🚧 In progress) in the same pass: the header restates the row. [The release overview](../../../lib/documentation/backlog/README.md#keeping-this-page-true) marks it too, in the same pass: its row's Status 🚧, and the item named under **Being built now**, so anyone reading the overview sees it is taken. A build that stops without shipping puts all three back.
 
 ## 3. Read the item's document — it IS the working spec
 
@@ -50,7 +51,6 @@ Each row of the Open questions table carries one Status tag:
 
 ## 5. Build
 
-- Mark the item's index row **in progress** in the backlog README so parallel sessions see it's taken, and its header's **Status** (🚧 In progress) in the same pass: the header restates the row.
 - One item at a time. Honor the item's Constraints and the repo-wide rules (CLAUDE.md → Invariants and Code Style).
 - **Superpowers at this step** ([Superpowers fits the docs-first lifecycle](../../../lib/documentation/assistant/cli/CLAUDE.md#superpowers-fits-the-docs-first-lifecycle), the user's call, 2026-11-07). The item's document is the approved design, so `superpowers:brainstorming` does not run again, and the request to build is the approval. Use `superpowers:test-driven-development` for each change. For an item of several tasks, `superpowers:writing-plans`, then `superpowers:subagent-driven-development` (or `executing-plans` where no subagent tool exists), in a worktree from `superpowers:using-git-worktrees`. Its defaults give way here:
   - The plan restates nothing the document decides, and it is a session-only file in the scratchpad (with none, a `mktemp -d` directory outside the repository), **never committed**. writing-plans' hand-off is self-review against the document, with no wait.
@@ -70,7 +70,7 @@ When the acceptance criteria pass, in the same change (per CLAUDE.md):
 
 1. Record the work in `MILESTONES.md` (`lib/documentation/assistant/<app>/MILESTONES.md`) (fold into the matching milestone, or start a new lettered one).
 2. **Delete the item's backlog document and its index row** — the backlog holds pending work only. Update any other document whose gate this satisfied: its index row and its header's **Blocked by** (and **Status**, when the gate was its last), and this item's mention in any header's **Blocks**.
-   - Take the row out of [the release overview](../../../lib/documentation/backlog/README.md#keeping-this-page-true) too, updating its counts, "can start today" and any gate it satisfied.
+   - Take the row out of [the release overview](../../../lib/documentation/backlog/README.md#keeping-this-page-true) too, updating its counts, "can start today", any gate it satisfied and **The build order**'s steps (an item that waited only on it moves up).
 3. Check the box / move the line in ROADMAP.md.
 4. Update the Codebase Map in CLAUDE.md and DEVELOPER.md for new/moved files.
 5. Update SPEC.md only if scope, non-goals, or principles actually changed.

@@ -45,6 +45,9 @@ public:
         std::string location{};
         /// Sent as the `Content-Type` header value.
         std::string content_type{};
+        /// Sent as GitHub's `x-ratelimit-remaining` and `x-ratelimit-reset`.
+        std::string rate_limit_remaining{};
+        std::string rate_limit_reset{};
     };
 
     /// Replies are served in order; the last one repeats once exhausted.

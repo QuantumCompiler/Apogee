@@ -484,8 +484,8 @@ OwnBinaryRemoval delete_or_rename_own_binary(const std::filesystem::path& path) 
     }
     // A running image: Windows lets it be renamed, in its own folder, so its
     // name stops running at once.
-    std::filesystem::path aside = path;
-    aside += L".uninstalled-" + std::to_wstring(GetCurrentProcessId());
+    // `update`'s naming too (64a): `<name>.<why>-<pid>`.
+    const std::filesystem::path aside = aside_name(path, "uninstalled");
     if (MoveFileExW(path.c_str(), aside.c_str(), 0) == 0) {
         out.error = "Windows cannot delete a running program, and it could not be renamed aside: " +
                     windows_error(GetLastError()).message();
@@ -504,6 +504,129 @@ OwnBinaryRemoval delete_or_rename_own_binary(const std::filesystem::path& path) 
     out.outcome = OwnBinaryOutcome::Removed;
     return out;
 #endif
+}
+
+std::filesystem::path aside_name(const std::filesystem::path& path, std::string_view why) {
+    std::filesystem::path aside = path;
+    aside += "." + std::string{why} + "-" + std::to_string(current_process_id());
+    return aside;
+}
+
+BinaryReplacement replace_binary(const std::filesystem::path& installed,
+                                 const std::filesystem::path& staged) {
+    BinaryReplacement out;
+    // Written beside it first -- the same folder, so the rename that makes
+    // it the binary never crosses a file system -- and executable before it
+    // has the binary's name.
+    const std::filesystem::path copy = aside_name(installed, "update");
+    std::error_code code;
+    std::filesystem::remove(copy, code);
+    if (!std::filesystem::copy_file(staged, copy, code) || code) {
+        out.error = "could not write " + copy.string() + ": " +
+                    (code ? code.message() : std::string{"the copy failed"});
+        std::filesystem::remove(copy, code);
+        return out;
+    }
+    const auto discard = [&copy]() {
+        std::error_code ignored;
+        std::filesystem::remove(copy, ignored);
+    };
+#if defined(_WIN32)
+    // Windows will not replace a running image, but lets it be renamed in its
+    // own folder: the running one aside, then the copy into its name.
+    const std::filesystem::path aside = aside_name(installed, "updated");
+    if (MoveFileExW(installed.c_str(), aside.c_str(), 0) == 0) {
+        const DWORD refused = GetLastError();
+        if (!nothing_there(refused)) {
+            out.error = "could not rename " + installed.string() +
+                        " aside: " + windows_error(refused).message();
+            discard();
+            return out;
+        }
+    } else {
+        out.aside = aside;
+    }
+    if (MoveFileExW(copy.c_str(), installed.c_str(), MOVEFILE_REPLACE_EXISTING) == 0) {
+        out.error = "could not put the new binary at " + installed.string() + ": " +
+                    windows_error(GetLastError()).message();
+        if (!out.aside.empty()) {
+            (void)MoveFileExW(aside.c_str(), installed.c_str(), 0);  // back as it was
+            out.aside.clear();
+        }
+        discard();
+        return out;
+    }
+#else
+    using std::filesystem::perms;
+    std::filesystem::permissions(copy,
+                                 perms::owner_all | perms::group_read | perms::group_exec |
+                                     perms::others_read | perms::others_exec,
+                                 code);
+    if (code) {
+        out.error = "could not make " + copy.string() + " executable: " + code.message();
+        discard();
+        return out;
+    }
+    // One rename over the name: a running process keeps the inode it runs.
+    std::filesystem::rename(copy, installed, code);
+    if (code) {
+        out.error = "could not put the new binary at " + installed.string() + ": " + code.message();
+        discard();
+        return out;
+    }
+#endif
+    out.ok = true;
+    return out;
+}
+
+std::vector<std::filesystem::path> remove_replaced_binaries(
+    const std::filesystem::path& installed) {
+    std::vector<std::filesystem::path> removed;
+    if (installed.empty() || installed.filename().empty()) {
+        return removed;
+    }
+    const std::string prefix = installed.filename().string() + ".updated-";
+    const std::string own = std::to_string(current_process_id());
+    std::error_code code;
+    std::filesystem::directory_iterator entries{installed.parent_path(), code};
+    if (code) {
+        return removed;
+    }
+    std::vector<std::filesystem::path> candidates;
+    for (const std::filesystem::directory_entry& entry : entries) {
+        const std::string name = entry.path().filename().string();
+        if (!name.starts_with(prefix)) {
+            continue;
+        }
+        const std::string pid = name.substr(prefix.size());
+        if (pid.empty() || pid == own || pid.find_first_not_of("0123456789") != std::string::npos) {
+            continue;
+        }
+        candidates.push_back(entry.path());
+    }
+    for (const std::filesystem::path& candidate : candidates) {
+        // One still running refuses, and waits for the run after.
+        if (std::filesystem::remove(candidate, code) && !code) {
+            removed.push_back(candidate);
+        }
+    }
+    return removed;
+}
+
+bool directory_writable(const std::filesystem::path& dir, std::string& error) {
+    const std::filesystem::path probe =
+        dir / (".apogee-write-probe-" + std::to_string(current_process_id()));
+    bool exists = false;
+    if (!create_exclusive_file(probe, "", exists)) {
+        if (!exists) {
+            error = dir.string() + " is not a folder this user can write";
+            return false;
+        }
+    }
+    std::error_code code;
+    std::filesystem::remove(probe, code);
+    error.clear();
+    return true;
 }
 
 LocalDate local_date(std::chrono::system_clock::time_point when) {

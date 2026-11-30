@@ -88,6 +88,11 @@ TEST_CASE("the presets are three: code-exec and xcode registrable, self for othe
     CHECK(preset("code-exec").refusal.empty());
     CHECK(preset("code-exec").server_name == "code");
     CHECK(preset("code-exec").provides == "run_python, write_input");
+    // 58c: only self has a coding host's entry, served by the knowledge
+    // profile.
+    CHECK(preset("self").coding_host_profile == "knowledge");
+    CHECK(preset("code-exec").coding_host_profile.empty());
+    CHECK(preset("xcode").coding_host_profile.empty());
     CHECK_FALSE(preset("self").refusal.empty());
     CHECK(apogee::operations::find_mcp_preset("nope") == nullptr);
     // Every preset says how to try it, as JSON `mcp test` takes.
@@ -142,9 +147,17 @@ TEST_CASE("self resolves to this binary's mcp serve and is refused into Apogee",
     CHECK(resolution.args == std::vector<std::string>{"mcp", "serve"});
     CHECK(apogee::operations::mcp_host_entry(resolution) ==
           nlohmann::json{{"command", "/opt/apogee/bin/apogee"}, {"args", {"mcp", "serve"}}});
+    // 58c: the coding host's entry is the same server with the profile.
+    CHECK(apogee::operations::mcp_coding_host_entry(preset("self"), resolution) ==
+          nlohmann::json{{"command", "/opt/apogee/bin/apogee"},
+                         {"args", {"mcp", "serve", "--profile", "knowledge"}}});
     CHECK_THAT(
         std::string{preset("self").provides},
         ContainsSubstring("models_list, models_status, train_status, train_versions, check"));
+    // 58b's reads, named beside them.
+    CHECK_THAT(std::string{preset("self").provides},
+               ContainsSubstring("the graph and knowledge reads: list_graphs, graph_stats, "
+                                 "graph_report, knowledge_list, knowledge_info, knowledge_query"));
     // The circularity, said.
     CHECK_THAT(refusal_of("self", machine.host()),
                ContainsSubstring("registered into Apogee it would serve Apogee the tools it "
@@ -240,6 +253,14 @@ TEST_CASE("the presets document says each preset's facts and where it stands her
               {"server", {{"command", "/opt/apogee/bin/apogee"}, {"args", {"mcp", "serve"}}}}});
     CHECK_FALSE(code.contains("note"));
     CHECK_FALSE(self.contains("note"));
+    // 58c: beside the full entry, the coding host's -- the same command and
+    // arguments with the knowledge profile -- on self alone.
+    CHECK(self["coding_host_entry"] ==
+          nlohmann::json{{"name", "apogee"},
+                         {"server",
+                          {{"command", "/opt/apogee/bin/apogee"},
+                           {"args", {"mcp", "serve", "--profile", "knowledge"}}}}});
+    CHECK_FALSE(code.contains("coding_host_entry"));
     // 56d: Xcode's bridge, with what Apogee cannot see in its note.
     const nlohmann::json& xcode = unseeded["data"][2];
     CHECK(xcode["name"] == "xcode");
@@ -247,6 +268,7 @@ TEST_CASE("the presets document says each preset's facts and where it stands her
     CHECK(xcode["register"] == "apogee mcp create xcode --from xcode");
     CHECK(xcode["args"] == nlohmann::json::array({"mcpbridge"}));
     CHECK(xcode["note"] == std::string{preset("xcode").note});
+    CHECK_FALSE(xcode.contains("coding_host_entry"));
 
     machine.seed();
     machine.make_venv();

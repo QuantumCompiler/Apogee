@@ -29,6 +29,7 @@
 #include "contracts/config_edit.h"
 #include "contracts/errors.h"
 #include "contracts/paths.h"
+#include "contracts/suggested_command.h"
 #include "harness/harness.h"
 #include "machine/json_reporter.h"
 #include "operations/suites.h"
@@ -392,8 +393,14 @@ void bind_create(CLI::App& parent, const RootContext& context) {
         std::cout << (result.replaced ? "replaced" : "created") << " symphony '" << result.name
                   << "' (" << symphony::role_chain(spec) << ")\n"
                   << "  config: " << result.config_path.string() << "\n\n"
-                  << "Play it:  apogee symphonies play " << result.name << " --input \"…\"\n"
-                  << "Edit it:  apogee symphonies edit " << result.name << "\n";
+                  << "Play it:  "
+                  << harness::render({.verbs = {"symphonies", "play"},
+                                      .parts = {harness::operand(result.name),
+                                                harness::option_placeholder("--input", "\"…\"")}})
+                  << "\nEdit it:  "
+                  << harness::render({.verbs = {"symphonies", "edit"},
+                                      .parts = {harness::operand(result.name)}})
+                  << "\n";
     });
 }
 
@@ -482,8 +489,10 @@ void bind_edit(CLI::App& parent, const RootContext& context) {
                       scratch.string());
         }
         if (edited.name != definition.spec.name) {
-            fail_user("'edit' does not rename -- make '" + edited.name + "' with 'apogee " +
-                      "symphonies create " + edited.name + " --from " + scratch.string() +
+            fail_user("'edit' does not rename -- make '" + edited.name + "' with '" +
+                      harness::render({.verbs = {"symphonies", "create"},
+                                       .parts = {harness::operand(edited.name),
+                                                 harness::option("--from", scratch.string())}}) +
                       "' (the edit is kept there), then delete '" + definition.spec.name + "'");
         }
         try {
@@ -501,7 +510,9 @@ void bind_edit(CLI::App& parent, const RootContext& context) {
                       << config_path.string() << ", standing in for the "
                       << (definition.source == symphony::Source::Shipped ? "shipped starter"
                                                                          : "spec file")
-                      << " of its name ('apogee symphonies delete " << edited.name
+                      << " of its name ('"
+                      << harness::render({.verbs = {"symphonies", "delete"},
+                                          .parts = {harness::operand(edited.name)}})
                       << "' brings that back)\n";
         }
     });
@@ -518,30 +529,32 @@ void bind_delete(CLI::App& parent, const RootContext& context) {
     cmd->callback([&context, name]() {
         const std::filesystem::path config_path = config_path_for(context);
         const harness::Config config = load(config_path);
-        if (config.find_symphony(*name) == nullptr) {
-            const symphony::Found found =
-                symphony::find_definition(config, symphonies_dir_for(config_path), *name);
-            if (found.definition.has_value() &&
-                found.definition->source == symphony::Source::Shipped) {
-                fail_user("'" + *name +
-                          "' is a shipped starter, with no config entry to delete -- it stays");
-            }
-            if (found.definition.has_value() && !found.definition->path.empty()) {
-                fail_user("'" + *name + "' is a spec file, with no config entry to delete -- " +
-                          "remove " + found.definition->path.string() + " yourself");
-            }
+        // Found as `show` finds it -- trimmed, folded (CLI-M53) -- and a
+        // config entry deleted, said and looked up again by its own key.
+        const symphony::Found found =
+            symphony::find_definition(config, symphonies_dir_for(config_path), *name);
+        if (found.definition.has_value() && found.definition->source == symphony::Source::Shipped) {
+            fail_user("'" + *name +
+                      "' is a shipped starter, with no config entry to delete -- it stays");
+        }
+        if (found.definition.has_value() && !found.definition->path.empty()) {
+            fail_user("'" + *name + "' is a spec file, with no config entry to delete -- " +
+                      "remove " + found.definition->path.string() + " yourself");
+        }
+        if (!found.definition.has_value()) {
             fail_user(found.error.empty() ? "no symphony named '" + *name + "'" : found.error);
         }
+        const std::string key = found.definition->spec.name;
         try {
             harness::edit_config_file(config_path, [&](std::string_view content) {
-                return harness::delete_symphony(content, *name);
+                return harness::delete_symphony(content, key);
             });
         } catch (const std::exception& e) {
             fail_user(e.what());
         }
-        std::cout << "removed symphony '" << *name << "' from " << config_path.string() << "\n";
+        std::cout << "removed symphony '" << key << "' from " << config_path.string() << "\n";
         const symphony::Found remains =
-            symphony::find_definition(load(config_path), symphonies_dir_for(config_path), *name);
+            symphony::find_definition(load(config_path), symphonies_dir_for(config_path), key);
         if (remains.definition.has_value()) {
             std::cout << "the " << symphony::to_string(remains.definition->source)
                       << " symphony of that name plays again\n";
@@ -606,8 +619,9 @@ void build_members(harness::Harness& harness, const harness::Config& config,
     const backends::BuildResult built = backends::build_providers(harness, build_options);
     if (built.constructed_count() == 0) {
         std::string message = "no usable backend is configured";
-        message += built.skipped_summary().empty() ? " (add one with 'apogee config add-backend')"
-                                                   : " -- " + built.skipped_summary();
+        message += built.skipped_summary().empty()
+                       ? " (add one with '" + harness::printed_program() + " config add-backend')"
+                       : " -- " + built.skipped_summary();
         fail_user(message);
     }
     // A suite member naming nothing, or one that did not start (57d), is
@@ -753,12 +767,16 @@ std::vector<std::string> symphony_list_lines(const symphony::Catalog& catalog) {
                                    padded("SOURCE", kSourceColumn) + "DESCRIPTION"};
     for (const symphony::Definition& definition : catalog.definitions) {
         const std::vector<std::string> problems = symphony::validate(definition.spec, catalog);
-        lines.push_back(padded(definition.spec.name, kNameColumn) +
-                        padded(symphony::role_chain(definition.spec), kStagesColumn) +
-                        padded(source_label(definition), kSourceColumn) +
-                        (problems.empty() ? definition.spec.description
-                                          : "cannot be played -- 'apogee symphonies show " +
-                                                definition.spec.name + "' says why"));
+        lines.push_back(
+            padded(definition.spec.name, kNameColumn) +
+            padded(symphony::role_chain(definition.spec), kStagesColumn) +
+            padded(source_label(definition), kSourceColumn) +
+            (problems.empty()
+                 ? definition.spec.description
+                 : "cannot be played -- '" +
+                       harness::render({.verbs = {"symphonies", "show"},
+                                        .parts = {harness::operand(definition.spec.name)}}) +
+                       "' says why"));
     }
     return lines;
 }

@@ -60,7 +60,7 @@ Decisions taken while building, for veto:
 
 - [x] **Infrastructure `process`**: a child held by its three pipes and nothing else (`RunningChild`, `ProcessSpawner` over Foundation's `Process`):
   - stdout framed into lines by `LineFramer` -- a line cut across reads comes out whole, UTF-8 decoded only once whole, bytes that are not UTF-8 become U+FFFD (the CLI's own mending);
-  - stderr captured into an 8 KiB `BoundedTail`, never shown, its last line what a failure says;
+  - stderr captured into an 8 KiB `BoundedTail`, never shown, its last line what a failure says *(revised 2026-11-26 by [M22](#2026-11-26--jobs-notes-reach-the-person-maintenance-item-m22-a-jobs-notes-reach-the-person): still never shown raw, but a supervised job frames its stderr into lines as well, opt-in, and a successful run's `apogee <verb>: …` notes are shown word for word on its place's card)*;
   - a write to a child that stopped reading is an error, never a SIGPIPE that ends the app (`F_SETNOSIGPIPE` on the pipe);
   - `terminate` and `kill` left to the caller's escalation; the exit awaited with its reason (`exited` or `signalled`);
   - `capture`: a one-shot run whole, its input closed, stopped past its time (SIGTERM, SIGKILL two seconds later) or its stdout limit.
@@ -656,7 +656,7 @@ Decisions taken (2026-11-21), each for veto:
 - **The fallback recognizes the busy line's step words only** (the doc's default), case-blind, and says "working" otherwise; nothing decides on them.
 - **Resume runs the command the CLI names** in its notice, exactly: it is the command a person would copy from the terminal, and the app shows it before it runs. Where none is named, "Run again" runs the same pull, whose finished steps the CLI skips.
 - **No `--yes`** on a pull: the unrunnable-architecture warning stops it as the CLI decides, and its words say so; the person can type the flag.
-- **The busy line is sampled from the stderr tail** (every 250 ms) rather than streaming stderr: the tail is already kept, and the line is display-only.
+- **The busy line is sampled from the stderr tail** (every 250 ms) rather than streaming stderr: the tail is already kept, and the line is display-only. *(Revised 2026-11-26 by [M22](#2026-11-26--jobs-notes-reach-the-person-maintenance-item-m22-a-jobs-notes-reach-the-person): the busy line is still the tail's 250 ms sample, display-only, but the job now also reads its stderr as lines for the notes of a run that succeeded, which a tail can lose from its head.)*
 
 **Verified.** `scripts/build.sh test`: every case passes (190 in the gate's run), no Swift warning, the layering check holding `BusinessJobs` (Business over Infrastructure and Data; `PresentationModels` and `PresentationApp` reaching it, the app embedding it). New: the stream's events typed and the unknown kept; a streamed pull's fold (stages, bytes and fraction, a new stage's bytes reset, documents, done); stopped and failed (the stage marked, the stream's words kept over stderr's, the resume command read from a notice, stderr's last line when the stream said nothing); a real child through `JobStarter` -- prose lines and a busy line without the stream, Stop as an interrupt a script traps (exit 130 after its `error` line), a binary that will not start; an interrupt's signal on a real `sleep`; the downloads view-model -- the form's argv, a streamed pull with its library read-back, the fallback's step words and degrade, Stop then Run again then a named resume run as typed (no stream flag on `models quantize`), nothing without a binary. **Drawn offscreen**: the Downloads tab with the form (levels and the command), a running pull at 3.2 GB of 9.8 GB on its second file, and a stopped one with Run models convert…, as the design draws them. Bare `lib/scripts/cicd.sh --test`: its first run failed one of this item's own new tests -- the Stop test interrupted its fake run after a fixed 300 ms, before the script had set its trap under the suite's load (the end came as SIGINT, not the script's exit 130); the test now stops the run once its first line is out, three runs of the suite were green, and the gate's second run passed: the CLI's 3593 tests (the two usual skips) and the app's 182 cases.
 
@@ -974,7 +974,7 @@ Every screen stays a machine-mode client of the binary, tested hermetically.
 **Decisions made while building** (2026-10-20, each recorded for veto):
 - **The console is an overlay sheet on ⇧⌘K** (the open call's default: a global sheet on a key, keyboard-first). ⇧⌘K was free in the design's list.
 - **Completion runs through `CommandRunning`'s one-shot command**, a bounded run per Tab, rather than growing the jobs core. Completion is no long job and needs no supervision.
-- **Stderr is kept at the end and shown live as the busy line.** The jobs core reads stderr as a bounded tail, and the console prints it whole when the run ends, in the CLI's words.
+- **Stderr is kept at the end and shown live as the busy line.** The jobs core reads stderr as a bounded tail, and the console prints it whole when the run ends, in the CLI's words. *(Revised 2026-11-26 by [M22](#2026-11-26--jobs-notes-reach-the-person-maintenance-item-m22-a-jobs-notes-reach-the-person): the jobs core also reads a job's stderr as lines for its notes. The console still prints the tail, and showing its notes is the follow-up every done path shares.)*
 - **The board's transcript is the binary's own output**: `models list` over a scratch store, and the completion `apogee __complete models ""` answers. The design never invents a CLI word.
 
 **Verified.**
@@ -1426,6 +1426,21 @@ The convert sheet wrote `-t 8bit --register-with 4bit`, where since the CLI's M1
 - Bare `lib/scripts/cicd.sh --test`: green. The CLI's 3,614 tests passed, and the app's 342 cases, with no Swift warning.
 
 **For the user:** the installed `apogee` predates M20, so until it is reinstalled (`make install`) the app offers both conversions as before, and the CLI's own refusal answers.
+
+### 2026-11-28 — `update` is a carve-out, as the shell's row is (from CLI-64a)
+
+**Why.** The CLI's 64a adds `apogee update`, which replaces the running binary and repairs the install it stands on, and carves it out of the full-screen shell (`tui_parity.cpp`'s `kRefusals`). The app's parity table is held to that set (`ParityTests.refusalSetIsTheExecLines` reads it) and to the binary's command words, so the day the CLI gained `update` the app's suite would fail until it was classified.
+
+- [x] **The row.** `ParityTable` gains `CommandPlace("update", .carvedOut(...))` after `uninstall`: "replaces the binary the app runs and repairs the install it stands on -- the app never updates the binary it runs; run it at a prompt, with the app closed". The console refuses it by that reason, as every carve-out.
+- [x] **The words.** `tests/presentation/shell/Fixtures/command-words.txt` refreshed by `scripts/refresh-parity-fixture.sh` against the branch's build-tree binary (`apogee 0.2.2`, `7d252ec1`) under `env -i` with a scratch home: 31 words, `update` the new one.
+
+Decisions (2026-11-28), for veto: **a carve-out, not a place.** The app drives the binary it found and never replaces it, as it never uninstalls it; the person updates at a prompt.
+
+**Verified.** Red first: with the fixture refreshed and no row, five `ParityTests` cases failed on `update` (the places law, the refusal set read from `tui_parity.cpp`, the law's teeth). With the row, the census pinned at five carve-outs and the refusal order at `… reset, uninstall, update`, the `PresentationShellTests` bundle passed whole.
+
+The whole suite, on the same tree with only the real-binary pass skipped (it runs the installed binary): **1,400 of 1,400** passed by the result bundle's count, no Swift warning.
+
+**Not done.** CI's macOS row, which runs on the release pull request.
 
 ## Milestone D — MLX kinds in the app
 
@@ -2107,7 +2122,7 @@ Probed on the branch's binary over a sandbox:
 - **The text sites beyond the document's list** (knowledge capture and query, collection search, graph explain) take `--` too: a node name can start with a dash, as Objective-C's `-[Foo bar]` does.
 - **Left as they were:**
   - option values, which the binary takes whole even when dash-leading;
-  - typed names in create, rename and targets, which the CLI validates;
+  - typed names in create, rename and targets, which the CLI validates *(revised by [M21](#2026-11-26--listed-name-reaches-the-verb-maintenance-item-m21-a-listed-name-reaches-the-verb-as-listed), 2026-11-26: most names are listed, not typed, and the parser refuses a dash-led one before the CLI's validation runs)*;
   - `mcp test`'s JSON, which never starts with a dash;
   - `config set` values;
   - `knowledge link`'s identifier.
@@ -2874,6 +2889,213 @@ Twenty-two of 35 new cases failed first. The rest pin the older binary and the d
 **Not done:**
 - No live pass of the app (M18 has not shipped).
 - The recorded `mock-actor.jsonl` predates the event; its next re-recording (`scripts/capture-fixture.sh`) will carry `tool_call` lines, which now decode, so `EventDecoderTests/recordedStream` stays green.
+
+### 2026-11-26 — `listed-name-reaches-the-verb` (maintenance item M21): a listed name reaches the verb as listed
+
+**Why.** The app lists what the CLI lists, and the CLI writes stores and datasets named `-x`, `-h`, `--graph` or ` sp` after `--` today; older configs and hand-edited JSONC keep backends named so. The app then acted on such a name by passing it before any `--`, and the CLI's parser (CLI11) read a dash-led one as an option before the verb ran. Measured 2026-11-26 against the built CLI in a sandbox:
+- a `-x` collection's page never loaded (`embed info -x` exits 106, "Run with --help for more information.");
+- deleting a dataset `-h` printed the verb's help with exit 0, which the app toasted as success, the dataset kept;
+- Ingest more… into ` sp` trimmed the name and wrote and registered a different store `sp`;
+- `config rename-backend -x <new>`, the way out the CLI's own edits point to, exited 106.
+
+This revises 4g's record, which left "typed names in create, rename and targets, which the CLI validates" before `--`: most names are read back from the CLI's listings, not typed, and for a dash-led one the CLI's validation never runs, because the parser refuses first. This item builds the seam and moves the rows where a person met harm; APP-M23 moves every other site.
+
+- [x] **`Argv.line(_:options:names:)`** (`business/reads/Argv.swift`): the command, then its typed options (`Argv.Option`: `.flag`, `.value`), then -- when there are names -- `--` and the names, so a line holds one end of options. An option the binary takes a following `--` as its own end is moved before the others: `endOfOptionsEaters`, by command, from the binary's recorded verdicts, never from the help's ` ...` (`agents create --mcp` shows one and eats nothing). `positionals(of:)` reads the words after `--`. `shown(_:)` renders the line a person types: options, then names, `--` only before a dash-led name, each word a shell would split or lose quoted. An option value that is itself `--` is written as one word, `--name=--`. `text`, `adding` and `options(of:)` stay.
+- [x] **Collections:** ingest, the two deletes, `embed info` and search put the collection after `--`. A name Ingest more… hands in is kept byte for byte while the field still holds it (`IngestForm.name`); typed text is trimmed. `ingest()` selects the name the line passed.
+- [x] **Graph:** the list is the binary's completion asked after `--` (`__complete graph stats -- ""`), every candidate kept as written, a description after its tab dropped, no name filtered for its dash. Stats, update, build, communities, both dedupes and delete put the graph after `--`. The option-value sites (query, explain, report, export) go through the builder with their lines unchanged. New graph runs `graph build --source <folder> --graph <name>`, since `--source` eats a following `--`.
+- [x] **Training:** a dataset's delete (`datasets delete --yes -- <name>`), create (`createArguments`) and synthesis put the name after `--`. The pipelines' completion fallback keeps its candidates as written.
+- [x] **Models, the Backends tab:** a rename (`Renaming.arguments(to:)`), `models info` (the details, the drafter read, an offered drafter), delete, remove, Unpair, a drafter paired from its base, a role (`RoleAssignment.arguments(pointingAt:)`) and the adapters edit put the backend after `--`. The adapters sheet's line names the backend once (`AdaptersForm.shown`).
+- [x] **The lines a person reads are the lines that run,** each from its argv with `Argv.shown`: the collection and record delete dialogs and the ingest sheet; the Graph delete, dedupe and New graph lines; Training's sheets and confirm dialog; the Backends tab's delete and remove dialogs, the pair, rename and adapters sheets, and the Unpair, Pair and adapters tooltips. The static builders behind them are `RecordsViewModel.deleteArguments`, `GraphViewModel.deleteArguments`, `dedupeArguments` and `buildArguments`, and `ModelsViewModel.deleteArguments`, `removeArguments` and `unpairArguments`.
+- [x] **Recorded from the built CLI** (`apogee 0.2.2`, `b83a533c`) over sandbox homes, `HOME` and `APOGEE_HOME` both scratch, the home written `/Users/someone`, a second run byte-identical:
+  - `argv-end-of-options-verdicts.txt` (61 lines): each candidate eater directly before `--` and earlier, every line this item builds with a dash-led name, and today's shapes refused;
+  - the dash-named stores' `embed list`, three `embed info`s and the Graph completion; a `-x` backend's `models list` and `models info`; the datasets' help and delete; the rename's output and the delete-backend refusal;
+  - the store-command verdicts' three rename lines again in the new order, through `refresh-store-commands-fixture.sh` run from a scratch copy with the built binary, the other 160 unchanged;
+  - the drafter-pairing verdicts: 3b's and M5's sandbox rebuilt from the CLI's own test configs (`tests/support/draft_head_configs.h`) and a placeholder mlx-vlm environment reproduced all seven recorded verdicts byte for byte. The base side's lines were then recorded in the new order: the two pairings, the refused cross-width pairing and Unpair. The file holds 9 lines, the store side's five unchanged.
+
+Decisions (2026-11-26), each for veto:
+- **The recorded decisions:** specced from the CLI's M45/M46 investigation and a sandboxed investigation with two skeptics and a critic; maintenance, as M21, ungated, gating M23; split three ways (this seam and the reachable rows, M22's job notes, M23's every other site); no CLI change, since `--` reads the same on every shipped binary and `graph build --graph` exists since v0.1.4.
+- **The document's five defaults, taken as stated:** no app-side check of typed names; a listed name passed and selected byte for byte, only typed text trimmed (a listed name edited in the sheet counts as typed), the Graph list's trim gone too; the dialogs show `Argv.shown`, `--` only before a dash-led name; the Graph list's `--` ask does not wait for CLI-M45; a CLI refusal after `--` is enough for the config entries it refuses.
+- **`Argv.shown` quotes what a shell would split or lose** *(flagged; the document left quoting open)*. An empty word is shown as `""`. Whitespace, quotes, `$`, globs, operators, `#`, `~`, zsh's `^` and a leading `=` go in single quotes. The review checked the quoting round-trips through `sh`, `bash` and `zsh`.
+- **The eater set is keyed by command** (`embed delete --source` takes one value; `graph build --source` eats). It holds APP-M23's eaters too, so that item inherits a complete set: `graph build --source`/`--lang`, `models convert --register-with`, `review targets add --skills`, `mcp create --args` and `video generate --lora`. A line whose only options eat has no safe order. That is documented and pinned by a test: the caller names the thing another way.
+- **An option value that is itself `--` is written as `--name=--`** *(found in review: a graph named `--`, now listed, broke `adding`)*. Probed: the verb reads `--` as the name.
+- **Every line these rows show comes from their argv,** beyond the document's list, since each would otherwise show the old order. Graph's option-value sites and the offered drafter's `models info` moved too, so Graph and the Backends tab keep no hand-ordered array; neither is on APP-M23's list. `DeletePlan`'s plan read stays APP-M23's, as its Evidence lists, so Delete… on a `-x` backend still stops at the plan read until then.
+- **New graph's monitor label reads `apogee graph build`.** `ChildRegistry`'s label stops at the first option, and the label is APP-M23's to build from `Argv.shown`.
+- **The previews answer a `models info` read after `--` too** (`ModelsPreviews.afterEnd`): the Backends tab and Stored weights share preview homes, and only the Backends tab moved. The review found one details preview over the store's home reading nothing, and it was fixed.
+- **`CollectionsViewModelTests/ingest` waits for its read-back.** Its moved expectation inherited a race under load, the one M20's record names, and it failed 2 of 10 iterations before the change and none after.
+- **The recording scripts stay in the scratchpad.** APP-M23 brings the refresh paths: a verdict sweep, the drafter verdicts' refresh, and the store script taking the binary as a required argument with `HOME` set.
+
+**Verified.**
+- **Red first.** Each new suite was run on the code before its change and failed: Collections 7 of 8 (only the listing passed), Graph 6 of 6, and Training, Models and `Argv` on the missing API.
+- **35 new cases** (Swift Testing, hermetic). A name before `--` is scripted to answer CLI11's refusal (exit 106, or the verb's help), and after `--` to answer the recorded document.
+  - `ArgvTests` +7: order and one `--`, eaters moved, a value that is `--`, positionals, `shown`, the eater table equal to the one the recorded verdicts derive, today's shape refused.
+  - `CollectionNamesTests` 9: the list byte for byte; `-x`, `--graph` and `-h` pages load; search; Ingest more… into `-x` and into ` sp`; deletes and the dialog line; a typed name trimmed.
+  - `GraphNamesTests` 7: the completion after `--` and kept as written; a description dropped; choose; every act after `--`; update; the shown lines; New graph and the CLI's refusal of `-g` in its words.
+  - `DatasetNamesTests` 4: `-h`'s delete toasts `removed.`; create; synth; the candidates.
+  - `BackendNamesTests` 7: the rename reaches the verb; the details load; a refusal in the CLI's words; delete, unpair and roles; the dialog lines; the adapters line; pairing.
+  - `KnowledgeViewModelTests` +1: the record delete's line.
+  - Every existing expectation that pinned an M21 line moved to the new order, in Knowledge, Graph, Training, Models and the app's `ChildrenSeenTests`. `StoreJobsTests.pinned` reads `Argv.options(of:)`.
+- **Repeat runs:** the new suites and the Knowledge bundle, 10 iterations, every new case passing each time. The two Knowledge flakes M20 recorded showed there (`CollectionsViewModelTests/ingest` 2 of 10, `RecordsViewModelTests/capture` 1 of 10); the first is fixed above, and the second is untouched by this item.
+- **The review** (a fresh reviewer over the working tree): no critical finding. Its important one (the store-home preview) and its minor ones (a value that is `--`, the `=` and `^` quoting, the tooltips, the rename sheet's line, `--graph`'s page, New graph's blank-name line) were fixed; the monitor label is recorded above.
+- **The gate** (`lib/scripts/cicd.sh --test`, run alone, on the final code): green. The CLI's 4,575 of 4,575 tests passed, two skipped as at the run's baseline (no `pdftotext`; the write guard's extended attributes). The macOS app's Release build was signed ad hoc and verified, then **1,312 of 1,312** cases passed by the result bundle's `totalTestCount` (1,277 before; 35 new), none skipped. `RealBinaryTests` ran against the installed binary in a throwaway `APOGEE_HOME`. The layering check held, and the log holds no Swift warning. Xcode, open on this Mac, re-saved one line of `project.pbxproj` during the run (the product reference renamed "Apogee Dev.app"): not this item's, and restored to the committed text.
+
+**Not done.**
+- **The user's look** (optional): on "Apogee Dev" (`lib/src/darwin/scripts/build.sh open`, driving `apogee-dev`), over a home holding a `-x` store (`apogee-dev embed ingest -- -x <file>`), select it: the page draws, and Delete… removes it. No app was launched in this run.
+- **Every other site, the layering rule and the verdict sweep** are APP-M23's, now unblocked.
+- **The design prototype's mirrors** of the Collections argv (`CollectionsViewModel.ts`) are a design follow-up, as the item's Out of scope says.
+- **Not run:** CI's rows, which wait for a push.
+
+### 2026-11-26 — `jobs-notes-reach-the-person` (maintenance item M22): a job's notes reach the person
+
+**Why.** When a job exits 0, the app showed one stdout line and never read stderr. The CLI says what a person must know about a finished run on stderr, in its house voice (`apogee <verb>: …`), and keeps the exit at 0 by design. Measured 2026-11-26 against the built CLI in sandbox homes:
+- `embed ingest -- 'my notes' …` exits 0 with stdout `1 file(s), 1 chunk(s)` and stderr `apogee embed: could not register 'my notes' in config -- …`. The config is untouched, so the collection forgets its chunking. The app toasted the stdout line and dropped the note.
+- `graph build -- 'my notes'` says `could not register` and `could not set graph.enabled on 'my notes'`, so retrieval won't use the graph. A config-less home's ingest says `not registered in config -- … cannot open config file`. A capture in a validating suite says `apogee knowledge: validated by utility (checker): the record agrees with its source`.
+- Even the 8 KiB stderr tail lost a note: a 150-file `embed ingest --graph` writes 9622 bytes in 153 lines, with notes at lines 1, 152 and 153, and its tail starts mid-line (`xt (file 21/150, chunk 21/150)`), the first note gone.
+
+This revises three records. 1b's stderr "never shown" (above) and 1i's "the busy line is sampled from the stderr tail" still hold for every child, but a supervised job now also reads its stderr as lines for its notes. 2b's "the jobs core reads stderr as a bounded tail" is the same: the console's tail is unchanged, and its job also carries notes it does not show yet.
+
+- [x] **Infrastructure: stderr as lines, opt-in.** `ChildCommand.framesErrors` (false unless asked) asks for `RunningChild.errorLines`, an `AsyncStream<String>` that is `nil` for every child that doesn't ask, through a protocol-extension default. `ProcessSpawner` then frames stderr with a second `LineFramer`, beside the unchanged tail. Each line is cut at `errorLineLimit` (4 KiB, `LineFramer(maxLine:)`: the first bytes kept, the rest up to the newline dropped). Lines are said under the child's lock, and `closeErrors()` says the last unended line and finishes the stream before the exit's waiters resume, the failsafe path included. `BoundedTail.cut` says bytes were dropped. Every other child -- sessions, reads, commands, version probes -- behaves byte for byte as before.
+- [x] **Business: `JobNotes`** (`business/jobs/JobNotes.swift`). `isNote(_:)` is `apogee`, then one or more lowercase words (a letter first, then letters, digits, `-` or `_`), each after one space, then `: `. It is never the verb-less `apogee: …` line (Settings › Health shows it) and never `[tag] …` narration. The value keeps the first 20 notes in order, word for word, and `more` counts the rest; `shown` adds one line counting them. `init(in:)` reads a tail, skipping a cut first line, since a fragment is never a note. `SupervisedJob.start` sets `framesErrors`; a task collects notes from the lines as they come, and `pump` awaits it before `.ended`. `JobEnd.notes` comes through `init(…, notes: JobNotes? = nil)`, resolved in the body as `notes ?? JobNotes(in: stderrTail)`, so the 64 `JobEnd(` call sites and the scripted children keep compiling and fold their tails. `JobProgress.notes` is set only when the status becomes `.done`. A failure's words are still stderr's last line, and a stop keeps none.
+- [x] **`styles`' said-card** (`styles/Components/SaidCard.swift`, `SaidCard(title:lines:dismiss:)`). Models' `DeleteNarrationCard` is promoted here (ADR 0002): a title, every line as printed in secondary text in the code font on the code background (never a warning colour), and Dismiss, with a styles preview. Models draws its narration on it unchanged, and its five narration previews moved to `StoreView.swift`.
+- [x] **Collections:** an ingest that succeeded keeps `doneNotes` (`DoneNotes`: its collection and its notes) on that collection's page, titled "What the ingest said". The toast stays stdout's first line. The card clears on Dismiss, the next ingest, another collection chosen, or a refresh that drops the selection. A failure is the alert, as before, with no card.
+- [x] **Records:** a capture's or a reindex's notes stand above the list ("What the capture said", "What the reindex said"), cleared on Dismiss or the next run. The toast is unchanged (`Captured kr-…`).
+- [x] **Graph:** a build, update, communities or merge keeps `doneNotes` for the graph it ran on, under the header ("What the rebuild said", "What the build said", "What finding communities said", "What the merge said"). It is kept apart from the run's toast and a dropped node's. It is shown while its graph is the one chosen, and clears on Dismiss, the next run, `choose(_:)` of another graph, or a read that no longer lists its graph, never on a node's selection. A graph chosen while the run goes keeps the notes for the run's graph, shown once that graph is chosen again. `PresentationGraph` now depends on `InfrastructureProcess`, as Knowledge does, so its previews can end a recorded run.
+- [x] **Named previews:** "Collections after an ingest that left a note", "Records after a capture that left a note", "A rebuild that left a note", and the said-card's own. Each is over the recordings, copied byte for byte into the modules' `PreviewDocuments`, with a preview job that ends (`recordedRun`).
+- [x] **The design drew it first** (`lib/design/prototype/`, as M11 and M12 drew theirs; no design-queue sibling):
+  - `business/jobs/JobNotes.ts` mirrors the rule, `JobEnd.notes` and `JobProgress.notes`;
+  - `BoundedTail.cut`, and the stand-in's `ReplayRules.errors`, stderr as lines, as the Mac's supervisor frames them;
+  - the said-card is promoted (`styles/Components/SaidCard.tsx`, its preview `styles/Previews/SaidCard.preview.tsx`), with Models on it;
+  - Collections' ingest and Records' capture are ported from toast stubs to supervised runs over the stand-in (`runIngest`, `runCapture`, with the Mac's run line). The header's Ingest… and Capture… still say the old sheet toasts, since the sheets are a follow-up;
+  - Graph keeps its notes;
+  - three presets read the recordings: `knowledge:ingested-with-a-note`, `knowledge:captured-with-a-note` and `graph:built-with-a-note`, each with its gallery frame and named preview;
+  - the contract board gains a ready KNOWLEDGE row and a ready CODE GRAPH row for a finished run's notes (89 ready);
+  - `lib/design/main.html` is rebuilt.
+- [x] **Recorded from the built CLI** (`apogee 0.2.2`, `b83a533c`) over sandbox homes (`HOME` and `APOGEE_HOME` both scratch, `env -i`, stdin `/dev/null`, mock backends), the home written `/Users/someone`. They are committed to `tests/business/jobs/Fixtures/` as `.out`, `.err` and `.exit`, and a second run was byte-identical but for the capture's record ids:
+  - notes that survive CLI-M46: `embed-ingest-no-config` (`c6`), `graph-build-source-gone` (`c4b`: New graph's line over a graph whose second tree is gone), `knowledge-capture-validated` (`c2`);
+  - the collection-name class: `embed-ingest-unregistrable` (`c1`), `graph-build-unregistrable` (`c7`), `knowledge-capture-unregistrable` (`c8`);
+  - the long run `embed-ingest-graph-many` (`c5`), exactly as the investigation measured it: 9622 bytes, 153 lines, notes at 1, 152 and 153;
+  - guards: `embed-ingest-registered` (`c1b`), `embed-ingest-legacy-yaml` (`c3`, the verb-less line alone) and `graph-update-source-gone` (`c4`, the stdout remainder that CLI-M58 moves);
+  - a failure: `embed-ingest-no-config-graph` (`c6b`, exit 1);
+  - read back in the same sandboxes, for the previews, tests and presets: `embed-list-my-notes.json`, `embed-info-my-notes.json`, `graph-stats-my-notes.json`, `graph-report-my-notes.json`, `graph-explain-my-notes.json` and `knowledge-list-validated.json`.
+
+Decisions (2026-11-26), each for veto:
+- **The recorded decisions:** specced from CLI-M46's Out of scope, a sandboxed investigation, two skeptics and a critic. It is maintenance, as M22, beside M21 and built after it, with no gate. The design draws it here. Warnings on stdout go to the CLI (CLI-M58, M59, M60), and CLI-M58 waits on this item.
+- **The document's seven defaults, taken as stated:**
+  - a note is the house shape on a run that exited 0, word for word and in order, the first 20 with a count, never `apogee: ` or `[tag] …`;
+  - notes go on a card on the place's page, the promoted narration card, neutral, with the toast still the outcome line;
+  - stderr is read as lines in Infrastructure, opt-in for supervised jobs alone, each line capped, the tail and the busy sampler kept;
+  - a failed run shows no notes;
+  - the card is on Collections, Records and Graph, and the other done paths are a follow-up;
+  - stdout warnings are not covered (the CLI's M58);
+  - nothing waits on CLI-M45 or CLI-M46.
+- **The house prefix is relied on, unpinned.** The CLI writes `apogee <verb>: ` as a string literal at each site (`embed.cpp`, `graph.cpp`, `knowledge.cpp`), partly pinned by its tests (`suites_e2e.sh`) and documented nowhere. The app already decides on it at `RuntimeInstall` (an install's `apogee ` lines) and `RecordsViewModel.neverCaptured`. The rule keys on the shape, never the words: the same `graph.enabled` note reads differently in two homes (`c7`, `c5`).
+- **"Lowercase words" take digits, `-` and `_` after a letter** *(the item's build)*, so `apogee set-default: …` and `apogee mcp serve: …` are notes. Two spaces, a capital, a missing space after the colon, or an indent make no note.
+- **The line cap is 4 KiB** (`ProcessSpawner.errorLineLimit`) *(the item's build)*: past any note the CLI writes, and bounding a runaway line.
+- **The cards' titles are the app's words** *(the item's build)*: "What the ingest said", "What the capture said", "What the reindex said", "What the rebuild said", "What the build said", "What finding communities said" and "What the merge said". Past 20 notes, one line reads "… and N more notes".
+- **A card belongs to its place's subject** *(the item's build)*. Collections draws it only on its collection's page. Graph keeps it for the run's graph, through the same graph chosen again and through a graph chosen while the run went, and drops it when another is chosen or its graph leaves the list (found in review: a choice made mid-run first lost the notes). Records names no selection, so only Dismiss and the next run clear it.
+- **`PresentationGraph` depends on `InfrastructureProcess`** *(the item's build)*: its previews end a recorded run with a `ChildExit` and a `BoundedTail`, as Knowledge's do. `project.pbxproj` gained the dependency and its link (15 lines).
+- **The said-card is `SaidCard`** *(the item's build)*, in the app and the prototype. Models' five narration previews moved to `StoreView.swift`, where the card is drawn; the prototype's one moved to the styles preview with a run's notes beside it.
+- **Read-backs were recorded beyond the Testing list** *(the item's build)*, in the same sandboxes, so every preview, test and preset reads what the CLI read after the run. `knowledge-capture-validated` was re-recorded with its list; its record id changes per run.
+- **The prototype ports the runs, not the sheets** *(the item's build)*. `runIngest` and `runCapture` are what the Mac's sheets call, driven by the presets. The header buttons keep the old sheet toasts, since the old prototype has no sheet to port. The new lines use the Mac's M21 shape (`--` before the names). The prototype's older Collections and Graph lines stay M21's design follow-up.
+- **The preset walk exempts the said-card's lines from its `null` check** *(the item's build)*: the CLI's own note ends "and not null", which is its word, not an unread value.
+- **The stand-in frames stderr as the supervisor does** *(the item's build)*: `ReplayRules.errors`, so a replayed run's notes come from every line, as the Mac's do, and a config refusal's replay carries its own lines.
+
+**Verified.**
+- **Red first.** Each new suite was run on the code before its change and failed on the missing API: the process suite (`BoundedTail.cut`, `LineFramer(maxLine:)`, `errorLines`), `JobNotesTests` (`JobNotes`), the Knowledge and Graph notes suites (`doneNotes`). The review's case, a graph chosen while the run goes, failed before its fix.
+- **42 new cases** (Swift Testing, hermetic: recorded runs, scripted jobs, real `/bin/sh` children, no window, no apogee binary):
+  - `ProcessSpawnerErrorLinesTests` 5: not asked, no lines; asked, whole lines across writes with a CRLF trimmed, the last unended line said, the tail unchanged; the cap; the failsafe with a grandchild holding stderr; every line said before the exit is answered.
+  - `LineFramerTests` +2 (the cap, and none) and `BoundedTailTests` +1 (`cut`).
+  - `JobNotesTests`: the rule table, each recording's notes, the YAML line, `c5`'s cut tail giving 2 notes and never a fragment, a whole tail, the limit and `shown`, the folds (done, others, guards, a failure, a stop), a real child through `JobStarter(spawner: ProcessSpawner(), folder:)` catting `c5`'s stderr (all 3 notes, the tail lacking the first and `cut`), and a scripted end reading its tail.
+  - `CollectionsNotesTests` and `RecordsNotesTests`: `c1` and `c6` toast `1 file(s), 1 chunk(s)` and keep the note; `c1b` leaves none; Dismiss, the next ingest, another collection and a dropping refresh clear it; `c6b` is the alert with no card; `c2` and `c8` toast `Captured kr-…` and keep the line; a reindex's title; the next run and Dismiss clear it.
+  - `GraphNotesTests`: `c7` toasts its last line and keeps both notes; New graph over `c4b` keeps the warning and never the parse line; `c4`'s update leaves none; a node's selection keeps the card and another graph drops it; a graph chosen mid-run keeps the notes for the run's graph; a read that no longer lists the graph drops them; the next run and Dismiss; the dropped node's toast apart; the merge's title; a failure.
+- **Repeat runs:** the five new suites, 10 iterations each, every case passing each time.
+- **The design's local gate** (`npm run check` in `lib/design/prototype/`, after `npm run build`): green: the typecheck, 1,959 unit tests (1,915 at the run's start), the layering check's 79, the staleness check's 19 (`main.html` current) and the 220 Playwright tests that open the built file from disk.
+- **The review** (a fresh reviewer over the working tree): no critical finding. Its important one was fixed with a test: a graph chosen while the run went lost the run's notes, since the read-back cleared any graph's but the one shown. Its minor ones were fixed too: doc comments on the `DoneNotes` members and `LineFramer.init(maxLine:)`, a test that the lines are done before the exit is answered, a redundant clear in `build(name:folder:)` dropped, and the two follow-ups written down as ROADMAP ideas (the darwin "Every done path shows its notes", the design's "Knowledge's ingest and capture sheets").
+- **The gate** (`lib/scripts/cicd.sh --test`, run alone, on the final code): green.
+  - The CLI's 4,575 of 4,575 tests passed, two skipped as at the run's baseline (no `pdftotext`; the write guard's extended attributes).
+  - The macOS app's Release build was signed ad hoc and verified.
+  - **1,354 of 1,354** cases passed by the result bundle's `totalTestCount` (1,312 before; 42 new), none skipped. `RealBinaryTests` ran against the installed binary in a throwaway `APOGEE_HOME`.
+  - The layering check held with Graph's new edge, and the log holds no Swift warning.
+  - `project.pbxproj` holds only this item's 15 lines; Xcode re-saved nothing during the run.
+
+**Not done.**
+- **The user's look** (optional): on "Apogee Dev" (`lib/src/darwin/scripts/build.sh open`, driving `apogee-dev`), ingest a file into a collection named `my notes`. The page shows the CLI's note on the card, and the toast says `1 file(s), 1 chunk(s)`. No app was launched in this run. The design's three presets open from `lib/design/main.html?start=knowledge:ingested-with-a-note` (and `knowledge:captured-with-a-note`, `graph:built-with-a-note`).
+- **Every other done path** (Training, Settings' fix, Sessions' compact, the Downloads card, the console's tail) gets the notes from the core but does not show them yet: the follow-up "every done path shows its notes".
+- **Warnings on stdout** are CLI-M58's, released by this item. Re-recording `graph-update-source-gone` as a note once it ships is this queue's chore.
+- **A remote job's notes** are APP-7c's to fill from a server job's warnings.
+- **Not run:** CI's rows, which wait for a push.
+
+### 2026-11-27 — `every-name-the-app-passes-is-read-as-a-name` (maintenance item M23): every name the app passes is read as a name
+
+**Why.** M21 built `Argv.line` and moved the rows where a person met harm. About 95 other sites in 24 files still passed a name, path or id before any `--`, and the CLI's parser (CLI11) reads a dash-led one as an option before the verb runs. Measured 2026-11-26 against the built CLI in sandboxes: 78 of 81 name positions probed with `-x` were refused, and a typed `-h` in a create form printed the verb's help with exit 0, which the app toasted as success. This item moves every other site onto the builder and adds the three checks that keep the rule.
+
+This supersedes 4g's record, which left "typed names in create, rename and targets, which the CLI validates" before `--`: for a dash-led name the CLI's validation never ran, because the parser refused first. Every positional the app passes now goes after `--`.
+
+- [x] **Every argv on the builder.** Library (agents, symphonies, MCP servers, the preset's registration), Review (a ref, a target, a skill), Tasks (ids, a recipe, a goal), Sessions (a chat's delete, title, info, compact and show), Suites, Voice, Settings and Xcode (a provider, a key's provider, a permission, a host, a plain key and its value, the video default, a key path held in a variable), Records (an id, a link's ref, a branch, a question), Training's remaining runs (run, promote, rollback, eval, a regime, a pipeline's run, resume, show and status, a pull, a prepare), Stored weights and the Jobs tab (register, pair, unpair, the embedding role, delete and its plan, rename, the video default, convert, quantize, repair, a pull), and in Business ClipForm, ComposeForm, the install line `train setup`, `SavedChat`'s read and `MCPPreset.registration`. A later option goes through `Argv.adding` -- every stream flag and JSON flag -- never `+`.
+- [x] **The options that eat `--`.** ClipForm passes `--lora` first: `-o O --lora L -- '-dash first'` exited 109 on a binary that does not stream. Review keeps `--repo`/`--owner` last, after `--skills`. Two eaters were found by this item's probes and join `Argv.endOfOptionsEaters`: `review mr --skills` and `models pull --register-with`. A GGUF conversion with levels passes `--register` beside `--register-with`, which the CLI says it implies: with nothing else to follow it, a dash-led set was refused.
+- [x] **The readers by position** read `Argv.positionals(of:)`: a resume's target (`TasksViewModel.resumedTask`), the registered name, a pull's reference and the name registered after a quantization. The busy labels in Settings and Xcode are the line through `Argv.shown`, never its first three words. The monitor's label (`ChildRegistry.label`) keeps 4g's shape through `Argv.shown`: the command's words, then its names and text, a dash-led one after `--`, a word a shell would split quoted. `BusinessJobs` now depends on `BusinessReads` for it (`project.pbxproj`, 15 lines).
+- [x] **Every line a person reads is the line that runs**, built from its argv with `Argv.shown`: the Sessions delete and compact dialogs, the info and rename lines; Stored weights' delete, remove and rename dialogs, its caption, tooltips and sheets; the Models roles line; and beyond the item's list, Library's create sheet and remove dialog, Review's dialogs and sheets, Tasks' typed line (`NewTaskForm.typed`), Training's tooltips and the resume's hold, the Knowledge, Compose, Video, Voice and Downloads sheets, the execute door, Settings' key and register lines, the Xcode pane's, and the Suites tooltip.
+- [x] **The layering rule** (`argvViolations`, beside M20's `dialogViolations`, in `LayeringCheck.swift`). An array literal whose first element is a command word (`command-words.txt`) holds only string literals opening with their author's text, read from the source at the positions `code(_:)` blanks. Nothing but a list of such literals is added (`+`, `+=`, `append`, `insert`) to a line literal or to a name declared from one: a member by the tree's public names, a bare name by its file's. Nothing is added to a line `Argv` built. Planted miniatures fail at their lines: `["embed","ingest",collection,path]`, `role.verb + [backend]` (`verb` declared in another file too), `arguments += ["--from", record]`, `line + ["--json"]`, `line + names` and `line + (name.map { [$0] } ?? [])`. The builder's shapes, literal lines, `__complete` asks, dictionaries, subscripts, strings and comments hold. It failed 251 sites in 27 files before the move.
+- [x] **The verdict sweep.** Each place's names suite (`LibraryNamesTests`, `ReviewNamesTests`, `TaskNamesTests`, `SessionNamesTests`, `SuiteNamesTests`, `VoiceNamesTests`, `SettingsNamesTests`, `RecordNamesTests`, `TrainingNamesTests`, `StoreNamesTests`) drives its acts with `-x`, `-h` and `--graph`, or calls its builders. It looks every line holding one up in `tests/presentation/shell/Fixtures/argv-name-verdicts.txt` (240 lines), and fails a line never recorded and a verdict that is the parser's (help, or exit 100-115). Each bundle keeps its own `NameVerdicts.swift`. Per place, a name before `--` is scripted to answer CLI11's refusal and after `--` the binary's recorded answer (`tests/presentation/library/Fixtures/`, `review/Fixtures/`).
+- [x] **The preview-reads test.** Nine modules' preview support carries a task-local `PreviewReadLog`. Each module's `PreviewReadsTests` drives its preview homes as their previews do. It fails a read holding a name after `--` that no recorded document answers (for Models, whose tabs read more than its previews, one whose words its home records under another prefix), and a prefix holding a name after `--` that no line reaches. Every preview prefix holding a name is built through the builder; `ModelsPreviews.afterEnd` is gone.
+- [x] **Recorded from the built CLI** (`apogee 0.2.2`, `2b4c8330`) over sandbox homes, `HOME` and `APOGEE_HOME` both scratch, the home written `/Users/someone`, each script run twice byte-identical:
+  - `scripts/refresh-argv-name-verdicts.sh <binary>` (new): the shipped config with a hand-written `-x`, `-h` and `--graph` in every section the app lists (backends, agents, MCP servers, suites, review targets, symphonies), and stores and datasets of those names;
+  - `scripts/refresh-store-commands-fixture.sh <binary>`: the binary a required argument, `HOME` set, and the route verdicts recorded too, over a store rebuilt from the CLI's own test layouts (a draft head beside its base, Wan's original layout whole, a Kokoro voice model, a placeholder mlx-video), which reproduced the 12 recorded refusals byte for byte before they moved to the new order. `store-command-verdicts.txt` keeps 163 lines: 160 taken, the user's three refusals;
+  - `scripts/refresh-drafter-pairing-fixture.sh <binary>` (new): M21's scratch sandbox made a script. It reproduced the 9 recorded verdicts byte for byte; the file now holds the 7 lines the builder makes;
+  - `argv-end-of-options-verdicts.txt` gains the two new eaters' four lines (65).
+
+  Each script runs the binary under `env -i` and `sandbox-exec`: no network, writes only to its sandbox and the system's temporary paths, and a 60-second limit per run in the sweep. Nothing of `~/.apogee` or `~/.local/bin` is touched.
+
+Decisions (2026-11-26 and 2026-11-27), each for veto:
+- **The recorded decisions:** specced from the investigation behind M21; maintenance, as M23, gated on M21.
+- **The document's four defaults, taken as stated:**
+  - every positional, CLI-minted ids included, only `__complete` exempt;
+  - all three checks;
+  - the CLI's refusal after `--` is enough for the config entries it refuses;
+  - the design prototype's mirrors stay a design follow-up.
+- **The rule's shapes** *(the item's build)*: as above. A variable's words added to a line by any form the rule does not read stay review's to catch.
+- **A `config get` key path written in place stays one literal word** *(the item's build)*: `suites.\(name)` and `backends.\(b).adapters` open with their section and never begin with a dash. One held in a variable goes after `--` through the builder.
+- **Two new eaters and `--register` beside a GGUF's levels** *(the item's build)*, as above, each recorded.
+- **The monitor's label keeps 4g's shape** *(the item's build)*. Showing its options would fill the label with paths and push a prompt past its 120 characters, and the places that name a running install (`installing(in:)`) would say its flags. New graph still reads `apogee graph build`. The busy labels show the whole line.
+- **Every shown line through `Argv.shown`, beyond the item's three views** *(the item's build)*.
+- **The preview-reads check** *(the item's build)*: a task-local log in the modules whose previews hold a name (Models, Tasks, Training, Voice, Suites, Review, Settings, Knowledge, Graph). The Suites recorded home's four `models info` rules had been dead since 4i -- the CLI prices those suites, so the app never estimates them -- and went with their documents.
+- **The refresh scripts are confined** *(the item's build, two of them found in review)*: the closing `version` read runs in the sandbox, and a run may write only there.
+- **The execute banner no longer opens its list with `execute`** *(the item's build)*, which the rule read as a line.
+- **A listed host is removed byte for byte; a typed one is trimmed** *(the item's build)*.
+
+**Verified.**
+- **Red first.** The layering rule over the tree before the move: 251 sites in 27 files. Library's names suite against HEAD's sources: the missing API. The preview-reads check against a Models prefix put back in the old shape: `models info -- qwen3-8b-Q4KM` misshapen. Every sweep failed on its lines until they were recorded.
+- **46 new cases** (Swift Testing, hermetic): the ten names suites (33), the nine preview-reads tests, three planted layering tests, and ClipForm's LoRA-first line held to its recorded verdict. Every existing expectation that pinned an argv, a shown line or a label moved to the new order, in 58 test files.
+- **The review** (a fresh reviewer over the working tree): no critical finding. Its two important ones were fixed: the rule now reads any operand added to a line, and members by the tree's public names (two concatenated reads it found moved to the builder), and the scripts' closing `version` read runs in the sandbox, every write confined. Its minor ones were taken where they were cheap: the parser's exits read as 100-115, help found anywhere in the output, first lines read without a pipe, the Quantize sheet's name trimmed, three more tooltips through `Argv.shown`, the rule's name scan linear.
+- **The gate** (`lib/scripts/cicd.sh --test`, run alone, on the final code): green.
+  - The CLI's 4,575 of 4,575 tests passed, two skipped as at the run's baseline (no `pdftotext`; the write guard's extended attributes).
+  - The macOS app's Release build was signed ad hoc and verified.
+  - **1,400 of 1,400** cases passed by the result bundle's `totalTestCount` (1,354 before; 46 new), none skipped. `RealBinaryTests` ran against the installed binary in a throwaway `APOGEE_HOME`.
+  - The layering check held with its argv rule over the whole tree, and the log holds no Swift warning.
+  - `project.pbxproj` holds only this item's 15 lines; Xcode re-saved nothing during the run.
+
+**Not done.**
+- **The user's look** (optional): on "Apogee Dev" (`lib/src/darwin/scripts/build.sh open`, driving `apogee-dev`), over a home whose config names an agent `-x` (or after typing `-h` as a new agent's name), Delete… and Create say the CLI's words, never its help. No app was launched in this run.
+- **The design prototype's mirrors** (`ClipForm.ts` and its test among them) are a design follow-up.
+- **Not run:** CI's rows, which wait for a push.
+
+### 2026-11-28 — a printed command is read whichever channel's binary printed it (from CLI-M61)
+
+**Why.** The CLI's M49 begins every command it prints with the build's own installed name, and its M61 moved the rest of its printed commands onto that renderer, among them the two the app reads with code: a media verb's install remedy (`… -- apogee train setup --with video`) and a stopped models chain's resume line (`  apogee models convert …`). The app found both by the literal `apogee`. On the dev channel the CLI now prints `apogee-dev train setup --with video` and `apogee-dev models convert …`, so the app's development build, which drives `apogee-dev`, showed a refused Video, Voice or Compose run with no Install or Rebuild sheet, and a failed chain with no Resume. Found by the review of CLI-M61, by reading both sides; the release channel was never affected.
+
+- [x] **One reader of a printed command** in `Argv` (`source/business/reads/Argv.swift`): `programNames` -- `apogee`, `apogee-dev`, `apogee-test`, each channel's installed binary -- and `printed(_:in:)`, the first place a program name stands as a word of its own followed by a verb's words. A note's house voice (`apogee <verb>: `) is every build's and is not one of them.
+- [x] **Its three readers**: `MediaLibrary.installCommand` and `InstallConsent`'s naming line read `printed(["train", "setup"], in:)`; `JobProgress.resumeCommand` reads `printed([], in:)`; the Console's `arguments` drops a leading `apogee-dev` or `apogee-test` as it drops `apogee`, so a remedy a dev build printed, pasted there, runs.
+
+Decisions (2026-11-28), each for veto:
+- **The app reads the CLI's words as printed; the CLI is not changed back.** Printing a literal `apogee` on the dev channel would undo the CLI's M49: a dev build's remedy, pasted into a shell, would run the release.
+- **No root flag is read.** The app passes none, so its CLI never prints `apogee --dev …`.
+
+**Verified.**
+- **Red first.** `JobResumeTests`' `resumeByChannelBinary`, `InstallConsentTests`' `byChannelBinary` and `ConsoleViewModelTests`' two new expectations -- an `apogee-dev` and an `apogee-test` line each, and a `myapogee` that is no binary -- failed on the unchanged code, and pass.
+- **The suite**, run on the final code with only the real-binary pass skipped (`-skip-testing:BusinessSessionTests/RealBinaryTests`, since it runs the installed `~/.local/bin` binary): **1,400 of 1,400** cases passed by the result bundle's `totalTestCount`, the layering check among them; the log holds no Swift warning.
+
+**Not done.**
+- **The recordings** under `tests/` still say `apogee`: they were made on the release channel, which prints it.
+- **The Release build** and its signature were not made by this change; CI's macOS row makes them.
 
 ## Milestone F — Apogee in Xcode, the app's side
 

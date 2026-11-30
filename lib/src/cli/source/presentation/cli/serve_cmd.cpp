@@ -23,6 +23,7 @@
 #include "contracts/config.h"
 #include "contracts/errors.h"
 #include "contracts/paths.h"
+#include "contracts/suggested_command.h"
 #include "events/bus.h"
 #include "harness/harness.h"
 #include "harness/roles.h"
@@ -279,6 +280,15 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         if (!agentloop::valid_rerank(flags->rerank, config)) {
             fail_user("--rerank: no backend named '" + flags->rerank + "'");
         }
+        // Retrieval is fixed for the server's lifetime: the flag, else the
+        // config's auto_rag -- the one shared decision every surface makes.
+        // A collection is named, never pathed (CLI-M45): every request would
+        // read it, so a path refuses the start, before anything is built.
+        const RagChoice rag_choice =
+            choose_rag_collection(flags->rag_option->count() > 0, flags->rag, config.auto_rag);
+        if (const std::string refused = rag_choice_refusal(rag_choice); !refused.empty()) {
+            fail_user(refused);
+        }
 
         // A suite member naming nothing is refused at startup, never routed
         // around per request (27d).
@@ -344,10 +354,6 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
             fail_user(message);
         }
 
-        // Retrieval is fixed for the server's lifetime: the flag, else the
-        // config's auto_rag -- the one shared decision every surface makes.
-        const RagChoice rag_choice =
-            choose_rag_collection(flags->rag_option->count() > 0, flags->rag, config.auto_rag);
         options.rag_collection = rag_choice.collection;
         options.rag_source = rag_choice.source;
         options.rag_limit = flags->rag_limit;
@@ -465,9 +471,8 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
             .rag = rag_choice,
             .session_ttl_minutes = flags->session_ttl});
         note(summary);
-        note(
-            "/v1/admin enabled -- bearer token required; 'apogee serve --print-admin-token' "
-            "prints it");
+        note("/v1/admin enabled -- bearer token required; '" + harness::printed_program() +
+             " serve --print-admin-token' prints it");
         if (!httpserver::is_loopback_host(flags->bind)) {
             note(
                 "bound to a non-loopback host: the inference plane is unauthenticated, so "

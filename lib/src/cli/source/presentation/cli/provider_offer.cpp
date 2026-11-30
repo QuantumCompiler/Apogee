@@ -8,6 +8,7 @@
 
 #include "backends/provider_table.h"
 #include "contracts/config_edit.h"
+#include "contracts/suggested_command.h"
 #include "models/source_ollama.h"
 #include "operations/backend_fields.h"
 
@@ -184,14 +185,21 @@ std::string render_registration(const RegistrationPlan& plan, bool applied) {
             case RegistrationStep::Outcome::NameTaken:
                 out += step.provider + ": not registered -- a backend named '" + step.name +
                        "' already exists (" + step.detail + "); add one under another name: " +
-                       "apogee config add-backend <name> --type " + type + "\n";
+                       harness::render({.verbs = {"config", "add-backend"},
+                                        .parts = {harness::placeholder("<name>"),
+                                                  harness::option("--type", type)}}) +
+                       "\n";
                 break;
             case RegistrationStep::Outcome::NeedsModel:
                 out += step.provider + ": not registered -- an " + type + " backend needs a model" +
                        (step.detail.empty() ? std::string{}
                                             : ", and Ollama has several: " + step.detail) +
-                       "; add one with: apogee config add-backend " + step.name + " --type " +
-                       type + " --model <model>\n";
+                       "; add one with: " +
+                       harness::render(
+                           {.verbs = {"config", "add-backend"},
+                            .parts = {harness::operand(step.name), harness::option("--type", type),
+                                      harness::option_placeholder("--model", "<model>")}}) +
+                       "\n";
                 break;
         }
     }
@@ -239,8 +247,8 @@ OfferOutcome offer_registration(const OfferContext& context, const harness::Conf
     (void)backends::record_offer_answer(context.cache_path, accepted ? "accepted" : "declined",
                                         context.today);
     if (!accepted) {
-        out << "not registered -- 'apogee providers scan --register' does it whenever you "
-               "like\n";
+        out << "not registered -- '" + harness::printed_program() +
+                   " providers scan --register' does it whenever you like\n";
         return OfferOutcome::Declined;
     }
     apply_registration(context.config_path, plan);

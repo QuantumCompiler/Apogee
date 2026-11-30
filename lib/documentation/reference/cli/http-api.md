@@ -25,7 +25,7 @@ apogee serve --all-backends --rag notes        # every servable backend, retriev
 | `--allow-remote` | Permits a non-loopback `--bind`. **Without it the server refuses to start** — the inference plane is unauthenticated (for OpenAI-client compatibility), so exposing it is a decision the operator makes explicitly. Put it behind your own access control. It is also the switch for **a reverse proxy in front**: under it the server answers whatever `Host` the proxy forwards, on any bind, so a proxy on the same host keeps `--bind 127.0.0.1` ([Browsers and DNS rebinding](#browsers-and-dns-rebinding); since 57n, 2026-11-01). |
 | `-m BACKEND` / `--all-backends` | Which backends a request may name. The default (or `-m`) alone unless `--all-backends`: adding an entry to the config never silently exposes it. Vendor-CLI backends (`claude-cli`, `codex-cli`, `gemini-cli`, `ollama-cli`) are **never served** — they run on a personal subscription. |
 | `--tools` | Run the tool loop server-side with **the built-in tools, as `chat` has them** ([tools.md](tools.md)): files under `tools.fs_root` (the launch folder when unset — `read_file` there reads a `.env` as readily as source), `notes`, `rag`, `graph`, `shell` and `git` where the build can start programs, `fetch_url` (and `web_search` when `tools.search` names a SearXNG), the session todo, and every enabled MCP server. Clients see only the final answer, and **any client of the port can ask for any of them**. The startup line counts them and names each set — `-- tools: 25 (files under /srv/app, shell, git, notes, rag, graph, fetch_url to listed hosts, todo_write)` — and `-- runs unasked:` names every destructive tool the config sets to `allow` (or `none`): nobody can answer a permission prompt on a served request, so `ask` is deny and [`allow` is the only way one runs](#put-v1adminpermissionsid). For the same reason `fetch_url` reaches **only the hosts in `tools.allowed_hosts`** — anything else, including a redirect to an unlisted host, comes back to the model as a refusal (since 2026-09-25; before that a served fetch reached any website). Until 57n (2026-11-01) the flag's help and the startup line said `fetch_url` alone. |
-| `--rag NAME`, `--rag-limit N`, `--retriever`, `--rerank` | Retrieval, fixed for the server's lifetime (`--rag ""` switches off the config's `auto_rag`). `?retriever=` and `?rerank=` override per request. |
+| `--rag NAME`, `--rag-limit N`, `--retriever`, `--rerank` | Retrieval, fixed for the server's lifetime (`--rag ""` switches off the config's `auto_rag`). `?retriever=` and `?rerank=` override per request. A collection is named, never pathed (CLI-M45): a `--rag`, or an `auto_rag`, holding a path (`../x`, `/x`) refuses the start, `'../x' is not a plain collection name`. |
 | `--preload` | Load every served local model now rather than on the first request. |
 | `--ignore-timeout` | Keep local models resident: ignore `idle_unload_seconds`. |
 | `--session-ttl MINUTES` | How long a server-side session may sit idle before it leaves memory (default 60; 0 keeps them). |
@@ -431,7 +431,13 @@ rewritten to name it as it is now called, so a pairing that held still holds
 (M25). The config it leaves is byte for byte the CLI's. `200 {renamed, to, said, restart_required}`, `said`
 the lines the CLI prints; `404` when unknown; `400` naming why for a name
 that is taken or cannot name a backend -- since 55f, the names the add route
-takes; the old name may be any, which is how an odd one is reached.
+takes; the old name may be any, which is how an odd one is reached. Since
+CLI-M54 the `{id}` names the backend in any case, as every other route's does
+(`/backends/Foo/rename` renames `foo`), and every reference is renamed however
+it is spelled -- a `models.default` written `FOO` among them, and a saved chat
+on `Foo` -- while a value that only begins with the name never is. `said`
+names the backend by its key as the file writes it; `renamed` echoes the
+`{id}` as sent.
 
 ### `POST /v1/admin/backends/default`
 
@@ -498,8 +504,17 @@ this machine (what is missing and its fix in the message), an unknown one
 (the presets named), and `self` (Apogee's own tools, refused into Apogee with
 the reason). `201` with the view plus `directory` (empty for register-only)
 and `restart_required: true` — servers connect at startup. `409` (`type:
-conflict`) on a name collision without `force`; `400` on a name that is not a
-server name or a malformed body.
+conflict`) on a name that collides, case-folded, with an entry, or an entry
+or a scaffold folder that exists without `force`; `400` (`type:
+invalid_request_error`) on a name that is not a server name or one the
+config cannot hold, a new scaffolded name past 200 bytes, or a malformed
+body; `500` (`type: config_error`) when a scaffold's config cannot be read
+(a registration, which writes no file, answers that `400` in the edit's own
+words). Since CLI-M52 a scaffold says each of these before anything is
+written, so a refused one leaves no `mcp/<name>/`; only trouble after the
+first write (a lock another edit holds past its wait, an edit raced in
+between) leaves the folder, and its message names the folder and every file
+in it.
 
 ### `GET /v1/admin/mcp-servers/{id}`
 
@@ -541,22 +556,40 @@ written to `prompts/<name>.txt` and the schema to
 `schemas/<name>-output.json` under the data directory -- starter texts when
 no body is given -- and the entry is appended through the CLI's own edit,
 so the result is byte-identical to the CLI's. `201` with the view plus
-`prompt_path` and `schema_path`; `409` (`type: conflict`) when the agent or
-its files exist without `force`; `400` on an invalid name, policy, format, or
-body. No restart is needed: `analyze` reads the config on every run.
+`prompt_path` and `schema_path`; `409` (`type: conflict`) when the name
+collides, case-folded, with an entry (`agent 'FOO' collides with existing
+'foo'`), or the agent or its files exist without `force`; `400` (`type:
+invalid_request_error`) on an invalid name, policy, format, or body, a name
+the config cannot hold (`agent name '-x' is not one both config formats can
+edit -- …`), a new name past 200 bytes, and on a `collection` written as a
+path (CLI-M45), in the CLI's words (`'../x' is not a plain collection
+name`), or a new collection the config cannot hold, with no store on disk
+and no other reference in the config (CLI-M46); `500` (`type: config_error`)
+when the config cannot be read. Since CLI-M52 every one of these is said
+before any file is written: the CLI's own add runs on the config's text
+first, so a refusal leaves no prompt or schema and the same request answers
+the same again. Only trouble after the first write (a lock another edit
+holds past its wait, an edit raced in between) leaves files, and its message
+names each. No restart is needed: `analyze` reads the config on every run.
 
 ### `GET /v1/admin/agents/{id}`
 
 One agent's view plus `prompt_bodies` and `schema_bodies`, each a list of
 `{path, body, present}` -- the file's text, or the compiled-in text for a
-bundled agent whose file has not been seeded (`present: false`). `404` when
-unknown.
+bundled agent whose file has not been seeded (`present: false`). Since
+CLI-M54 the `{id}` names the agent in any case, as its `DELETE` and every
+other section's `GET` do -- a bundled agent too (`/agents/Code-Review`) --
+and the view carries the agent's own name. `404` when unknown.
 
 ### `PUT /v1/admin/agents/{id}`
 
 The twin of `apogee agents edit`: the same body as `POST`, with the name
 from the path and `force` implied, so `prompt_body` and `schema_body`
-replace the files in place. `200` with the view; `400` on a malformed body.
+replace the files in place. `200` with the view; `400` (`type:
+invalid_request_error`) on a malformed body, a name the config cannot hold
+(`PUT /v1/admin/agents/-x`), or a `collection` written as a path, and `500`
+(`type: config_error`) when the config cannot be read, each before any file
+is written, as at `POST` (CLI-M52).
 
 ### `DELETE /v1/admin/agents/{id}`
 
@@ -597,9 +630,14 @@ the config entry is byte-identical to the CLI's. A stage naming a backend (a
 `backend` or `model` key, or a `role` that is a configured backend) is `400`
 with the reason, as is any other refusal -- an unknown role, a template naming
 no earlier stage, a schema that is not one, a stage that both plays a role and
-a symphony, a definition that would loop or nest past the cap; `409` (`type: conflict`) when the
-name exists without `force`. `201` with the definition's view (`200` when it
-replaced one). No restart is needed: a play reads the config each run.
+a symphony, a definition that would loop or nest past the cap, and a name both
+config formats cannot edit (`symphony name '-z' is not one both config formats
+can edit -- a name is letters, digits, '_', '-', '.' and '/', first neither '-'
+nor '.', and not null`, CLI-M53, whether or not a `symphonies` section exists);
+each `400` is `type: invalid_request_error`. `409` (`type: conflict`) when the
+name exists without `force`, or collides with one in another case. `201` with
+the definition's view (`200` when it replaced one). No restart is needed: a play
+reads the config each run.
 
 ### `GET /v1/admin/symphonies/{id}`
 
@@ -612,13 +650,19 @@ client gives. `404` when unknown.
 The twin of `apogee symphonies edit`: the same body as `POST`, with the name
 from the path and `force` implied -- what `edit` writes back. A starter or a
 spec file edited this way gains a config entry of its name that stands in for
-it. `200` with the view; `400` on a refusal or a malformed body.
+it. `200` with the view; `400` on a refusal or a malformed body -- an entry
+already named otherwise (a leading `-`, written by hand or by an older binary)
+among them, in `POST`'s name words, the file unchanged: a hand edit is the way
+out (CLI-M53).
 
 ### `DELETE /v1/admin/symphonies/{id}`
 
 The twin of `apogee symphonies delete`: the entry is removed, the exact
 inverse of its writing. `200 {deleted}`; `404` when there is no entry --
-including for a shipped starter, which has none. There is deliberately no
+including for a shipped starter, which has none. An entry the config holds
+under a name both formats cannot edit is `400` `invalid_request_error`, named
+(`symphony '-x' is not one both config formats can edit -- …`), never "not
+found" (CLI-M53). There is deliberately no
 play route: playing runs the host's models on a user's act, and stays on the
 command line as training control does.
 
@@ -650,7 +694,13 @@ same spend rule), and `draft` (below).
 `registered` says the collection was added under `embeddings:` by this call
 (the first capture into a new name); `note` carries the resolver's fallback
 reason when there is one, `notes` anything non-fatal (a `supersedes` target
-that does not exist). When the server's suite validates extraction (27g --
+that does not exist, a collection already on disk or named by the config
+that the config cannot register, a registration that failed after the
+record was stored). **A new collection the config cannot hold is a `400`
+before the clerk runs** (CLI-M46), nothing stored: the words name the rule
+-- letters, digits, `_`, `-` and `.`, first neither `-` nor `.`, at most
+200 bytes, no Windows device name, no name differing only in case from
+another -- and say nothing was written. When the server's suite validates extraction (27g --
 `validate: {extraction: on}`), `validation` says what its verifier made of
 the record, checked against `raw` before any override: `{result, verifier,
 objection?, revisions, verifier_calls, insisted?, notes?}`, `result` one of
@@ -660,7 +710,7 @@ clerk kept -- never silently overridden) or `unchecked` (the verifier could
 not decide; `notes` say why). The raw conversation is archived on the server
 under `knowledge/raw/` and never returned. `400` on a missing `raw`, a bad status,
 a bad retriever, or a resolver refusal (an explicit `vector` with no embedding
-backend); `501` when the server serves no generation backend; `502` when the
+backend, a new collection the config cannot hold); `501` when the server serves no generation backend; `502` when the
 clerk failed to produce a conforming record after its one retry.
 
 **`"draft": true`** runs the clerk, applies the overrides, normalises and
@@ -805,10 +855,29 @@ progress names the member being extracted), and the finished counts at
 `mentions_added`, `entities_embedded`, `record_nodes`, `supersedes_edges`,
 `supersedes_skipped`, `limit_hit`, an `embed_error` when entity vectors
 stopped early; for a collection `collection` and `enabled: true` the first
-time the build set `graph.enabled` on its `embeddings:` entry -- through the
-same config editor the CLI uses, byte-identical; a `config_warning` when it
-could not; for a named graph `graph` and `collections`, and nothing enabled:
-the entry is the enablement). `DELETE /v1/admin/jobs/{id}` cancels between
+time the build set `graph.enabled` on its `embeddings:` entry -- registering
+the collection first when it has no entry, through the same config editor the
+CLI uses, byte-identical, and only the edits a dry run on the config's text
+took before the job started (CLI-M46); a `config_warning` naming the edit
+when one could not land -- `'<name>' cannot be registered in the config ...`
+or `graph.enabled cannot be set on '<name>' ...` for a store the config cannot
+register (the edit is not attempted, and retrieval does not expand through
+that graph), `could not register ...` or `could not set graph.enabled ...` for
+trouble after the build; for a named graph `graph` and `collections`, and nothing enabled:
+the entry is the enablement). Since CLI-M59 (2026-11-27) a finished build
+also carries **`warnings`**, present only when not empty: the notes `apogee
+graph build` says for the same build, each a bare sentence in the CLI's words
+with no prefix or tag, the shape `POST /v1/admin/graphs` answers with. In the
+CLI's order: `member collection "<m>" has no database -- it contributes
+nothing this build.` for each member of a named graph without one, then, when
+no embedder will build entity vectors, `entity vectors skipped for "<id>" --
+<why>; entity search will be full-text only.`, where `<why>` is the
+embedder's reason (`backend '<b>' cannot embed`, no embedding backend
+configured, or the spend rule's words for a paid embedder). A fact another
+field carries stays in that field alone: a gone or empty tree in `code`, a
+stopped embed in `embed_error`, a failed edit in `config_warning`, a failed
+chunk in `chunks_failed`. Like every result field, `warnings` rides on the
+`admin.job.completed` event. `DELETE /v1/admin/jobs/{id}` cancels between
 chunks; what finished stays, and the next build resumes. **A named graph's
 build holds its build lock** (57t) -- a `FileLock` on `<graph db>.build.lock`
 beside its database, the one the CLI's builds and deletes take -- for the
@@ -825,7 +894,10 @@ collection's `graph:` block, or a named graph's own) > the extraction role
 a metered backend on Apogee's initiative**: a fall-through to a metered
 default is a `400` naming the three ways to say so. `400` for a vendor-CLI or
 unserved backend (as a chat request's `model` would get), `404` when the
-collection has no data or no member of a named graph has any, `501` when the
+collection has no data or no member of a named graph has any -- for a named
+graph, since CLI-M59 (2026-11-27), only one with no source trees: one with
+trees builds its code instead, as the CLI does (Source trees, below) -- `501`
+when the
 server serves no generation backend. Entity vectors follow the embedding
 spend rule: a collection's through its own embedder when it is unmetered or
 the collection pins `retriever: vector`; a named graph's through the default
@@ -875,7 +947,13 @@ server that serves none, and `model` is not consulted. **`"update": true`**
 is the twin of `apogee graph update {id}`: the trees re-parsed where they
 changed, the collections left as they are, never a model call -- `400` when
 `{id}` is not a named graph or has no source trees. A graph holding
-collections too still needs its extractor for them (the rules above).
+collections too still needs its extractor for them (the rules above), unless
+no member holds any data. Since CLI-M59 (2026-11-27) such a graph builds as
+`apogee graph build {id}` builds it: its code alone, with no generation
+backend, served or not, and `model` not consulted. The job's `warnings` say
+each member without a database, then `no member collection of "<id>" has any
+data yet -- only its code was built.` Until then it answered `404` (`501`
+with nothing served).
 
 ### `GET /v1/admin/graph/{id}/stats`
 
@@ -934,7 +1012,12 @@ or non-integer parameter, a cap out of range, an `{id}` that is not a plain
 name, or a name **several nodes answer to** -- never picked:
 `error.candidates` lists them, each a node; `404` (`not_found_error`)
 when `{id}` names no graph or collection, the graph is not built, or a node
-matches nothing (`error.candidates` then holds the near matches).
+matches nothing (`error.candidates` then holds the near matches). A command
+a message names -- the graph not built says `run: apogee graph build
+<name>` -- names the binary and the root that serve it (CLI-M49): `serve`
+run from an `apogee-dev` build says `apogee-dev`, and `serve --dev` or
+`--custom <file>` puts that flag after the program word, so the line pasted
+on the server's machine acts on the root the server reads.
 
 ### `GET /v1/admin/graph/{id}/explain`
 
@@ -983,11 +1066,16 @@ community costs nothing, a changed one is pruned and regenerated, `force`
 regenerates all. One call per new or changed cluster, so it is an **async
 job** (`graph-communities`): `202 {"job_id"}`, progress `summarising
 communities {done, total}`, and at `GET /v1/admin/jobs/{id}` the counts
-`{detected, summarized, unchanged, failed, pruned, embedded[, embed_error]}`
--- a summariser failure is soft (the community is skipped and an existing
-summary kept). Summary vectors follow the same spend rule as the build's
-entity vectors, and a summary still without one is vectorised on the next
-run with an embedder.
+`{detected, summarized, unchanged, failed, pruned, embedded[, embed_error][,
+warnings]}` -- a summariser failure is soft (the community is skipped and an
+existing summary kept). Summary vectors follow the same spend rule as the
+build's entity vectors, and a summary still without one is vectorised on the
+next run with an embedder. Since CLI-M59 (2026-11-27), with summaries and no
+embedder that will build their vectors, the result carries `warnings:
+["summary vectors skipped for \"<id>\" -- <why>; summaries will be full-text
+searchable only."]`, the note `apogee graph communities` says, `<why>` as
+the build's; with `"summaries": false` no embedder is asked and nothing is
+said.
 
 Body, every field optional: `model`, `force`, `min_size`, and **`summaries`**
 (27k, default `true`): `false` is `--no-summaries` -- the clusters detected
@@ -1066,8 +1154,10 @@ other byte kept -- and answers `{"collection", "enabled"}`. What gates
 retrieval-time expansion through a collection's own graph on every surface.
 (A built named graph covering the collection takes precedence regardless;
 the block is left as it is and resumes the moment the collection leaves.)
-`404` when the entry does not exist under `embeddings:`; `400` for a body
-without the boolean.
+`404` only when the entry does not exist under `embeddings:`; `400` for a
+body without the boolean, and for any refusal of the edit itself -- an entry
+the config holds that the line editor cannot edit (a quoted YAML key), or the
+config's lock held past the editor's wait (CLI-M46).
 
 ### `GET /v1/admin/graphs`
 
@@ -1095,8 +1185,11 @@ named like a member collection, or an unknown language is a `400`. The CLI's rul
 least one member collection or source tree, **no collision with a collection name** (resolution is
 graphs-first, so a collision would make the collection's own graph
 unreachable), a configured `extract_backend` when one is named, knobs in
-range. A member that is not configured yet is a `warnings` entry, never a
-refusal -- ingest registers collections on first use. `201 {"data": {…},
+range. A member that is not configured yet is a `warnings` entry -- ingest
+registers collections on first use -- unless it is a new collection the config
+cannot hold, with no store on disk and no other reference in the config: that
+is a `400` in the CLI's words (CLI-M46), as is a new graph name over 200
+bytes. `201 {"data": {…},
 "warnings"?: […]}`; `409` when the name exists -- `PUT` replaces.
 
 ### `GET /v1/admin/graphs/{id}`
@@ -1109,7 +1202,11 @@ configured.
 Replaces the entry in place, under the same rules as `POST`; a body `name`,
 when present, must match the path (`400` otherwise). `200 {"data": {…}}`;
 `404` when not configured. The graph's database is untouched -- the next
-build converges on the new membership.
+build converges on the new membership. An entry's `mcp_serve` (58d, the
+refresh `apogee mcp serve` may run on it) is no field of these routes: a
+`PUT` writes the entry whole from its body and so takes a listing back, as
+`config add-graph --force` does, and only `apogee graph build <name>
+--mcp-serve update` writes one ([tools.md](tools.md#refreshing-what-you-list-graph_update-and-collection_refresh)).
 
 ### `DELETE /v1/admin/graphs/{id}`
 
@@ -1247,7 +1344,8 @@ fields at the top level (`intent` required; `status` must be canonical;
 attribution}`, `supersedes` as the client has them), plus optionally `raw`
 (archived beside it), `db` and `retriever` as above. An `id` and `timestamp`
 are assigned when absent and kept when present. `201` with the same envelope
-as capture; `400` when the record does not validate. It needs no generation
+as capture; `400` when the record does not validate, or when `db` is a new
+collection the config cannot hold (CLI-M46, as capture: nothing stored). It needs no generation
 backend: only the embedder, when the retriever resolves to `vector`.
 
 ### `GET /v1/admin/datasets`
@@ -1265,8 +1363,14 @@ The twin of `apogee datasets create`: `{"name", "from"?: "template" |
 `sessions` mines the server's own persisted chats, one example per completed
 exchange, filtered by backend and `YYYY-MM-DD` dates; explicit `lines` (JSON
 objects, written one per line) override the source. `201 {name, path,
-examples[, sessions, skipped]}`; `400` for a bad name, a bad `from`, a bad
-date or a non-object line; `409` for an existing dataset without `force`.
+examples[, sessions, skipped]}`; `400` for a bad `from`, a bad date, a
+non-object line, or a name the create rule refuses (CLI-M56: a leading `-`
+or `.`, a Windows device name, an `.eval` ending, a `.jsonl` left after the
+one dropped, outside letters, digits, `-`, `_` and `.`, over 128 bytes, or
+one that could leave the folder -- [training.md](training.md#naming-a-new-dataset)),
+its message exactly the CLI's line after `apogee datasets: `, judged before
+`from`, any session or file, `force` or not, and never a `409`; `409` for an existing
+dataset without `force`.
 The file is byte-identical to the CLI's -- the same writer, the same
 `role`-before-`content` line shape.
 
@@ -1282,7 +1386,9 @@ and is never a vendor CLI; an API backend runs `parallel` batches in flight
 (default 4), a local one runs one. `202 {"job_id"}`; progress `synthesising
 examples {produced, target}`; the result `{name, path, examples, calls,
 failed_batches, retries}`. `400` for a missing field, an unknown kit, an
-unknown or vendor-CLI teacher; `409` for an existing dataset without `force`;
+unknown or vendor-CLI teacher, or a name the create rule refuses (CLI-M56,
+as `POST /v1/admin/datasets`: the CLI's words, before any job starts);
+`409` for an existing dataset without `force`;
 `501` with no served backend. A teacher that produces nothing usable fails the
 job and writes nothing.
 
@@ -1295,12 +1401,18 @@ parse or validate carries `error` rather than being hidden.
 
 ### `GET /v1/admin/datasets/{id}`
 
-One dataset: `200 {name, path, lines, bytes, shape}`; `404` when absent.
+One dataset, any listed name the read rule takes: `200 {name, path,
+lines, bytes, shape}`, byte for byte what `apogee datasets info <name>
+--output-format json` prints; `404` when absent; `400` for a name that
+could leave the folder (CLI-M55: empty, `..`, a `/` or a `\`, a NUL, a
+Windows root name), its message the CLI's words, `'<name>' is not a dataset
+name -- a name, never a path`.
 
 ### `DELETE /v1/admin/datasets/{id}`
 
-The twin of `apogee datasets delete`: removes the file. `200 {"deleted":
-name}`; `404` when absent.
+The twin of `apogee datasets delete`: removes the file, for any listed
+name the read rule takes. `200 {"deleted": name}`; `404` when absent;
+`400` for a name that could leave the folder, as `GET`.
 
 The literal `synth` and `kits` paths are matched before the `{id}` rows, so
 neither is ever read as a dataset name. `datasets prepare` (a server-side
@@ -1493,7 +1605,9 @@ and `serve --tools` names each such tool on startup (`-- runs unasked:`).
 The twin of `apogee config set <key> <value>` (52e). `{id}` is one of the
 plain scalars the CLI moves — `memory.recall`, `knowledge.auto_capture`,
 `ui.markdown`, `ui.thinking_display`, `attachments.graph`,
-`tools.search.provider`, `tools.search.url`, `tools.search.results` — and the
+`tools.search.provider`, `tools.search.url`, `tools.search.results`,
+`training.python` and, since 64a, `update.check` (the update notifier's
+switch) — and the
 body `{"value": …}`: a string, or a boolean or a whole number, which is the
 CLI's text (`false`, `7`). The same transform writes both, so the bytes are
 identical: the line replaced in place keeping its comment, else inserted into
@@ -1525,8 +1639,19 @@ with the host listed.
 
 ### `DELETE /v1/admin/allowed-hosts/{id}`
 
-The twin of `apogee config delete-allowed-host <host>`. `200 {deleted,
-restart_required}`; `404` when the host is not listed.
+The twin of `apogee config delete-allowed-host <host>`, the same transform
+behind both, so the bytes are identical. Since CLI-M40 (2026-11-27) `{id}`
+names every entry it is written as, or, when it is a host, every spelling of
+that host: `*.example.com` removes a pasted pattern `GET` lists as
+`valid:false`, and `example.com` removes both `Example.COM.` and
+`example.com`, so the host really asks again. `200 {deleted,
+restart_required}`: `deleted` is the host in its canonical form, or the entry
+as written when it was not a host; `restart_required` is `true` when this
+server started with that host listed, and never for an entry that allowed
+nothing. `404` when no entry answers to `{id}`; `400` for the editor's other
+refusals (a list it cannot splice, a `tools:` line holding more than its
+key). An entry holding `/` cannot travel in `{id}` (the path is split on it
+once decoded): it is removed through the CLI or the apps.
 
 ### `GET /v1/admin/auth`
 

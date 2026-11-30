@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -45,6 +46,23 @@
 ///
 /// All three live in edit_config_file(), which is the only thing here that
 /// writes.
+///
+/// # The layouts the line editor edits (CLI-M44)
+///
+/// The transforms are defined over YAML text in the layout they write: every
+/// mapping level 2 spaces in from its key (entries under a section at 2, their
+/// fields at 4), a list's `- ` items at their key's own indent or deeper, a key
+/// written bare (`key:`). A section an edit looks up in any other indent, and
+/// a key it looks for written quoted or spaced (`"backends":`, `models :`), is
+/// refused by name with `apogee config migrate` named -- the edit never reads
+/// it as absent, nor writes a second key beside it the loader never reads. A
+/// section the edit does not look up may be in any layout. A YAML config's
+/// first document is the one edited: a new section goes before a final `...`,
+/// and a later document holding content is refused, naming the hand edit. A
+/// text that is not UTF-8 (a UTF-16 or UTF-32 mark or pattern, a NUL byte) is
+/// refused in either format, naming its encoding; a UTF-8 byte-order mark is
+/// kept. A JSONC config reaches the transforms through the bridge, which
+/// writes their layout, so its edits are as before.
 namespace apogee::harness {
 
 /// Raised when an edit cannot be applied: entry missing, name collision,
@@ -129,6 +147,19 @@ public:
 [[nodiscard]] std::string set_embedding_graph_enabled(std::string_view content,
                                                       std::string_view collection, bool enabled);
 
+/// Sets `graphs.<name>.mcp_serve` and `embeddings.<name>.mcp_serve` (58d)
+/// -- the refresh `apogee mcp serve` may run on that entry -- to the
+/// comma-separated `value` as a flow list: replaced where it stands (a
+/// comment after it kept) or written after the entry's last field; an empty
+/// `value` takes the listing back, the line removed. Each kind's names are
+/// the loader's question, asked on the edit's own re-parse. Throws
+/// ConfigEditError for a value that is no list of names, or an entry not in
+/// the config.
+[[nodiscard]] std::string set_graph_mcp_serve(std::string_view content, std::string_view name,
+                                              std::string_view value);
+[[nodiscard]] std::string set_embedding_mcp_serve(std::string_view content, std::string_view name,
+                                                  std::string_view value);
+
 /// Sets `backends.<name>.model_path` to `path`, replacing the value in place
 /// (keeping any trailing comment) or inserting the field right after
 /// `type:` when the entry has none. Scoped to the `backends:` section: a
@@ -165,7 +196,10 @@ public:
 /// it, in one edit: the entry's key where it stands -- its fields, its
 /// comments and its place in the file kept -- and each value naming it at
 /// one of `backend_reference_paths()`, replaced where it stands. Nothing
-/// else in the file moves.
+/// else in the file moves. The key and every reference are matched case
+/// aside, as the loader compares names (CLI-M54): `FOO` names backend `foo`,
+/// a whole value always, so `food` never does; a reference that already
+/// reads as `new_name` (a change of case) is left as written.
 ///
 /// Throws ConfigEditError when `old_name` is no backend, `new_name` is taken
 /// (folded, as `append_backend` refuses a name -- a change of case to the
@@ -279,14 +313,20 @@ public:
 /// anything a block cannot carry exactly double-quoted -- and a stage that
 /// plays a symphony (27r) its `play:` and its `input:` when set, so the entry
 /// reads back through the one parser as exactly `spec`. The name must be one
-/// (`is_symphony_name`). Same collision and `force` rules as
+/// (`is_symphony_name`) and, as every entry's at add (55f; CLI-M53), one both
+/// config formats edit (`yaml_plain_key`: first not `-`), on both paths -- a
+/// replace under `force` of an entry already named otherwise is refused too,
+/// a hand edit its way out. Same collision and `force` rules as
 /// `append_backend`; a replaced entry keeps its place and the comment above
 /// it.
 [[nodiscard]] std::string append_symphony(std::string_view content, std::string_view name,
                                           const SymphonySpec& spec, bool force);
 
 /// Removes the entry and its lines -- a prompt's included, whatever they
-/// start with; the exact inverse of the append.
+/// start with; the exact inverse of the append. A name no key both formats
+/// edit that the editor does not find -- a JSONC config's bridged key, or
+/// none -- is refused by name (57e's `missing_entry`; CLI-M53), never "not
+/// found in config".
 [[nodiscard]] std::string delete_symphony(std::string_view content, std::string_view name);
 
 /// `spec` as a spec file: `name:` first, then the definition exactly as an
@@ -424,6 +464,16 @@ struct SettableScalar {
 ///
 /// `tool` is a tool name (`write_file`, `mcp__server__tool`): letters, digits
 /// and underscores. Anything else is refused before the file is touched.
+///
+/// The edit reads its effect back (CLI-M43): when the loader's reading of
+/// the result (`parse_config`) gives the tool another level -- a key written
+/// twice, of which the loader reads the last -- or, where the level already
+/// read so, would not read the line the editor writes (the edit tried at
+/// another level), it throws ConfigEditError saying the change would not take
+/// effect and naming `apogee config migrate`, nothing changed. A quoted or
+/// spaced header or key and a later document are refused by name before it
+/// (CLI-M44), a `...` taking the new section before it. A result that does
+/// not parse is left to `edit_config_file`'s re-parse.
 [[nodiscard]] std::string set_permission(std::string_view content, std::string_view tool,
                                          std::string_view level);
 
@@ -434,14 +484,38 @@ struct SettableScalar {
 /// `host` must be a bare host name (`harness/host.h`) and is written in its
 /// canonical form; anything else is refused before the file is touched. A
 /// host already listed, in any spelling, leaves the text unchanged. A flow
-/// list (`[a, b]`, the template's form) gains `, host`; a block list gains a
-/// `- host` line; a missing key or `tools:` section is created with the
-/// one-line form.
+/// list (`[a, b]`, the template's form) gains `, host`; a block list -- its
+/// items nested under the key, or compact at the key's own indent, as PyYAML
+/// and Ruby's Psych write it (CLI-M43) -- gains a `- host` line at its
+/// items' indent; a missing key or `tools:` section is created with the
+/// one-line form. A block item whose value carries on over the next line is
+/// refused by name (write each `- host` on one line), never split from it.
+///
+/// The edit reads its effect back (CLI-M43): when the loader's reading of
+/// the result does not list the host -- a key in YAML's explicit `? key`
+/// form, which the line editor writes a second one beside -- or, where the
+/// text changed, does not read one entry more, it throws ConfigEditError
+/// saying the change would not take effect and naming `apogee config
+/// migrate`, nothing changed. A quoted or spaced key or section and a later
+/// document are refused by name before it (CLI-M44).
 [[nodiscard]] std::string add_allowed_host(std::string_view content, std::string_view host);
 
-/// Removes `host` from `tools.allowed_hosts`: the exact inverse of
-/// add_allowed_host, so an add and a remove leave the file byte-identical.
-/// Throws ConfigEditError when the host is not listed.
+/// Removes from `tools.allowed_hosts` every entry `host` names
+/// (`allowed_host_matches`, `contracts/host.h`): an entry as written -- a
+/// pasted URL, which allows nothing, is removed by its own spelling -- or,
+/// for a host, every spelling of it, so the host really asks again (CLI-M40).
+/// The list is read in the layouts add_allowed_host reads. The exact inverse
+/// of add_allowed_host, so an add and a remove leave the file byte-identical.
+/// Throws ConfigEditError when nothing matches, the text unchanged: a
+/// non-host as not a host name, a host as not listed.
+///
+/// The edit reads its effect back (CLI-M43): when the loader would still
+/// read an entry `host` names -- in a layout the line editor does not see,
+/// or through an entry spelled `${VAR}`, which the loader expands and the
+/// editor reads as written -- or would read no entry fewer, it throws
+/// ConfigEditError saying the change would not take effect, naming `apogee
+/// config migrate` for the layout or the entry for the variable, nothing
+/// changed. A miss the loader agrees with keeps its words.
 [[nodiscard]] std::string remove_allowed_host(std::string_view content, std::string_view host);
 
 /// Tidies whitespace without touching content: strips trailing spaces, folds
@@ -452,6 +526,47 @@ struct SettableScalar {
 /// line moves it out from under the comment that explains it, which is
 /// precisely the damage this whole module exists to prevent.
 [[nodiscard]] std::string format_config(std::string_view content);
+
+// ---------------------------------------------------------------------------
+// What a config's text is, read once (CLI-M44) for the editor and for
+// `config migrate` (CLI-M47), each of which refuses in its own words.
+// ---------------------------------------------------------------------------
+
+/// A config's bytes when they are not UTF-8 text.
+struct ForeignEncoding {
+    /// What the text is -- "UTF-16 text (little-endian)" and the like -- by
+    /// YAML's own detection table: a byte-order mark, or the zero bytes its
+    /// first character carries, UTF-32 checked before UTF-16. Empty when the
+    /// text opens as UTF-8 does but holds a NUL byte.
+    std::string_view encoding{};
+    /// Where that NUL byte is, when `encoding` is empty.
+    std::size_t nul = 0;
+};
+
+/// `content`'s encoding when it is not UTF-8 text, else nullopt (a UTF-8
+/// byte-order mark is UTF-8). yaml-cpp decodes UTF-16 and UTF-32 itself
+/// while the editor and the migrator read the bytes, so each refuses such a
+/// text by name rather than misread it.
+[[nodiscard]] std::optional<ForeignEncoding> foreign_encoding(std::string_view content);
+
+/// A YAML config's later document that holds content -- which the loader,
+/// reading the first document alone, never reads.
+struct LaterDocument {
+    /// The marker that ends the first document, `---` or `...`, and its line,
+    /// counted from 0.
+    std::string_view marker{};
+    std::size_t marker_line = 0;
+    /// The line the document holding content starts on, from 0: its own
+    /// `---`, or, with none since a `...`, its first node's line.
+    std::size_t line = 0;
+};
+
+/// The first later document of `content`, a YAML text, that holds content,
+/// else nullopt, by the editor's document rules (CLI-M44): a `---` before any
+/// node starts the first document; a later `---`, or any `...`, ends it; and
+/// after the end, blank lines, comments and markers with nothing but a
+/// comment after them hold nothing. A UTF-8 byte-order mark is read past.
+[[nodiscard]] std::optional<LaterDocument> later_yaml_document(std::string_view content);
 
 // ---------------------------------------------------------------------------
 // The file layer -- the only code here that writes.
@@ -500,6 +615,14 @@ inline constexpr std::chrono::milliseconds kConfigLockWait{10000};
 [[nodiscard]] platform::FileLock lock_config_file(const std::filesystem::path& path,
                                                   std::chrono::milliseconds wait = kConfigLockWait);
 
+/// `text`, an edit's result, as the loader reads it -- or, when the loader
+/// refuses it, a ConfigEditError saying the edit was not applied because its
+/// result would not load, so nothing was changed, then the loader's own
+/// detail (CLI-M44). The detail names no single cause: the loader refuses YAML
+/// it cannot parse and a typed value alike. Never the bare "<edited config>:
+/// not valid YAML", which read as "your file is broken" on a file that loads.
+[[nodiscard]] Config parse_edited_config(std::string_view text);
+
 /// Reads `path`, applies `transform`, re-parses the result, and writes it
 /// atomically, holding the config's lock (`lock_config_file`) from the read
 /// to the rename.
@@ -510,7 +633,9 @@ inline constexpr std::chrono::milliseconds kConfigLockWait{10000};
 /// write a config file.
 ///
 /// The file is also parsed BEFORE the transform, so "your config is already
-/// broken" and "this edit would break it" are different messages.
+/// broken" and "this edit would break it" are different messages: the first
+/// a ConfigError naming the file, the second `parse_edited_config`'s
+/// ConfigEditError (CLI-M44), answered as every refused edit is.
 ///
 /// The lock is what makes two edits at once both land (55f): without it, each
 /// read the file before the other wrote, and the second rename dropped the
@@ -532,7 +657,7 @@ void edit_config_file(const std::filesystem::path& path, Transform&& transform,
 
     // Validate before writing, never after. A rejected edit must leave the
     // user's file exactly as it was.
-    (void)parse_config(edited, "<edited config>");
+    (void)parse_edited_config(edited);
 
     write_file_atomically(target, edited);
 }

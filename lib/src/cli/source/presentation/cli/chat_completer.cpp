@@ -111,10 +111,10 @@ constexpr std::array kCommands{
     ChatCommandSpec{"private", ChatVerb::Private, "", "Never summarise this chat for recall"},
     ChatCommandSpec{"allow", ChatVerb::Allow, "[tool|website]",
                     "Allow a tool or website for this chat; alone, list each answer",
-                    ArgumentValues::GatedTools},
+                    ArgumentValues::AllowNames},
     ChatCommandSpec{"deny", ChatVerb::Deny, "<tool|website>",
                     "Refuse a tool or website for this chat, without asking",
-                    ArgumentValues::GatedTools},
+                    ArgumentValues::DenyNames},
     ChatCommandSpec{"revoke", ChatVerb::Revoke, "<tool|website>",
                     "Forget this chat's answer for a tool or website",
                     ArgumentValues::SessionPermissions},
@@ -543,13 +543,49 @@ std::vector<NamedChoice> argument_choices(ArgumentValues values,
                 }
             }
             break;
-        case ArgumentValues::GatedTools:
-            if (sources.gated_tools) {
-                for (std::string& name : sources.gated_tools()) {
-                    choices.push_back({std::move(name), {}});
+        case ArgumentValues::AllowNames:
+        case ArgumentValues::DenyNames: {
+            const std::vector<std::string> gated =
+                sources.gated_tools ? sources.gated_tools() : std::vector<std::string>{};
+            for (const std::string& name : gated) {
+                choices.push_back({name, {}});
+            }
+            // The websites a yes or a no changes something for (CLI-M36):
+            // for /deny the ones the gate lists and those this chat allowed,
+            // for /allow those it denied -- each as the verb reads it, with
+            // the hosts the chat knows (CLI-M39), so a URL, which it refuses,
+            // is never offered, and a host is offered once, by its canonical
+            // name.
+            const std::vector<std::string> allowed =
+                sources.allowed_hosts ? sources.allowed_hosts() : std::vector<std::string>{};
+            const std::vector<std::string> denied =
+                sources.denied_hosts ? sources.denied_hosts() : std::vector<std::string>{};
+            std::vector<std::string> known = sources.listed_hosts;
+            known.insert(known.end(), allowed.begin(), allowed.end());
+            known.insert(known.end(), denied.begin(), denied.end());
+            std::vector<std::string> hosts;
+            if (values == ArgumentValues::DenyNames) {
+                hosts = sources.listed_hosts;
+                hosts.insert(hosts.end(), allowed.begin(), allowed.end());
+            } else {
+                hosts = denied;
+            }
+            for (const std::string& host : hosts) {
+                const GatedName name = name_gated(host, gated, known);
+                // Its canonical name must be taken as the same website: a
+                // listed `write_file.` is a website, but `write_file` names
+                // the tool.
+                const GatedName offered =
+                    name.host ? name_gated(name.key, gated, known) : GatedName{};
+                if (name.error.empty() && name.host && offered.host && offered.key == name.key &&
+                    std::ranges::none_of(choices, [&name](const NamedChoice& choice) {
+                        return choice.name == name.key;
+                    })) {
+                    choices.push_back({name.key, {}});
                 }
             }
             break;
+        }
         case ArgumentValues::SessionPermissions:
             if (sources.session_permissions) {
                 for (std::string& name : sources.session_permissions()) {
@@ -833,6 +869,8 @@ void order_choices(std::vector<NamedChoice>& choices) {
 ChatCompletionSources chat_completion_sources(const harness::Config& config,
                                               std::filesystem::path working_directory) {
     ChatCompletionSources sources;
+    // The hosts the gate lists, for the websites /deny offers (CLI-M36).
+    sources.listed_hosts = listed_hosts(config);
     for (const std::string& name : config.backend_names()) {
         const harness::BackendConfig* backend = config.find_backend(name);
         if (backend == nullptr) {
@@ -856,12 +894,22 @@ ChatCompletionSources chat_completion_sources(const harness::Config& config,
             })) {
             continue;
         }
+        // A carried row a fetched roster keeps beside its ids (M63) is
+        // described, and headed, by the list it came from and its review.
+        const std::string fetched_key = type + "'s roster";
+        const std::string carried_key = type + "'s built-in list";
+        const auto key_of = [&](const backends::RosterModel& model) -> const std::string& {
+            return model.built_in && !roster.built_in ? carried_key : fetched_key;
+        };
         for (const backends::RosterModel& model : roster.models) {
-            sources.roster_models.push_back({model.id, type + "'s roster"});
+            sources.roster_models.push_back({model.id, key_of(model)});
         }
-        sources.roster_headings[type + "'s roster"] = type + "'s roster · " +
-                                                      (roster.built_in ? "reviewed " : "fetched ") +
-                                                      roster.fetched_at;
+        sources.roster_headings[fetched_key] =
+            fetched_key + " · " + (roster.built_in ? "reviewed " : "fetched ") + roster.fetched_at;
+        if (!roster.built_in && !roster.reviewed_at.empty()) {
+            sources.roster_headings[carried_key] =
+                carried_key + " · reviewed " + roster.reviewed_at;
+        }
         // Each entry of the type, for `<backend>:` (34).
         for (const auto& [name, entry] : config.backends) {
             if (harness::to_string(entry.type) != type) {
@@ -869,7 +917,7 @@ ChatCompletionSources chat_completion_sources(const harness::Config& config,
             }
             std::vector<NamedChoice>& models = sources.backend_rosters[name];
             for (const backends::RosterModel& model : roster.models) {
-                models.push_back({model.id, type + "'s roster"});
+                models.push_back({model.id, key_of(model)});
             }
         }
     }

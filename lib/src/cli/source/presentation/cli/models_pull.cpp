@@ -28,11 +28,14 @@
 #include "cli/model_chain.h"
 #include "cli/models.h"
 #include "cli/models_migrate.h"
+#include "cli/notes.h"
+#include "contracts/backend_door.h"
 #include "contracts/config.h"
 #include "contracts/config_edit.h"
 #include "contracts/errors.h"
 #include "contracts/layout.h"
 #include "contracts/paths.h"
+#include "contracts/suggested_command.h"
 #include "models/acquire.h"
 #include "models/convert.h"
 #include "models/quantize.h"
@@ -59,11 +62,65 @@
 namespace apogee::commands {
 namespace {
 
+/// The models commands this file prints, each by the one renderer (CLI-M61):
+/// a ref, handle or snapshot is one word, with its `--` when it starts with
+/// a dash.
+[[nodiscard]] std::string convert_command(const std::string& from,
+                                          const std::vector<harness::CommandPart>& options = {}) {
+    harness::SuggestedCommand command{.verbs = {"models", "convert"},
+                                      .parts = {harness::operand(from)}};
+    command.parts.insert(command.parts.end(), options.begin(), options.end());
+    return harness::render(command);
+}
+
+[[nodiscard]] std::string models_delete(const std::string& handle) {
+    return harness::render({.verbs = {"models", "delete"}, .parts = {harness::operand(handle)}});
+}
+
+[[nodiscard]] std::string models_repair(const std::string& handle) {
+    return harness::render({.verbs = {"models", "repair"}, .parts = {harness::operand(handle)}});
+}
+
+/// `voice say "<text>" -o speech.wav --model <handle>`: an MLX voice spoken
+/// with, the text the person's.
+[[nodiscard]] std::string voice_say_command(const std::string& handle) {
+    return harness::render(
+        {.verbs = {"voice", "say"},
+         .parts = {harness::placeholder("\"<text>\""), harness::option("-o", "speech.wav"),
+                   harness::option("--model", handle)}});
+}
+
 /// What installs mlx-video's Wan converter (53k): opt-in, never at install.
-constexpr std::string_view kMlxVideoRemedy = "apogee train setup --with mlx-video";
+[[nodiscard]] std::string mlx_video_remedy() {
+    return harness::printed_program() + " train setup --with mlx-video";
+}
 
 /// What installs mlx-audio's converter and its Kokoro (53m): opt-in too.
-constexpr std::string_view kMlxAudioRemedy = "apogee train setup --with mlx-audio";
+[[nodiscard]] std::string mlx_audio_remedy() {
+    return harness::printed_program() + " train setup --with mlx-audio";
+}
+
+/// The way past configured backend `key` (as stored) that a resumed chain
+/// finds pointing elsewhere: remove it, then resume. A name the editors
+/// refuse is reached by the rename first (CLI-M50), and the chain cannot
+/// register under it either (55f's add rule refuses it on the resume), so
+/// its other way is the one `check_registrations` names: registering this
+/// one by hand under another name.
+[[nodiscard]] std::string remove_then_resume(const std::string& key) {
+    const std::vector<harness::SuggestedCommand> door = harness::delete_backend_door(key);
+    return harness::backend_door_with("remove it", door) +
+           (harness::renames_first(door) ? "; or register this one by hand under another name"
+                                         : ", then resume");
+}
+
+/// `apogee config add-backend <name> --type mlx --model-path <dir>`, the
+/// stored MLX directory one word, as a path under a home with a space is.
+[[nodiscard]] std::string mlx_add_command(const std::string& name,
+                                          const models::StoredMlx& stored) {
+    return harness::render({.verbs = {"config", "add-backend"},
+                            .parts = {harness::operand(name), harness::option("--type", "mlx"),
+                                      harness::option("--model-path", stored.dir.string())}});
+}
 
 /// Whether `conversions` -- what `models::snapshot_conversions` answers for a
 /// set -- holds `format`.
@@ -249,12 +306,12 @@ std::string projector_failure(const std::string& error) {
 
 /// What a snapshot with no chat template is said to be: a base model, whose
 /// GGUF continues text rather than answering -- which reads as a broken chat
-/// unless it is said. One wording, standalone and chained (M3).
+/// unless it is said. One wording, standalone and chained (M3), one line
+/// (CLI-M60: its two lines joined with ` -- `, as CLI-M58 joins a note).
 [[nodiscard]] std::string base_model_note() {
     return "note: this model has no chat template -- it is a base model, which continues "
-           "text rather than answering.\n"
-           "      To chat, convert its instruction-tuned release (often named '-it' or "
-           "'-Instruct'); a base model is what fine-tuning starts from.";
+           "text rather than answering -- to chat, convert its instruction-tuned release "
+           "(often named '-it' or '-Instruct'); a base model is what fine-tuning starts from.";
 }
 
 /// The one command that puts a stored model to use, its projector included
@@ -262,16 +319,18 @@ std::string projector_failure(const std::string& error) {
 /// entry, since it answers no chat (55d).
 void print_backend_hint(const std::filesystem::path& model_file,
                         const std::filesystem::path& projector, bool embedding = false) {
+    harness::SuggestedCommand add{
+        .verbs = {"config", "add-backend"},
+        .parts = {harness::placeholder("<name>"), harness::option("--type", "llamacpp"),
+                  harness::option("--model-path", model_file.string())}};
+    if (!projector.empty()) {
+        add.parts.push_back(harness::option("--mmproj-path", projector.string()));
+    }
     std::cout << (embedding ? "\nUse it as the embedding role by adding a backend:\n"
                             : "\nUse it by adding a backend:\n")
-              << "  apogee config add-backend <name> --type llamacpp --model-path "
-              << model_file.string();
-    if (!projector.empty()) {
-        std::cout << " --mmproj-path " << projector.string();
-    }
-    std::cout << "\n";
+              << "  " << harness::render(add) << "\n";
     if (embedding) {
-        std::cout << "  apogee config set-default-embedding <name>\n";
+        std::cout << "  " + harness::printed_program() + " config set-default-embedding <name>\n";
     }
 }
 
@@ -338,9 +397,8 @@ struct Stranded {
 /// What stops working when `reference` names nothing, said before (55d).
 [[nodiscard]] std::string stranded_warning(const StoreReference& reference) {
     if (reference.backend.empty()) {
-        return reference.where() +
-               " names this, and 'apogee video generate' without --model finds nothing until it "
-               "names another.";
+        return reference.where() + " names this, and '" + harness::printed_program() +
+               " video generate' without --model finds nothing until it names another.";
     }
     if (reference.field == "adapters") {
         return "backend '" + reference.backend + "' applies an adapter from this (" +
@@ -414,8 +472,10 @@ bool remove_backends_too(
 }
 
 std::string backend_doors(const std::string& name) {
-    return "repoint it: apogee config set-backend " + name +
-           " --model-path <file>; or remove it: apogee config delete-backend " + name;
+    const std::vector<harness::SuggestedCommand> repoint =
+        harness::set_backend_door(name, {harness::option_placeholder("--model-path", "<file>")});
+    return "repoint it: " + harness::backend_door_said(repoint) +
+           "; or remove it: " + harness::backend_door_said(harness::delete_backend_door(name));
 }
 
 std::vector<std::string> settle_backends(const std::filesystem::path& config_path,
@@ -495,9 +555,8 @@ void print_snapshot_next(const models::StoreRoots& roots, const std::filesystem:
                   << "\n";
         if (offers(conversions, models::kMlxFormat)) {
             std::cout << "Make the drafter of it -- an MLX build an mlx backend over its base runs "
-                         "beside it, named as that backend's draft -- with\n  apogee models "
-                         "convert "
-                      << repo_id << " --mlx\n";
+                         "beside it, named as that backend's draft -- with\n  "
+                      << convert_command(repo_id, {harness::option("--mlx")}) << "\n";
         } else {
             const MlxOffer offer = installed_mlx_offer(dir);
             std::cout << "Its one conversion, an MLX drafter, is not offered here: " << offer.gap
@@ -509,12 +568,15 @@ void print_snapshot_next(const models::StoreRoots& roots, const std::filesystem:
         std::cout << "\nNo conversion takes these weights.\n";
         return;
     }
-    std::cout << "\nA full-weight snapshot: trainable with 'apogee train', not runnable -- make "
-                 "a GGUF of it with\n  apogee models convert "
-              << repo_id
-              << "\nNext time one command pulls, converts and registers it:\n  apogee models "
-                 "pull "
-              << repo_id << " --safetensors --register-with Q4_K_M\n";
+    std::cout << "\nA full-weight snapshot: trainable with '" + harness::printed_program() +
+                     " train', not runnable -- make a GGUF of it with\n  "
+              << convert_command(repo_id) << "\nNext time one command pulls, converts and "
+              << "registers it:\n  "
+              << harness::render(
+                     {.verbs = {"models", "pull"},
+                      .parts = {harness::operand(repo_id), harness::option("--safetensors"),
+                                harness::option("--register-with", "Q4_K_M", /*greedy=*/true)}})
+              << "\n";
 }
 
 /// The items of a tree download over `client`, each promising what the
@@ -740,7 +802,7 @@ PulledSnapshot pull_snapshot(const std::string& ref, const models::StoreRoots& r
         final_dir = commit.dir;
     }
     if (!models::write_snapshot(final_dir, record)) {
-        std::cout << "note: the snapshot landed but its record could not be written\n";
+        say_note("models", "note: the snapshot landed but its record could not be written");
     }
 
     std::size_t digests = 0;
@@ -869,9 +931,9 @@ DeletePlan plan_delete(const models::StoreRoots& roots, const harness::Config& c
     plan.error = backend->second.model_path.empty()
                      ? "backend '" + std::string{name} + "' (" +
                            std::string{harness::to_string(backend->second.type)} +
-                           ") has no model file to delete -- remove the backend itself with "
-                           "'apogee config delete-backend " +
-                           std::string{name} + "'"
+                           ") has no model file to delete -- " +
+                           harness::backend_door_with("remove the backend itself",
+                                                      harness::delete_backend_door(backend->first))
                      : "backend '" + std::string{name} + "' points at " +
                            harness::expand_env_and_home(backend->second.model_path) +
                            ", outside the model store -- Apogee deletes only what is in it";
@@ -904,7 +966,7 @@ std::string render_repair(const models::StoreRoots& roots, std::string_view name
             out << "header:  " << (info.parsed ? "ok" : "FAILED -- " + info.parse_error) << "\n";
             if (!info.parsed) {
                 out << "\nThis file is not a readable GGUF. Replace it, or delete it with\n"
-                    << "  apogee models delete " << target.model << "/gguf/" << stored.id << "\n";
+                    << "  " << models_delete(target.model + "/gguf/" + stored.id) << "\n";
             }
             continue;
         }
@@ -918,9 +980,12 @@ std::string render_repair(const models::StoreRoots& roots, std::string_view name
             continue;
         }
         out << "\nThis model no longer matches its record. Re-acquire it:\n";
-        out << "  apogee models delete " << target.model << "/gguf/" << stored.id << "\n";
+        out << "  " << models_delete(target.model + "/gguf/" + stored.id) << "\n";
         if (sidecar->source == "huggingface" || sidecar->source == "ollama") {
-            out << "  apogee models pull " << sidecar->ref << "\n";
+            out << "  "
+                << harness::render(
+                       {.verbs = {"models", "pull"}, .parts = {harness::operand(sidecar->ref)}})
+                << "\n";
         }
     }
     return out.str();
@@ -1019,8 +1084,8 @@ SnapshotChoice locate_snapshot(const models::StoreRoots& roots, std::string_view
     const std::optional<models::StoredSnapshot> newest =
         models::newest_snapshot(roots, target.model);
     if (!newest.has_value()) {
-        choice.error = "no SafeTensors weights for " + target.model +
-                       " -- pull them with 'apogee models pull <owner>/<repo> --safetensors'";
+        choice.error = "no SafeTensors weights for " + target.model + " -- pull them with '" +
+                       harness::printed_program() + " models pull <owner>/<repo> --safetensors'";
         return choice;
     }
     choice.path = newest->dir;
@@ -1045,7 +1110,8 @@ SnapshotChoice choose_snapshot(const models::StoreRoots& roots, std::string_view
                    models::kMlxFormat);
         choice.error = models::draft_head_refusal(
             "'" + std::string{given} + "'", *head, models::draft_head_bases(roots, *head),
-            drafter ? "apogee models convert " + std::string{given} + " --mlx" : std::string{});
+            drafter ? convert_command(std::string{given}, {harness::option("--mlx")})
+                    : std::string{});
         choice.path.clear();
     } else if (const std::optional<models::DiffusionModel> diffusion =
                    models::stored_diffusion_model(roots, choice.path,
@@ -1229,7 +1295,7 @@ MlxOffer installed_mlx_offer(const std::filesystem::path& snapshot) {
                         ? std::string{"mlx-video is not installed in Apogee's Python environment"}
                         : "the set lacks " + missing;
         if (!installed) {
-            offer.remedy = std::string{kMlxVideoRemedy};
+            offer.remedy = mlx_video_remedy();
         }
         return offer;
     }
@@ -1246,7 +1312,7 @@ MlxOffer installed_mlx_offer(const std::filesystem::path& snapshot) {
                 (offer.type.empty() ? std::string{"model of its type"} : offer.type + " model");
         } else {
             offer.gap = "mlx-vlm is not installed in Apogee's Python environment";
-            offer.remedy = std::string{backends::kMlxVisionRemedy};
+            offer.remedy = backends::mlx_vision_remedy();
         }
         return offer;
     }
@@ -1284,7 +1350,7 @@ MlxOffer installed_mlx_offer(const std::filesystem::path& snapshot) {
                     (offer.type.empty() ? std::string{"model of its type"} : offer.type + " model");
     } else {
         offer.gap = "mlx-vlm is not installed in Apogee's Python environment";
-        offer.remedy = std::string{backends::kMlxVisionRemedy};
+        offer.remedy = backends::mlx_vision_remedy();
     }
     offer.text_only = lm == true || undecided;
     return offer;
@@ -1317,9 +1383,8 @@ GgufChoice choose_gguf(const models::StoreRoots& roots, std::string_view given,
     choice.model = target.model;
     if (target.format == models::kSafetensorsFormat) {
         choice.error = "'" + std::string{given} +
-                       "' is SafeTensors weights; make a GGUF of them first with 'apogee models "
-                       "convert " +
-                       target.model + "'";
+                       "' is SafeTensors weights; make a GGUF of them first with '" +
+                       convert_command(target.model) + "'";
         return choice;
     }
     if (target.format == models::kMlxFormat) {
@@ -1372,7 +1437,7 @@ GgufChoice choose_gguf(const models::StoreRoots& roots, std::string_view given,
                 choice.error += " " + gguf.id;
             }
         } else {
-            choice.error += " -- make one with 'apogee models convert " + target.model + "'";
+            choice.error += " -- make one with '" + convert_command(target.model) + "'";
         }
         return choice;
     }
@@ -1448,8 +1513,7 @@ namespace {
 /// `config add-backend` would fill it with.
 void print_mlx_backend_hint(const models::StoredMlx& stored) {
     std::cout << "\nUse it by adding a backend:\n"
-              << "  apogee config add-backend " << models::stored_mlx_name(stored)
-              << " --type mlx --model-path " << stored.dir.string() << "\n";
+              << "  " << mlx_add_command(models::stored_mlx_name(stored), stored) << "\n";
     if (platform::host_target() != "macos-arm64") {
         std::cout << "(the mlx backend runs on Apple silicon macOS only; this build is "
                   << platform::host_target() << ")\n";
@@ -1478,7 +1542,10 @@ void print_mlx_backend_hint(const models::StoredMlx& stored) {
 void print_mlx_drafter_hint(const models::StoredMlx& stored) {
     std::cout << "\nDraft with it beside its base -- an mlx backend over its base's MLX build "
                  "(converted with --mlx) -- by naming it as that backend's draft:\n"
-              << "  apogee config set-backend <that backend> --draft " << stored.dir.string()
+              << "  "
+              << harness::render({.verbs = {"config", "set-backend"},
+                                  .parts = {harness::placeholder("<that backend>"),
+                                            harness::option("--draft", stored.dir.string())}})
               << "\n";
     if (platform::host_target() != "macos-arm64") {
         std::cout << "(the mlx backend runs on Apple silicon macOS only; this build is "
@@ -1490,8 +1557,9 @@ void print_mlx_drafter_hint(const models::StoredMlx& stored) {
 /// names it, in the one wording the standalone verb and the chain share.
 [[nodiscard]] std::string embedding_role_note(const std::string& name) {
     return "note: an embedding model -- the backend embeds and answers no chat; point the "
-           "embedding role at it: apogee config set-default-embedding " +
-           name;
+           "embedding role at it: " +
+           harness::render(
+               {.verbs = {"config", "set-default-embedding"}, .parts = {harness::operand(name)}});
 }
 
 /// The one thing to type once a chain has registered `name` (M3, M16): chat
@@ -1499,8 +1567,11 @@ void print_mlx_drafter_hint(const models::StoredMlx& stored) {
 /// point the embedding role at it (55d), on either route.
 [[nodiscard]] std::string next_step(const std::string& name, bool embedding) {
     return embedding
-               ? "point the embedding role at it:  apogee config set-default-embedding " + name
-               : "chat with one:  apogee chat -m " + name;
+               ? "point the embedding role at it:  " +
+                     harness::render({.verbs = {"config", "set-default-embedding"},
+                                      .parts = {harness::operand(name)}})
+               : "chat with one:  " +
+                     harness::render({.verbs = {"chat"}, .parts = {harness::option("-m", name)}});
 }
 
 /// The two commands that put an MLX embedding model to use (53h): an `mlx`
@@ -1508,9 +1579,11 @@ void print_mlx_drafter_hint(const models::StoredMlx& stored) {
 void print_mlx_embedding_hint(const models::StoredMlx& stored) {
     const std::string name = models::stored_mlx_name(stored);
     std::cout << "\nUse it as the embedding role by adding a backend:\n"
-              << "  apogee config add-backend " << name << " --type mlx --model-path "
-              << stored.dir.string() << "\n"
-              << "  apogee config set-default-embedding " << name << "\n";
+              << "  " << mlx_add_command(name, stored) << "\n"
+              << "  "
+              << harness::render({.verbs = {"config", "set-default-embedding"},
+                                  .parts = {harness::operand(name)}})
+              << "\n";
     if (platform::host_target() != "macos-arm64") {
         std::cout << "(the mlx backend runs on Apple silicon macOS only; this build is "
                   << platform::host_target() << ")\n";
@@ -1667,8 +1740,10 @@ void print_pulled_mlx_hint(const models::StoredMlx& stored, const models::MlxKin
     } else if (kind.word == models::kMlxDrafter) {
         print_mlx_drafter_hint(stored);
     } else if (kind.word == models::kMlxVoice) {
-        std::cout << "\nSpeak with it on MLX:\n  apogee voice say \"<text>\" -o speech.wav --model "
-                  << models::weights_handle(stored.model, models::kMlxFormat, stored.id) << "\n";
+        std::cout << "\nSpeak with it on MLX:\n  "
+                  << voice_say_command(
+                         models::weights_handle(stored.model, models::kMlxFormat, stored.id))
+                  << "\n";
     }
     // A video model has no backend to add (53k): its kind line says what runs it.
 }
@@ -1795,8 +1870,9 @@ PulledMlx pull_mlx(const std::string& ref, const models::StoreRoots& roots,
     // what puts it to use.
     const models::MlxKind kind = models::read_mlx_kind(pulled.dir);
     if (!pulled.info.mlx_format && kind.backend()) {
-        std::cout << "note: its files carry no mlx-lm marks (no quantization, shards not saved by "
-                     "mlx-lm) -- mlx-lm reads such weights all the same\n";
+        say_note("models",
+                 "note: its files carry no mlx-lm marks (no quantization, shards not saved by "
+                 "mlx-lm) -- mlx-lm reads such weights all the same");
     }
     print_pulled_mlx_hint(stored_at(roots, pulled.model, pulled.dir), kind);
     return pulled;
@@ -2061,8 +2137,7 @@ ConvertedMlx convert_model_to_mlx(const models::StoreRoots& roots, std::string_v
     }
     // Every refusal before anything is announced.
     if (const std::string damaged = models::damaged_snapshot_error(source.path); !damaged.empty()) {
-        fail(damaged + " -- or repair it in place with 'apogee models repair " + source.model +
-             "'");
+        fail(damaged + " -- or repair it in place with '" + models_repair(source.model) + "'");
     }
     // Which converter builds it, from its own files (53f): mlx-vlm keeps a
     // set's towers, and mlx-lm builds a language model -- or, asked, a
@@ -2120,8 +2195,9 @@ ConvertedMlx convert_model_to_mlx(const models::StoreRoots& roots, std::string_v
         if (made.has_value() && made->source == "convert" && made->ref == record.ref &&
             made->transform == record.transform) {
             std::cout << "already converted:\n  " << stored.dir.string() << "\n"
-                      << "(to convert it again, delete it first: apogee models delete "
-                      << models::weights_handle(stored.model, models::kMlxFormat, stored.id)
+                      << "(to convert it again, delete it first: "
+                      << models_delete(
+                             models::weights_handle(stored.model, models::kMlxFormat, stored.id))
                       << ")\n";
             out.dir = stored.dir;
             out.existed = true;
@@ -2292,7 +2368,7 @@ ConvertedMlx convert_model_to_mlx(const models::StoreRoots& roots, std::string_v
             return out;
         }
         if (!models::snapshot_has_chat_template(source.path)) {
-            std::cout << base_model_note() << "\n";
+            say_note("models", base_model_note());
         }
         print_mlx_backend_hint(stored_at(roots, out.model, out.dir));
     }
@@ -2321,8 +2397,9 @@ ConvertedMlx convert_voice_to_mlx(const models::StoreRoots& roots, const VoiceSe
         if (made.has_value() && made->source == "convert" && made->ref == record.ref &&
             made->transform == record.transform) {
             std::cout << "already converted:\n  " << stored.dir.string() << "\n"
-                      << "(to convert it again, delete it first: apogee models delete "
-                      << models::weights_handle(stored.model, models::kMlxFormat, stored.id)
+                      << "(to convert it again, delete it first: "
+                      << models_delete(
+                             models::weights_handle(stored.model, models::kMlxFormat, stored.id))
                       << ")\n";
             out.dir = stored.dir;
             out.existed = true;
@@ -2401,8 +2478,7 @@ ConvertedMlx convert_voice_to_mlx(const models::StoreRoots& roots, const VoiceSe
               << " shard header(s) and " << built.voices.size() << " voice(s) read whole\n"
               << "mlx model: " << mlx_summary(out.info) << "\n"
               << "kind: " << models::describe(models::read_mlx_kind(out.dir)) << "\n"
-              << "\nSpeak with it on MLX:\n  apogee voice say \"<text>\" -o speech.wav --model "
-              << made << "\n";
+              << "\nSpeak with it on MLX:\n  " << voice_say_command(made) << "\n";
     return out;
 }
 
@@ -2445,8 +2521,7 @@ ConvertedModel convert_model(const models::StoreRoots& roots, std::string_view g
     // Every refusal BEFORE anything is announced or any Python is looked
     // for: the cheap local checks first, then the environment.
     if (const std::string damaged = models::damaged_snapshot_error(source.path); !damaged.empty()) {
-        fail(damaged + " -- or repair it in place with 'apogee models repair " + source.model +
-             "'");
+        fail(damaged + " -- or repair it in place with '" + models_repair(source.model) + "'");
     }
     const training::PythonEnv env{harness::training_venv_dir()};
     const std::filesystem::path script = training::converter_script();
@@ -2461,7 +2536,7 @@ ConvertedModel convert_model(const models::StoreRoots& roots, std::string_view g
     const auto finish = [&out, chained]() {
         if (!chained) {
             for (const std::string& warning : out.warnings) {
-                std::cout << warning << "\n";
+                say_note("models", warning);
             }
         }
     };
@@ -2488,8 +2563,8 @@ ConvertedModel convert_model(const models::StoreRoots& roots, std::string_view g
             std::cout << "  " << done->projector.string() << "\n";
         }
         if (!chained) {
-            std::cout << "(to convert it again, delete it first: apogee models delete "
-                      << done->model << "/gguf/" << done->id << ")\n";
+            std::cout << "(to convert it again, delete it first: "
+                      << models_delete(done->model + "/gguf/" + done->id) << ")\n";
         }
         if (out.base_model) {
             out.warnings.push_back(base_model_note());
@@ -2632,8 +2707,8 @@ ConvertedModel convert_model(const models::StoreRoots& roots, std::string_view g
     }
     if (!projector_problem.empty()) {
         out.warnings.push_back("warning: its projector could not be made -- " + projector_problem +
-                               "\n         the model works for text; it cannot read " +
-                               encoders.reads() + " without one");
+                               " -- the model works for text; it cannot read " + encoders.reads() +
+                               " without one");
     }
     if (out.base_model) {
         out.warnings.push_back(base_model_note());
@@ -2648,8 +2723,11 @@ ConvertedModel convert_model(const models::StoreRoots& roots, std::string_view g
     finish();
     if (!chained) {
         if (type != "q8_0") {
-            std::cout << "\nMake it smaller:\n  apogee models quantize " << source.model
-                      << " --type Q4_K_M\n";
+            std::cout << "\nMake it smaller:\n  "
+                      << harness::render({.verbs = {"models", "quantize"},
+                                          .parts = {harness::operand(source.model),
+                                                    harness::option("--type", "Q4_K_M")}})
+                      << "\n";
         }
         print_backend_hint(model_file, projector, out.embedding);
     }
@@ -2771,14 +2849,14 @@ QuantizedModel quantize_model(const models::StoreRoots& roots, std::string_view 
     }
     if (!projector_problem.empty()) {
         out.warnings.push_back("warning: its projector did not come along -- " + projector_problem +
-                               "\n         point mmproj_path at " + input.projector.string());
+                               " -- point mmproj_path at " + input.projector.string());
     }
     out.file = stored.file;
     out.projector = stored.projector;
     out.id = stored.file.parent_path().filename().string();
     if (!chained) {
         for (const std::string& warning : out.warnings) {
-            std::cout << warning << "\n";
+            say_note("models", warning);
         }
         print_backend_hint(stored.file, stored.projector);
     }
@@ -2816,8 +2894,8 @@ void check_registrations(const models::StoreRoots& roots, const std::filesystem:
                          std::string_view format = models::kGgufFormat) {
     std::error_code code;
     if (!std::filesystem::exists(config_path, code)) {
-        fail("there is no config to register into at " + config_path.string() +
-             " -- run 'apogee config init' first");
+        fail("there is no config to register into at " + config_path.string() + " -- run '" +
+             harness::printed_program() + " config init' first");
     }
     harness::Config config;
     try {
@@ -2864,10 +2942,13 @@ void check_registrations(const models::StoreRoots& roots, const std::filesystem:
         });
         if (!ours) {
             const std::filesystem::path path = configured_path(found->second.model_path);
+            const std::vector<harness::SuggestedCommand> door =
+                harness::delete_backend_door(found->first);
             fail("backend '" + name + "' already exists" +
-                 (path.empty() ? std::string{} : " and points at " + path.string()) +
-                 " -- remove it with 'apogee config delete-backend " + name +
-                 "' first, or register this one by hand under another name");
+                 (path.empty() ? std::string{} : " and points at " + path.string()) + " -- " +
+                 harness::backend_door_with("remove it", door) +
+                 (harness::renames_first(door) ? "; or" : " first, or") +
+                 " register this one by hand under another name");
         }
     }
 }
@@ -2908,10 +2989,8 @@ void register_backends(const std::filesystem::path& config_path,
                 configured_path(found->second.model_path) == entry.file.lexically_normal() &&
                 configured_path(found->second.mmproj_path) == entry.projector.lexically_normal();
             if (!same) {
-                fail("backend '" + entry.name +
-                     "' already exists and points elsewhere -- remove it "
-                     "with 'apogee config delete-backend " +
-                     entry.name + "', then resume");
+                fail("backend '" + entry.name + "' already exists and points elsewhere -- " +
+                     remove_then_resume(found->first));
             }
             std::cout << "already registered: " << entry.name << "\n";
         } else {
@@ -3082,16 +3161,27 @@ void run_register_chain(const RegisterChainRequest& request, const ChainTools& t
     for (const std::string& level : levels) {
         joined += (joined.empty() ? "" : ",") + level;
     }
-    const std::string with =
-        (levels.empty() ? " --register" : " --register-with " + joined) +
-        (request.base_name.empty() ? std::string{} : " --base-name " + request.base_name);
+    // What resumes the chain: its own flags, each a part, after the weights.
+    std::vector<harness::CommandPart> with{
+        levels.empty() ? harness::option("--register")
+                       : harness::option("--register-with", joined, /*greedy=*/true)};
+    if (!request.base_name.empty()) {
+        with.push_back(harness::option("--base-name", request.base_name));
+    }
     const auto convert_resume = [&with](const std::string& from) {
-        return "apogee models convert " + from + with;
+        return convert_command(from, with);
     };
 
     ChainLog log;
-    log.resume = pulls ? "apogee models pull " + request.pull_ref + " --safetensors" + with
-                       : convert_resume(snapshot);
+    if (pulls) {
+        harness::SuggestedCommand pull{
+            .verbs = {"models", "pull"},
+            .parts = {harness::operand(request.pull_ref), harness::option("--safetensors")}};
+        pull.parts.insert(pull.parts.end(), with.begin(), with.end());
+        log.resume = harness::render(pull);
+    } else {
+        log.resume = convert_resume(snapshot);
+    }
 
     ConvertedModel f16;
     std::vector<QuantizedModel> quants;
@@ -3192,10 +3282,8 @@ void register_mlx_backend(const std::filesystem::path& config_path, const std::s
     if (const auto found = config.backends.find(name); found != config.backends.end()) {
         if (found->second.type != harness::BackendType::Mlx ||
             configured_path(found->second.model_path) != dir.lexically_normal()) {
-            fail("backend '" + name +
-                 "' already exists and points elsewhere -- remove it with 'apogee config "
-                 "delete-backend " +
-                 name + "', then resume");
+            fail("backend '" + name + "' already exists and points elsewhere -- " +
+                 remove_then_resume(found->first));
         }
         std::cout << "already registered: " << name << "\n";
     } else {
@@ -3273,13 +3361,23 @@ void run_mlx_register_chain(const MlxRegisterRequest& request,
     const bool embedding = models::snapshot_embedding_model(source.path).has_value();
 
     ChainLog log;
-    log.resume =
-        "apogee models convert " + snapshot + " --mlx" +
-        (request.listed ? " --register-with " + joined
-                        : " --register --type " + request.precisions.front()) +
-        (request.base_name.empty() ? std::string{} : " --base-name " + request.base_name) +
-        (request.model_type.empty() ? std::string{} : " --model-type " + request.model_type) +
-        (request.text_only ? " --text-only" : "");
+    std::vector<harness::CommandPart> resume{harness::option("--mlx")};
+    if (request.listed) {
+        resume.push_back(harness::option("--register-with", joined, /*greedy=*/true));
+    } else {
+        resume.push_back(harness::option("--register"));
+        resume.push_back(harness::option("--type", request.precisions.front()));
+    }
+    if (!request.base_name.empty()) {
+        resume.push_back(harness::option("--base-name", request.base_name));
+    }
+    if (!request.model_type.empty()) {
+        resume.push_back(harness::option("--model-type", request.model_type));
+    }
+    if (request.text_only) {
+        resume.push_back(harness::option("--text-only"));
+    }
+    log.resume = convert_command(snapshot, resume);
 
     std::vector<ChainStage> stages;
     std::vector<ConvertedMlx> made(request.precisions.size());
@@ -3324,8 +3422,9 @@ void refuse_drafter_misuse(const models::StoreRoots& roots, const std::string& s
         fail(what +
              " -- its MLX build is a drafter, which no backend runs, so --register and "
              "--register-with do not apply: convert it with --mlx alone, then name it as its "
-             "base's mlx backend's draft: apogee config set-backend <that backend> --draft "
-             "<the drafter>");
+             "base's mlx backend's draft: " +
+             harness::printed_program() +
+             " config set-backend <that backend> --draft <the drafter>");
     }
     if (text_only) {
         fail(what +
@@ -3380,7 +3479,8 @@ void convert_voice_to_mlx_command(const models::StoreRoots& roots, const std::st
     if (registers) {
         fail(what +
              " -- no backend runs a voice model, so --register and --register-with do not "
-             "apply: convert it with --mlx alone, then speak with it: apogee voice say");
+             "apply: convert it with --mlx alone, then speak with it: " +
+             harness::printed_program() + " voice say");
     }
     if (text_only) {
         fail(what +
@@ -3395,10 +3495,9 @@ void convert_voice_to_mlx_command(const models::StoreRoots& roots, const std::st
     }
     if (const models::VoiceInfo voice = models::read_voice_info(source.path); !voice.complete) {
         fail("'" + name + "' " + voice.problem +
-             (source.id.empty()
-                  ? std::string{}
-                  : " -- apogee models repair " +
-                        models::weights_handle(source.model, models::kVoiceFormat, source.id)));
+             (source.id.empty() ? std::string{}
+                                : " -- " + models_repair(models::weights_handle(
+                                               source.model, models::kVoiceFormat, source.id))));
     }
     // bf16 unless one is named: the build mlx-audio's README loads first for
     // Kokoro, and an 82M-parameter model costs little unquantized.
@@ -3419,8 +3518,7 @@ void convert_voice_to_mlx_command(const models::StoreRoots& roots, const std::st
     if (!installed_mlx_audio()) {
         fail(what + ", and mlx-audio is not installed in Apogee's Python environment (its " +
              std::string{training::kMlxAudioConverter} + ", its Kokoro and the torch its " +
-             "checkpoint is read through, read from their files) -- " +
-             std::string{kMlxAudioRemedy});
+             "checkpoint is read through, read from their files) -- " + mlx_audio_remedy());
     }
     if (runtime.refusal == backends::MlxRefusal::NoEnvironment) {
         fail("--mlx builds '" + name +
@@ -3429,8 +3527,8 @@ void convert_voice_to_mlx_command(const models::StoreRoots& roots, const std::st
     const std::filesystem::path script = training::mlx_converter_script();
     std::error_code code;
     if (!std::filesystem::is_regular_file(script, code)) {
-        fail("the MLX converter is missing: " + script.string() +
-             " -- run 'apogee check --fix' to seed it");
+        fail("the MLX converter is missing: " + script.string() + " -- run '" +
+             harness::printed_program() + " check --fix' to seed it");
     }
     const std::filesystem::path package = training::find_site_package(
         host.venv, training::mlx_converter_package(training::MlxConverterKind::MlxAudio));
@@ -3542,7 +3640,7 @@ void convert_to_mlx_command(const models::StoreRoots& roots, const std::string& 
             " -- its MLX build is a drafter mlx-vlm makes, and ";
         if (!installed.installed()) {
             fail(what + "mlx-vlm is not installed in Apogee's Python environment -- " +
-                 std::string{backends::kMlxVisionRemedy});
+                 backends::mlx_vision_remedy());
         }
         if (!backends::mlx_vlm_drafts(installed, head->model_type)) {
             fail(what + "the mlx-vlm in Apogee's Python environment" +
@@ -3567,25 +3665,26 @@ void convert_to_mlx_command(const models::StoreRoots& roots, const std::string& 
         if (route.drafter) {
             // mlx-vlm's set brings mlx-lm with it.
             fail("--mlx builds '" + name + "' through mlx-vlm, as a drafter: " + runtime.reason +
-                 " -- apogee train setup --with mlx-vlm");
+                 " -- " + harness::printed_program() + " train setup --with mlx-vlm");
         }
         if (route.embedding) {
             // mlx-embeddings' set brings mlx-lm with it, through mlx-vlm.
             fail("--mlx builds '" + name + "' through mlx-embeddings, an embedding model built " +
-                 "whole: " + runtime.reason + " -- " + std::string{backends::kMlxEmbeddingsRemedy});
+                 "whole: " + runtime.reason + " -- " + backends::mlx_embeddings_remedy());
         }
         if (vlm) {
             // mlx-vlm's set brings mlx-lm with it.
             fail("--mlx builds '" + name + "' through mlx-vlm, its towers kept (" + towers +
-                 "): " + runtime.reason + " -- apogee train setup --with mlx-vlm");
+                 "): " + runtime.reason + " -- " + harness::printed_program() +
+                 " train setup --with mlx-vlm");
         }
         fail("--mlx runs mlx-lm's converter: " + runtime.message());
     }
     const std::filesystem::path script = training::mlx_converter_script();
     std::error_code code;
     if (!std::filesystem::is_regular_file(script, code)) {
-        fail("the MLX converter is missing: " + script.string() +
-             " -- run 'apogee check --fix' to seed it");
+        fail("the MLX converter is missing: " + script.string() + " -- run '" +
+             harness::printed_program() + " check --fix' to seed it");
     }
     const std::filesystem::path package =
         training::find_site_package(host.venv, training::mlx_converter_package(route.converter));
@@ -3608,8 +3707,8 @@ void convert_to_mlx_command(const models::StoreRoots& roots, const std::string& 
     if (vlm && package.empty()) {
         fail("'" + name + "' declares towers (" + towers +
              "): its MLX build keeps them through mlx-vlm, which is not installed in Apogee's "
-             "Python environment -- apogee train setup --with mlx-vlm" +
-             other_route());
+             "Python environment -- " +
+             harness::printed_program() + " train setup --with mlx-vlm" + other_route());
     }
     // A type this converter builds no model for is refused here, by its own
     // files, rather than in it once Python has started (M21, the user's
@@ -3788,9 +3887,9 @@ void pull_stored(const PullRequest& request, const TransportMaker& transport,
     if (entry.has_value() && !request.yes) {
         const models::GgufInfo peek = models::inspect_gguf(entry->blob);
         if (peek.parsed && models::is_known_unrunnable(peek.architecture)) {
-            std::cout << "warning: architecture '" << peek.architecture
-                      << "' is not known to run in Apogee's llama.cpp.\n"
-                      << "         Pulling anyway is fine -- pass --yes to skip this notice.\n";
+            say_note("models", "warning: architecture '" + peek.architecture +
+                                   "' is not known to run in Apogee's llama.cpp -- pulling "
+                                   "anyway is fine; pass --yes to skip this notice.");
         }
     }
 
@@ -3831,8 +3930,8 @@ void pull_stored(const PullRequest& request, const TransportMaker& transport,
         if (!vision.ok) {
             // The model is already in place and usable for text, so this is
             // a warning rather than a failure of the whole pull.
-            std::cout << "warning: the projector could not be copied -- " << vision.error
-                      << "\n         this model will work for text but not for images\n";
+            say_note("models", "warning: the projector could not be copied -- " + vision.error +
+                                   " -- this model will work for text but not for images");
         } else {
             projector_copied = true;
         }
@@ -3863,7 +3962,7 @@ void pull_stored(const PullRequest& request, const TransportMaker& transport,
         std::cout << "\n" << model_file.string() << "\n";
         std::cout << "verified: " << result.sidecar.verification.summary() << "\n";
         if (!result.error.empty()) {
-            std::cout << "note: " << result.error << "\n";
+            say_note("models", "note: " + result.error);
         }
     }
 
@@ -4177,8 +4276,9 @@ void bind_model_mutations(CLI::App& models, const std::filesystem::path& models_
         if (quant_in->empty()) {
             fail(
                 "quantize needs a model, e.g.\n"
-                "  apogee models quantize Qwen/Qwen3-8B --type Q4_K_M\n"
-                "  apogee models quantize --types    (to see the choices)");
+                "  " +
+                harness::printed_program() + " models quantize Qwen/Qwen3-8B --type Q4_K_M\n  " +
+                harness::printed_program() + " models quantize --types    (to see the choices)");
         }
         run_quantize({.roots = store_roots(models_dir, context.config_path),
                       .model = *quant_in,

@@ -7,6 +7,7 @@
 #include <random>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "contracts/types.h"
@@ -22,6 +23,9 @@ namespace {
 using apogee::harness::ChatMessage;
 using apogee::training::chat_line;
 using apogee::training::CreateSource;
+using apogee::training::dataset_create_error;
+using apogee::training::dataset_read_error;
+using apogee::training::dataset_write_error;
 using apogee::training::DatasetInfo;
 using apogee::training::DatasetStore;
 using apogee::training::mine_sessions;
@@ -48,6 +52,169 @@ TEST_CASE("dataset names are plain", "[training][datasets]") {
     CHECK_FALSE(valid_dataset_name("a/b"));
     CHECK_FALSE(valid_dataset_name("a b"));
     CHECK_FALSE(valid_dataset_name(std::string(129, 'a')));
+}
+
+TEST_CASE("a dataset is named, not pathed: the read rule refuses only what can leave the folder",
+          "[training][datasets][M55]") {
+    // CLI-M55: one `.jsonl` stripped, as the writer strips it, then the
+    // escape check CLI-M45's collection rule asks -- never a character set
+    // or a length, so every listed dataset keeps reading.
+    for (const std::string name : {"", "..", ".jsonl", "...jsonl", "a/b", "../x", "/abs/x", "a\\b",
+                                   "sub/inner", "../../../victim"}) {
+        INFO(name);
+        CHECK(dataset_read_error(name) ==
+              "'" + name + "' is not a dataset name -- a name, never a path");
+    }
+    const std::string nul{"a\0b", 3};
+    CHECK_FALSE(dataset_read_error(nul).empty());
+#ifdef _WIN32
+    for (const std::string name : {"C:x", "D:notes"}) {
+        INFO(name);
+        CHECK_FALSE(dataset_read_error(name).empty());
+    }
+#else
+    CHECK(dataset_read_error("a:b").empty());
+#endif
+    for (const std::string& name :
+         {std::string{"my set"}, std::string{"café"}, std::string{".hidden"}, std::string{"a..b"},
+          std::string{"-h"}, std::string{"x.eval"}, std::string{"a.jsonl"}, std::string{"."},
+          std::string(130, 'n')}) {
+        INFO(name);
+        CHECK(dataset_read_error(name).empty());
+    }
+}
+
+TEST_CASE("the write rule is today's, said before anything is written",
+          "[training][datasets][M55]") {
+    // Lifted out of `write` so synth can ask it first; the words unchanged.
+    CHECK(dataset_write_error("ok").empty());
+    CHECK(dataset_write_error("ok.jsonl").empty());
+    CHECK(dataset_write_error("my set") ==
+          "'my set' is not a dataset name: letters, digits, '-', '_' and '.', not starting with a "
+          "dot");
+    CHECK_FALSE(dataset_write_error("../x").empty());
+    CHECK_FALSE(dataset_write_error(".hidden").empty());
+    CHECK_FALSE(dataset_write_error(std::string(129, 'a')).empty());
+}
+
+TEST_CASE("a new dataset name is one every verb reads as a name: the create rule's table",
+          "[training][datasets][M56]") {
+    // CLI-M56: one `.jsonl` dropped, as `write` drops it, then the read
+    // rule (its own words), the first character, the character set and
+    // cap, the Windows device names, the eval-suite slot and a `.jsonl`
+    // left over -- each refusal `'<n>' is not a dataset name: ` and the
+    // clause it breaks.
+    const auto said = [](const std::string& name, const std::string& clause) {
+        return "'" + name + "' is not a dataset name: " + clause;
+    };
+    const std::string dash = "it starts with '-', which every verb reads as an option";
+    CHECK(dataset_create_error("-h") == said("-h", dash));
+    CHECK(dataset_create_error("-h.jsonl") == said("-h.jsonl", dash));
+    CHECK(dataset_create_error(".x") == said(".x", "it starts with '.'"));
+    for (const std::string name : {"con", "CON", "Lpt1", "lpt9"}) {
+        INFO(name);
+        CHECK(dataset_create_error(name) ==
+              said(name, "'" + name +
+                             "' is a Windows device name, which Windows does not keep as a file"));
+    }
+    for (const auto& [name, part] : {std::pair{"Con.txt", "Con"}, std::pair{"com1.x", "com1"},
+                                     std::pair{"nul.jsonl", "nul"}}) {
+        INFO(name);
+        CHECK(dataset_create_error(name) ==
+              said(name, std::string{"'"} + part +
+                             "' is a Windows device name, which Windows does not keep as a file"));
+    }
+    const std::string slot =
+        "'x.eval.jsonl' is the eval-suite slot 'train eval --suite x' reads, which 'datasets "
+        "prepare --as-eval' fills";
+    CHECK(dataset_create_error("x.eval") == said("x.eval", slot));
+    CHECK(dataset_create_error("x.eval.jsonl") == said("x.eval.jsonl", slot));
+    CHECK(dataset_create_error("x.EVAL") ==
+          said("x.EVAL",
+               "'x.EVAL.jsonl' is the eval-suite slot 'train eval --suite x' reads, which "
+               "'datasets prepare --as-eval' fills"));
+    CHECK(dataset_create_error("x.EVAL.jsonl").find("eval-suite slot") != std::string::npos);
+    CHECK(dataset_create_error("x.jsonl.jsonl") ==
+          said("x.jsonl.jsonl", "one '.jsonl' is dropped, and 'x.jsonl' would be the dataset 'x'"));
+    const std::string charset = "letters, digits, '-', '_' and '.', at most 128 bytes";
+    for (const std::string& name : {std::string{"my set"}, std::string{"café"}, std::string{"a\tb"},
+                                    std::string{"a\x01"
+                                                "b"},
+                                    std::string(129, 'a')}) {
+        INFO(name);
+        CHECK(dataset_create_error(name) == said(name, charset));
+    }
+
+    // CLI-M55's read-rule refusals keep M55's words.
+    for (const std::string name : {"", "..", "a/b", "a\\b", "../x", "/abs/x"}) {
+        INFO(name);
+        CHECK(dataset_create_error(name) == dataset_read_error(name));
+        CHECK_FALSE(dataset_create_error(name).empty());
+    }
+
+    // Accepted: names that only look like the refused ones, one `.jsonl`
+    // dropped, and today's plain names up to the cap.
+    for (const std::string& name :
+         {std::string{"com10"}, std::string{"console"}, std::string{"lpt"}, std::string{"x.jsonl"},
+          std::string{"a..b"}, std::string{"my-set_1.v2"}, std::string{"eval"},
+          std::string{"x.evals"}, std::string(128, 'a'), std::string(128, 'a') + ".jsonl"}) {
+        INFO(name);
+        CHECK(dataset_create_error(name).empty());
+    }
+    // None of the refusals reads as a conflict, which HTTP maps to 409.
+    for (const std::string name : {"-h", "CON", "x.eval", "x.jsonl.jsonl", "my set"}) {
+        CHECK(dataset_create_error(name).find("already exists") == std::string::npos);
+    }
+}
+
+TEST_CASE("the store's write keeps today's floor, so a regime's work folder takes any kit name",
+          "[training][datasets][store][M56]") {
+    // Guard: the create rule runs at the doors that name a new dataset in
+    // `training/datasets/`, never inside `write`, whose other caller is a
+    // regime writing `<kit name>.jsonl` into its own work folder.
+    const apogee::testing::TempDir root{"datasets-m56-" + std::to_string(std::random_device{}())};
+    const DatasetStore store{root.path() / "work"};
+    std::vector<std::string> kits{"-x", "x.eval"};
+#ifndef _WIN32
+    // Windows keeps no file named `CON`, which is why new datasets are
+    // refused it; elsewhere the floor takes it as before.
+    kits.emplace_back("CON");
+#endif
+    for (const std::string& name : kits) {
+        INFO(name);
+        std::filesystem::path written;
+        CHECK(store.write(name, {chat_line("q", "a")}, false, &written).empty());
+        CHECK(written == root.path() / "work" / (name + ".jsonl"));
+    }
+    CHECK_FALSE(store.write("my set", {}, false).empty());
+}
+
+TEST_CASE("the store's readers never join a refused name to the folder",
+          "[training][datasets][store][M55]") {
+    const apogee::testing::TempDir root{"datasets-m55-" + std::to_string(std::random_device{}())};
+    const DatasetStore store{root.path() / "datasets"};
+    std::filesystem::create_directories(root.path() / "datasets");
+    const std::filesystem::path escape = root.path() / "escape.jsonl";
+    std::ofstream{escape, std::ios::binary} << chat_line("q", "a") << "\n";
+    const std::string kept = bytes(escape);
+
+    CHECK_FALSE(store.exists("../escape"));
+    CHECK_FALSE(store.info("../escape").has_value());
+    CHECK(store.remove("../escape") == "'../escape' is not a dataset name -- a name, never a path");
+    const std::string absolute = (root.path() / "escape").string();
+    CHECK_FALSE(store.exists(absolute));
+    CHECK_FALSE(store.info(absolute).has_value());
+    CHECK_FALSE(store.remove(absolute).empty());
+    REQUIRE(std::filesystem::exists(escape));
+    CHECK(bytes(escape) == kept);
+
+    // A listed name the create rule refuses still reads and removes.
+    std::ofstream{root.path() / "datasets" / "my set.jsonl", std::ios::binary} << "{}\n";
+    CHECK(store.exists("my set"));
+    REQUIRE(store.info("my set").has_value());
+    CHECK(store.info("my set")->name == "my set");
+    CHECK(store.remove("my set").empty());
+    CHECK_FALSE(std::filesystem::exists(root.path() / "datasets" / "my set.jsonl"));
 }
 
 TEST_CASE("a chat line puts role before content, the order every producer writes",

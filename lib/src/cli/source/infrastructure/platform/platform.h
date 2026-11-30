@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <vector>
 
 /// The portability seam.
 ///
@@ -195,6 +196,45 @@ struct OwnBinaryRemoval {
 /// Never `DeletedAtRestart` -- so a test proves the rename without leaving a
 /// pending delete on the machine (57k).
 [[nodiscard]] OwnBinaryRemoval delete_or_rename_own_binary(const std::filesystem::path& path);
+
+/// The name a running binary is renamed aside to, in its own folder:
+/// `<path>.<why>-<this process's id>` -- `uninstalled` for `uninstall`
+/// (57k), `updated` for `update` (64a). One naming, so either is recognised.
+[[nodiscard]] std::filesystem::path aside_name(const std::filesystem::path& path,
+                                               std::string_view why);
+
+/// How `replace_binary` put the new binary in place.
+struct BinaryReplacement {
+    bool ok = false;
+    /// Windows: where the running binary was renamed aside -- removed by a
+    /// later run (`remove_replaced_binaries`). Empty elsewhere.
+    std::filesystem::path aside{};
+    std::string error{};
+};
+
+/// Puts the file `staged` at `installed` (64a) so that no moment leaves a
+/// half-written binary there: it is first copied beside `installed`, in the
+/// same folder, as `<installed>.update-<pid>`, executable (0755), and only a
+/// rename makes it the binary. POSIX renames it over the old one, which a
+/// running process keeps reading from its own inode. Windows, which will
+/// not replace a running image, renames the running one aside first
+/// (`aside_name(installed, "updated")`) and the copy into its place -- and
+/// on a failure there renames it back. On any failure nothing at
+/// `installed` has changed and the copy is gone; `error` says why.
+[[nodiscard]] BinaryReplacement replace_binary(const std::filesystem::path& installed,
+                                               const std::filesystem::path& staged);
+
+/// Removes every binary an earlier update renamed aside beside `installed`
+/// (`<name>.updated-<pid>`, never this process's own), and returns those
+/// removed -- one still running, which Windows refuses, stays for the run
+/// after. On POSIX nothing ever renames one aside, so there is none.
+[[nodiscard]] std::vector<std::filesystem::path> remove_replaced_binaries(
+    const std::filesystem::path& installed);
+
+/// Whether a file can be made in `dir`, asked by making and removing an
+/// empty one -- the folder's mode, its ACL and a read-only volume all
+/// answering as they would for the real write. `error` says why not.
+[[nodiscard]] bool directory_writable(const std::filesystem::path& dir, std::string& error);
 
 /// A day on the local calendar, and the time zone it is in.
 struct LocalDate {

@@ -61,6 +61,11 @@ TEST_CASE("mcp presets lists what the box ships, with its document", "[cli][mcp]
     CHECK_THAT(out, ContainsSubstring("self       Apogee's own read-only tools"));
     CHECK_THAT(out, ContainsSubstring("for another MCP host: \"apogee\": "));
     CHECK_THAT(out, ContainsSubstring(R"("args":["mcp","serve"])"));
+    // 58c: both host entries, the full one and the coding host's.
+    CHECK_THAT(out, ContainsSubstring(
+                        "           for a coding host, without the file and git tools it has: "
+                        "\"apogee\": "));
+    CHECK_THAT(out, ContainsSubstring(R"("args":["mcp","serve","--profile","knowledge"])"));
     CHECK_THAT(out, ContainsSubstring("not registered into Apogee"));
 
     // 56d: Xcode's bridge, with what Apogee cannot see under it.
@@ -76,6 +81,11 @@ TEST_CASE("mcp presets lists what the box ships, with its document", "[cli][mcp]
     CHECK(document["data"][0]["command"] == ready.python.string());
     CHECK(document["data"][0]["args"] == nlohmann::json::array({ready.script.string()}));
     CHECK(document["data"][1]["args"] == nlohmann::json::array({"mcp", "serve"}));
+    CHECK(document["data"][1]["host_entry"]["server"]["args"] ==
+          nlohmann::json::array({"mcp", "serve"}));
+    CHECK(document["data"][1]["coding_host_entry"]["server"]["args"] ==
+          nlohmann::json::array({"mcp", "serve", "--profile", "knowledge"}));
+    CHECK(document["data"][1]["coding_host_entry"]["name"] == "apogee");
 }
 
 TEST_CASE("create --from writes the config byte for byte as the hand-typed registration",
@@ -128,7 +138,7 @@ TEST_CASE("mcp list's empty state names the presets, and --from completes their 
     std::string out;
     std::string err;
     REQUIRE(home.run({"mcp", "list"}, &out, &err) == 0);
-    CHECK(out == std::string{apogee::operations::kNoMcpServers} + "\n");
+    CHECK(out == apogee::operations::no_mcp_servers() + "\n");
     REQUIRE(home.run({"__complete", "mcp", "create", "code", "--from", ""}, &out, &err) == 0);
     CHECK(out == "code-exec\nself\nxcode\n");
     REQUIRE(home.run({"__complete", "mcp", ""}, &out, &err) == 0);
@@ -154,9 +164,11 @@ TEST_CASE("create --from xcode writes what the typed xcrun mcpbridge writes, and
     const apogee::testing::FakeXcode fake;
     REQUIRE(ready.home.run({"mcp", "create", "xcode", "--from", "xcode"}, &out, &err) == 0);
     CHECK_THAT(out, ContainsSubstring("registered MCP server 'xcode'"));
-    CHECK_THAT(out, ContainsSubstring("Test it:  apogee mcp test xcode XcodeListWindows '{}'"));
+    // The arguments one word by the renderer's rule (CLI-M61): `{}` holds
+    // nothing double quotes read otherwise, so they quote it.
+    CHECK_THAT(out, ContainsSubstring("Test it:  apogee mcp test xcode XcodeListWindows \"{}\""));
     // The note, after the Test it line: the switch, the project, the approval.
-    CHECK_THAT(out, ContainsSubstring("'{}'\nXcode answers only while it runs with your project "
+    CHECK_THAT(out, ContainsSubstring("\"{}\"\nXcode answers only while it runs with your project "
                                       "open"));
     CHECK_THAT(out, ContainsSubstring("asks again after every install or update"));
     const std::string from = slurp(ready.home.config_path());

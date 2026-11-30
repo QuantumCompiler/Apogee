@@ -32,7 +32,9 @@ constexpr std::array kSurfaces{
     ShellSurface{"providers", View, "Providers", ShellDoor{.view = "Providers"}},
     ShellSurface{"knowledge", View, "Knowledge", ShellDoor{.view = "Knowledge"}},
     ShellSurface{"embed", View, "Collections", ShellDoor{.view = "Collections"}},
-    ShellSurface{"graph", View, "Graph", ShellDoor{.view = "Graph"}},
+    // The view's rows are `graph list`'s (58b), the read a host's
+    // list_graphs serves.
+    ShellSurface{"graph", View, "Graph (its rows are graph list's)", ShellDoor{.view = "Graph"}},
     ShellSurface{"execute", View, "Session (the picker's execute door)",
                  ShellDoor{.view = "Session", .seen = "Execute"}},
     ShellSurface{"symphonies", View, "Symphonies", ShellDoor{.view = "Symphonies"}},
@@ -99,6 +101,10 @@ constexpr std::array kSurfaces{
                  "run by an agent host such as Xcode over its stdio, never from the shell -- "
                  "acp registration prints the fields its Add an Agent takes, at a prompt"},
     ShellSurface{"uninstall", CarvedOut, "removes Apogee and its data directory"},
+    // `update` (64a) puts a new binary where the shell's own runs, then runs
+    // that binary's check --fix and bootstrap over the install the shell
+    // stands on -- and an older release asks at a terminal the shell holds.
+    ShellSurface{"update", CarvedOut, "replaces the running binary"},
     ShellSurface{"reset", CarvedOut, "resets the data directory to a fresh install"},
 };
 
@@ -123,6 +129,9 @@ constexpr std::array kRefusals{
     ShellRefusal{"uninstall",
                  "removes Apogee and the data directory the running shell stands on -- run it "
                  "at a prompt, with the shell closed"},
+    ShellRefusal{"update",
+                 "replaces the binary the running shell is, and repairs the install it stands "
+                 "on -- run it at a prompt, with the shell closed"},
     ShellRefusal{"serve",
                  "a daemon the shell would orphan when it closes -- run it at a prompt, or "
                  "under a service manager"},

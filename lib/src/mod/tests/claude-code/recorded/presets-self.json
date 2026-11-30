@@ -1,0 +1,35 @@
+{
+  "args": [
+    "mcp",
+    "serve"
+  ],
+  "coding_host_entry": {
+    "name": "apogee",
+    "server": {
+      "args": [
+        "mcp",
+        "serve",
+        "--profile",
+        "knowledge"
+      ],
+      "command": "/Users/someone/.local/bin/apogee"
+    }
+  },
+  "command": "/Users/someone/.local/bin/apogee",
+  "description": "Apogee's own read-only tools, served on stdio by apogee mcp serve for another MCP host (a desktop assistant, an editor)",
+  "host_entry": {
+    "name": "apogee",
+    "server": {
+      "args": [
+        "mcp",
+        "serve"
+      ],
+      "command": "/Users/someone/.local/bin/apogee"
+    }
+  },
+  "name": "self",
+  "provides": "the read-only native tools: files, git, notes, document search, graph navigation; the status reads: models_list, models_status, train_status, train_versions, check; the graph and knowledge reads: list_graphs, graph_stats, graph_report, knowledge_list, knowledge_info, knowledge_query; complete, where the config lists it under a local backend's mcp_serve; and graph_update and collection_refresh, where it lists update under a named graph's or ingest under a local collection's",
+  "refusal": "'self' is Apogee's own tools, served for another MCP host: registered into Apogee it would serve Apogee the tools it already has natively. Give another host its entry instead (apogee mcp presets)",
+  "registers_into_apogee": false,
+  "runnable": true
+}

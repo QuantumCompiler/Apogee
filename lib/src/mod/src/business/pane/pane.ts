@@ -1,13 +1,17 @@
-// The pane's reads and decisions (1c). Its four documents are read when it
-// opens, when the person asks, and after a confirmed command ends (read back,
-// never mirrored); its training view is polled only while the pane is shown,
-// and the poll ends with the pane. Business decides what the pane offers --
-// which runs Promote takes, into which backends, which ledgers Roll back
-// takes -- and Presentation draws it (ADR 0001).
+// The pane's reads and decisions (1c). Its documents -- 1c's four, and since
+// 2b the Knowledge section's `graph list` and `knowledge list` -- are read when
+// it opens, when the person asks, and after a confirmed command ends (read
+// back, never mirrored); its training view is polled only while the pane is
+// shown, and the poll ends with the pane. Business decides what the pane
+// offers -- which runs Promote takes, into which backends, which ledgers Roll
+// back takes, which records are the newest -- and Presentation draws it
+// (ADR 0001).
 import type { EngineInterface, Timer } from 'claude-code'
 
-import type { ApogeeJob, ApogeeLedger, ApogeeModelsList, ApogeePaneState, ApogeeRunSummary } from '../../../types'
+import type { ApogeeJob, ApogeeKnowledgeList, ApogeeKnowledgeRecord, ApogeeLedger, ApogeeModelsList, ApogeePaneState, ApogeeRunSummary } from '../../../types'
 import type { Decoded } from '../../data/documents/document'
+import { decodeGraphList } from '../../data/documents/graphs'
+import { decodeKnowledgeList } from '../../data/documents/knowledge'
 import { decodeModelsList, decodeModelsStatus } from '../../data/documents/models'
 import { decodeTrainStatus } from '../../data/documents/training'
 import { decodeTrainVersions } from '../../data/documents/versions'
@@ -15,7 +19,7 @@ import { readJobs } from '../../data/state/jobs'
 import { readPaneState, recordPaneRead, recordPromoting } from '../../data/state/pane'
 import type { PaneDocumentName, PaneValues } from '../../data/state/pane'
 import { after, every, now } from '../../infrastructure/timer/timer'
-import { failureOf, readDocument } from '../client/client'
+import { failureOf, isOlderBinary, readDocument } from '../client/client'
 import type { FoundBinary } from '../client/client'
 import { READ_ARGS } from '../commands/plan'
 import { MODELS_STATUS_ARGS } from '../status/status'
@@ -28,16 +32,24 @@ export const PANE_POLL_MS = 15_000
 /** `train versions`' arguments: the ledgers as a document. */
 export const TRAIN_VERSIONS_ARGS: readonly string[] = ['train', 'versions', '--output-format', 'json']
 
+/** `knowledge list`'s arguments: the records, newest first, as a document (37c's). */
+export const KNOWLEDGE_LIST_ARGS: readonly string[] = ['knowledge', 'list', '--output-format', 'json']
+
 /** Each document of the pane, the command it is read by. */
 export const PANE_ARGS: Readonly<Record<PaneDocumentName, readonly string[]>> = {
   models: READ_ARGS.models,
   roles: MODELS_STATUS_ARGS,
   training: READ_ARGS['train status'],
   ledger: TRAIN_VERSIONS_ARGS,
+  graphs: READ_ARGS.graphs,
+  knowledge: KNOWLEDGE_LIST_ARGS,
 }
 
-/** Every document of the pane, in the order the pane reads them. */
-export const EVERY_DOCUMENT: readonly PaneDocumentName[] = ['roles', 'models', 'training', 'ledger']
+/** Every document of the pane, in the order the pane reads them: its sections' order. */
+export const EVERY_DOCUMENT: readonly PaneDocumentName[] = ['roles', 'models', 'training', 'ledger', 'graphs', 'knowledge']
+
+/** How many of the newest records the Knowledge section shows: as many as `/apogee knowledge` answers with. */
+export const NEWEST_RECORDS = 5
 
 /** Where the pane stands with the person: shown, open but hidden (a tab behind another, undrawn), or closed. */
 export type PaneVisibility = 'shown' | 'hidden' | 'closed'
@@ -70,7 +82,9 @@ async function readEach($: EngineInterface, binary: FoundBinary, names: readonly
     if (name === 'models') await readOne($, binary, name, decodeModelsList)
     else if (name === 'roles') await readOne($, binary, name, decodeModelsStatus)
     else if (name === 'training') await readOne($, binary, name, decodeTrainStatus)
-    else await readOne($, binary, name, decodeTrainVersions)
+    else if (name === 'ledger') await readOne($, binary, name, decodeTrainVersions)
+    else if (name === 'graphs') await readOne($, binary, name, decodeGraphList)
+    else await readOne($, binary, name, decodeKnowledgeList)
   }
 }
 
@@ -78,7 +92,12 @@ async function readOne<K extends PaneDocumentName>($: EngineInterface, binary: F
   const read = await readDocument($, binary, PANE_ARGS[name], decode)
   const at = await now($)
   const failure = failureOf(binary, PANE_ARGS[name], read)
-  await recordPaneRead($, name, read.kind === 'read' ? read : { kind: 'failed', failure: failure ?? 'the read did not answer' }, at)
+  await recordPaneRead(
+    $,
+    name,
+    read.kind === 'read' ? read : { kind: 'failed', failure: failure ?? 'the read did not answer', ...(isOlderBinary(read) ? { isOlderBinary: true as const } : {}) },
+    at,
+  )
 }
 
 /** This copy's poll: one at a time, so a pane opened again polls once. */
@@ -169,6 +188,15 @@ export function canRollBack(ledger: ApogeeLedger): boolean {
   const active = ledger.activeVersion
 
   return active !== undefined && ledger.versions.some(version => version.version !== undefined && version.version < active)
+}
+
+/**
+ * The newest records the Knowledge section shows: the first NEWEST_RECORDS
+ * as `knowledge list` lists them (newest first, the CLI's order, never sorted
+ * here), and how many more it lists.
+ */
+export function newestRecords(list: ApogeeKnowledgeList): { records: ApogeeKnowledgeRecord[]; more: number } {
+  return { records: list.records.slice(0, NEWEST_RECORDS), more: Math.max(0, list.records.length - NEWEST_RECORDS) }
 }
 
 /** Whether a `models list` row names a configured backend, not a stored set no backend runs. */

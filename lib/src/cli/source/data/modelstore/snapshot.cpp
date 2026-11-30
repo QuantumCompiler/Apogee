@@ -11,6 +11,7 @@
 #include <set>
 #include <system_error>
 
+#include "contracts/suggested_command.h"
 #include "modelstore/sidecar.h"
 #include "modelstore/store.h"
 
@@ -492,11 +493,17 @@ std::optional<DiffusionModel> snapshot_diffusion_model(const std::filesystem::pa
 
 namespace {
 
+/// `models pull <ref> --safetensors`, by the one renderer (CLI-M61).
+[[nodiscard]] std::string safetensors_pull(const std::string& ref) {
+    return harness::render({.verbs = {"models", "pull"},
+                            .parts = {harness::operand(ref), harness::option("--safetensors")}});
+}
+
 /// What fetches a Wan set's missing components: the pull of its repository,
 /// at its revision, else the words for one with no record.
 [[nodiscard]] std::string completing_pull(const DiffusionModel& model) {
     return model.ref.empty() ? std::string{"pulling its repository again with --safetensors"}
-                             : "'apogee models pull " + model.ref + " --safetensors'";
+                             : "'" + safetensors_pull(model.ref) + "'";
 }
 
 /// What runs a Wan set on each of `video generate`'s engines (M24): the
@@ -506,8 +513,12 @@ namespace {
 [[nodiscard]] std::string wan_engines(const DiffusionModel& model) {
     const std::string repository = model.ref.substr(0, model.ref.find('@'));
     return "its Diffusers pipeline on PyTorch, pulled whole" +
-           (repository.empty() ? std::string{" (a repository with model_index.json at its root)"}
-                               : " with 'apogee models pull " + repository + "-Diffusers'") +
+           (repository.empty()
+                ? std::string{" (a repository with model_index.json at its root)"}
+                : " with '" +
+                      harness::render({.verbs = {"models", "pull"},
+                                       .parts = {harness::operand(repository + "-Diffusers")}}) +
+                      "'") +
            ", or its MLX conversion on MLX through mlx-video";
 }
 
@@ -542,17 +553,16 @@ std::string describe_diffusion_model(const DiffusionModel& model) {
         out += std::string{"; "} + (wan.whole() ? "" : "once it is complete, ") +
                "mlx-video converts it to an MLX video model (--mlx)";
         if (model.mlx_video == false) {
-            out +=
-                ", and is not installed in Apogee's Python environment -- 'apogee train setup "
-                "--with mlx-video'";
+            out += ", and is not installed in Apogee's Python environment -- '" +
+                   harness::printed_program() + " train setup --with mlx-video'";
         }
     }
     // And what runs the model, on each of `video generate`'s engines (M24):
     // its MLX conversion said made where one converted from this set stands.
     out +=
         "; llama.cpp's converter takes no diffusion model -- it finds a model by its "
-        "architectures; what runs this model in 'apogee video generate' is " +
-        wan_engines(model) +
+        "architectures; what runs this model in '" +
+        harness::printed_program() + " video generate' is " + wan_engines(model) +
         (model.mlx_conversions.empty() ? std::string{", once made"}
                                        : ", made as " + said_together(model.mlx_conversions));
     return out;
@@ -577,7 +587,11 @@ std::string wan_layout_run_refusal(std::string_view subject, std::string_view ha
         return out + ", made as " + said_together(model.mlx_conversions) + " -- name " +
                (model.mlx_conversions.size() == 1 ? "it" : "one") + " with --model";
     }
-    out += ", made with 'apogee models convert " + std::string{handle} + " --mlx'";
+    out += ", made with '" +
+           harness::render(
+               {.verbs = {"models", "convert"},
+                .parts = {harness::operand(std::string{handle}), harness::option("--mlx")}}) +
+           "'";
     if (!wan.whole()) {
         const std::vector<std::string> missing = wan.missing();
         out += " once the set is complete: it lacks " + said_together(missing) + ", which " +

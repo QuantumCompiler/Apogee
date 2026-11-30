@@ -55,6 +55,7 @@
 #include "contracts/errors.h"
 #include "contracts/layout.h"
 #include "contracts/paths.h"
+#include "contracts/suggested_command.h"
 #include "contracts/utf8.h"
 #include "harness/context_windows.h"
 #include "harness/roles.h"
@@ -810,7 +811,7 @@ void bind_session_flags(CLI::App& command, const std::shared_ptr<SessionFlags>& 
         ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
     cmd->add_option("--deny", flags->deny,
                     "Refuse a tool or website for this chat without asking (repeatable)")
-        ->type_name(kOfferedToolValue)
+        ->type_name(kToolOrWebsiteValue)
         ->expected(1)
         ->allow_extra_args(false)
         ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
@@ -962,8 +963,8 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
         if (flags->suite == harness::kSuiteOff) {
             fail_user(mode,
                       "--suite off names no suite, and execute opens a session with one or bare "
-                      "on a model -- leave --suite out, or 'apogee execute -m <backend>' opens "
-                      "it bare");
+                      "on a model -- leave --suite out, or '" +
+                          harness::printed_program() + " execute -m <backend>' opens it bare");
         }
         const bool suite = !flags->suite.empty() || !config.models.default_suite.empty();
         // What it would open on bare, asked of the one resolver: `-m`, else
@@ -985,6 +986,39 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
     }
     const std::optional<harness::AttachmentGraphMethod> launch_graph =
         harness::attachment_graph_method_from_string(flags->graph);
+    // A collection is named, never pathed (CLI-M45): `--rag` holds for the
+    // whole session, so a path is refused before anything is built for it.
+    // The config's auto_rag is read again each turn, and refused there.
+    if (const std::string refused = rag_choice_refusal(
+            choose_rag_collection(flags->rag_option->count() > 0, flags->rag, {}));
+        !refused.empty()) {
+        fail_user(mode, refused);
+    }
+
+    // Unset follows --output-format: a driver asking for machine output is
+    // a machine, and a human asking for text is a human, so the two
+    // ordinary cases need one flag rather than two.
+    const InputFormat input_format = flags->input_format.value_or(
+        flags->output_format == OutputFormat::StreamJson ? InputFormat::StreamJson
+                                                         : InputFormat::Text);
+    // On `chat` the two directions must agree. A JSONL-emitting REPL has no
+    // coherent meaning -- slash commands print through the terminal
+    // reporter and have no protocol event -- and a driven session that
+    // renders prose gives its driver nothing to parse. Saying so is the
+    // point: the alternative is accepting the flag and quietly ignoring it,
+    // which is how a driver ends up debugging output it never asked for.
+    // The flags' own verdict, so said before anything is built for them --
+    // no backend, and no MCP server (CLI-M38).
+    {
+        const bool machine_in = input_format == InputFormat::StreamJson;
+        const bool machine_out = flags->output_format == OutputFormat::StreamJson;
+        if (machine_in != machine_out) {
+            fail_user(mode, std::string{"--input-format "} + std::string{to_string(input_format)} +
+                                " cannot be combined with --output-format " +
+                                std::string{to_string(flags->output_format)} +
+                                "; a driven chat session speaks the protocol in both directions");
+        }
+    }
 
     // Every configured backend is constructed up front, which is what makes
     // /model an instant switch rather than a reconstruction -- and why
@@ -1251,9 +1285,11 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
         if (const std::string refused = named_backend_refusal(config, built, model);
             !refused.empty()) {
             fail_user(mode, "chat " + session.chat_id + " cannot resume: " + refused +
-                                " -- resume it on another backend with: apogee " +
-                                std::string{session_command(mode)} + " --resume " +
-                                session.chat_id + " -m <backend>");
+                                " -- resume it on another backend with: " +
+                                harness::render(
+                                    {.verbs = {std::string{session_command(mode)}},
+                                     .parts = {harness::option("--resume", session.chat_id),
+                                               harness::option_placeholder("-m", "<backend>")}}));
         }
     }
     session.backend = model;
@@ -1410,6 +1446,39 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
             mcp_warnings->add(line);
         }
     };
+    const BuiltInToolOptions tool_options{
+        .config = &config,
+        .harness = &harness,
+        .review = *live_review,
+        .live_review = live_review,
+        .mcp = mcp_registry,
+        .mcp_status = mcp_status,
+        // A server's stderr never reaches the terminal unless asked
+        // for: with --verbose it is the raw stream, otherwise the
+        // bounded tail rides the connect-failure message.
+        .mcp_server_log = flags->verbose ? mcp::StderrTail::Sink{[](std::string_view bytes) {
+            std::cerr << bytes << std::flush;
+        }}
+                                         : mcp::StderrTail::Sink{},
+        .session_mcp_servers = host_servers};
+    if (flags->tools) {
+        registry = make_native_tools(tool_options);
+        // The launch's answers judged before any server starts (CLI-M38),
+        // the ACP host's handover already read and removed: every name
+        // that is no MCP tool's is the flags' alone, so a run refused for
+        // one starts no program of the person's. The full seed below, after
+        // the dial, judges the `mcp__` names.
+        if (const PermissionPresets presets{
+                .allow = flags->allow, .deny = flags->deny, .allow_hosts = flags->allow_hosts};
+            !presets.empty()) {
+            if (const std::string refused =
+                    preflight_presets(presets, gated_tools(registry),
+                                      mcp_servers_dialled(tool_options), listed_hosts(config));
+                !refused.empty()) {
+                fail_user(mode, refused);
+            }
+        }
+    }
     if (!flags->tools && !host_servers.empty()) {
         host_server_notes.emplace_back(
             "the host's MCP servers are not connected: this session runs without --tools");
@@ -1418,21 +1487,7 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
         mcp_status("[mcp] warning: " + note);
     }
     if (flags->tools) {
-        registry = make_built_in_tools(BuiltInToolOptions{
-            .config = &config,
-            .harness = &harness,
-            .review = *live_review,
-            .live_review = live_review,
-            .mcp = mcp_registry,
-            .mcp_status = mcp_status,
-            // A server's stderr never reaches the terminal unless asked
-            // for: with --verbose it is the raw stream, otherwise the
-            // bounded tail rides the connect-failure message.
-            .mcp_server_log = flags->verbose ? mcp::StderrTail::Sink{[](std::string_view bytes) {
-                std::cerr << bytes << std::flush;
-            }}
-                                             : mcp::StderrTail::Sink{},
-            .session_mcp_servers = host_servers});
+        connect_mcp_tools(registry, tool_options);
         // The session todo (41d): the plan, kept by the model, drawn by
         // every front end; its board is this session's, set below.
         tools::register_todo_tool(registry);
@@ -1603,9 +1658,15 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
                       "--allow, --deny and --allow-host need --tools: without tools, nothing "
                       "is asked");
         }
-        if (const std::string refused = seed_approvals(*approvals, presets, gated);
-            !refused.empty()) {
-            fail_user(mode, refused);
+        const SeededPresets seeded =
+            seed_approvals(*approvals, presets, gated, listed_hosts(config));
+        if (!seeded.refused.empty()) {
+            fail_user(mode, seeded.refused);
+        }
+        // A deny taken as a website named like a toolset or a tool says so
+        // (CLI-M39): on stderr, or a `notice` once the session event is out.
+        for (const std::string& note : seeded.notes) {
+            suite_note(ansi::Role::Warning, note);
         }
     }
 
@@ -1730,29 +1791,8 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
     //
     // No line editor, no slash commands, no typeahead flush: those are all
     // terminal affordances, and a driver has its own UI for every one of
-    // them.
-    // Unset follows --output-format: a driver asking for machine output is
-    // a machine, and a human asking for text is a human, so the two
-    // ordinary cases need one flag rather than two.
-    const InputFormat input_format = flags->input_format.value_or(
-        flags->output_format == OutputFormat::StreamJson ? InputFormat::StreamJson
-                                                         : InputFormat::Text);
-
-    // On `chat` the two directions must agree. A JSONL-emitting REPL has no
-    // coherent meaning -- slash commands print through the terminal
-    // reporter and have no protocol event -- and a driven session that
-    // renders prose gives its driver nothing to parse. Saying so is the
-    // point: the alternative is accepting the flag and quietly ignoring it,
-    // which is how a driver ends up debugging output it never asked for.
-    const bool machine_in = input_format == InputFormat::StreamJson;
-    const bool machine_out = flags->output_format == OutputFormat::StreamJson;
-    if (machine_in != machine_out) {
-        fail_user(mode, std::string{"--input-format "} + std::string{to_string(input_format)} +
-                            " cannot be combined with --output-format " +
-                            std::string{to_string(flags->output_format)} +
-                            "; a driven chat session speaks the protocol in both directions");
-    }
-
+    // them. `input_format` was agreed with the output's at launch, before
+    // anything was built.
     const RagSettings rag_settings{.flag_given = flags->rag_option->count() > 0,
                                    .flag_value = flags->rag,
                                    .limit = flags->rag_limit,
@@ -2181,6 +2221,15 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
         }
         return names;
     };
+    // The websites this chat allowed and denied for itself, for /deny and
+    // /allow (CLI-M36).
+    completion.allowed_hosts = [approvals] {
+        return std::vector<std::string>{approvals->hosts.begin(), approvals->hosts.end()};
+    };
+    completion.denied_hosts = [approvals] {
+        return std::vector<std::string>{approvals->denied_hosts.begin(),
+                                        approvals->denied_hosts.end()};
+    };
     // An execute session's rows, and the symphonies `/play` takes, read as
     // `/play` finds them (27s).
     completion.mode = mode;
@@ -2490,12 +2539,25 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
                         }
                         break;
                     }
-                    const GatedName name = name_gated(argument, gated);
+                    // The hosts this chat knows are websites whatever their
+                    // shape (CLI-M39): the config's list, and the session's
+                    // own answers.
+                    const GatedName name =
+                        name_gated(argument, gated, known_hosts(listed_hosts(config), *approvals));
                     if (!name.error.empty()) {
                         out.print_line(style.tag(ansi::Role::Error) + " " + name.error);
                         break;
                     }
                     const std::string what = name.host ? "website " + name.key : name.key;
+                    // A website named like a toolset or a tool points at the
+                    // tool, in this verb's words (CLI-M39).
+                    const std::string pointer =
+                        spec->id == ChatVerb::Revoke
+                            ? std::string{}
+                            : shared_name_pointer(name.shares, spec->id == ChatVerb::Allow
+                                                                   ? PointerVerb::ChatAllow
+                                                                   : PointerVerb::ChatDeny);
+                    const std::string pointed = pointer.empty() ? "" : "; " + pointer;
                     if (spec->id == ChatVerb::Allow) {
                         allow_for_session(*approvals, name);
                         const bool config_denies =
@@ -2506,19 +2568,21 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
                             (config_denies
                                  ? " stays denied: the config says deny, and a chat never "
                                    "loosens that"
-                                 : " allowed for this chat"));
+                                 : " allowed for this chat" + pointed));
                     } else if (spec->id == ChatVerb::Deny) {
                         deny_for_session(*approvals, name);
                         out.print_line(style.tag(ansi::Role::Apogee) + " " + what +
-                                       " denied for this chat");
+                                       " denied for this chat" + pointed);
                     } else if (revoke_for_session(*approvals, name)) {
                         out.print_line(style.tag(ansi::Role::Apogee) + " " + what +
                                        ": asked again from now on");
                     } else if (!name.host && config.permissions.levels.contains(name.key)) {
                         out.print_line(style.tag(ansi::Role::Apogee) + " " + what +
-                                       " is the config's answer -- change it with 'apogee config "
-                                       "set-permission " +
-                                       name.key + " ask'");
+                                       " is the config's answer -- change it with '" +
+                                       harness::render({.verbs = {"config", "set-permission"},
+                                                        .parts = {harness::operand(name.key),
+                                                                  harness::operand("ask")}}) +
+                                       "'");
                     } else {
                         out.print_line(style.tag(ansi::Role::Apogee) +
                                        " this chat has no answer for " + what);
@@ -2599,7 +2663,8 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
                         asked.suite == harness::kSuiteOff) {
                         refused =
                             "execute runs under a suite -- /suite <name> switches to another; "
-                            "'apogee chat' is a session without one";
+                            "'" +
+                            harness::printed_program() + " chat' is a session without one";
                     }
                     if (refused.empty()) {
                         refused = select_suite(probe, asked.suite);
@@ -3213,20 +3278,20 @@ void remove_own_private_folders() {
 
 std::string execute_suite_refusal(const harness::Config& config) {
     // The suite half as it was (27s); the bare door (41a) after it.
-    const std::string bare =
-        " -- or open it bare on one model: apogee execute -m <backend>, or with a default "
-        "backend set (apogee config set-default <backend>)";
+    const std::string bare = " -- or open it bare on one model: " + harness::printed_program() +
+                             " execute -m <backend>, or with a default backend set (" +
+                             harness::printed_program() + " config set-default <backend>)";
     if (config.suite_names().empty()) {
-        return "execute opens a session with a suite, and none is configured -- add one: "
-               "apogee config add-suite <name> --chat <backend> [--utility <backend> ...], then "
-               "run it with --suite <name>, or make it the default: apogee config "
-               "set-default-suite <name>" +
-               bare;
+        return "execute opens a session with a suite, and none is configured -- add one: " +
+               harness::printed_program() +
+               " config add-suite <name> --chat <backend> [--utility <backend> ...], then run it "
+               "with --suite <name>, or make it the default: " +
+               harness::printed_program() + " config set-default-suite <name>" + bare;
     }
     return "execute opens a session with a suite, and none is named or the default -- run one "
            "with --suite <name> (" +
-           known_suites(config) +
-           "), or make one the default: apogee config set-default-suite <name>" + bare;
+           known_suites(config) + "), or make one the default: " + harness::printed_program() +
+           " config set-default-suite <name>" + bare;
 }
 
 std::string execute_orchestrate_refusal(const harness::Config& config) {
@@ -3234,7 +3299,8 @@ std::string execute_orchestrate_refusal(const harness::Config& config) {
         config.suite_names().empty() ? std::string{} : " (" + known_suites(config) + ")";
     return "--orchestrate offers a suite's symphonies to its chat model, and this session runs "
            "under none -- run one with --suite <name>" +
-           suites + ", or make one the default: apogee config set-default-suite <name>";
+           suites + ", or make one the default: " + harness::printed_program() +
+           " config set-default-suite <name>";
 }
 
 std::string orchestration_count(std::size_t offered) {

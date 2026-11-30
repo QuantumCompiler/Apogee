@@ -28,12 +28,17 @@ export type DiscoveryOptions = {
 /** A place the binary is looked for. */
 export type Candidate = { path: string; source: ApogeeSource }
 
+/** The README's install line: the latest release, installed over any binary there. */
+export const INSTALL_LINE = 'curl -fsSL https://raw.githubusercontent.com/QuantumCompiler/Apogee/stable/lib/scripts/install.sh | bash'
+
+/** The dev channel's install, from a checkout: the branch's build, installed as apogee-dev. */
+export const DEV_INSTALL_LINE = 'make -C lib/src/cli install MODE=dev'
+
 /** How to install the CLI, said where the release channel found no binary (the README's line). */
-export const INSTALL_HINT =
-  'Install Apogee with: curl -fsSL https://raw.githubusercontent.com/QuantumCompiler/Apogee/stable/lib/scripts/install.sh | bash'
+export const INSTALL_HINT = `Install Apogee with: ${INSTALL_LINE}`
 
 /** How to install the dev channel's binary, said where the dev channel found none. */
-export const DEV_INSTALL_HINT = 'Install the dev channel with: make -C lib/src/cli install MODE=dev'
+export const DEV_INSTALL_HINT = `Install the dev channel with: ${DEV_INSTALL_LINE}`
 
 /** How long `version` may take before the candidate is passed over: the macOS app's ten seconds. */
 export const VERSION_TIMEOUT_MS = 10_000

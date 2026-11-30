@@ -27,8 +27,8 @@ Work through the system in this order (read `CLAUDE.md` (`lib/documentation/assi
 
 1. **Backlog** (`lib/documentation/backlog/<app>/` (`lib/documentation/backlog/<app>/README.md`)):
    - Any item this branch **completed** → its work is recorded in MILESTONES.md, its document is **deleted**, its index row removed, and the track preamble above the index tables updated. A completed item still sitting in the backlog is the system's cardinal violation.
-   - [the release overview](../../../lib/documentation/backlog/README.md#keeping-this-page-true) matches the product indexes: every pending row of the release in progress listed with its gate, no shipped row left, the counts and "can start today" true, Later releases naming every queued track.
-   - Any item this branch **started** → index row marked in progress, and its document's header Status with it.
+   - [the release overview](../../../lib/documentation/backlog/README.md#keeping-this-page-true) matches the product indexes: every pending row of the release in progress listed with its gate and its Status, **Being built now** naming exactly the rows marked 🚧, no shipped row left, the counts and "can start today" true, Later releases naming every queued track.
+   - Any item this branch **started** → index row marked in progress, and its document's header Status and its overview row (**Being built now**) with it.
    - Any **gate the branch satisfied** → downstream items' rows and their headers' Status and Blocked by updated.
    - Any decision made while building → a dated row in the affected item's **Decision log** (and `[default]` open questions that were exercised moved out of the Open questions table and recorded there).
    - **The in-development version's table, once empty, is retired here** — every item it held shipped or moved (the version is `lib/release/VERSION`, the branch's name). The merge *is* the release (CLAUDE.md (`lib/documentation/assistant/<app>/CLAUDE.md`) → Versioning), so a release's table never outlives its pull request (the user's call, 2026-10-16).
@@ -47,7 +47,7 @@ Work through the system in this order (read `CLAUDE.md` (`lib/documentation/assi
 10. **The carried model lists** (ADR 0009 (`lib/documentation/adrs/<app>/built-in-model-lists.md`)) — check them whenever the diff touches a backend (`source/data/backends/`), the rosters, completion or model selection, or whenever a vendor has shipped, renamed or retired a model since a list's `…Reviewed` date.
     - Read `built_in_rosters()`'s tables in `model_roster.cpp` against their sources, as the DEVELOPER.md recipe (`lib/documentation/assistant/<app>/DEVELOPER.md#updating-a-carried-model-list`) names them.
     - A stale list is a finding, fixed in this branch by that recipe: rows, reviewed date, the roster test, a MILESTONES line.
-    - A CLI that has gained a list command means its carried list goes and `CatalogListing` comes, in this branch.
+    - A CLI that has gained a list command means its carried list goes and `CatalogListing` comes, in this branch -- unless its list leaves out words the CLI still takes, which then stay beside the fetch (ADR 0009's note of 2026-11-28: the Gemini CLI's aliases). Read each vendor's releases since the reviewed date, not only the installed CLI.
     - Carry each list's reviewed date into the report.
 
 ## 3. Mechanical validation
@@ -56,7 +56,7 @@ After the edits, verify the whole system (script it — don't eyeball):
 
 - every relative `.md` link in `lib/documentation/`, `.claude/skills/` and the eight layer cards (`lib/src/cli/{source,tests}/<layer>/CLAUDE.md`) resolves, and `harness.layer_context` passes -- the cards, the ADR index and ADRs 0001/0008 agree with `cmake/modules.cmake`;
 - the backlog index rows exactly match the documents on disk, numbering is sequential, and every gate names an existing item earlier in the order;
-- the release overview's rows match the product indexes: the same ids, links and gates for the release in progress and maintenance, the counts adding up, one Later releases line per queued track;
+- the release overview's rows match the product indexes: the same ids, links, gates and statuses for the release in progress and maintenance, **Being built now** listing exactly the 🚧 rows, **The build order** holding every item of the release in progress at the step its gates give it, the counts adding up, one Later releases line per queued track;
 - no version table is left empty — the in-development version's emptied table was retired above — and every version table's directory matches its rows;
 - every row of every item's Open questions table has a Status of `[user]` / `[default]` / `(consumed decision)`, and every item's header (KEY-id H1, Status, Fix version, Blocked by, Blocks) agrees with its index row;
 - no template markers or `_TODO:_` placeholders were newly introduced without being deliberate.

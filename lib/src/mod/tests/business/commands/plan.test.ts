@@ -74,7 +74,16 @@ test('pane is the pane, and nothing after it', () => {
   expect(planApogee('pane')).toEqual({ kind: 'pane' })
   expect(planApogee('  pane ')).toEqual({ kind: 'pane' })
   expect(planApogee('pane open').kind).toBe('refused')
-  expect(USAGE.map(one => one.words)).toEqual(['check', 'models', 'train status', 'promote <run> --as <backend>', 'rollback <backend>', 'pane'])
+  expect(USAGE.map(one => one.words)).toEqual([
+    'check',
+    'models',
+    'train status',
+    'graphs',
+    'knowledge <question>',
+    'promote <run> --as <backend>',
+    'rollback <backend>',
+    'pane',
+  ])
 })
 
 test("the pane's buttons plan the slash command's argv: a run and a backend each one word, never a flag", () => {
@@ -93,5 +102,35 @@ test("the pane's buttons plan the slash command's argv: a run and a backend each
   }
   for (const backend of ['--yes', '-y', '', 'two words', undefined]) {
     expect([backend, rollbackPlan(backend).kind]).toEqual([backend, 'refused'])
+  }
+})
+
+test('graphs reads graph list as its document: every graph, nothing after it', () => {
+  expect(planApogee('graphs')).toEqual({ kind: 'read', read: 'graphs', args: ['graph', 'list', '--output-format', 'json'] })
+  expect(planApogee('graph list')).toEqual(planApogee('graphs'))
+  expect(planApogee('  graphs ')).toEqual(planApogee('graphs'))
+  expect(planApogee('graphs shop')).toEqual({ kind: 'refused', reason: "'graphs shop' is not one of /apogee's commands" })
+})
+
+test("knowledge <question> runs the CLI's query as its document: the top 5, never reranked, the question after --", () => {
+  expect(planApogee('knowledge why did we drop the cancel button?')).toEqual({
+    kind: 'read',
+    read: 'knowledge',
+    question: 'why did we drop the cancel button?',
+    args: ['knowledge', 'query', '--top-k', '5', '--rerank', 'off', '--output-format', 'json', '--', 'why did we drop the cancel button?'],
+  })
+  // The question's words as typed, one space between them; a dash-led one stays the question, never a flag.
+  expect(planApogee('  knowledge   cancel    button ')).toEqual(planApogee('knowledge cancel button'))
+  expect(planApogee('knowledge --rerank on')).toEqual({
+    kind: 'read',
+    read: 'knowledge',
+    question: '--rerank on',
+    args: ['knowledge', 'query', '--top-k', '5', '--rerank', 'off', '--output-format', 'json', '--', '--rerank on'],
+  })
+})
+
+test('knowledge with no question is refused with its usage, and runs nothing', () => {
+  for (const words of ['knowledge', '  knowledge  ']) {
+    expect(planApogee(words)).toEqual({ kind: 'refused', reason: 'knowledge takes a question: /apogee knowledge <question>' })
   }
 })

@@ -10,19 +10,23 @@ import type { Answer, Machine, Script } from './machine'
 /** The surfaces every pane test draws on. */
 export const SURFACES = ['terminal', 'desktop'] as const
 
-/** The four reads of the pane, by their words. */
+/** The reads of the pane, by their words: 1c's four, and the Knowledge section's two (2b). */
 export const MODELS_LIST = 'models list --output-format json'
 export const MODELS_STATUS = 'models status --output-format json'
 export const TRAIN_STATUS = 'train status --output-format json'
 export const TRAIN_VERSIONS = 'train versions --output-format json'
+export const GRAPH_LIST = 'graph list --output-format json'
+export const KNOWLEDGE_LIST = 'knowledge list --output-format json'
 
 /** The pane's documents as the binary answers them, each by its words; one left out is unscripted. */
-export function paneReads(answers: { models?: Answer; roles?: Answer; training?: Answer; ledger?: Answer }): Script {
+export function paneReads(answers: { models?: Answer; roles?: Answer; training?: Answer; ledger?: Answer; graphs?: Answer; knowledge?: Answer }): Script {
   return scripted({
     ...(answers.models === undefined ? {} : { [MODELS_LIST]: answers.models }),
     ...(answers.roles === undefined ? {} : { [MODELS_STATUS]: answers.roles }),
     ...(answers.training === undefined ? {} : { [TRAIN_STATUS]: answers.training }),
     ...(answers.ledger === undefined ? {} : { [TRAIN_VERSIONS]: answers.ledger }),
+    ...(answers.graphs === undefined ? {} : { [GRAPH_LIST]: answers.graphs }),
+    ...(answers.knowledge === undefined ? {} : { [KNOWLEDGE_LIST]: answers.knowledge }),
   })
 }
 

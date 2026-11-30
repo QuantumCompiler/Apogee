@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <random>
 #include <sstream>
@@ -20,6 +21,7 @@
 #include "contracts/assets.h"
 #include "contracts/config.h"
 #include "contracts/config_edit.h"
+#include "contracts/host.h"
 #include "events/bus.h"
 #include "harness/harness.h"
 #include "httpserver/admin.h"
@@ -539,6 +541,186 @@ TEST_CASE("the allowed-hosts twins leave the same bytes the CLI and the always a
     CHECK(Fixture::bytes(fixture.http_config) == shipped);
 }
 
+TEST_CASE("the delete twin removes what the CLI removes: an entry as written, every spelling",
+          "[httpserver][admin][hosts][CLI-M40]") {
+    // The twin answered 404 for an entry its own GET listed `valid:false`,
+    // and over two spellings said `deleted` while the file still held one.
+    using apogee::httpserver::admin_delete_allowed_host;
+    const std::string listed = R"("allowed_hosts": [])";
+    const auto with = [&](std::string_view hosts) {
+        std::string text{apogee::harness::config_template()};
+        REQUIRE(text.find(listed) != std::string::npos);
+        text.replace(text.find(listed), listed.size(),
+                     std::string{R"("allowed_hosts": )"} + std::string{hosts});
+        return text;
+    };
+    Fixture fixture;
+    for (const std::filesystem::path& path : {fixture.cli_config, fixture.http_config}) {
+        std::ofstream{path, std::ios::binary | std::ios::trunc}
+            << with(R"(["*.example.com", "Example.COM.", "docs.python.org", "example.com"])");
+    }
+    fixture.startup = apogee::harness::load_config(fixture.http_config);
+
+    // A raw entry: 200, the CLI's bytes, and nothing to restart for -- it
+    // allowed nothing.
+    const HttpResponse raw = admin_delete_allowed_host(fixture.context(), "*.example.com");
+    REQUIRE(raw.status == 200);
+    CHECK(parsed(raw)["deleted"] == "*.example.com");
+    CHECK(parsed(raw)["restart_required"] == false);
+    fixture.cli({"config", "delete-allowed-host", "*.example.com"});
+    CHECK(Fixture::bytes(fixture.http_config) == Fixture::bytes(fixture.cli_config));
+    CHECK(Fixture::bytes(fixture.http_config) ==
+          with(R"(["Example.COM.", "docs.python.org", "example.com"])"));
+
+    // Two spellings: both go, `deleted` names the host, and the server that
+    // started with it listed still reaches it until a restart.
+    const HttpResponse spelled = admin_delete_allowed_host(fixture.context(), "example.com");
+    REQUIRE(spelled.status == 200);
+    CHECK(parsed(spelled)["deleted"] == "example.com");
+    CHECK(parsed(spelled)["restart_required"] == true);
+    fixture.cli({"config", "delete-allowed-host", "example.com"});
+    CHECK(Fixture::bytes(fixture.http_config) == Fixture::bytes(fixture.cli_config));
+    CHECK(Fixture::bytes(fixture.http_config) == with(R"(["docs.python.org"])"));
+    CHECK_FALSE(apogee::harness::host_listed(
+        apogee::harness::load_config(fixture.http_config).tools.allowed_hosts, "example.com"));
+
+    // A name no entry answers to is a 404, a host or not; nothing written.
+    const std::string before = Fixture::bytes(fixture.http_config);
+    for (const char* missing :
+         {"*.example.com", "example.com", "https://typo.example/", "pypi.org"}) {
+        INFO(missing);
+        const HttpResponse miss = admin_delete_allowed_host(fixture.context(), missing);
+        CHECK(miss.status == 404);
+        CHECK(parsed(miss)["error"]["message"].get<std::string>().find(
+                  "is not in tools.allowed_hosts") != std::string::npos);
+    }
+    CHECK(Fixture::bytes(fixture.http_config) == before);
+
+    // The transform's other refusals stay 400: a list it cannot splice.
+    std::ofstream{fixture.http_config, std::ios::binary | std::ios::trunc}
+        << "tools:\n  allowed_hosts: [a.example,\n    \"*.example.com\"]\n";
+    CHECK(admin_delete_allowed_host(fixture.context(), "*.example.com").status == 400);
+}
+
+TEST_CASE("the gate twins land on a compact list, and a deny that would not land is a 400",
+          "[httpserver][admin][hosts][permissions][CLI-M43]") {
+    // The twin agreed with the CLI and contradicted itself: its GET listed
+    // example.com, its DELETE said it was not listed, its PUT called a file
+    // that loads not valid YAML -- and a deny under a quoted header answered
+    // 200 with `allow`.
+    using apogee::httpserver::admin_delete_allowed_host;
+    using apogee::httpserver::admin_put_allowed_host;
+    const std::string compact =
+        "backends:\n  m:\n    type: mock\n    model: m\nmodels:\n  default: m\n"
+        "tools:\n  allowed_hosts:\n  - docs.python.org\n  - example.com\n";
+    Fixture fixture;
+    for (const std::filesystem::path& path : {fixture.cli_config, fixture.http_config}) {
+        std::ofstream{path, std::ios::binary | std::ios::trunc} << compact;
+    }
+    fixture.startup = apogee::harness::load_config(fixture.http_config);
+
+    const HttpResponse removed = admin_delete_allowed_host(fixture.context(), "example.com");
+    REQUIRE(removed.status == 200);
+    CHECK(parsed(removed)["deleted"] == "example.com");
+    fixture.cli({"config", "delete-allowed-host", "example.com"});
+    CHECK(Fixture::bytes(fixture.http_config) == Fixture::bytes(fixture.cli_config));
+    CHECK(Fixture::bytes(fixture.http_config) ==
+          "backends:\n  m:\n    type: mock\n    model: m\nmodels:\n  default: m\n"
+          "tools:\n  allowed_hosts:\n  - docs.python.org\n");
+
+    const HttpResponse added = admin_put_allowed_host(fixture.context(), "pypi.org");
+    REQUIRE(added.status == 200);
+    fixture.cli({"config", "add-allowed-host", "pypi.org"});
+    CHECK(Fixture::bytes(fixture.http_config) == Fixture::bytes(fixture.cli_config));
+    CHECK(Fixture::bytes(fixture.http_config) ==
+          "backends:\n  m:\n    type: mock\n    model: m\nmodels:\n  default: m\n"
+          "tools:\n  allowed_hosts:\n  - docs.python.org\n  - pypi.org\n");
+
+    // Under a quoted header the deny would not land: a 400 in the words the
+    // CLI prints (the one transform's), never a 200, and nothing written.
+    const std::string quoted = "\"permissions\":\n  run_command: allow\n";
+    std::ofstream{fixture.http_config, std::ios::binary | std::ios::trunc} << quoted;
+    std::string words;
+    try {
+        (void)apogee::harness::set_permission(quoted, "run_command", "deny");
+    } catch (const apogee::harness::ConfigEditError& e) {
+        words = e.what();
+    }
+    REQUIRE(words.find("apogee config migrate") != std::string::npos);
+    HttpRequest put;
+    put.method = "PUT";
+    put.body = R"({"level":"deny"})";
+    const HttpResponse denied = admin_put_permission(fixture.context(), "run_command", put);
+    CHECK(denied.status == 400);
+    CHECK(parsed(denied)["error"]["message"] == words);
+    CHECK(Fixture::bytes(fixture.http_config) == quoted);
+}
+
+TEST_CASE("the twins refuse a YAML layout the editor does not write, a 400 in the CLI's words",
+          "[httpserver][admin][CLI-M44]") {
+    // On a 4-space file the twin answered `config_error` "not valid YAML" to
+    // a PUT, and the GET listed what a DELETE called missing.
+    using apogee::httpserver::admin_delete_allowed_host;
+    using apogee::httpserver::admin_put_allowed_host;
+    const std::string four =
+        "backends:\n    m:\n        type: mock\n        model: m\nmodels:\n    default: m\n"
+        "tools:\n    allowed_hosts:\n        - docs.python.org\n";
+    Fixture fixture;
+    for (const std::filesystem::path& path : {fixture.cli_config, fixture.http_config}) {
+        std::ofstream{path, std::ios::binary | std::ios::trunc} << four;
+    }
+    fixture.startup = apogee::harness::load_config(fixture.http_config);
+    const auto words = [&](const std::function<std::string()>& edit) {
+        try {
+            (void)edit();
+        } catch (const apogee::harness::ConfigEditError& e) {
+            return std::string{e.what()};
+        }
+        return std::string{};
+    };
+    const std::string put_words =
+        words([&] { return apogee::harness::add_allowed_host(four, "pypi.org"); });
+    REQUIRE(put_words.find("indented 4 spaces") != std::string::npos);
+    REQUIRE(put_words.find("apogee config migrate") != std::string::npos);
+    const HttpResponse put = admin_put_allowed_host(fixture.context(), "pypi.org");
+    CHECK(put.status == 400);
+    CHECK(parsed(put)["error"]["type"] == "invalid_request_error");
+    CHECK(parsed(put)["error"]["message"] == put_words);
+    // What the GET lists, a DELETE refuses by the layout -- never a 404.
+    const HttpResponse host = admin_delete_allowed_host(fixture.context(), "docs.python.org");
+    CHECK(host.status == 400);
+    CHECK(parsed(host)["error"]["message"] == put_words);
+    const HttpResponse backend = admin_delete_backend(fixture.context(), "m");
+    CHECK(backend.status == 400);
+    CHECK(parsed(backend)["error"]["type"] == "invalid_request_error");
+    CHECK(parsed(backend)["error"]["message"] ==
+          words([&] { return apogee::harness::delete_backend(four, "m"); }));
+    CHECK(Fixture::bytes(fixture.http_config) == four);
+
+    // An edit whose result would not load: a 400 in the same words the CLI
+    // prints, never `config_error`.
+    const std::string base = "backends:\n  m:\n    type: mock\n    model: m\n";
+    std::ofstream{fixture.http_config, std::ios::binary | std::ios::trunc} << base;
+    HttpRequest edit;
+    edit.method = "PATCH";
+    edit.body = R"({"max_tokens":"many"})";
+    const HttpResponse typed = admin_set_backend_fields(fixture.context(), "m", edit);
+    CHECK(typed.status == 400);
+    CHECK(parsed(typed)["error"]["type"] == "invalid_request_error");
+    const std::string said = parsed(typed)["error"]["message"];
+    CHECK(
+        said.starts_with("the edit was not applied because its result would not load, so "
+                         "nothing was changed: "));
+    CHECK(said == words([&] {
+              return std::string{
+                  apogee::harness::parse_edited_config(
+                      apogee::harness::set_backend_field(base, "m", "max_tokens", "many"))
+                      .backend_names()
+                      .front()};
+          }));
+    CHECK(Fixture::bytes(fixture.http_config) == base);
+}
+
 TEST_CASE("the MCP server twins leave the same bytes the CLI leaves, and never list env values",
           "[httpserver][admin][mcp]") {
     const Fixture fixture;
@@ -596,6 +778,45 @@ TEST_CASE("the MCP server twins leave the same bytes the CLI leaves, and never l
     fixture.cli({"config", "delete-mcp-server", "ext"});
     CHECK(Fixture::bytes(fixture.http_config) == Fixture::bytes(fixture.cli_config));
     CHECK(admin_delete_mcp_server(fixture.context(), "ext").status == 404);
+}
+
+TEST_CASE(
+    "a refused MCP scaffold is a 400 invalid_request_error with no folder; a broken config 500",
+    "[httpserver][admin][mcp][M52]") {
+    // CLI-M52: `POST {"name":"-y"}` made mcp/-y/ and its three files, then
+    // answered 400 with an empty type. The core's dry run refuses first, in
+    // the error table's type; a config the route cannot read is answered as
+    // every admin route answers it, before the core.
+    const Fixture fixture;
+    const std::filesystem::path mcp = fixture.home.path() / "mcp";
+    const std::string before = Fixture::bytes(fixture.http_config);
+    for (int round = 0; round < 2; ++round) {
+        INFO("round " << round);
+        const HttpResponse refused =
+            admin_create_mcp_server(fixture.context(), post(nlohmann::json{{"name", "-y"}}));
+        CHECK(refused.status == 400);
+        CHECK(parsed(refused)["error"]["type"] == "invalid_request_error");
+        CHECK(parsed(refused)["error"]["message"].get<std::string>().find(
+                  "MCP server name '-y' is not one both config formats can edit") !=
+              std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(mcp / "-y"));
+    }
+    CHECK(Fixture::bytes(fixture.http_config) == before);
+
+    std::ofstream{fixture.http_config, std::ios::binary} << "backends: [not, a, mapping]\n";
+    const HttpResponse broken =
+        admin_create_mcp_server(fixture.context(), post(nlohmann::json{{"name", "plain"}}));
+    CHECK(broken.status == 500);
+    CHECK(parsed(broken)["error"]["type"] == "config_error");
+    CHECK_FALSE(std::filesystem::exists(mcp / "plain"));
+    // Register-only writes no file and keeps its answer: the edit's own
+    // words, now in the error table's type for a 400.
+    const HttpResponse registered = admin_create_mcp_server(
+        fixture.context(), post(nlohmann::json{{"name", "plain"}, {"command", "/opt/srv"}}));
+    CHECK(registered.status == 400);
+    CHECK(parsed(registered)["error"]["type"] == "invalid_request_error");
+    CHECK(
+        parsed(registered)["error"]["message"].get<std::string>().starts_with("updating config: "));
 }
 
 TEST_CASE("a preset registered over HTTP is byte-identical to the CLI's --from and typed twin",
@@ -674,6 +895,39 @@ TEST_CASE("a backend renamed over HTTP is byte-identical to the CLI's, every ref
     CHECK(Fixture::bytes(fixture.http_config) == before);
     CHECK(admin_rename_backend(fixture.context(), "assistant", post(nlohmann::json::object()))
               .status == 400);
+}
+
+TEST_CASE("a backend renamed over HTTP by its name in any case is the CLI's, every case repointed",
+          "[httpserver][admin][parity][rename][CLI-M54]") {
+    // The route's own lookup folds, and so does the core it calls: `Foo` and
+    // `foo` both rename `foo`, a pointer written `FOO` with it.
+    for (const char* typed : {"foo", "Foo"}) {
+        CAPTURE(typed);
+        const Fixture fixture;
+        fixture.cli({"config", "add-backend", "foo", "--type", "mock"});
+        fixture.cli({"config", "set-default", "FOO"});
+        REQUIRE(admin_create_backend(fixture.context(),
+                                     post(nlohmann::json{{"name", "foo"}, {"type", "mock"}}))
+                    .status == 201);
+        REQUIRE(admin_set_role(fixture.context(), "default", post(nlohmann::json{{"name", "FOO"}}))
+                    .status == 200);
+        REQUIRE(Fixture::bytes(fixture.cli_config) == Fixture::bytes(fixture.http_config));
+        REQUIRE(apogee::harness::load_config(fixture.http_config).models.default_backend == "FOO");
+
+        fixture.cli({"config", "rename-backend", typed, "bar"});
+        const HttpResponse renamed =
+            admin_rename_backend(fixture.context(), typed, post(nlohmann::json{{"name", "bar"}}));
+        REQUIRE(renamed.status == 200);
+        const nlohmann::json body = parsed(renamed);
+        CHECK(body.at("to") == "bar");
+        CHECK(
+            body.at("said").at(0).get<std::string>().starts_with("renamed backend 'foo' to 'bar'"));
+        CHECK(Fixture::bytes(fixture.cli_config) == Fixture::bytes(fixture.http_config));
+        const apogee::harness::Config config = apogee::harness::load_config(fixture.http_config);
+        CHECK(config.models.default_backend == "bar");
+        REQUIRE(config.backends.contains("bar"));
+        CHECK(config.backends.find("bar")->first == "bar");
+    }
 }
 
 TEST_CASE("a backend edited over HTTP is byte-identical to the CLI's, and never takes a key",

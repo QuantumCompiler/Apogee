@@ -28,6 +28,12 @@ apogee_add_module(contracts
     contracts/symphony_walk.cpp
     contracts/host.h
     contracts/host.cpp
+    contracts/collection_name.h
+    contracts/collection_name.cpp
+    contracts/suggested_command.h
+    contracts/suggested_command.cpp
+    contracts/backend_door.h
+    contracts/backend_door.cpp
     contracts/utf8.h
     contracts/utf8.cpp
     contracts/todo.h

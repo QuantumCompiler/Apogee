@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "backends/model_roster.h"
+#include "contracts/suggested_command.h"
 #include "harness/harness.h"
 
 namespace apogee::commands {
@@ -82,7 +83,8 @@ std::string named_backend_refusal(const harness::Config& config, const backends:
     }
     message += " is configured but could not be started: " + reason;
     if (started.empty()) {
-        return message + " (no backend started; 'apogee check' says why)";
+        return message + " (no backend started; '" + harness::printed_program() +
+               " check' says why)";
     }
     std::string list;
     for (const std::string& backend : started) {
@@ -139,9 +141,12 @@ SessionModel resolve_session_model(const harness::Config& config, std::string_vi
             owners += (owners.empty() ? std::string{} : " and ") + type;
         }
         out.refusal = "'" + std::string{name} + "' is on " + owners +
-                      "'s rosters -- pin it to one entry with 'apogee config add-backend <name> "
-                      "--type <type> --model " +
-                      std::string{name} + "'";
+                      "'s rosters -- pin it to one entry with '" +
+                      harness::render({.verbs = {"config", "add-backend"},
+                                       .parts = {harness::placeholder("<name>"),
+                                                 harness::option_placeholder("--type", "<type>"),
+                                                 harness::option("--model", std::string{name})}}) +
+                      "'";
         return out;
     }
     if (!roster.backend.empty()) {

@@ -105,6 +105,13 @@ struct RecordsView: View {
                 if let run = model.run {
                     RunLine(progress: run) { Task { await model.stop() } }
                 }
+                // What the last capture or reindex said on stderr, as printed
+                // (GUI M22); its toast is the outcome line.
+                if let said = model.doneNotes {
+                    SaidCard(title: said.title, lines: said.notes.shown) { model.dismissNotes() }
+                        .padding(.horizontal, Spacing.m)
+                        .padding(.bottom, Spacing.s)
+                }
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 1) {
                         if let query = model.query {
@@ -152,7 +159,8 @@ struct RecordsView: View {
             }
             Button("Cancel", role: .cancel) { model.pendingDelete = nil }
         } message: {
-            Text("apogee knowledge delete \(model.pendingDelete?.id ?? "") -- the record and its raw conversation are removed; this can't be undone.")
+            Text("apogee " + (model.pendingDelete.map { Argv.shown(RecordsViewModel.deleteArguments($0)) } ?? "")
+                + " -- the record and its raw conversation are removed; this can't be undone.")
         }
     }
 
@@ -333,7 +341,7 @@ struct CollectionsView: View {
             }
             Button("Cancel", role: .cancel) { model.pendingDelete = nil }
         } message: {
-            Text("apogee " + (model.pendingDelete?.arguments.joined(separator: " ") ?? "") + " -- this can't be undone.")
+            Text("apogee " + (model.pendingDelete.map { Argv.shown($0.arguments) } ?? "") + " -- this can't be undone.")
         }
     }
 
@@ -356,6 +364,11 @@ struct CollectionPage: View {
                     Spacer()
                     Button("Ingest more…") { model.newIngest(into: info.name) }.disabled(model.isRunning)
                     Button("Delete…", role: .destructive) { model.pendingDelete = .init(collection: info.name, source: nil) }
+                }
+                // What the last ingest into this collection said on stderr,
+                // as printed (GUI M22); its toast is the outcome line.
+                if let said = model.doneNotes, said.collection == info.name {
+                    SaidCard(title: said.title, lines: said.notes.shown) { model.dismissNotes() }
                 }
                 HStack(spacing: Spacing.xl) {
                     fact("Chunks", "\(info.chunks)")
@@ -450,7 +463,7 @@ struct CaptureSheet: View {
             }
             TextField("Linked to (optional)", text: $model.captureForm.link).textFieldStyle(.roundedBorder)
             if let arguments = model.captureForm.arguments {
-                Text((["apogee"] + arguments).joined(separator: " ")).font(.apogeeCode).foregroundStyle(Palette.textTertiary).lineLimit(3)
+                Text("apogee " + Argv.shown(arguments)).font(.apogeeCode).foregroundStyle(Palette.textTertiary).lineLimit(3)
             }
             HStack {
                 Spacer()
@@ -492,7 +505,7 @@ struct IngestSheet: View {
             }
             Toggle("Build the collection's graph after (a model reads every chunk)", isOn: $model.ingestForm.graph)
             if let arguments = model.ingestForm.arguments {
-                Text((["apogee"] + arguments).joined(separator: " ")).font(.apogeeCode).foregroundStyle(Palette.textTertiary).lineLimit(3)
+                Text("apogee " + Argv.shown(arguments)).font(.apogeeCode).foregroundStyle(Palette.textTertiary).lineLimit(3)
             }
             HStack {
                 Spacer()
@@ -667,6 +680,25 @@ struct IngestSheet: View {
             collections.newIngest(into: "notes")
             collections.ingestForm.path = "/Users/someone/notes"
             collections.ingest()
+        }
+}
+
+#Preview("Collections after an ingest that left a note") {
+    let collections = KnowledgePreview.ingestedWithANote()
+    CollectionsView(model: collections)
+        .frame(width: 1000, height: 620)
+        .task { await KnowledgePreview.ingestTheNote(collections) }
+}
+
+#Preview("Records after a capture that left a note") {
+    let records = KnowledgePreview.capturedWithANote()
+    RecordsView(model: records)
+        .frame(width: 900, height: 620)
+        .task {
+            await records.connect(binary: previewBinary)
+            records.newCapture()
+            records.captureForm.text = "Ada: testers kept mistaking the cancel button for back, so we removed it. Shipped in PROJ-42."
+            records.capture()
         }
 }
 

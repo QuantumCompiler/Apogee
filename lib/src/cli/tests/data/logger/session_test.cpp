@@ -1154,3 +1154,221 @@ TEST_CASE("a delete is learned without a save, and only of a file this process f
     CHECK_FALSE(apogee::logger::learn_deleted(secret));
     CHECK_FALSE(secret.deleted);
 }
+
+TEST_CASE("a backend rename sweeps every chat naming it, in any case, and no other",
+          "[chat][session][rename][CLI-M54]") {
+    const TempDir dir{"session-rename"};
+    const EnvGuard home{"APOGEE_HOME", dir.path().string()};
+    std::filesystem::create_directories(apogee::logger::sessions_dir());
+    // Written as a rename finds them -- by `serialize`, so `updated_at` is the
+    // file's own and a sweep that kept it is seen keeping it.
+    const auto write = [](const std::string& id, const std::string& backend,
+                          const std::string& rerank) {
+        Session session = sample();
+        session.chat_id = id;
+        session.backend = backend;
+        session.rerank = rerank;
+        std::ofstream{apogee::logger::session_path(id), std::ios::binary}
+            << apogee::logger::serialize(session);
+    };
+    write("20260826-120000-0001", "FOO", "");
+    write("20260826-120000-0002", "Foo", "");
+    write("20260826-120000-0003", "foo", "");
+    write("20260826-120000-0004", "claude", "FOO");
+    write("20260826-120000-0005", "food", "Food");
+
+    const apogee::logger::SessionSweep sweep = apogee::logger::rename_session_backend("foo", "bar");
+    CHECK(sweep.renamed == 4);
+    CHECK(sweep.failed.empty());
+    const auto read = [](const std::string& id) { return apogee::logger::load(id, {}).session; };
+    for (const char* id :
+         {"20260826-120000-0001", "20260826-120000-0002", "20260826-120000-0003"}) {
+        CAPTURE(id);
+        CHECK(read(id).backend == "bar");
+        CHECK(read(id).updated_at == "2026-08-26T12:05:00Z");
+    }
+    CHECK(read("20260826-120000-0004").backend == "claude");
+    CHECK(read("20260826-120000-0004").rerank == "bar");
+    // A name that only begins with it is another backend's.
+    CHECK(read("20260826-120000-0005").backend == "food");
+    CHECK(read("20260826-120000-0005").rerank == "Food");
+
+    // A change of case: a chat already naming the new spelling is left as it
+    // is, and only the ones that change are counted.
+    write("20260826-120000-0006", "Baz", "");
+    write("20260826-120000-0007", "baz", "BAZ");
+    const apogee::logger::SessionSweep recased =
+        apogee::logger::rename_session_backend("baz", "Baz");
+    CHECK(recased.renamed == 1);
+    CHECK(read("20260826-120000-0007").backend == "Baz");
+    CHECK(read("20260826-120000-0007").rerank == "Baz");
+
+    // A rerank of `off` or `on` is a word, never a backend's name: a backend
+    // `OFF` renamed leaves it, while `Off` names that backend.
+    write("20260826-120000-0008", "claude", "off");
+    write("20260826-120000-0009", "claude", "on");
+    write("20260826-120000-0010", "claude", "Off");
+    CHECK(apogee::logger::rename_session_backend("OFF", "judge").renamed == 1);
+    CHECK(read("20260826-120000-0008").rerank == "off");
+    CHECK(read("20260826-120000-0010").rerank == "judge");
+    CHECK(apogee::logger::rename_session_backend("On", "helper").renamed == 0);
+    CHECK(read("20260826-120000-0009").rerank == "on");
+}
+
+// ---------------------------------------------------------------------------
+// A chat is named, never pathed (CLI-M57)
+// ---------------------------------------------------------------------------
+
+using apogee::logger::chat_id_error;
+
+namespace {
+
+/// A session file as the probes planted it (CLI-M57): schema 1, backend
+/// `foo`, no turns, holding `chat_id` -- written by hand under `file`, so
+/// the id inside need not be the file's name.
+void plant(const std::filesystem::path& file, const std::string& chat_id) {
+    std::filesystem::create_directories(file.parent_path());
+    std::ofstream{file, std::ios::binary} << nlohmann::json{
+        {"schema_version", 1},
+        {"chat_id", chat_id},
+        {"backend", "foo"},
+        {"started_at", "2026-11-26T00:00:00Z"},
+        {"updated_at", "2026-11-26T00:00:00Z"},
+        {"turns", 0},
+        {"compactions", 0},
+        {"messages", nlohmann::json::array()}}.dump();
+}
+
+[[nodiscard]] std::string slurp(const std::filesystem::path& file) {
+    std::ifstream in{file, std::ios::binary};
+    return {std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
+}
+
+}  // namespace
+
+TEST_CASE("a chat id that could name another file is refused, in the rule's words",
+          "[chat][session][CLI-M57]") {
+    CHECK(chat_id_error("") == "a chat needs an id");
+    for (const std::string id : {".", "..", "a/b", "a\\b", "../x", "/abs", "x/", "\\x"}) {
+        INFO(id);
+        CHECK(chat_id_error(id) == "'" + id + "' is not a plain chat id");
+    }
+    // A NUL would cut the path where a C API reads it.
+    CHECK_FALSE(chat_id_error(std::string{"a\0b", 3}).empty());
+#ifdef _WIN32
+    // Joined to the folder, a drive-relative name rebases the path.
+    for (const std::string id : {"C:x", "C:"}) {
+        INFO(id);
+        CHECK_FALSE(chat_id_error(id).empty());
+    }
+#endif
+}
+
+TEST_CASE("every id a chat can have in its folder passes the rule", "[chat][session][CLI-M57]") {
+    // Wider than the prompt cache's character set: a hand-named chat keeps
+    // reading for its characters.
+    for (const std::string id :
+         {"20261126-000001-abce", "my chat", "a..b", "café", "-x", ".hidden", "older"}) {
+        INFO(id);
+        CHECK(chat_id_error(id).empty());
+    }
+    // The id every chat Apogee makes has.
+    CHECK(chat_id_error(apogee::logger::new_chat_id()).empty());
+}
+
+TEST_CASE("a session file whose id names another file is refused by name, and never listed",
+          "[chat][session][CLI-M57]") {
+    const TempDir dir{"session-m57"};
+    const std::filesystem::path home = dir.path() / "one" / "two" / "three";
+    const EnvGuard guard{"APOGEE_HOME", home.string()};
+    const std::filesystem::path sessions = apogee::logger::sessions_dir();
+
+    // Two ordinary chats, each named by its id.
+    Session first = sample();
+    first.chat_id = "20261126-000003-0001";
+    apogee::logger::save(first);
+    Session second = sample();
+    second.chat_id = "D";
+    apogee::logger::save(second);
+    const std::string second_bytes = slurp(sessions / "D.json");
+
+    // The plants: an id that climbs out, a plain id that is not its stem, an
+    // empty id (a JSON file that is no session), and an id `.`.
+    plant(sessions / "A.json", "../victim2");
+    plant(sessions / "C.json", "D");
+    std::ofstream{sessions / "E.json", std::ios::binary} << R"({"victim": 2})";
+    plant(sessions / "F.json", ".");
+    std::ofstream{home / "victim2.json", std::ios::binary} << R"({"victim": 2})";
+
+    for (const char* stem : {"A", "C", "E", "F"}) {
+        INFO(stem);
+        const std::string file = (sessions / (std::string{stem} + ".json")).string();
+        try {
+            (void)apogee::logger::load(stem, {});
+            FAIL("loaded " << stem);
+        } catch (const std::runtime_error& e) {
+            CHECK(std::string{e.what()} ==
+                  file + " is not a chat this home saved: its id names another file");
+        }
+    }
+
+    // The listing keeps every chat that names its own file, and only those.
+    std::vector<std::string> listed;
+    for (const Session& session : apogee::logger::list_sessions()) {
+        listed.push_back(session.chat_id);
+    }
+    std::ranges::sort(listed);
+    CHECK(listed == std::vector<std::string>{"20261126-000003-0001", "D"});
+    CHECK(slurp(sessions / "D.json") == second_bytes);
+    CHECK(slurp(home / "victim2.json") == R"({"victim": 2})");
+}
+
+TEST_CASE("a typed name joins the folder only when it is a plain id, and else is a name",
+          "[chat][session][CLI-M57]") {
+    const TempDir dir{"session-m57-typed"};
+    const std::filesystem::path home = dir.path() / "one" / "two" / "three";
+    const EnvGuard guard{"APOGEE_HOME", home.string()};
+    std::filesystem::create_directories(apogee::logger::sessions_dir());
+    // A session-shaped file one folder up, which the join would have read.
+    plant(home / "victim2.json", "victim2");
+    for (const std::string& name : {std::string{"../victim2"}, (home / "victim2").string()}) {
+        INFO(name);
+        try {
+            (void)apogee::logger::load(name, {});
+            FAIL("loaded " << name);
+        } catch (const std::runtime_error& e) {
+            CHECK(std::string{e.what()} == "no chat named '" + name + "'");
+        }
+    }
+    // A custom name holds any characters, and is found by the search.
+    Session named = sample();
+    named.custom_name = "a/b";
+    apogee::logger::save(named);
+    CHECK(apogee::logger::load("a/b", {}).session.chat_id == named.chat_id);
+    // And a name longer than any file's is searched as a name, never failed
+    // at the join.
+    Session long_named = sample();
+    long_named.chat_id = "20261126-000004-0001";
+    long_named.custom_name = std::string(300, 'n');
+    apogee::logger::save(long_named);
+    CHECK(apogee::logger::load(long_named.custom_name, {}).session.chat_id == long_named.chat_id);
+}
+
+TEST_CASE("a hand-written file named by its id loads as before, a legacy one with its warning",
+          "[chat][session][CLI-M57]") {
+    const TempDir dir{"session-m57-legacy"};
+    const EnvGuard guard{"APOGEE_HOME", dir.path().string()};
+    std::filesystem::create_directories(apogee::logger::sessions_dir());
+    std::ofstream{apogee::logger::session_path("legacy-chat"), std::ios::binary} << R"({
+        "chat_id": "legacy-chat",
+        "backend": "claude",
+        "messages": [{"role":"user","content":"from before"}]
+    })";
+    plant(apogee::logger::session_path("my chat"), "my chat");
+    const auto loaded = apogee::logger::load("legacy-chat", {});
+    CHECK(loaded.session.chat_id == "legacy-chat");
+    REQUIRE(loaded.warnings.size() == 1);
+    CHECK(loaded.warnings[0].kind == WarningKind::SchemaLegacy);
+    CHECK(apogee::logger::load("my chat", {}).session.chat_id == "my chat");
+    CHECK(apogee::logger::list_sessions().size() == 2);
+}

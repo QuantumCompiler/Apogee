@@ -106,6 +106,9 @@ namespace {
         if (value.list && (',' + head).find(',' + item + ',') != std::string::npos) {
             continue;  // already in the list
         }
+        if (value.list && item.find(',') != std::string::npos) {
+            continue;  // the verb would split it into two (CLI-M45)
+        }
         offered.push_back(head + item);
     }
     return offered;
@@ -389,10 +392,23 @@ std::vector<std::string> model_candidates(const ModelShelves& shelves, std::stri
 
 namespace {
 
+/// The row `id` of `roster`, or null.
+[[nodiscard]] const backends::RosterModel* roster_row(const backends::ProviderRoster& roster,
+                                                      std::string_view id) {
+    const auto found = std::ranges::find(roster.models, id, &backends::RosterModel::id);
+    return found == roster.models.end() ? nullptr : &*found;
+}
+
 /// A roster's heading: whose it is, and the day it was fetched -- or, for a
-/// list carried in the binary, the day it was checked (ADR 0009).
+/// list carried in the binary, the day it was checked (ADR 0009). A carried
+/// row a fetched roster keeps beside its ids (M63) is headed by the list it
+/// came from and its review, as `models list` says it, never by the fetch.
 [[nodiscard]] std::string roster_heading(std::string_view type,
-                                         const backends::ProviderRoster& roster) {
+                                         const backends::ProviderRoster& roster,
+                                         const backends::RosterModel* row = nullptr) {
+    if (row != nullptr && row->built_in && !roster.built_in) {
+        return std::string{type} + "'s built-in list · reviewed " + roster.date_of(*row);
+    }
     return std::string{type} + "'s roster · " + (roster.built_in ? "reviewed " : "fetched ") +
            roster.fetched_at;
 }
@@ -432,7 +448,9 @@ std::vector<CandidateNote> model_notes(const harness::Config& config,
             const harness::BackendConfig* owner = config.find_backend(candidate.substr(0, colon));
             const std::string type{harness::to_string(owner->type)};
             if (const backends::ProviderRoster* roster = rosters.roster_for(type)) {
-                note.group = roster_heading(type, *roster);
+                const std::string_view pinned = std::string_view{candidate}.substr(colon + 1);
+                note.group = roster_heading(type, *roster,
+                                            pinned.empty() ? nullptr : roster_row(*roster, pinned));
                 note.description =
                     colon + 1 == candidate.size()
                         ? std::to_string(roster->models.size()) + " models"
@@ -448,7 +466,7 @@ std::vector<CandidateNote> model_notes(const harness::Config& config,
                 if (configured && std::ranges::any_of(roster.models, [&candidate](const auto& m) {
                         return m.id == candidate;
                     })) {
-                    note.group = roster_heading(type, roster);
+                    note.group = roster_heading(type, roster, roster_row(roster, candidate));
                     note.description = roster_name(roster, candidate);
                     break;
                 }
@@ -538,7 +556,8 @@ std::optional<harness::RootFlag> typed_root_flag(const std::vector<std::string>&
 }
 
 Completion complete_words(const CompletionRequest& request, const harness::Config& config,
-                          const CommandSpec& root, const CompletionSources& sources) {
+                          const CommandSpec& root, const CompletionSources& sources,
+                          const std::filesystem::path& config_path) {
     // Walk the words the way the parser will: descend on a subcommand's name,
     // step over a flag and the value it consumes, count everything else as a
     // positional of the command in play -- keeping what each was, for a list
@@ -546,12 +565,23 @@ Completion complete_words(const CompletionRequest& request, const harness::Confi
     const CommandSpec* node = &root;
     CompletionContext context;
     context.config = &config;
+    context.config_path = config_path;
     const ValueSpec* pending = nullptr;
     std::string pending_flag;
     for (const std::string& word : request.words) {
         if (pending != nullptr) {
             context.flags[pending_flag] = word;  // this word was that flag's value
             pending = nullptr;
+            continue;
+        }
+        // Past `--` every word is a positional of the command in play, a
+        // dash-led one included, as the parser reads it (CLI-M45).
+        if (context.options_ended) {
+            context.positionals.push_back(word);
+            continue;
+        }
+        if (word == "--") {
+            context.options_ended = true;
             continue;
         }
         if (word.size() > 1 && word.front() == '-') {
@@ -568,6 +598,7 @@ Completion complete_words(const CompletionRequest& request, const harness::Confi
         }
         if (const CommandSpec* child = child_named(*node, word)) {
             node = child;
+            context.command.push_back(child->name);
             context.positionals.clear();
             context.flags.clear();
             continue;
@@ -583,13 +614,14 @@ Completion complete_words(const CompletionRequest& request, const harness::Confi
 
     // A word starting with a dash is a flag being typed: the flags of whichever
     // command is in play -- the root's when none is. Only its own: CLI11 does
-    // not accept a parent's flag after a subcommand.
-    if (request.current.starts_with('-')) {
+    // not accept a parent's flag after a subcommand. Past `--` it is a name
+    // being typed, offered as the positional it is.
+    if (!context.options_ended && request.current.starts_with('-')) {
         return {.candidates = filter_prefix(node->flags, request.current)};
     }
 
     // A command with verbs, none chosen yet: offer them.
-    if (!node->subcommands.empty() && positionals == 0) {
+    if (!context.options_ended && !node->subcommands.empty() && positionals == 0) {
         std::vector<std::string> names;
         names.reserve(node->subcommands.size());
         for (const CommandSpec& child : node->subcommands) {
@@ -607,7 +639,10 @@ Completion complete_words(const CompletionRequest& request, const harness::Confi
     }
 
     // Every positional is given: only flags can follow, so offer those rather
-    // than nothing.
+    // than nothing -- and past `--`, where no flag can, nothing.
+    if (context.options_ended) {
+        return {};
+    }
     return {.candidates = filter_prefix(node->flags, request.current)};
 }
 
@@ -681,8 +716,12 @@ void CompleteProtocolCommand::bind(CLI::App& root, const RootContext& context) {
         const harness::RootFlagScope typed_root{typed_root_flag(request.words, tree)};
 
         harness::Config config;
+        std::filesystem::path config_path;
         try {
-            config = harness::load_config(harness::resolve_config_path(context.config_path));
+            const std::filesystem::path resolved =
+                harness::resolve_config_path(context.config_path);
+            config = harness::load_config(resolved);
+            config_path = resolved;  // only a config that loaded is asked of again
         } catch (const std::exception&) {
             // Silent. A broken or absent config makes completion unhelpful; it
             // must never print a diagnostic into the user's command line.
@@ -693,7 +732,8 @@ void CompleteProtocolCommand::bind(CLI::App& root, const RootContext& context) {
         const char* protocol = std::getenv(kCompletionProtocolVar);
         const bool directives = protocol != nullptr && std::string_view{protocol} == "2";
         std::cout << render_completion(
-            complete_words(request, config, tree, default_completion_sources()), directives);
+            complete_words(request, config, tree, default_completion_sources(), config_path),
+            directives);
     });
 }
 

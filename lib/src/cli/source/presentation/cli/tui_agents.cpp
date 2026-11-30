@@ -16,6 +16,7 @@
 #include "cli/tui_child.h"
 #include "cli/tui_common.h"
 #include "contracts/config.h"
+#include "contracts/suggested_command.h"
 #include "operations/credential_views.h"
 #include "operations/mcp_presets.h"
 #include "operations/read_views.h"
@@ -135,12 +136,16 @@ tui::ListOptions agents_view_options(const RootContext& context, std::filesystem
             },
         .confirm =
             [](const tui::ListRow& row) {
-                return "Delete agent " + row.key + "'s entry ('apogee agents delete " + row.key +
+                return "Delete agent " + row.key + "'s entry ('" +
+                       harness::render(
+                           {.verbs = {"agents", "delete"}, .parts = {harness::operand(row.key)}}) +
                        "')? Its prompt and schema files stay";
             },
         .run =
             [&context, binary](const tui::ListRow& row) {
-                return child_answer(context, binary, {"agents", "delete", row.key});
+                // The name after `--`, so a dash-led one is the verb's
+                // operand (CLI-M51).
+                return child_answer(context, binary, {"agents", "delete", "--", row.key});
             }}};
     return options;
 }
@@ -177,7 +182,7 @@ tui::ListOptions mcp_view_options(const RootContext& context, std::filesystem::p
         }
         std::vector<std::string> heading;
         if (rows.empty()) {
-            heading.emplace_back(operations::kNoMcpServers);
+            heading.emplace_back(operations::no_mcp_servers());
         }
         {
             const std::lock_guard lock{last->mutex};
@@ -196,21 +201,30 @@ tui::ListOptions mcp_view_options(const RootContext& context, std::filesystem::p
                               "protocol_version", "tools", "error"});
     };
     // `t`: one tool on the selected server, as `mcp test` invokes it.
-    options.asks = {
-        tui::ListAsk{.key = "t",
-                     .label = "test",
-                     .ask =
-                         [&context, binary](const tui::ListRow& /*row*/, const std::string& line) {
-                             const LineTokens split = line_tokens(line);
-                             if (!split.error.empty()) {
-                                 return "not run: " + split.error;
-                             }
-                             std::vector<std::string> words{"mcp", "test"};
-                             words.insert(words.end(), split.words.begin(), split.words.end());
-                             return child_answer(context, binary, words);
-                         },
-                     .prefill = [](const tui::ListRow& row) { return row.key + " "; },
-                     .needs_row = true}};
+    options.asks = {tui::ListAsk{
+        .key = "t",
+        .label = "test",
+        .ask =
+            [&context, binary](const tui::ListRow& /*row*/, const std::string& line) {
+                const LineTokens split = line_tokens(line);
+                if (!split.error.empty()) {
+                    return "not run: " + split.error;
+                }
+                std::vector<std::string> words{"mcp", "test"};
+                words.insert(words.end(), split.words.begin(), split.words.end());
+                return child_answer(context, binary, words);
+            },
+        // `--` first for a dash-led name, which the line then
+        // hands `mcp test` as its server (CLI-M51), the name one
+        // word by the renderer's rule (CLI-M61) -- POSIX quoting
+        // on every platform, since the line is read by
+        // `line_tokens`.
+        .prefill =
+            [](const tui::ListRow& row) {
+                return (row.key.starts_with('-') ? "-- " : "") +
+                       harness::shell_word(row.key, harness::CommandShell::Posix) + " ";
+            },
+        .needs_row = true}};
     const auto in_state = [last](bool enabled) {
         return [last, enabled](const tui::ListRow& row) {
             const std::lock_guard lock{last->mutex};
@@ -224,13 +238,14 @@ tui::ListOptions mcp_view_options(const RootContext& context, std::filesystem::p
                         .applies = in_state(true),
                         .run =
                             [&context, binary](const tui::ListRow& row) {
-                                return child_answer(context, binary, {"mcp", "enable", row.key});
+                                return child_answer(context, binary,
+                                                    {"mcp", "enable", "--", row.key});
                             }},
         tui::ListAction{.key = "d",
                         .label = "disable",
                         .applies = in_state(false),
                         .run = [&context, binary](const tui::ListRow& row) {
-                            return child_answer(context, binary, {"mcp", "disable", row.key});
+                            return child_answer(context, binary, {"mcp", "disable", "--", row.key});
                         }}};
     return options;
 }
@@ -260,9 +275,8 @@ tui::ListOptions auth_view_options(const RootContext& context) {
                               "): its key from " + field(backend, "source") +
                               (variable.empty() ? std::string{} : " (" + variable + ")"));
         }
-        heading.emplace_back(
-            "a key is stored at a real prompt -- 'apogee auth add <provider>' -- never in the "
-            "shell");
+        heading.emplace_back("a key is stored at a real prompt -- '" + harness::printed_program() +
+                             " auth add <provider>' -- never in the shell");
         return std::pair{std::move(heading), std::move(rows)};
     };
     return options;

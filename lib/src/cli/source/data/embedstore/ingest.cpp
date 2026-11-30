@@ -8,6 +8,7 @@
 #include <set>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 #include "embedstore/folder_listing.h"
 #include "embedstore/store.h"
@@ -141,51 +142,33 @@ std::string folder_identity(const std::filesystem::path& root) {
     return utf8_of(resolved);
 }
 
-IngestReport ingest_path(const std::filesystem::path& store_path,
-                         const std::filesystem::path& target, const ChunkOptions& options,
-                         const EmbedChunks& embed, const IngestProgress& progress,
-                         std::string_view embed_model) {
-    IngestReport report;
-    Store store{store_path};
+namespace {
 
-    // Each file, and the source it is recorded as: relative to the ingest
-    // root, so a corpus survives being moved and two machines record the same
-    // source names for the same documents -- in the generic form, with '/',
-    // or a Windows machine would record "nested\\deep\\file.md" for what a
-    // POSIX one calls "nested/deep/file.md".
-    std::vector<std::pair<std::filesystem::path, std::string>> files;
+/// One file a run reads, the source it is recorded as, and the folder it is
+/// named relative to.
+struct Walked {
+    std::filesystem::path file;
+    std::string source;
+    std::string root;
+};
+
+/// Reads, chunks, embeds and stores each of `files` in turn -- the one body
+/// an ingest of a path and a refresh of recorded sources (58d) share, so the
+/// two cannot store a file differently. What the collection holds is read
+/// before anything is written: a same-named source from another folder that
+/// still exists is refused, not replaced.
+void ingest_files(Store& store, const std::vector<Walked>& files, const ChunkOptions& options,
+                  const EmbedChunks& embed, const IngestProgress& progress,
+                  std::string_view embed_model, IngestReport& report) {
     std::error_code code;
-    const bool directory = std::filesystem::is_directory(target, code);
-    if (directory) {
-        // What a walk gives (57s): the attachment walk's listing, with
-        // vendored folders left out too and a folder git ignores whole walked
-        // because it was named. `.git/`, `.env` and `node_modules/` never
-        // reach a chunk -- and from there a metered model -- by being near
-        // what the person meant to share.
-        FolderListing listing = list_folder(
-            target,
-            {.leave_out_vendored = true, .name_left_out = true, .walk_ignored_folder = true});
-        files.reserve(listing.files.size());
-        for (const std::filesystem::path& relative : listing.files) {
-            files.emplace_back(target / relative, utf8_of(relative));
-        }
-        report.left_out = std::move(listing.left_out);
-        report.root = folder_identity(target);
-    } else {
-        // Named on its own, so taken whatever its name: the rules are for
-        // what a walk finds, never for what the person typed.
-        files.emplace_back(target, utf8_of(target.filename()));
-        report.root = folder_identity(target.parent_path());
-    }
-
-    // What the collection holds already, read before anything is written:
-    // a same-named source from another folder is refused, not replaced.
     const std::vector<std::string> held_sources = store.sources();
     const std::set<std::string, std::less<>> held{held_sources.begin(), held_sources.end()};
     const std::map<std::string, Store::SourceIngest> recorded = store.source_ingests();
 
     std::size_t done = 0;
-    for (const auto& [file, source] : files) {
+    for (const Walked& walked : files) {
+        const std::filesystem::path& file = walked.file;
+        const std::string& source = walked.source;
         if (progress) {
             progress(++done, files.size(), file);
         }
@@ -203,7 +186,7 @@ IngestReport ingest_path(const std::filesystem::path& store_path,
             Replacement replacement{.source = source};
             if (const auto found = recorded.find(source); found == recorded.end()) {
                 replacement.unrecorded = true;
-            } else if (const std::string& root = found->second.root; root != report.root) {
+            } else if (const std::string& root = found->second.root; root != walked.root) {
                 if (std::filesystem::exists(platform::path_from_utf8(root), code)) {
                     report.collisions.push_back({.source = source, .root = root});
                     continue;
@@ -238,7 +221,7 @@ IngestReport ingest_path(const std::filesystem::path& store_path,
                 report.vectors_written += static_cast<std::int64_t>(vectors.size());
             }
         }
-        store.ingest_source(source, report.root, embed_model, chunks, vectors);
+        store.ingest_source(source, walked.root, embed_model, chunks, vectors);
         report.written.push_back(source);
         if (replacing.has_value()) {
             report.replaced.push_back(std::move(*replacing));
@@ -247,6 +230,52 @@ IngestReport ingest_path(const std::filesystem::path& store_path,
         ++report.files_read;
         report.chunks_written += static_cast<std::int64_t>(chunks.size());
     }
+}
+
+}  // namespace
+
+IngestReport ingest_path(const std::filesystem::path& store_path,
+                         const std::filesystem::path& target, const ChunkOptions& options,
+                         const EmbedChunks& embed, const IngestProgress& progress,
+                         std::string_view embed_model) {
+    IngestReport report;
+    Store store{store_path};
+
+    // Each file, and the source it is recorded as: relative to the ingest
+    // root, so a corpus survives being moved and two machines record the same
+    // source names for the same documents -- in the generic form, with '/',
+    // or a Windows machine would record "nested\\deep\\file.md" for what a
+    // POSIX one calls "nested/deep/file.md".
+    std::vector<Walked> files;
+    std::error_code code;
+    const bool directory = std::filesystem::is_directory(target, code);
+    if (directory) {
+        // What a walk gives (57s): the attachment walk's listing, with
+        // vendored folders left out too and a folder git ignores whole walked
+        // because it was named. `.git/`, `.env` and `node_modules/` never
+        // reach a chunk -- and from there a metered model -- by being near
+        // what the person meant to share.
+        FolderListing listing = list_folder(
+            target,
+            {.leave_out_vendored = true, .name_left_out = true, .walk_ignored_folder = true});
+        report.root = folder_identity(target);
+        files.reserve(listing.files.size());
+        for (const std::filesystem::path& relative : listing.files) {
+            files.push_back(
+                {.file = target / relative, .source = utf8_of(relative), .root = report.root});
+        }
+        report.left_out = std::move(listing.left_out);
+    } else {
+        // Named on its own, so taken whatever its name: the rules are for
+        // what a walk finds, never for what the person typed.
+        report.root = folder_identity(target.parent_path());
+        files.push_back(
+            {.file = target, .source = utf8_of(target.filename()), .root = report.root});
+    }
+
+    // What the collection holds before this run, for the leave-outs below.
+    const std::map<std::string, Store::SourceIngest> recorded = store.source_ingests();
+    ingest_files(store, files, options, embed, progress, embed_model, report);
 
     if (directory) {
         // An earlier build took what this walk leaves out. Not removed on
@@ -267,6 +296,34 @@ IngestReport ingest_path(const std::filesystem::path& store_path,
         }
     }
 
+    return report;
+}
+
+IngestReport refresh_sources(const std::filesystem::path& store_path, const ChunkOptions& options,
+                             const EmbedChunks& embed, const IngestProgress& progress,
+                             std::string_view embed_model) {
+    IngestReport report;
+    Store store{store_path};
+    // Exactly the files the store records, each from its own folder: never a
+    // walk, so a file beside one ingested alone, or new in an ingested
+    // folder, is never read on a refresh's initiative.
+    const std::map<std::string, Store::SourceIngest> recorded = store.source_ingests();
+    std::vector<Walked> files;
+    for (const std::string& source : store.sources()) {
+        const auto found = recorded.find(source);
+        if (found == recorded.end() || found->second.root.empty()) {
+            ++report.files_skipped;
+            report.skips.push_back(source +
+                                   ": no folder recorded (stored before ingests recorded their "
+                                   "folder, or by no ingest), so it is not refreshed");
+            continue;
+        }
+        files.push_back({.file = platform::path_from_utf8(found->second.root) /
+                                 platform::path_from_utf8(source),
+                         .source = source,
+                         .root = found->second.root});
+    }
+    ingest_files(store, files, options, embed, progress, embed_model, report);
     return report;
 }
 

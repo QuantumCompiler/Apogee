@@ -7,6 +7,7 @@
 #include <functional>
 
 #include "contracts/errors.h"
+#include "contracts/suggested_command.h"
 #include "modelstore/pipeline_info.h"
 
 namespace apogee::models {
@@ -390,16 +391,19 @@ bool choose_file(const HfListing& listing, HfRef& ref, std::string& error) {
             error +=
                 "It is a SafeTensors repository. Apogee runs GGUF, so pull the snapshot "
                 "and convert it:\n"
-                "  apogee models pull " +
-                ref.repo_id() +
-                " --safetensors\n"
-                "  apogee models convert " +
-                ref.repo_id() + " " + repo_directory_name(ref) +
-                ".gguf\n"
-                "(conversion runs in Apogee's Python environment: 'apogee train setup "
-                "--with convert' installs it once)\n\n"
-                "Or look for a community GGUF conversion -- searching the model's name with "
-                "\"GGUF\" usually finds one.";
+                "  " +
+                harness::render({.verbs = {"models", "pull"},
+                                 .parts = {harness::operand(ref.repo_id()),
+                                           harness::option("--safetensors")}}) +
+                "\n  " +
+                harness::render({.verbs = {"models", "convert"},
+                                 .parts = {harness::operand(ref.repo_id()),
+                                           harness::operand(repo_directory_name(ref) + ".gguf")}}) +
+                "\n"
+                "(conversion runs in Apogee's Python environment: '" +
+                harness::printed_program() +
+                " train setup --with convert' installs it once)\n\nOr look for a community GGUF "
+                "conversion -- searching the model's name with \"GGUF\" usually finds one.";
         } else {
             error += "Apogee runs GGUF models. Look for a GGUF conversion of this model.";
         }

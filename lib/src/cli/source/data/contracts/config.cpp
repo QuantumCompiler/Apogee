@@ -19,6 +19,7 @@
 #include "contracts/jsonc.h"
 #include "contracts/mcp_serve.h"
 #include "contracts/server_tools.h"
+#include "contracts/suggested_command.h"
 #include "contracts/symphony_walk.h"
 #include "platform/platform.h"
 
@@ -1937,6 +1938,18 @@ Config parse_config(std::string_view content, std::string_view origin) {
                 collection.backend = scalar(node["backend"], origin, where + ".backend");
                 collection.retriever = scalar(node["retriever"], origin, where + ".retriever");
                 collection.rerank = scalar(node["rerank"], origin, where + ".rerank");
+                // The refresh a host may run (58d), each name once.
+                for (std::string& call :
+                     string_list(node["mcp_serve"], origin, where + ".mcp_serve", false)) {
+                    if (std::ranges::find(collection.mcp_serve, call) ==
+                        collection.mcp_serve.end()) {
+                        collection.mcp_serve.push_back(std::move(call));
+                    }
+                }
+                if (const std::string refusal = mcp_serve_collection_refusal(collection.mcp_serve);
+                    !refusal.empty()) {
+                    fail(origin, where + ".mcp_serve: " + refusal);
+                }
                 if (const YAML::Node graph = node["graph"]; graph.IsDefined() && !graph.IsNull()) {
                     if (!graph.IsMap()) {
                         fail(origin, where + ".graph: expected a mapping");
@@ -2221,6 +2234,17 @@ Config parse_config(std::string_view content, std::string_view origin) {
                     }
                     graph.max_entities = static_cast<int>(*max_entities);
                 }
+                // The refresh a host may run (58d), each name once.
+                for (std::string& call :
+                     string_list(node["mcp_serve"], origin, where + ".mcp_serve", false)) {
+                    if (std::ranges::find(graph.mcp_serve, call) == graph.mcp_serve.end()) {
+                        graph.mcp_serve.push_back(std::move(call));
+                    }
+                }
+                if (const std::string refusal = mcp_serve_graph_refusal(graph.mcp_serve);
+                    !refusal.empty()) {
+                    fail(origin, where + ".mcp_serve: " + refusal);
+                }
             }
             if (config.find_graph(name) != nullptr) {
                 fail(origin, "graphs: '" + name +
@@ -2302,7 +2326,8 @@ Config parse_config(std::string_view content, std::string_view origin) {
             listed += name;
         }
         fail(origin, "models.default_suite: no suite named '" + wanted + "' under suites:" +
-                         (known.empty() ? " (none is configured -- 'apogee config add-suite')"
+                         (known.empty() ? " (none is configured -- '" + harness::printed_program() +
+                                              " config add-suite')"
                                         : " (configured: " + listed + ")"));
     }
 
@@ -2392,6 +2417,13 @@ Config parse_config(std::string_view content, std::string_view origin) {
             fail(origin, "memory: expected a mapping");
         }
         config.memory.recall = boolean(memory["recall"], origin, "memory.recall", true);
+    }
+
+    if (const YAML::Node update = root["update"]; update.IsDefined() && !update.IsNull()) {
+        if (!update.IsMap()) {
+            fail(origin, "update: expected a mapping");
+        }
+        config.update.check = boolean(update["check"], origin, "update.check", true);
     }
 
     // The method an attach takes when nothing on the line says (27p). A word
@@ -2534,8 +2566,8 @@ SymphonySpec parse_symphony_spec(std::string_view content, std::string_view orig
 Config load_config(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary);
     if (!in) {
-        throw ConfigError(path.string() +
-                          ": cannot open config file (run 'apogee config init' to create one)");
+        throw ConfigError(path.string() + ": cannot open config file (run '" +
+                          harness::printed_program() + " config init' to create one)");
     }
     std::ostringstream buffer;
     buffer << in.rdbuf();

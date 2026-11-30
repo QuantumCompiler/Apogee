@@ -13,11 +13,14 @@
 #include <vector>
 
 #include "cli/helpers.h"
+#include "cli/notes.h"
 #include "contracts/assets.h"
 #include "contracts/config.h"
 #include "contracts/config_edit.h"
 #include "contracts/paths.h"
+#include "contracts/suggested_command.h"
 #include "machine/json_reporter.h"
+#include "operations/collections.h"
 #include "operations/read_views.h"
 #include "platform/child_process.h"
 #include "platform/platform.h"
@@ -171,6 +174,15 @@ void bind_create(CLI::App& parent, const RootContext& context) {
         spec.save_filename = flags->save_name;
         spec.save_subdir = flags->save_subdir;
         spec.mcp = flags->mcp;
+        // A new collection is one the config can hold (CLI-M46): refused
+        // before any file, unless a store or the config already names it.
+        if (!spec.collection.empty()) {
+            if (const std::string refused =
+                    collection_reference_error(spec.collection, config_path_for(context));
+                !refused.empty()) {
+                fail(refused);
+            }
+        }
         scaffold::AgentResult result;
         try {
             result = scaffold::create_agent(config_path_for(context), spec);
@@ -183,8 +195,14 @@ void bind_create(CLI::App& parent, const RootContext& context) {
             std::cout << "  schema: " << result.schema_path.string() << "\n";
         }
         std::cout << "  config: " << result.config_path.string() << "\n\n"
-                  << "Run it:   apogee analyze --agent " << result.name << "\n"
-                  << "Edit it:  apogee agents edit " << result.name << "\n";
+                  << "Run it:   "
+                  << harness::render(
+                         {.verbs = {"analyze"}, .parts = {harness::option("--agent", result.name)}})
+                  << "\n"
+                  << "Edit it:  "
+                  << harness::render(
+                         {.verbs = {"agents", "edit"}, .parts = {harness::operand(result.name)}})
+                  << "\n";
     });
 }
 
@@ -227,7 +245,8 @@ void bind_edit(CLI::App& parent, const RootContext& context) {
         const harness::Config config = load(config_path);
         const std::optional<harness::AgentConfig> agent = harness::resolve_agent(config, *name);
         if (!agent.has_value()) {
-            fail("no agent named '" + *name + "' (see: apogee agents list)");
+            fail("no agent named '" + *name + "' (see: " + harness::printed_program() +
+                 " agents list)");
         }
         const std::vector<std::filesystem::path> files = scaffold::agent_files(config_path, *agent);
         if (files.empty()) {
@@ -236,10 +255,9 @@ void bind_edit(CLI::App& parent, const RootContext& context) {
         std::error_code code;
         for (const std::filesystem::path& file : files) {
             if (!std::filesystem::exists(file, code)) {
-                fail(file.string() +
-                     " does not exist -- 'apogee check --fix' seeds the bundled "
-                     "files; a missing custom file wants 'apogee agents create "
-                     "--force'");
+                fail(file.string() + " does not exist -- '" + harness::printed_program() +
+                     " check --fix' seeds the bundled files; a missing custom file wants '" +
+                     harness::printed_program() + " agents create --force'");
             }
         }
         // $EDITOR may carry flags ("code --wait"): split on spaces, like
@@ -288,7 +306,8 @@ void bind_delete(CLI::App& parent, const RootContext& context) {
                      "' is a bundled agent with no config entry; delete its files under "
                      "prompts/ and schemas/ to reset them, or add an entry to override it");
             }
-            fail("no agent named '" + *name + "' (see: apogee agents list)");
+            fail("no agent named '" + *name + "' (see: " + harness::printed_program() +
+                 " agents list)");
         }
         const std::vector<std::filesystem::path> files = scaffold::agent_files(config_path, *entry);
         try {
@@ -322,8 +341,8 @@ void bind_delete(CLI::App& parent, const RootContext& context) {
             if (std::filesystem::remove(file, code) || !code) {
                 std::cout << "  removed " << file.string() << "\n";
             } else {
-                std::cout << "  (could not remove " << file.string() << ": " << code.message()
-                          << ")\n";
+                // A note, never fatal: the entry is gone (CLI-M58).
+                say_note("agents", "could not remove " + file.string() + ": " + code.message());
             }
         }
     });

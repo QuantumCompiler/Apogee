@@ -22,12 +22,14 @@
 #include "contracts/errors.h"
 #include "contracts/layout.h"
 #include "contracts/paths.h"
+#include "contracts/suggested_command.h"
 #include "logger/session.h"
 #include "machine/json_reporter.h"
 #include "models/acquire.h"
 #include "models/source_hf.h"
 #include "operations/dataset_core.h"
 #include "platform/platform.h"
+#include "training/datasets.h"
 #include "training/python_env.h"
 #include "training/script_runner.h"
 #include "transport/http_client.h"
@@ -35,6 +37,14 @@
 
 namespace apogee::commands {
 namespace {
+
+/// `apogee train run <snapshot> --dataset <name>`, by the one renderer
+/// (CLI-M48): an option's value parses whole, so `-x` stays bare.
+[[nodiscard]] std::string train_on_command(const std::string& dataset) {
+    return harness::render(
+        {.verbs = {"train", "run"},
+         .parts = {harness::placeholder("<snapshot>"), harness::option("--dataset", dataset)}});
+}
 
 [[noreturn]] void fail_user(const std::string& message) {
     std::cerr << "apogee datasets: " << message << "\n";
@@ -128,7 +138,10 @@ void pull_dataset(const DatasetPullRequest& request, const TransportMaker& trans
     std::cout << "\n"
               << result.path.string() << "\n"
               << result.files << " file(s), " << human_size(result.bytes) << "\n"
-              << "\nConvert it with:  apogee datasets prepare " << result.path.string() << "\n";
+              << "\nConvert it with:  "
+              << harness::render({.verbs = {"datasets", "prepare"},
+                                  .parts = {harness::operand(result.path.string())}})
+              << "\n";
     if (JobStream* job = JobStream::current(); job != nullptr) {
         // Last: where the dataset landed, the folder `datasets prepare` takes.
         job->events().emit_document(nlohmann::json{{"object", "dataset.pull"},
@@ -220,7 +233,8 @@ std::string dataset_kits_text() {
     std::ostringstream out;
     if (installed.empty()) {
         out << "no kits under " << harness::training_kits_dir().string()
-            << " -- run 'apogee check --fix' to seed the bundled ones\n";
+            << " -- run '" + harness::printed_program() +
+                   " check --fix' to seed the bundled ones\n";
         return out.str();
     }
     std::size_t width = 4;
@@ -280,10 +294,26 @@ void DatasetsCommand::bind(CLI::App& root, const RootContext& context) {
         if (!std::filesystem::exists(source, code)) {
             fail_user("no such file or directory: " + source.string());
         }
+        // The name the output takes from its source, judged by the create
+        // rule before the script or the environment is asked (CLI-M56): the
+        // stem is what is judged, so `x.jsonl.csv` is refused rather than
+        // written as `x.jsonl.jsonl`. An explicit `--out` is a path, never
+        // a dataset name, and is not judged.
+        std::string stem;
+        if (prep_out->empty()) {
+            stem = source.stem().string();
+            if (stem.empty()) {
+                stem = "dataset";
+            }
+            if (const std::string refused = training::dataset_create_error(stem + ".jsonl");
+                !refused.empty()) {
+                fail_user(refused + "; pass --out");
+            }
+        }
         const std::filesystem::path script = harness::training_scripts_dir() / "prepare_dataset.py";
         if (!std::filesystem::is_regular_file(script, code)) {
-            fail_user("the shipped script is missing: " + script.string() +
-                      " -- run 'apogee check --fix' to seed it");
+            fail_user("the shipped script is missing: " + script.string() + " -- run '" +
+                      harness::printed_program() + " check --fix' to seed it");
         }
         const training::PythonEnv env = require_python_env(config, "datasets prepare");
         bool parquet = source.extension() == ".parquet";
@@ -297,23 +327,14 @@ void DatasetsCommand::bind(CLI::App& root, const RootContext& context) {
         if (parquet && !env.status().has(training::RequirementSet::Prepare)) {
             fail_user(
                 "Parquet needs the 'prepare' requirement set in the Python environment -- "
-                "run 'apogee train setup --with prepare'");
+                "run '" +
+                harness::printed_program() + " train setup --with prepare'");
         }
 
-        std::filesystem::path out;
-        if (!prep_out->empty()) {
-            out = *prep_out;
-        } else {
-            std::string stem = source.stem().string();
-            if (stem.empty()) {
-                stem = "dataset";
-            }
-            if (!training::valid_dataset_name(stem)) {
-                fail_user("'" + stem + "' is not a dataset name; pass --out");
-            }
-            out =
-                harness::training_datasets_dir() / (stem + (*prep_eval ? ".eval.jsonl" : ".jsonl"));
-        }
+        const std::filesystem::path out =
+            !prep_out->empty() ? std::filesystem::path{*prep_out}
+                               : harness::training_datasets_dir() /
+                                     (stem + (*prep_eval ? ".eval.jsonl" : ".jsonl"));
         if (!*prep_force && std::filesystem::exists(out, code)) {
             fail_user("output already exists: " + out.string() + " (pass --force to overwrite it)");
         }
@@ -364,8 +385,7 @@ void DatasetsCommand::bind(CLI::App& root, const RootContext& context) {
         }
         std::cout << "\n" << out.string() << "\n";
         if (!*prep_eval) {
-            std::cout << "\nTrain on it with:  apogee train run <snapshot> --dataset "
-                      << out.stem().string() << "\n";
+            std::cout << "\nTrain on it with:  " << train_on_command(out.stem().string()) << "\n";
         }
     });
 
@@ -445,6 +465,13 @@ void DatasetsCommand::bind(CLI::App& root, const RootContext& context) {
     synth->add_flag("-f,--force", *synth_force, "Overwrite an existing dataset");
     synth->callback([&context, synth_name, synth_teacher, synth_kit, synth_count, synth_topic,
                      synth_temperature, synth_max_tokens, synth_parallel, synth_force]() {
+        // The create rule first (CLI-M55's order, CLI-M56's rule): a name
+        // some verb would misread is refused before the store, the kit or
+        // the teacher is asked, `--force` or not.
+        if (const std::string refused = training::dataset_create_error(*synth_name);
+            !refused.empty()) {
+            fail_user(refused);
+        }
         std::filesystem::path config_path;
         const harness::Config config = load_config_strict(context, config_path);
         const training::DatasetStore store{harness::training_datasets_dir()};
@@ -455,7 +482,8 @@ void DatasetsCommand::bind(CLI::App& root, const RootContext& context) {
         const std::optional<std::filesystem::path> kit_path =
             training::find_kit(harness::training_kits_dir(), *synth_kit);
         if (!kit_path.has_value()) {
-            fail_user("no kit named '" + *synth_kit + "' -- 'apogee datasets kits' lists them");
+            fail_user("no kit named '" + *synth_kit + "' -- '" + harness::printed_program() +
+                      " datasets kits' lists them");
         }
         training::Kit kit;
         try {
@@ -473,8 +501,8 @@ void DatasetsCommand::bind(CLI::App& root, const RootContext& context) {
         const Providers providers{config, config_path};
         const std::vector<std::string> built = providers.harness.provider_names();
         if (std::find(built.begin(), built.end(), teacher.key) == built.end()) {
-            fail_user("teacher '" + teacher.key +
-                      "' could not be built -- 'apogee check' says why");
+            fail_user("teacher '" + teacher.key + "' could not be built -- '" +
+                      harness::printed_program() + " check' says why");
         }
 
         training::SynthOptions options;
@@ -517,8 +545,7 @@ void DatasetsCommand::bind(CLI::App& root, const RootContext& context) {
         if (result.retries > 0) {
             std::cout << ", " << result.retries << " retried";
         }
-        std::cout << "\n\nTrain on it with:  apogee train run <snapshot> --dataset " << *synth_name
-                  << "\n";
+        std::cout << "\n\nTrain on it with:  " << train_on_command(*synth_name) << "\n";
     });
 
     // ---- kits --------------------------------------------------------------
@@ -573,9 +600,14 @@ void DatasetsCommand::bind(CLI::App& root, const RootContext& context) {
     auto info_name = std::make_shared<std::string>();
     auto info_format = std::make_shared<ReadFormat>(ReadFormat::Text);
     CLI::App* info = cmd->add_subcommand("info", "Show one dataset");
-    info->add_option("name", *info_name, "Dataset name")->type_name(kDatasetValue)->required();
+    info->add_option("name", *info_name, "Dataset name")->type_name(kDatasetNameValue)->required();
     add_read_format(info, info_format);
     info->callback([info_name, info_format]() {
+        // A name, never a path (CLI-M55), said before any file is looked at.
+        if (const std::string refused = training::dataset_read_error(*info_name);
+            !refused.empty()) {
+            fail_user(refused);
+        }
         const training::DatasetStore store{harness::training_datasets_dir()};
         const std::optional<training::DatasetInfo> found = store.info(*info_name);
         if (!found.has_value()) {
@@ -592,9 +624,12 @@ void DatasetsCommand::bind(CLI::App& root, const RootContext& context) {
     auto del_name = std::make_shared<std::string>();
     auto del_yes = std::make_shared<bool>(false);
     CLI::App* remove = cmd->add_subcommand("delete", "Remove a dataset");
-    remove->add_option("name", *del_name, "Dataset name")->type_name(kDatasetValue)->required();
+    remove->add_option("name", *del_name, "Dataset name")->type_name(kDatasetNameValue)->required();
     remove->add_flag("-y,--yes", *del_yes, "Do not ask for confirmation");
     remove->callback([del_name, del_yes]() {
+        if (const std::string refused = training::dataset_read_error(*del_name); !refused.empty()) {
+            fail_user(refused);
+        }
         const training::DatasetStore store{harness::training_datasets_dir()};
         if (!store.exists(*del_name)) {
             fail_user("no dataset named '" + *del_name + "' in " + store.dir().string());

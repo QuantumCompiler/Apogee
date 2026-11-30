@@ -23,10 +23,14 @@
 #include "cli/graph_artifacts.h"
 #include "cli/graph_navigate.h"
 #include "cli/helpers.h"
+#include "cli/notes.h"
+#include "contracts/collection_name.h"
 #include "contracts/config.h"
 #include "contracts/config_edit.h"
 #include "contracts/errors.h"
+#include "contracts/mcp_serve.h"
 #include "contracts/paths.h"
+#include "contracts/suggested_command.h"
 #include "embedstore/store.h"
 #include "graph/build.h"
 #include "graph/code_build.h"
@@ -36,7 +40,9 @@
 #include "harness/harness.h"
 #include "harness/roles.h"
 #include "machine/json_reporter.h"
+#include "operations/collections.h"
 #include "operations/graph_dedupe_pass.h"
+#include "operations/graph_notes.h"
 #include "operations/graph_sources.h"
 #include "operations/knowledge_core.h"
 #include "platform/file_lock.h"
@@ -55,11 +61,46 @@ namespace {
     throw CLI::RuntimeError(kBackendError);
 }
 
+/// `--mcp-serve`'s value (58d) as the names it lists: comma-separated, each
+/// trimmed, `""` none -- the table's question is asked of them after.
+[[nodiscard]] std::vector<std::string> served_call_list(std::string_view value) {
+    std::vector<std::string> names;
+    std::size_t start = 0;
+    while (start <= value.size()) {
+        const std::size_t comma = value.find(',', start);
+        std::string_view word = value.substr(
+            start, comma == std::string_view::npos ? std::string_view::npos : comma - start);
+        while (!word.empty() && word.front() == ' ') {
+            word.remove_prefix(1);
+        }
+        while (!word.empty() && word.back() == ' ') {
+            word.remove_suffix(1);
+        }
+        if (!word.empty() && std::ranges::find(names, word) == names.end()) {
+            names.emplace_back(word);
+        }
+        if (comma == std::string_view::npos) {
+            break;
+        }
+        start = comma + 1;
+    }
+    return names;
+}
+
+/// The names, as `--mcp-serve` takes them back.
+[[nodiscard]] std::string joined_calls(const std::vector<std::string>& names) {
+    std::string out;
+    for (const std::string& name : names) {
+        out += (out.empty() ? "" : ",") + name;
+    }
+    return out;
+}
+
 /// Why `name` cannot name a graph or collection, in the command's words;
-/// empty when it can.
+/// empty when it can. The rule is the collections' read rule
+/// (`contracts/collection_name.h`, CLI-M45).
 [[nodiscard]] std::string name_problem(std::string_view name) {
-    if (name.empty() || name.find("..") != std::string_view::npos ||
-        name.find('/') != std::string_view::npos || name.find('\\') != std::string_view::npos) {
+    if (harness::name_leaves_folder(name)) {
         return "'" + std::string{name} + "' is not a plain graph or collection name";
     }
     return {};
@@ -86,10 +127,29 @@ void require_plain_name(std::string_view name) {
     return std::filesystem::exists(path, code);
 }
 
+/// `apogee graph <verb> <name>`, then `options`, by the one renderer
+/// (CLI-M48): a collection the CLI made -- `-x`, `a;b`, `my notes` --
+/// reaches the verb as printed.
+[[nodiscard]] std::string graph_command(std::string_view verb, const std::string& name,
+                                        const std::vector<harness::CommandPart>& options = {}) {
+    harness::SuggestedCommand command{.verbs = {"graph", std::string{verb}},
+                                      .parts = {harness::operand(name)}};
+    command.parts.insert(command.parts.end(), options.begin(), options.end());
+    return harness::render(command);
+}
+
+/// `apogee graph build --source <dir> --graph <name>`: the source tree a
+/// named graph is given, `--source` taking every word after it.
+[[nodiscard]] std::string source_build_command(const std::string& name) {
+    return harness::render({.verbs = {"graph", "build"},
+                            .parts = {harness::option_placeholder("--source", "<dir>", true),
+                                      harness::option("--graph", name)}});
+}
+
 [[nodiscard]] std::string missing_problem(const std::string& name) {
-    return "no graph or collection named '" + name +
-           "' -- ingest documents first with 'apogee embed ingest', or add a graph with "
-           "'apogee config add-graph'";
+    return "no graph or collection named '" + name + "' -- ingest documents first with '" +
+           harness::printed_program() + " embed ingest', or add a graph with '" +
+           harness::printed_program() + " config add-graph'";
 }
 
 /// A collection that must already exist: a read never creates an empty
@@ -161,7 +221,7 @@ struct Target {
     if (target.named != nullptr) {
         if (!file_exists(target.db_path)) {
             fail_user("graph '" + target.name +
-                      "' has not been built yet -- run: apogee graph build " + target.name);
+                      "' has not been built yet -- run: " + graph_command("build", target.name));
         }
         return embedstore::Store{target.db_path};
     }
@@ -244,6 +304,15 @@ struct Generation {
     return out;
 }
 
+/// `sentence` with its first letter capitalised: a shared note's words said
+/// as a line of their own.
+[[nodiscard]] std::string sentence_case(std::string sentence) {
+    if (!sentence.empty() && sentence.front() >= 'a' && sentence.front() <= 'z') {
+        sentence.front() = static_cast<char>(sentence.front() - 'a' + 'A');
+    }
+    return sentence;
+}
+
 [[nodiscard]] std::string join(const std::vector<std::string>& items) {
     std::string out;
     for (const std::string& item : items) {
@@ -295,16 +364,17 @@ void print_reconcile(const embedstore::ReconcileResult& reconcile) {
               << reconcile.states_pruned << " source state(s).\n";
 }
 
-/// The embed phase's line and its warning. True since 57t: the next build
-/// with an embedder embeds every entity still without a vector, whatever
-/// left it so.
+/// The embed phase's line, and its warning said as a note (CLI-M58). True
+/// since 57t: the next build with an embedder embeds every entity still
+/// without a vector, whatever left it so.
 void print_embed_summary(const graph::BuildResult& result) {
     if (result.nodes_embedded > 0) {
         std::cout << "  Entities embedded: " << result.nodes_embedded << "\n";
     }
     if (!result.embed_error.empty()) {
-        std::cout << "Warning: entity embedding stopped early (" << result.embed_error
-                  << ") -- affected entities stay full-text searchable; re-run to embed them.\n";
+        say_note("graph", "warning: entity embedding stopped early (" + result.embed_error +
+                              ") -- affected entities stay full-text searchable; re-run to "
+                              "embed them.");
     }
 }
 
@@ -353,7 +423,7 @@ void print_build_summary(const std::string& name, const graph::BuildResult& resu
         std::cout << "Chunk limit reached -- the interrupted file will re-extract on the next "
                      "build.\n";
     }
-    std::cout << "Run `apogee graph stats " << name << "` for the graph's shape.\n";
+    std::cout << "Run `" << graph_command("stats", name) << "` for the graph's shape.\n";
 }
 
 [[nodiscard]] std::string type_summary(const embedstore::GraphStats& stats) {
@@ -414,7 +484,7 @@ void print_stats_body(std::ostream& out, const std::string& name,
             languages += (languages.empty() ? "" : ", ") + language + " " + std::to_string(count);
         }
         out << "  Code:      " << st.code_files << " file(s) parsed (" << languages << "), "
-            << st.unresolved_names << " unresolved name(s) -- `apogee graph update " << name
+            << st.unresolved_names << " unresolved name(s) -- `" << graph_command("update", name)
             << "` re-parses what changed\n";
     }
     if (!code_only || !st.extract_model.empty()) {
@@ -422,8 +492,8 @@ void print_stats_body(std::ostream& out, const std::string& name,
             << "\n";
     }
     if (st.stale_files > 0) {
-        out << "  Stale:     " << st.stale_files
-            << " source file(s) need re-extraction -- run `apogee graph build " << name << "`\n";
+        out << "  Stale:     " << st.stale_files << " source file(s) need re-extraction -- run `"
+            << graph_command("build", name) << "`\n";
     }
     if (st.failed_chunks > 0) {
         out << "  Failed:    " << st.failed_chunks
@@ -434,7 +504,7 @@ void print_stats_body(std::ostream& out, const std::string& name,
         if (st.communities_unsummarised > 0) {
             out << ", " << st.communities_unsummarised << " clustered without a summary";
         }
-        out << " (`apogee graph communities " << name << " --list`)\n";
+        out << " (`" << graph_command("communities", name, {harness::option("--list")}) << "`)\n";
     }
 }
 
@@ -459,7 +529,9 @@ void print_node_core(const embedstore::Store& store, const embedstore::GraphNode
         std::cout << indent_lines(preview_text(node.description, 300), "  ") << "\n";
     }
     if (node.type == embedstore::kNodeTypeDecision) {
-        std::cout << "  (knowledge record -- `apogee knowledge info " << node.name
+        std::cout << "  (knowledge record -- `"
+                  << harness::render(
+                         {.verbs = {"knowledge", "info"}, .parts = {harness::operand(node.name)}})
                   << "` for the full record)\n";
     }
     // A code node's provenance (27k): where it is defined and declared --
@@ -557,7 +629,8 @@ void print_named_node(const embedstore::Store& store, const embedstore::GraphNod
         const std::optional<embedstore::Chunk> chunk = it->second->chunk_by_id(ref.chunk_id);
         if (!chunk.has_value()) {
             std::cout << "  " << ref.collection << ": chunk id " << ref.chunk_id
-                      << " (no longer present -- run `apogee graph build` to reconcile)\n";
+                      << " (no longer present -- run `" + harness::printed_program() +
+                             " graph build` to reconcile)\n";
             continue;
         }
         std::cout << "  " << ref.collection << ": " << chunk->source << " [chunk " << chunk->ordinal
@@ -576,8 +649,8 @@ void print_communities(const embedstore::Store& store, const std::string& name,
                        std::size_t limit = 0) {
     const std::vector<embedstore::GraphCommunity> communities = store.graph_communities();
     if (communities.empty()) {
-        std::cout << "No communities stored for \"" << name << "\". Run: apogee graph communities "
-                  << name << "\n";
+        std::cout << "No communities stored for \"" << name
+                  << "\". Run: " << graph_command("communities", name) << "\n";
         return;
     }
     std::size_t shown = 0;
@@ -607,13 +680,16 @@ void print_communities(const embedstore::Store& store, const std::string& name,
         std::cout << "\n";
     }
     if (shown < communities.size()) {
-        std::cout << "... and " << communities.size() - shown
-                  << " more -- `apogee graph communities " << name << " --list` lists every one.\n";
+        std::cout << "... and " << communities.size() - shown << " more -- `"
+                  << graph_command("communities", name, {harness::option("--list")})
+                  << "` lists every one.\n";
     }
     if (unsummarised > 0) {
         std::cout << unsummarised << " communit" << (unsummarised == 1 ? "y" : "ies")
-                  << " clustered with no model have no summary -- `apogee graph communities "
-                  << name << " -m <backend>` writes them.\n";
+                  << " clustered with no model have no summary -- `"
+                  << graph_command("communities", name,
+                                   {harness::option_placeholder("-m", "<backend>")})
+                  << "` writes them.\n";
     }
 }
 
@@ -628,6 +704,7 @@ struct BuildFlags {
     int limit = 0;
     bool quiet = false;
     bool show_skipped = false;
+    std::string mcp_serve;
 };
 
 struct UpdateFlags {
@@ -698,16 +775,20 @@ struct DedupeFlags {
             busy.above([&] { print_dry_run_extraction(chunk, result); });
         };
     }
-    // Failed chunks print as they happen -- a count alone cannot tell a
+    // Failed chunks are said as they happen -- a count alone cannot tell a
     // flaky backend from a model that cannot produce the JSON. A dry run
-    // prints the whole error; a real build keeps it to one line.
+    // prints the whole error on stdout, part of its extraction preview; a
+    // real build says it as a note, cut to one line (CLI-M58).
     options.on_chunk_failed = [&busy, dry_run = request.dry_run](const embedstore::Chunk& chunk,
                                                                  std::string_view error) {
         busy.above([&] {
-            std::cout << "\n"
-                      << chunk.source << " [chunk " << chunk.ordinal
-                      << "] FAILED: " << (dry_run ? std::string{error} : preview_text(error, 200))
-                      << "\n";
+            const std::string failed =
+                chunk.source + " [chunk " + std::to_string(chunk.ordinal) + "] FAILED: ";
+            if (dry_run) {
+                std::cout << "\n" << failed << error << "\n";
+            } else {
+                say_note("graph", failed + preview_text(error, 200));
+            }
         });
     };
     return options;
@@ -717,7 +798,7 @@ struct DedupeFlags {
 
 /// The skipped files, grouped by why, each named -- up to ten per reason
 /// unless `all`, the rest counted with the flag that names them.
-void print_skipped(const graph::SourceBuildResult& result, bool all) {
+void print_skipped(std::ostream& out, const graph::SourceBuildResult& result, bool all) {
     if (result.skipped.empty()) {
         return;
     }
@@ -725,104 +806,106 @@ void print_skipped(const graph::SourceBuildResult& result, bool all) {
     for (const graph::SkippedFile& file : result.skipped) {
         by_reason[file.reason].push_back(file.member + "/" + file.file);
     }
-    std::cout << "  Skipped:          " << result.skipped.size()
-              << " file(s) -- named, never parsed:\n";
+    out << "  Skipped:          " << result.skipped.size() << " file(s) -- named, never parsed:\n";
     constexpr std::size_t kNamed = 10;
     for (const auto& [reason, files] : by_reason) {
-        std::cout << "    " << reason << ": " << files.size() << "\n";
+        out << "    " << reason << ": " << files.size() << "\n";
         for (std::size_t i = 0; i < files.size(); ++i) {
             if (!all && i == kNamed) {
-                std::cout << "      ... and " << files.size() - kNamed
-                          << " more (--show-skipped names every one)\n";
+                out << "      ... and " << files.size() - kNamed
+                    << " more (--show-skipped names every one)\n";
                 break;
             }
-            std::cout << "      " << files[i] << "\n";
+            out << "      " << files[i] << "\n";
         }
     }
 }
 
-void print_code_summary(const std::string& name, const GraphSourceBuild& build, bool show_skipped) {
+void print_code_summary(std::ostream& out, const std::string& name, const GraphSourceBuild& build,
+                        bool show_skipped) {
     const graph::SourceBuildResult& result = build.result;
+    // Notes, not the summary (CLI-M58): one stderr line each.
     for (const std::string& missing : build.missing) {
-        std::cout << "[graph] source tree " << missing
-                  << " is not a directory -- it contributes nothing, and what it contributed "
-                     "is forgotten.\n";
+        say_note("graph", "source tree " + missing +
+                              " is not a directory -- it contributes nothing, and what it "
+                              "contributed is forgotten.");
     }
     for (const std::string& empty : build.empty) {
-        std::cout << "[graph] source tree " << empty
-                  << " offers no file to read -- inside a git repository, only what git tracks "
-                     "or does not ignore is read.\n";
+        say_note("graph", "source tree " + empty +
+                              " offers no file to read -- inside a git repository, only what git "
+                              "tracks or does not ignore is read.");
     }
     if (result.cancelled) {
-        std::cout << "Code graph for \"" << name << "\" interrupted after " << result.files_parsed
-                  << " parsed file(s); they are cached, and the next build or update links "
-                     "them.\n";
+        out << "Code graph for \"" << name << "\" interrupted after " << result.files_parsed
+            << " parsed file(s); they are cached, and the next build or update links "
+               "them.\n";
         return;
     }
     std::string languages;
     for (const auto& [language, count] : result.files_by_language) {
         languages += (languages.empty() ? "" : ", ") + language + " " + std::to_string(count);
     }
-    std::cout << (result.dry_run ? "Dry run -- code graph for \"" : "Code graph for \"") << name
-              << "\" (no model):\n";
-    std::cout << "  Files used:       " << result.files_used;
+    out << (result.dry_run ? "Dry run -- code graph for \"" : "Code graph for \"") << name
+        << "\" (no model):\n";
+    out << "  Files used:       " << result.files_used;
     if (!languages.empty()) {
-        std::cout << " (" << languages << ")";
+        out << " (" << languages << ")";
     }
-    std::cout << " -- " << result.files_parsed << " parsed, " << result.files_unchanged
-              << " unchanged since the last build\n";
+    out << " -- " << result.files_parsed << " parsed, " << result.files_unchanged
+        << " unchanged since the last build\n";
     if (result.files_removed > 0) {
-        std::cout << "  Files forgotten:  " << result.files_removed << "\n";
+        out << "  Files forgotten:  " << result.files_removed << "\n";
     }
     for (const auto& [directory, count] : result.excluded) {
-        std::cout << "  Excluded:         " << directory << " (" << count
-                  << " file(s); vendored or build output)\n";
+        out << "  Excluded:         " << directory << " (" << count
+            << " file(s); vendored or build output)\n";
     }
     if (!result.partial.empty()) {
-        std::cout << "  Partial:          " << result.partial.size()
-                  << " file(s) parsed around a syntax error -- what parsed is kept:\n";
+        out << "  Partial:          " << result.partial.size()
+            << " file(s) parsed around a syntax error -- what parsed is kept:\n";
         for (const std::string& file : result.partial) {
-            std::cout << "      " << file << "\n";
+            out << "      " << file << "\n";
         }
     }
     if (!result.mended.empty()) {
-        std::cout << "  Mended:           " << result.mended.size()
-                  << " file(s) used with bytes that are not UTF-8:\n";
+        out << "  Mended:           " << result.mended.size()
+            << " file(s) used with bytes that are not UTF-8:\n";
         for (const graph::MendedFile& file : result.mended) {
-            std::cout << "      " << file.member << "/" << file.file << ": "
-                      << graph::mended_reason(file) << "\n";
+            out << "      " << file.member << "/" << file.file << ": " << graph::mended_reason(file)
+                << "\n";
         }
     }
     const graph::ResolveCounts& counts = result.counts;
-    std::cout << "  References:       " << counts.resolved() << " resolved, " << counts.unresolved()
-              << " unresolved (calls " << counts.calls_resolved << "/" << counts.calls << ", types "
-              << counts.types_resolved << "/" << counts.types << ", imports "
-              << counts.imports_resolved << "/" << counts.imports << ", bases "
-              << counts.inherits_resolved << "/" << counts.inherits
-              << ") -- an unresolved one is a name node, never a guess\n";
+    out << "  References:       " << counts.resolved() << " resolved, " << counts.unresolved()
+        << " unresolved (calls " << counts.calls_resolved << "/" << counts.calls << ", types "
+        << counts.types_resolved << "/" << counts.types << ", imports " << counts.imports_resolved
+        << "/" << counts.imports << ", bases " << counts.inherits_resolved << "/" << counts.inherits
+        << ") -- an unresolved one is a name node, never a guess\n";
     if (result.dry_run) {
-        std::cout << "  Would store:      " << result.nodes << " code node(s), " << result.edges
-                  << " edge(s) -- nothing was stored.\n";
+        out << "  Would store:      " << result.nodes << " code node(s), " << result.edges
+            << " edge(s) -- nothing was stored.\n";
     } else {
-        std::cout << "  Code graph:       " << result.nodes << " node(s), " << result.edges
-                  << " edge(s) (nodes +" << result.sync.nodes_added << " ~"
-                  << result.sync.nodes_changed << " -" << result.sync.nodes_removed << "; edges +"
-                  << result.sync.edges_added << " -" << result.sync.edges_removed << ")\n";
+        out << "  Code graph:       " << result.nodes << " node(s), " << result.edges
+            << " edge(s) (nodes +" << result.sync.nodes_added << " ~" << result.sync.nodes_changed
+            << " -" << result.sync.nodes_removed << "; edges +" << result.sync.edges_added << " -"
+            << result.sync.edges_removed << ")\n";
     }
-    print_skipped(result, show_skipped);
+    print_skipped(out, result, show_skipped);
 }
 
 /// Parses a named graph's source trees into `store` -- the model-free half
-/// of a build, and all of an update. Nothing here builds a provider.
-void build_code(embedstore::Store& store, const Target& target,
-                const harness::NamedGraphConfig& named, bool force, bool dry_run, bool quiet,
-                bool show_skipped, bool update) {
+/// of a build, and all of an update -- its summary on `out`. Nothing here
+/// builds a provider. A build that fails throws `GraphFailure`.
+graph::SourceBuildResult build_code(std::ostream& out, embedstore::Store& store,
+                                    const Target& target, const harness::NamedGraphConfig& named,
+                                    bool force, bool dry_run, bool quiet, bool show_skipped,
+                                    bool update) {
     std::string labels;
     for (const std::string& source : named.sources) {
         labels += (labels.empty() ? "" : ", ") + source_member_label(source);
     }
-    std::cout << (update ? "Updating" : "Parsing") << " the code of \"" << target.name
-              << "\" from [" << labels << "] -- tree-sitter, no model...\n";
+    out << (update ? "Updating" : "Parsing") << " the code of \"" << target.name << "\" from ["
+        << labels << "] -- tree-sitter, no model...\n";
     GraphSourceBuild build;
     {
         BusyLine busy{std::cerr, "parsing", busy_options(quiet)};
@@ -846,13 +929,14 @@ void build_code(embedstore::Store& store, const Target& target,
             build = build_graph_sources(store, named, options);
         } catch (const std::exception& e) {
             busy.finish();
-            fail_backend(std::string{"code graph build failed: "} + e.what());
+            throw GraphFailure(std::string{"code graph build failed: "} + e.what());
         }
     }
     if (!dry_run && !build.result.cancelled) {
         store.set_graph_meta(embedstore::kGraphMetaGraphName, target.name);
     }
-    print_code_summary(target.name, build, show_skipped);
+    print_code_summary(out, target.name, build, show_skipped);
+    return build.result;
 }
 
 /// `--source` / `--lang`: the named graph `request.name`, with the trees and
@@ -862,16 +946,19 @@ void build_code(embedstore::Store& store, const Target& target,
                                                          const std::filesystem::path& config_path,
                                                          const GraphBuildRequest& request) {
     const std::string& name = request.name;
-    require_plain_name(name);
-    const harness::NamedGraphConfig* existing = config.find_graph(name);
-    if (existing == nullptr &&
-        (config.find_embedding(name) != nullptr || file_exists(collection_path(name)))) {
-        fail_user("'" + name +
-                  "' is a collection -- a source tree builds into a named graph. Name one with "
-                  "--graph <name>; it may list '" +
-                  name + "' as a member: apogee config add-graph <name> --collections " + name +
-                  " --sources <dir>");
+    // `--mcp-serve` (58d): the refresh a host may run, the graph's own word.
+    std::optional<std::vector<std::string>> listing;
+    if (request.mcp_serve.has_value()) {
+        listing = served_call_list(*request.mcp_serve);
     }
+    // The name, the collection and the source-tree rules, before a byte --
+    // the one function Tab's `--mcp-serve` offer asks too (CLI-M64).
+    if (const std::string refusal =
+            graph_build_refusal(config, name, !request.sources.empty(), listing);
+        !refusal.empty()) {
+        fail_user(refusal);
+    }
+    const harness::NamedGraphConfig* existing = config.find_graph(name);
     harness::NamedGraphConfig entry = existing != nullptr ? *existing : harness::NamedGraphConfig{};
     bool changed = existing == nullptr;
     std::vector<std::string> added;
@@ -904,22 +991,31 @@ void build_code(embedstore::Store& store, const Target& target,
             changed = true;
         }
     }
-    if (entry.sources.empty()) {
+    bool listing_changed = false;
+    if (listing.has_value()) {
+        listing_changed = *listing != entry.mcp_serve;
+        entry.mcp_serve = *listing;
+    }
+    if (entry.sources.empty() && (existing == nullptr || !request.languages.empty())) {
         fail_user("graph '" + name +
                   "' has no source trees -- --lang applies to them; add one "
                   "with --source <dir>");
     }
+    // The warnings are not said here (CLI-M58): the build that always follows
+    // says each fact once -- a tree that is not a directory in the code
+    // summary, a member with no database in the member loop.
     const NamedGraphValidation validation = validate_named_graph(config, name, entry);
     if (!validation.error.empty()) {
         fail_user(validation.error);
     }
-    for (const std::string& warning : validation.warnings) {
-        std::cerr << "apogee graph: warning: " << warning << "\n";
-    }
-    if (changed && !request.dry_run) {
+    if ((changed || listing_changed) && !request.dry_run) {
         try {
+            // A new tree or grammar writes the entry whole, carrying the
+            // listing; a listing alone is its one line (58d).
             harness::edit_config_file(config_path, [&](std::string_view content) {
-                return harness::append_graph(content, name, entry, existing != nullptr);
+                return changed ? harness::append_graph(content, name, entry, existing != nullptr)
+                               : harness::set_graph_mcp_serve(content, name,
+                                                              joined_calls(entry.mcp_serve));
             });
         } catch (const std::exception& e) {
             fail_backend("could not record graph '" + name + "' in " + config_path.string() + ": " +
@@ -932,6 +1028,16 @@ void build_code(embedstore::Store& store, const Target& target,
             std::cout << "graph '" << name << "' parses source tree '"
                       << source_member_label(source) << "' (" << source << ")\n";
         }
+        if (listing_changed) {
+            std::cout << "graph '" << name << "' "
+                      << (entry.mcp_serve.empty()
+                              ? "lists nothing under mcp_serve -- mcp serve offers no "
+                                "graph_update on it"
+                              : "lists " + joined_calls(entry.mcp_serve) +
+                                    " under mcp_serve -- mcp serve offers graph_update on "
+                                    "it, re-parsing these trees with no model")
+                      << "\n";
+        }
     }
     return entry;
 }
@@ -943,8 +1049,24 @@ void build_collection(const harness::Config& config, const std::filesystem::path
     embedstore::Store store = open_existing(target.name);
     if (store.chunk_count() == 0) {
         fail_user("collection '" + target.name +
-                  "' has no chunks to extract from -- ingest documents first with 'apogee embed "
-                  "ingest'");
+                  "' has no chunks to extract from -- ingest documents first with '" +
+                  harness::printed_program() + " embed ingest'");
+    }
+    // The edits the first build makes -- the entry when there is none,
+    // graph.enabled when it is not already true -- dry-run before extraction
+    // (CLI-M46): one the config would refuse is said now, on stderr, and never
+    // attempted after the build. The store is on disk, so the build goes on.
+    CollectionWrite write;
+    write.name = target.name;
+    write.config = &config;
+    write.config_path = config_path;
+    write.enable_graph = true;
+    const CollectionWritePlan plan = plan_collection_write(write);
+    if (plan.refused()) {
+        fail_user(plan.words);
+    }
+    if (!plan.words.empty() && !request.registration_said) {
+        say_note("graph", plan.words);
     }
     const Providers providers{config, config_path};
     const Generation generation =
@@ -952,8 +1074,7 @@ void build_collection(const harness::Config& config, const std::filesystem::path
     const graph::EntityEmbedder entity_embedder =
         resolve_embedder(providers.harness, config, target);
     if (!entity_embedder.embed && !request.dry_run) {
-        std::cout << "[graph] entity vectors skipped for \"" << target.name << "\" -- "
-                  << entity_embedder.note << "; entity search will be full-text only.\n";
+        say_note("graph", entity_vectors_skipped(target.name, entity_embedder.note));
     }
     std::cout << "Building the knowledge graph for \"" << target.name << "\" with "
               << generation.key << "...\n";
@@ -976,30 +1097,18 @@ void build_collection(const harness::Config& config, const std::filesystem::path
     }
     // The first successful build records that the graph exists, through the
     // one path that writes a config file -- the same edit the admin twin
-    // makes. Reported and never fatal: the graph is already built.
-    if (target.entry == nullptr) {
-        try {
-            harness::edit_config_file(config_path, [&](std::string_view content) {
-                return harness::append_embedding(content, target.name, harness::EmbeddingConfig{},
-                                                 false);
-            });
-            std::cout << "registered '" << target.name << "' in " << config_path.string() << "\n";
-        } catch (const std::exception& e) {
-            std::cerr << "apogee graph: could not register '" << target.name << "' in config -- "
-                      << e.what() << "\n";
-        }
+    // makes, only those the plan's dry run took. Reported and never fatal:
+    // the graph is already built.
+    const CollectionRegistration done = register_collection(write, plan);
+    if (done.registered) {
+        std::cout << "registered '" << target.name << "' in " << config_path.string() << "\n";
     }
-    if (target.entry == nullptr || !target.entry->graph.enabled) {
-        try {
-            harness::edit_config_file(config_path, [&](std::string_view content) {
-                return harness::set_embedding_graph_enabled(content, target.name, true);
-            });
-            std::cout << "graph.enabled set on '" << target.name
-                      << "' -- retrieval expands through it from now on\n";
-        } catch (const std::exception& e) {
-            std::cerr << "apogee graph: could not set graph.enabled on '" << target.name << "' -- "
-                      << e.what() << "\n";
-        }
+    if (done.enabled) {
+        std::cout << "graph.enabled set on '" << target.name
+                  << "' -- retrieval expands through it from now on\n";
+    }
+    if (!done.ok()) {
+        say_note("graph", done.error);
     }
 }
 
@@ -1011,12 +1120,12 @@ void build_named(const harness::Config& config, const std::filesystem::path& con
     const harness::NamedGraphConfig& named = *target.named;
     if (named.collections.empty() && named.sources.empty()) {
         fail_user("graph '" + target.name +
-                  "' has no member collections or source trees -- add some with 'apogee config "
-                  "add-graph " +
-                  target.name +
-                  " --collections <a,b> --force', or 'apogee graph build --source "
-                  "<dir> --graph " +
-                  target.name + "'");
+                  "' has no member collections or source trees -- add some with '" +
+                  harness::render({.verbs = {"config", "add-graph"},
+                                   .parts = {harness::operand(target.name),
+                                             harness::option_placeholder("--collections", "<a,b>"),
+                                             harness::option("--force")}}) +
+                  "', or '" + source_build_command(target.name) + "'");
     }
     // The graph database is created by the first real build. A dry run over
     // a graph that does not exist yet plans against an in-memory store, so
@@ -1037,8 +1146,12 @@ void build_named(const harness::Config& config, const std::filesystem::path& con
 
     // The code first: free, local, and the half that needs no backend.
     if (!named.sources.empty()) {
-        build_code(store, target, named, request.force, request.dry_run, request.quiet,
-                   request.show_skipped, false);
+        try {
+            (void)build_code(std::cout, store, target, named, request.force, request.dry_run,
+                             request.quiet, request.show_skipped, false);
+        } catch (const GraphFailure& e) {
+            fail_backend(e.what());
+        }
         if (named.collections.empty()) {
             return;
         }
@@ -1046,20 +1159,19 @@ void build_named(const harness::Config& config, const std::filesystem::path& con
     }
 
     const GraphMembers members = open_graph_members(named);
-    for (const auto& [collection, member_store] : members.stores) {
-        if (member_store == nullptr) {
-            std::cout << "[graph] member collection \"" << collection
-                      << "\" has no database -- it contributes nothing this build.\n";
-        }
+    for (const std::string& note : members_without_database(members)) {
+        say_note("graph", note);
     }
     if (!members.any_data()) {
         if (!named.sources.empty()) {
-            std::cout << "[graph] no member collection of \"" << target.name
-                      << "\" has any data yet -- only its code was built.\n";
+            // The outcome, so on stdout: the sentence the admin job carries,
+            // its first word capitalised as a line of its own.
+            std::cout << sentence_case(only_code_built(target.name)) << "\n";
             return;
         }
         fail_user("no member collection of graph '" + target.name +
-                  "' has any data -- ingest documents first with 'apogee embed ingest'");
+                  "' has any data -- ingest documents first with '" + harness::printed_program() +
+                  " embed ingest'");
     }
     const Providers providers{config, config_path};
     const Generation generation =
@@ -1067,8 +1179,7 @@ void build_named(const harness::Config& config, const std::filesystem::path& con
     const graph::EntityEmbedder entity_embedder =
         resolve_embedder(providers.harness, config, target);
     if (!entity_embedder.embed && !request.dry_run) {
-        std::cout << "[graph] entity vectors skipped for \"" << target.name << "\" -- "
-                  << entity_embedder.note << "; entity search will be full-text only.\n";
+        say_note("graph", entity_vectors_skipped(target.name, entity_embedder.note));
     }
     std::cout << "Building knowledge graph \"" << target.name << "\" over ["
               << join(named.collections) << "] with " << generation.key << "...\n";
@@ -1093,39 +1204,19 @@ void build_named(const harness::Config& config, const std::filesystem::path& con
 
 /// `graph update`: a named graph's source trees, re-parsed where their
 /// content changed and re-linked whole -- never a model call, never a
-/// provider built.
+/// provider built. The command, over `update_graph`.
 void run_graph_update(const RootContext& context, const UpdateFlags& flags) {
-    std::filesystem::path config_path;
-    const harness::Config config = load_config_strict(context, config_path);
-    const Target target = resolve_target(config, flags.name);
-    if (target.named == nullptr) {
-        fail_user("'" + target.name +
-                  "' is not a named graph -- `graph update` refreshes a named graph's source "
-                  "trees; a collection's graph is rebuilt with `apogee graph build " +
-                  target.name + "`");
-    }
-    const harness::NamedGraphConfig& named = *target.named;
-    if (!graph_updatable(named)) {
-        fail_user("graph '" + target.name +
-                  "' has no source trees -- add one with `apogee graph build --source <dir> "
-                  "--graph " +
-                  target.name + "`; its collections are extracted by `apogee graph build " +
-                  target.name + "`");
-    }
-    // The build lock, as every build of a named graph holds it (57t).
-    std::string refusal;
-    const std::optional<platform::FileLock> lock =
-        lock_graph_build(target.db_path, target.name, refusal);
-    if (!lock.has_value()) {
-        fail_user(refusal);
-    }
-    embedstore::Store store{target.db_path};
-    build_code(store, target, named, flags.force, false, flags.quiet, flags.show_skipped, true);
-    if (!named.collections.empty()) {
-        std::cout << "Its collections [" << join(named.collections)
-                  << "] are left as they are: `apogee graph build " << target.name
-                  << "` extracts them, a model call per stale chunk -- `update` never makes "
-                     "one.\n";
+    try {
+        (void)update_graph(context,
+                           GraphUpdateRequest{.name = flags.name,
+                                              .force = flags.force,
+                                              .quiet = flags.quiet,
+                                              .show_skipped = flags.show_skipped},
+                           std::cout);
+    } catch (const GraphFailure& e) {
+        fail_backend(e.what());
+    } catch (const GraphRefusal& e) {
+        fail_user(e.what());
     }
 }
 
@@ -1141,17 +1232,23 @@ struct StatsRead {
     std::string embed_model;
     /// The membership the last build recorded, when the entry's has moved.
     std::vector<std::string> as_built;
+    /// When a build last extracted or parsed a source (58b's `graph list`);
+    /// empty when none recorded one.
+    std::string last_build;
 };
 
-/// The read, graphs-first; a refusal throws `GraphRefusal` in the command's
-/// words.
-[[nodiscard]] StatsRead read_stats(const RootContext& context, const std::string& name) {
-    harness::Config config;
+/// The config every graph read loads, a refusal in its own words.
+[[nodiscard]] harness::Config config_for_read(const RootContext& context) {
     try {
-        config = harness::load_config(harness::resolve_config_path(context.config_path));
+        return harness::load_config(harness::resolve_config_path(context.config_path));
     } catch (const harness::ConfigError& e) {
         throw GraphRefusal{e.what()};
     }
+}
+
+/// The read over `config`, graphs-first; a refusal throws `GraphRefusal` in
+/// the command's words.
+[[nodiscard]] StatsRead read_stats_in(const harness::Config& config, const std::string& name) {
     if (const std::string problem = name_problem(name); !problem.empty()) {
         throw GraphRefusal{problem};
     }
@@ -1173,6 +1270,7 @@ struct StatsRead {
         read.totals = std::move(stats.totals);
         read.members = std::move(stats.members);
         read.embed_model = store.graph_meta(embedstore::kGraphMetaEmbedModel);
+        read.last_build = store.last_extracted_at();
         std::vector<std::string> current = named->collections;
         std::ranges::sort(current);
         if (std::vector<std::string> as_built = store.graph_members();
@@ -1188,13 +1286,21 @@ struct StatsRead {
     const embedstore::Store store{path};
     read.totals = store.graph_stats();
     read.built = read.totals.built();
+    if (read.built) {
+        read.last_build = store.last_extracted_at();
+    }
     return read;
+}
+
+/// The read, its config loaded as the command loads it.
+[[nodiscard]] StatsRead read_stats(const RootContext& context, const std::string& name) {
+    return read_stats_in(config_for_read(context), name);
 }
 
 void print_stats(std::ostream& out, const StatsRead& read) {
     if (!read.built) {
-        out << "No graph built for \"" << read.name << "\". Run: apogee graph build " << read.name
-            << "\n";
+        out << "No graph built for \"" << read.name
+            << "\". Run: " << graph_command("build", read.name) << "\n";
         return;
     }
     if (!read.named.has_value()) {
@@ -1236,7 +1342,7 @@ void print_stats(std::ostream& out, const StatsRead& read) {
     }
     if (!read.as_built.empty()) {
         out << "  Note: membership changed since the last build (was [" << join(read.as_built)
-            << "]) -- run `apogee graph build " << read.name << "` to converge.\n";
+            << "]) -- run `" << graph_command("build", read.name) << "` to converge.\n";
     }
 }
 
@@ -1287,6 +1393,62 @@ void print_stats(std::ostream& out, const StatsRead& read) {
         out["membership_changed_from"] = read.as_built;
     }
     return out;
+}
+
+/// One `graph list` row (58b): the graph's name and kind, a named graph's
+/// entry, and what its stats read -- built, the counts, the last build -- or
+/// why its store could not be read.
+[[nodiscard]] nlohmann::json list_row(const harness::Config& config, const std::string& name,
+                                      const harness::NamedGraphConfig* named) {
+    nlohmann::json row{{"name", name}, {"kind", named != nullptr ? "named" : "collection"}};
+    if (named != nullptr) {
+        row["collections"] = named->collections;
+        row["sources"] = named->sources;
+    }
+    row["built"] = false;
+    row["nodes"] = 0;
+    row["edges"] = 0;
+    row["last_build"] = nullptr;
+    try {
+        const StatsRead read = read_stats_in(config, name);
+        row["built"] = read.built;
+        if (read.built) {
+            row["nodes"] = read.totals.nodes;
+            row["edges"] = read.totals.edges;
+            if (!read.last_build.empty()) {
+                row["last_build"] = read.last_build;
+            }
+        }
+    } catch (const std::exception& e) {
+        row["error"] = e.what();
+    }
+    return row;
+}
+
+/// What a named graph's row says it is over: `over [a, b]`, its source
+/// trees by their member labels, both joined.
+[[nodiscard]] std::string over_text(const nlohmann::json& row) {
+    std::vector<std::string> parts;
+    if (const auto collections = row.value("collections", std::vector<std::string>{});
+        !collections.empty()) {
+        parts.push_back("over [" + join(collections) + "]");
+    }
+    if (const auto sources = row.value("sources", std::vector<std::string>{}); !sources.empty()) {
+        std::vector<std::string> labels;
+        labels.reserve(sources.size());
+        for (const std::string& source : sources) {
+            labels.push_back(source_member_label(source));
+        }
+        parts.push_back("source tree(s) [" + join(labels) + "]");
+    }
+    if (parts.empty()) {
+        return {};
+    }
+    std::string out = " (" + parts.front();
+    for (std::size_t i = 1; i < parts.size(); ++i) {
+        out += " and " + parts[i];
+    }
+    return out + ")";
 }
 
 /// One entity as `graph show --output-format json` states it: what the text
@@ -1364,6 +1526,100 @@ void print_stats(std::ostream& out, const StatsRead& read) {
 
 }  // namespace
 
+std::string graph_build_refusal(const harness::Config& config, const std::string& name,
+                                bool sources,
+                                const std::optional<std::vector<std::string>>& listing) {
+    if (std::string problem = name_problem(name); !problem.empty()) {
+        return problem;  // never joined to the collections folder (CLI-M45)
+    }
+    const harness::NamedGraphConfig* existing = config.find_graph(name);
+    const bool collection = existing == nullptr && (config.find_embedding(name) != nullptr ||
+                                                    file_exists(collection_path(name)));
+    if (listing.has_value()) {
+        if (collection && !sources) {
+            return "'" + name +
+                   "' is a collection -- a named graph lists update; a collection lists "
+                   "ingest, written by '" +
+                   harness::render(
+                       {.verbs = {"embed", "ingest"},
+                        .parts = {harness::operand(name), harness::placeholder("<path>"),
+                                  harness::option("--mcp-serve", "ingest")}}) +
+                   "'";
+        }
+        if (const std::string refusal = harness::mcp_serve_graph_refusal(*listing);
+            !refusal.empty()) {
+            return "--mcp-serve: " + refusal;
+        }
+    }
+    if (collection) {
+        return "'" + name +
+               "' is a collection -- a source tree builds into a named graph. Name one with "
+               "--graph <name>; it may list '" +
+               name + "' as a member: " +
+               harness::render(
+                   {.verbs = {"config", "add-graph"},
+                    .parts = {harness::placeholder("<name>"),
+                              harness::option("--collections", name),
+                              harness::option_placeholder("--sources", "<dir>", true)}});
+    }
+    // A listing on a graph left with no tree: a `--source` that is no
+    // directory is refused for that reason, later, by the verb.
+    if (listing.has_value() && !listing->empty() && !sources &&
+        (existing == nullptr || existing->sources.empty())) {
+        return "graph '" + name +
+               "' has no source trees -- update re-parses them; add one with --source <dir>";
+    }
+    return {};
+}
+
+GraphUpdateOutcome update_graph(const RootContext& context, const GraphUpdateRequest& request,
+                                std::ostream& out) {
+    std::filesystem::path config_path;
+    harness::Config config;
+    try {
+        config_path = harness::resolve_config_path(context.config_path);
+        config = harness::load_config(config_path);
+    } catch (const harness::ConfigError& e) {
+        throw GraphRefusal(e.what());
+    }
+    if (const std::string problem = name_problem(request.name); !problem.empty()) {
+        throw GraphRefusal(problem);
+    }
+    const Target target = resolve_target(config, request.name);
+    if (target.named == nullptr) {
+        throw GraphRefusal("'" + target.name +
+                           "' is not a named graph -- `graph update` refreshes a named graph's "
+                           "source trees; a collection's graph is rebuilt with `" +
+                           graph_command("build", target.name) + "`");
+    }
+    const harness::NamedGraphConfig& named = *target.named;
+    if (!graph_updatable(named)) {
+        throw GraphRefusal("graph '" + target.name + "' has no source trees -- add one with `" +
+                           source_build_command(target.name) +
+                           "`; its collections are extracted by `" +
+                           graph_command("build", target.name) + "`");
+    }
+    // The build lock, as every build of a named graph holds it (57t).
+    std::string refusal;
+    const std::optional<platform::FileLock> lock =
+        lock_graph_build(target.db_path, target.name, refusal, request.lock_wait);
+    if (!lock.has_value()) {
+        throw GraphRefusal(refusal);
+    }
+    embedstore::Store store{target.db_path};
+    const graph::SourceBuildResult result = build_code(
+        out, store, target, named, request.force, false, request.quiet, request.show_skipped, true);
+    if (!named.collections.empty()) {
+        out << "Its collections [" << join(named.collections) << "] are left as they are: `"
+            << graph_command("build", target.name)
+            << "` extracts them, a model call per stale chunk -- `update` never makes one.\n";
+    }
+    return GraphUpdateOutcome{.parsed = result.files_parsed,
+                              .unchanged = result.files_unchanged,
+                              .removed = result.files_removed,
+                              .cancelled = result.cancelled};
+}
+
 bool graph_updatable(const harness::NamedGraphConfig& graph) noexcept {
     return !graph.sources.empty();
 }
@@ -1378,13 +1634,63 @@ nlohmann::json graph_stats_document(const RootContext& context, const std::strin
     return stats_document(read_stats(context, name));
 }
 
+nlohmann::json graph_list_document(const RootContext& context) {
+    const harness::Config config = config_for_read(context);
+    nlohmann::json data = nlohmann::json::array();
+    // The named graphs in the config's order, then each collection holding
+    // a graph of its own that no named graph shadows -- graphs-first, as
+    // every graph read resolves a name.
+    for (const auto& [name, graph] : config.graphs) {
+        data.push_back(list_row(config, name, &graph));
+    }
+    for (const CollectionRow& collection : collection_rows()) {
+        if (!collection.error.empty() || config.find_graph(collection.name) != nullptr) {
+            continue;  // unreadable (`embed list` says so), or a named graph's name
+        }
+        nlohmann::json row = list_row(config, collection.name, nullptr);
+        if (row.contains("error") || row["built"].get<bool>()) {
+            data.push_back(std::move(row));  // a collection with no graph is not a graph
+        }
+    }
+    return nlohmann::json{{"object", "list"}, {"data", std::move(data)}};
+}
+
+std::string graph_list_text(const nlohmann::json& document) {
+    const nlohmann::json& data = document.at("data");
+    if (data.empty()) {
+        return "no graph yet -- '" +
+               harness::render(
+                   {.verbs = {"graph", "build"}, .parts = {harness::placeholder("<collection>")}}) +
+               "' builds one over a collection\n";
+    }
+    std::string out;
+    for (const nlohmann::json& row : data) {
+        const std::string name = row.at("name").get<std::string>();
+        out += name + "  " + row.at("kind").get<std::string>() + "  ";
+        if (row.contains("error")) {
+            out += "(unreadable: " + row.at("error").get<std::string>() + ")\n";
+            continue;
+        }
+        if (!row.at("built").get<bool>()) {
+            out += "not built" + over_text(row) + " -- run: " + graph_command("build", name) + "\n";
+            continue;
+        }
+        out += row.at("nodes").dump() + " node(s), " + row.at("edges").dump() + " edge(s)";
+        if (row.at("last_build").is_string()) {
+            out += ", last built " + row.at("last_build").get<std::string>();
+        }
+        out += over_text(row) + "\n";
+    }
+    return out;
+}
+
 void run_graph_build(const RootContext& context, const GraphBuildRequest& request) {
     std::filesystem::path config_path;
     harness::Config config = load_config_strict(context, config_path);
     // `--source`/`--lang` (27k) shape the named graph before it builds: the
     // entry written (and re-read), or -- in a dry run -- held in memory.
     std::optional<harness::NamedGraphConfig> pending;
-    if (!request.sources.empty() || !request.languages.empty()) {
+    if (!request.sources.empty() || !request.languages.empty() || request.mcp_serve.has_value()) {
         pending = register_sources(config, config_path, request);
         if (!request.dry_run) {
             config = load_config_strict(context, config_path);
@@ -1455,7 +1761,15 @@ void GraphCommand::bind(CLI::App& root, const RootContext& context) {
     build->add_flag("--force", b->force, "Re-extract every source, stale or not");
     build->add_option("--limit", b->limit, "Stop after N chunks (0 = no limit)");
     build->add_flag("-q,--quiet", b->quiet, "No progress: no busy line, no per-chunk lines");
-    build->callback([&context, b]() {
+    CLI::Option* mcp_serve =
+        build
+            ->add_option("--mcp-serve", b->mcp_serve,
+                         "The refresh 'apogee mcp serve' may run on this named graph for another "
+                         "MCP host: update -- consent for a host to re-parse its recorded source "
+                         "trees, with no model (recorded on the graph's entry; \"\" takes it "
+                         "back)")
+            ->type_name(kServedGraphCallValue);
+    build->callback([&context, b, mcp_serve]() {
         if (!b->name.empty() && !b->graph.empty() && b->name != b->graph) {
             fail_user("NAME '" + b->name + "' and --graph '" + b->graph +
                       "' name two graphs -- give one");
@@ -1464,15 +1778,20 @@ void GraphCommand::bind(CLI::App& root, const RootContext& context) {
         if (name.empty()) {
             fail_user("which graph? -- give NAME, or --graph <name> with --source <dir>");
         }
-        run_graph_build(context, GraphBuildRequest{.name = name,
-                                                   .model = b->model,
-                                                   .dry_run = b->dry_run,
-                                                   .force = b->force,
-                                                   .limit = b->limit,
-                                                   .quiet = b->quiet,
-                                                   .sources = b->sources,
-                                                   .languages = b->languages,
-                                                   .show_skipped = b->show_skipped});
+        run_graph_build(
+            context, GraphBuildRequest{.name = name,
+                                       .model = b->model,
+                                       .dry_run = b->dry_run,
+                                       .force = b->force,
+                                       .limit = b->limit,
+                                       .quiet = b->quiet,
+                                       .sources = b->sources,
+                                       .languages = b->languages,
+                                       .show_skipped = b->show_skipped,
+                                       .registration_said = false,
+                                       .mcp_serve = mcp_serve->count() > 0
+                                                        ? std::optional<std::string>{b->mcp_serve}
+                                                        : std::nullopt});
     });
 
     // ---- update --------------------------------------------------------------
@@ -1488,6 +1807,25 @@ void GraphCommand::bind(CLI::App& root, const RootContext& context) {
     update->add_flag("--show-skipped", u->show_skipped,
                      "Name every file the build skipped, however many");
     update->callback([&context, u]() { run_graph_update(context, *u); });
+
+    // ---- list (58b) ----------------------------------------------------------
+    auto l_format = std::make_shared<ReadFormat>(ReadFormat::Text);
+    CLI::App* list = cmd->add_subcommand(
+        "list", "List every named graph and each collection holding a graph, with its size");
+    add_read_format(list, l_format);
+    list->callback([&context, l_format]() {
+        nlohmann::json document;
+        try {
+            document = graph_list_document(context);
+        } catch (const GraphRefusal& e) {
+            fail_user(e.what());
+        }
+        if (*l_format == ReadFormat::Json) {
+            write_document(std::cout, document);
+            return;
+        }
+        std::cout << graph_list_text(document);
+    });
 
     // ---- stats ---------------------------------------------------------------
     auto s_name = std::make_shared<std::string>();
@@ -1532,8 +1870,8 @@ void GraphCommand::bind(CLI::App& root, const RootContext& context) {
         const Target target = resolve_target(config, *sh_name);
         const embedstore::Store store = open_target(target);
         if (!store.graph_stats().built()) {
-            fail_user("no graph built for '" + target.name + "' -- run: apogee graph build " +
-                      target.name);
+            fail_user("no graph built for '" + target.name +
+                      "' -- run: " + graph_command("build", target.name));
         }
         // The document says the match the text says in its lines (37c).
         const bool json = *sh_format == ReadFormat::Json;
@@ -1635,8 +1973,8 @@ void GraphCommand::bind(CLI::App& root, const RootContext& context) {
         }
         if (store.graph_stats().edges == 0) {
             fail_user("graph '" + target.name +
-                      "' has no relations to cluster -- build it first: apogee graph build " +
-                      target.name);
+                      "' has no relations to cluster -- build it first: " +
+                      graph_command("build", target.name));
         }
         // Clustering is deterministic and needs no model; a summary is one
         // generation call (27k). With nothing to summarise with -- or told
@@ -1661,8 +1999,7 @@ void GraphCommand::bind(CLI::App& root, const RootContext& context) {
                 "--no-summaries to cluster with no model, the summaries reported absent");
             embedder = resolve_embedder(providers->harness, config, target);
             if (!embedder.embed) {
-                std::cout << "[graph] summary vectors skipped for \"" << target.name << "\" -- "
-                          << embedder.note << "; summaries will be full-text searchable only.\n";
+                say_note("graph", summary_vectors_skipped(target.name, embedder.note));
             }
         }
         graph::CommunitiesOptions options;
@@ -1722,12 +2059,15 @@ void GraphCommand::bind(CLI::App& root, const RootContext& context) {
             std::cout << "Summaries absent: " << result.summaries_absent << " communit"
                       << (result.summaries_absent == 1 ? "y" : "ies") << " stored without one"
                       << (absent.empty() ? std::string{} : " (" + absent + ")")
-                      << " -- clustering needs no model; `apogee graph communities " << target.name
-                      << " -m <backend>` summarises them.\n";
+                      << " -- clustering needs no model; `"
+                      << graph_command("communities", target.name,
+                                       {harness::option_placeholder("-m", "<backend>")})
+                      << "` summarises them.\n";
         }
         if (!result.embed_error.empty()) {
-            std::cout << "Warning: summary embedding stopped early (" << result.embed_error
-                      << ") -- summaries stay full-text searchable; re-run to embed them.\n";
+            say_note("graph", "warning: summary embedding stopped early (" + result.embed_error +
+                                  ") -- summaries stay full-text searchable; re-run to embed "
+                                  "them.");
         }
         std::cout << "\n";
         print_communities(store, target.name, kCommunitiesAfterRun);
@@ -1816,11 +2156,12 @@ void GraphCommand::bind(CLI::App& root, const RootContext& context) {
             if (const std::size_t cleared = pass.vectors_cleared(); cleared > 0) {
                 std::cout << cleared
                           << " survivor(s) took a merged description and lost their vector -- "
-                             "full-text searchable until `apogee graph build "
-                          << target.name << "` embeds them again.\n";
+                             "full-text searchable until `"
+                          << graph_command("build", target.name) << "` embeds them again.\n";
             }
-            std::cout << "Note: community memberships changed -- re-run `apogee graph communities "
-                      << target.name << "` to refresh the summaries.\n";
+            std::cout << "Note: community memberships changed -- re-run `"
+                      << graph_command("communities", target.name)
+                      << "` to refresh the summaries.\n";
         }
     });
 
@@ -1856,9 +2197,10 @@ void GraphCommand::bind(CLI::App& root, const RootContext& context) {
             const embedstore::GraphStats& st = deletion.stats;
             std::cout << "Deleted graph \"" << target.name << "\": " << st.nodes << " node(s), "
                       << st.edges << " edge(s), " << st.mentions
-                      << " mention(s). The graphs: config entry is untouched (`apogee config "
-                         "delete-graph "
-                      << target.name << "` removes it).\n";
+                      << " mention(s). The graphs: config entry is untouched (`"
+                      << harness::render({.verbs = {"config", "delete-graph"},
+                                          .parts = {harness::operand(target.name)}})
+                      << "` removes it).\n";
             return;
         }
         embedstore::Store store = open_existing(target.name);

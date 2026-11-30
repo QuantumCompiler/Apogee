@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <functional>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <sstream>
@@ -33,12 +34,14 @@
 #include "contracts/errors.h"
 #include "contracts/layout.h"
 #include "contracts/paths.h"
+#include "contracts/suggested_command.h"
 #include "contracts/utf8.h"
 #include "harness/harness.h"
 #include "harness/roles.h"
 #include "logger/operational.h"
 #include "logger/session.h"
 #include "machine/json_reporter.h"
+#include "mcp/types.h"
 #include "modelstore/footprint.h"
 #include "operations/suites.h"
 #include "platform/platform.h"
@@ -59,6 +62,11 @@ namespace apogee::commands {
 namespace {
 
 namespace fs = std::filesystem;
+
+/// `task <verb> <id>`, by the one renderer (CLI-M61).
+[[nodiscard]] std::string task_door(std::string_view verb, const std::string& id) {
+    return harness::render({.verbs = {"task", std::string{verb}}, .parts = {harness::operand(id)}});
+}
 
 [[noreturn]] void fail_user(const std::string& message) {
     std::cerr << "apogee task: " << message << "\n";
@@ -161,8 +169,8 @@ struct TaskFlags {
         return view.status + " (now, process " + std::to_string(*view.process) + ")";
     }
     if (view.interrupted) {
-        return view.status + " (interrupted -- its process is gone; 'apogee task resume " +
-               view.id + "' continues it)";
+        return view.status + " (interrupted -- its process is gone; '" +
+               task_door("resume", view.id) + "' continues it)";
     }
     return view.status;
 }
@@ -354,7 +362,8 @@ void print_status(std::ostream& out, const tasks::Task& task, const tasks::TaskV
     if (chosen.empty()) {
         const std::vector<tasks::Task> all = tasks::list_tasks(root);
         if (all.empty()) {
-            throw std::runtime_error{"no tasks yet -- 'apogee task run \"<goal>\"' starts one"};
+            throw std::runtime_error{"no tasks yet -- '" + harness::printed_program() +
+                                     " task run \"<goal>\"' starts one"};
         }
         return all.front();
     }
@@ -457,7 +466,7 @@ void print_status(std::ostream& out, const tasks::Task& task, const tasks::TaskV
     if (entry == nullptr) {
         fail_user("no recipe named '" + flags.recipe + "'" +
                   (book.recipes.empty() ? std::string{} : " (there are: " + book.names() + ")") +
-                  " -- 'apogee task recipes' lists them");
+                  " -- '" + harness::printed_program() + " task recipes' lists them");
     }
     const tasks::Recipe& recipe = entry->recipe;
     std::string error;
@@ -555,8 +564,8 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
         policy = what.existing->policy;
     } else {
         if (flags.goal.empty()) {
-            fail_user(
-                "a task needs a goal: apogee task run \"<goal>\", or a recipe's: --recipe <name>");
+            fail_user("a task needs a goal: " + harness::printed_program() +
+                      " task run \"<goal>\", or a recipe's: --recipe <name>");
         }
         for (const std::string& text : flags.require) {
             if (text.empty()) {
@@ -749,25 +758,31 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
     } else if (chosen_suite.has_value()) {
         session.suite = std::string{};
     }
-    if (!what.existing.has_value() && !flags.suite.empty() && flags.model.empty()) {
-        if (const harness::Resolution chat = harness::resolve_backend(
-                config, harness::RoleRequest{.role = harness::ModelRole::Chat});
-            chat.from == harness::ResolvedFrom::Suite) {
-            session.backend = chat.key;
-        }
-    }
-    session.backend = harness::resolve_backend_key(
-        config, harness::RoleRequest{
-                    .role = harness::ModelRole::Chat,
-                    .override = what.existing.has_value() ? std::string_view{} : flags.model,
-                    .entry_backend = session.backend});
+    // A new task runs on `task run`'s one choice of backend, which its
+    // completion reads too (CLI-M36); a resume on the one its conversation
+    // was left on.
+    session.backend = what.existing.has_value()
+                          ? harness::resolve_backend_key(
+                                config, harness::RoleRequest{.role = harness::ModelRole::Chat,
+                                                             .entry_backend = session.backend})
+                          : task_chat_backend(config, flags.model, flags.suite);
     harness.resume_conversation(session.backend, session.chat_id);
     int saved_compactions = session.compactions;
 
     // --- the tools, and what the task may do with them (27i) --------------------
     // Composed before anything is written: a grant wider than the config or
     // the agent allows is refused with no task made, and a resume is held to
-    // the config and the agent as they are now.
+    // the config and the agent as they are now. And before any MCP server
+    // starts (CLI-M38): every grant that names no MCP tool is held to the
+    // ceiling over the registry built without dialling, so a refusal the
+    // flags alone decide starts no program of the person's; only an `mcp__`
+    // grant waits for the servers, the one place that can judge it.
+    const auto refuse_grants = [&what, &task](const std::string& refusal) {
+        fail_user(what.existing.has_value()
+                      ? "task " + task.id + " cannot resume: " + refusal +
+                            " (its grants are held to the config and its agent as they are now)"
+                      : refusal);
+    };
     const tasks::TurnRecorder recorder;
     agent::ToolRegistry available;
     const auto mcp_registry = std::make_shared<mcp::Registry>();
@@ -782,18 +797,45 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
                           ? std::vector<std::string>{}
                           : agent_entry->mcp;
         }
-        available = pin_toolset(
-            make_built_in_tools(BuiltInToolOptions{
-                .config = &config,
-                .harness = &harness,
-                .mcp_servers = servers,
-                .mcp = mcp_registry,
-                .mcp_status = mcp_status_line(reporter.status()),
-                .mcp_server_log = flags.verbose ? mcp::StderrTail::Sink{[](std::string_view bytes) {
-                    std::cerr << bytes << std::flush;
-                }}
-                                                : mcp::StderrTail::Sink{}}),
-            config, session.backend);
+        const BuiltInToolOptions tool_options{
+            .config = &config,
+            .harness = &harness,
+            .mcp_servers = servers,
+            .mcp = mcp_registry,
+            .mcp_status = mcp_status_line(reporter.status()),
+            .mcp_server_log = flags.verbose ? mcp::StderrTail::Sink{[](std::string_view bytes) {
+                std::cerr << bytes << std::flush;
+            }}
+                                            : mcp::StderrTail::Sink{}};
+        agent::ToolRegistry assembled = make_native_tools(tool_options);
+        // A fixed pin that leaves out `mcp` dials nothing: its tools would
+        // be pinned away unoffered.
+        const bool dials = pin_keeps_mcp(config, session.backend);
+        {
+            const agent::ToolRegistry native = pin_toolset(assembled, config, session.backend);
+            const agent::ToolRegistry offered =
+                agent_entry.has_value() ? apply_tool_policy(native, agent_entry->tools) : native;
+            std::vector<std::string> grants;
+            std::ranges::copy_if(
+                task.policy.grants, std::back_inserter(grants),
+                [](const std::string& grant) { return !mcp::is_namespaced(grant); });
+            // The servers' tools are named in a listing of what asks only
+            // where a server's writer could be offered at all.
+            const bool servers_ask = dials && (!agent_entry.has_value() ||
+                                               agent_entry->tools == harness::AgentToolPolicy::All);
+            if (const std::string refused = task_grant_refusal(
+                    config, grants, native, offered, task.policy.agent,
+                    agent_entry.has_value() ? &*agent_entry : nullptr,
+                    platform::supports_child_processes(),
+                    servers_ask ? mcp_servers_dialled(tool_options) : std::vector<std::string>{});
+                !refused.empty()) {
+                refuse_grants(refused);
+            }
+        }
+        if (dials) {
+            connect_mcp_tools(assembled, tool_options);
+        }
+        available = pin_toolset(assembled, config, session.backend);
     }
     // The person at the terminal, when there is one: policy adds to the human
     // path, never replaces it -- anything not granted is asked about, as a
@@ -810,10 +852,7 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
     TaskGate composed = compose_task_gate(
         config, available, task.policy, agent_entry.has_value() ? &*agent_entry : nullptr, person);
     if (!composed.refusal.empty()) {
-        fail_user(what.existing.has_value()
-                      ? "task " + task.id + " cannot resume: " + composed.refusal +
-                            " (its grants are held to the config and its agent as they are now)"
-                      : composed.refusal);
+        refuse_grants(composed.refusal);
     }
     agent::ToolRegistry registry = std::move(composed.tools);
     agent::ToolRegistry observed;
@@ -1034,9 +1073,9 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
     told << "task " << ended.id << " " << ended.status << " -- " << ended.reason << "\n"
          << "  conversation: " << ended.session_id << "\n";
     if (ended.status != tasks::kDone) {
-        told << "  'apogee task status " << ended.id << "' shows each round";
+        told << "  '" << task_door("status", ended.id) << "' shows each round";
         if (tasks::resume_refusal(ended).empty()) {
-            told << "; 'apogee task resume " << ended.id << "' continues it";
+            told << "; '" << task_door("resume", ended.id) << "' continues it";
         }
         told << "\n";
     }
@@ -1066,7 +1105,8 @@ void list_recipes(const TaskFlags& flags) {
         std::cerr << "[recipe] skipped: " << problem << "\n";
     }
     if (book.recipes.empty()) {
-        std::cout << "no recipes -- 'apogee check --fix' seeds the shipped ones\n";
+        std::cout << "no recipes -- '" + harness::printed_program() +
+                         " check --fix' seeds the shipped ones\n";
         return;
     }
     std::size_t width = 4;
@@ -1265,7 +1305,7 @@ void TaskCommand::bind(CLI::App& root, const RootContext& context) {
                     "Grant a tool that writes for this task's life, so it runs without asking -- "
                     "each tool named, every use recorded, never wider than the config or the "
                     "agent allows (repeatable, with --tools)")
-        ->type_name(kOfferedToolValue)
+        ->type_name(kTaskGrantToolValue)
         ->expected(1)
         ->allow_extra_args(false)
         ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
@@ -1373,7 +1413,8 @@ void TaskCommand::bind(CLI::App& root, const RootContext& context) {
             return;
         }
         if (listed.total == 0) {
-            std::cout << "no tasks yet -- 'apogee task run \"<goal>\"' starts one\n";
+            std::cout << "no tasks yet -- '" + harness::printed_program() +
+                             " task run \"<goal>\"' starts one\n";
             return;
         }
         for (const tasks::TaskSummary& row : listed.shown) {
@@ -1542,24 +1583,8 @@ TaskGate compose_task_gate(const harness::Config& config, const agent::ToolRegis
     // The agent's policy is the one filter over the registry (Milestone X):
     // what it leaves out is not offered, so it cannot be granted either.
     out.tools = agent != nullptr ? apply_tool_policy(available, agent->tools) : available;
-    // A grant of a native tool this build never offers is refused saying why
-    // (57k: a shell or git tool where no program can be started), before the
-    // ceiling would call it no tool of the task's.
-    for (const std::string& grant : policy.grants) {
-        if (const std::string why = tools::why_not_offered(grant); !why.empty()) {
-            out.refusal = "--allow " + grant + ": " + why;
-            return out;
-        }
-    }
-    out.refusal = tasks::grant_refusal(
-        policy.grants,
-        tasks::GrantScope{.available = &available,
-                          .offered = &out.tools,
-                          .permissions = &config.permissions,
-                          .agent = policy.agent,
-                          .agent_tools = agent != nullptr
-                                             ? std::string{harness::to_string(agent->tools)}
-                                             : std::string{}});
+    out.refusal =
+        task_grant_refusal(config, policy.grants, available, out.tools, policy.agent, agent);
     if (!out.refusal.empty()) {
         return out;
     }
@@ -1567,16 +1592,51 @@ TaskGate compose_task_gate(const harness::Config& config, const agent::ToolRegis
     // through chat's own seeding and chat's own checker (26o), so the order
     // stays the gate's -- the config's no, then its yes, then the grant.
     const auto approvals = std::make_shared<SessionApprovals>();
-    if (std::string refused = seed_approvals(*approvals, PermissionPresets{.allow = policy.grants},
-                                             gated_tools(out.tools));
-        !refused.empty()) {
-        out.refusal = std::move(refused);
+    if (SeededPresets seeded = seed_approvals(*approvals, PermissionPresets{.allow = policy.grants},
+                                              gated_tools(out.tools), listed_hosts(config));
+        !seeded.refused.empty()) {
+        out.refusal = std::move(seeded.refused);
         return out;
     }
     out.gate.permission = make_permission_checker(config, approvals);
     out.standing = make_permission_checker(config, nullptr);
     out.gate.confirm = person ? person(approvals) : agent::ConfirmFn{};
     return out;
+}
+
+std::string task_grant_refusal(const harness::Config& config,
+                               const std::vector<std::string>& grants,
+                               const agent::ToolRegistry& available,
+                               const agent::ToolRegistry& offered, std::string_view agent_name,
+                               const harness::AgentConfig* agent, bool child_processes,
+                               const std::vector<std::string>& unstarted) {
+    // A grant of a native tool this build never offers is refused saying why
+    // (57k: a shell or git tool where no program can be started), before the
+    // ceiling would call it no tool of the task's.
+    for (const std::string& grant : grants) {
+        if (const std::string why = tools::why_not_offered(grant, child_processes); !why.empty()) {
+            return "--allow " + grant + ": " + why;
+        }
+    }
+    return tasks::grant_refusal(
+        grants, tasks::GrantScope{.available = &available,
+                                  .offered = &offered,
+                                  .permissions = &config.permissions,
+                                  .agent = std::string{agent_name},
+                                  .agent_tools = agent != nullptr
+                                                     ? std::string{harness::to_string(agent->tools)}
+                                                     : std::string{},
+                                  .unstarted = unstarted_servers_clause(unstarted)});
+}
+
+std::string task_chat_backend(const harness::Config& config, std::string_view model,
+                              std::string_view suite) {
+    harness::Config probe = config;
+    if (!suite.empty()) {
+        (void)select_suite(probe, suite);  // one it does not name leaves the config's own
+    }
+    return harness::resolve_backend_key(
+        probe, harness::RoleRequest{.role = harness::ModelRole::Chat, .override = model});
 }
 
 bool task_stoppable(const tasks::Task& task, tasks::Request request, bool running) noexcept {
@@ -1610,7 +1670,7 @@ std::string task_holds_chat(const logger::Session& session) {
         return {};
     }
     return "chat " + session.chat_id + " is the conversation of task " + task->id + ", which is " +
-           task->status + " -- 'apogee task cancel " + task->id + "' stops it first";
+           task->status + " -- '" + task_door("cancel", task->id) + "' stops it first";
 }
 
 }  // namespace apogee::commands

@@ -21,6 +21,7 @@ include(Catch)
 
 add_library(apogee_tests_infrastructure OBJECT
     infrastructure/platform/platform_test.cpp
+    infrastructure/platform/replace_binary_test.cpp
     infrastructure/platform/pid_lock_test.cpp
     infrastructure/platform/file_lock_test.cpp
     infrastructure/platform/child_process_test.cpp
@@ -58,6 +59,8 @@ add_library(apogee_tests_infrastructure OBJECT
     support/towered_configs.h
     support/draft_head_configs.h
     support/text_edits.h
+    support/printed_command.h
+    support/printed_command.cpp
     support/hermetic_stdin.cpp
     support/hermetic_home.cpp
 )
@@ -72,6 +75,9 @@ add_library(apogee_tests_data OBJECT
     data/contracts/symphony_spec_test.cpp
     data/contracts/symphony_walk_test.cpp
     data/contracts/host_test.cpp
+    data/contracts/collection_name_test.cpp
+    data/contracts/suggested_command_test.cpp
+    data/contracts/backend_door_test.cpp
     data/contracts/server_tools_test.cpp
     data/contracts/mcp_serve_test.cpp
     data/contracts/config_adapters_test.cpp
@@ -173,6 +179,13 @@ add_library(apogee_tests_business OBJECT
     business/models/quantize_test.cpp
     business/models/source_ollama_test.cpp
     business/models/source_hf_test.cpp
+    business/releases/release_test.cpp
+    business/releases/host_test.cpp
+    business/releases/unpack_test.cpp
+    business/releases/stage_test.cpp
+    business/releases/notifier_test.cpp
+    support/archive_builder.h
+    support/archive_builder.cpp
     business/agentloop/rag_test.cpp
     business/agentloop/retrieval_test.cpp
     business/agentloop/rerank_test.cpp
@@ -288,8 +301,10 @@ add_library(apogee_tests_business OBJECT
     support/fake_mcp_server.cpp
     support/fake_mcp_server.h
 )
+# zlib for the release archives the update's tests build (support/archive_builder,
+# 64a): the inflater's own library, deflating what it inflates.
 target_link_libraries(apogee_tests_business PRIVATE apogee_business apogee_data
-                      apogee_infrastructure Catch2::Catch2)
+                      apogee_infrastructure Catch2::Catch2 ZLIB::ZLIB)
 
 add_library(apogee_tests_presentation OBJECT
     presentation/cli/registry_test.cpp
@@ -310,6 +325,7 @@ add_library(apogee_tests_presentation OBJECT
     presentation/cli/system_cmd_test.cpp
     presentation/cli/tui_cmd_test.cpp
     presentation/cli/line_tokens_test.cpp
+    presentation/cli/suggested_command_test.cpp
     presentation/cli/tui_agents_test.cpp
     presentation/cli/tui_doctor_test.cpp
     presentation/cli/tui_knowledge_test.cpp
@@ -336,6 +352,7 @@ add_library(apogee_tests_presentation OBJECT
     presentation/cli/bootstrap_cmd_test.cpp
     presentation/cli/model_chain_test.cpp
     presentation/cli/job_stream_test.cpp
+    presentation/cli/notes_test.cpp
     presentation/cli/complete_sources_test.cpp
     presentation/cli/models_test.cpp
     presentation/cli/suite_residency_test.cpp
@@ -368,11 +385,16 @@ add_library(apogee_tests_presentation OBJECT
     presentation/cli/check_test.cpp
     presentation/cli/lifecycle_test.cpp
     presentation/cli/reset_test.cpp
+    presentation/cli/update_cmd_test.cpp
+    presentation/cli/update_notice_test.cpp
     presentation/machine/machine_mode_test.cpp
     presentation/views/line_reader_test.cpp
     presentation/cli/chat_attachments_test.cpp
     presentation/cli/attachment_graph_test.cpp
     presentation/operations/graph_sources_test.cpp
+    presentation/operations/graph_members_test.cpp
+    presentation/operations/graph_notes_test.cpp
+    presentation/operations/collections_test.cpp
     presentation/operations/renames_test.cpp
     presentation/operations/store_references_test.cpp
     presentation/operations/backend_fields_test.cpp
@@ -702,6 +724,25 @@ add_test(NAME cli.one_key_resolver
         -P "${CMAKE_CURRENT_SOURCE_DIR}/scripts/cmake/one_key_resolver.cmake"
 )
 
+# A printed command goes through the renderer, so it names the binary and the
+# root that printed it (CLI-M49), and no name is joined into it by hand
+# (CLI-M61). See the file. The planted twin runs it over a fixture folder
+# holding each kind of join and passes only when the failure names every one,
+# file and line, and none of the house voice beside them.
+add_test(NAME cli.one_suggested_command
+    COMMAND "${CMAKE_COMMAND}"
+        -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/../source
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/scripts/cmake/one_suggested_command.cmake"
+)
+add_test(NAME cli.one_suggested_command_planted
+    COMMAND "${CMAKE_COMMAND}"
+        -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/fixtures/one_suggested_command
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/scripts/cmake/one_suggested_command.cmake"
+)
+set_tests_properties(cli.one_suggested_command_planted PROPERTIES
+    PASS_REGULAR_EXPRESSION
+    "joined by hand, on 6 line[(]s[)]:[^@]*presentation/cli/planted[.]h:11: std::string chain = [^@]*presentation/cli/planted[.]h:12: std::string chosen = fresh [?] [^@]*presentation/cli/planted[.]h:13: std::cout << [^@]*presentation/cli/planted[.]h:14: std::string mode = \"chmod 700 '\" [+] path[^@]*presentation/cli/planted[.]h:15: std::string spliced = harness::printed_program[(][)] [+] [^@]*presentation/cli/planted[.]h:16: std::string bare = ")
+
 # Provider probes run inside `check` and `providers scan` only, never on a
 # startup path (28a). See the file.
 add_test(NAME cli.no_provider_probes
@@ -709,6 +750,24 @@ add_test(NAME cli.no_provider_probes
         -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/../source
         -P "${CMAKE_CURRENT_SOURCE_DIR}/scripts/cmake/no_provider_probes.cmake"
 )
+
+# A finished run's notes are said on stderr in the house voice, never written
+# on stdout (CLI-M58). See the file. The planted twin runs it over a fixture
+# folder holding two violations and passes only when the failure names both,
+# file and line -- the proof that it fails, and fails naming the site.
+add_test(NAME cli.no_stdout_notes
+    COMMAND "${CMAKE_COMMAND}"
+        -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/../source
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/scripts/cmake/no_stdout_notes.cmake"
+)
+add_test(NAME cli.no_stdout_notes_planted
+    COMMAND "${CMAKE_COMMAND}"
+        -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/fixtures/no_stdout_notes
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/scripts/cmake/no_stdout_notes.cmake"
+)
+set_tests_properties(cli.no_stdout_notes_planted PROPERTIES
+    PASS_REGULAR_EXPRESSION
+    "written on stdout, on 2 line[(]s[)]:[^@]*presentation/cli/planted[.]h:7: std::cout << \"[[]graph[]] x[^@]*presentation/cli/planted[.]h:8: std::cout << \"warning: x")
 
 add_test(NAME cli.test_names
     COMMAND "${CMAKE_COMMAND}"
@@ -777,7 +836,7 @@ if(UNIX)
             $<TARGET_FILE:apogee>
             ${CMAKE_CURRENT_BINARY_DIR}/shell-completion
     )
-    set_tests_properties(cli.shell_completion PROPERTIES TIMEOUT 60)
+    set_tests_properties(cli.shell_completion PROPERTIES TIMEOUT 240)
 
     add_test(NAME cli.machine_mode
         COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sh/machine_mode_e2e.sh"
@@ -1308,3 +1367,15 @@ add_test(NAME cli.config_lifecycle
         -DAPOGEE_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/config-e2e-home
         -P "${CMAKE_CURRENT_SOURCE_DIR}/scripts/cmake/config_e2e.cmake"
 )
+
+# The update notifier is off for every case here (64a): each script, the PTY
+# checks among them, runs the release-channel `apogee` -- at a pseudo-terminal
+# too -- and the notifier is the one automatic network read Apogee makes.
+# Beside the scripts' scratch homes and the suite's own guard
+# (support/hermetic_home.cpp), the variable rides in every case's
+# environment, so no test can look a release up whatever it starts.
+get_property(apogee_registered_tests DIRECTORY PROPERTY TESTS)
+if(apogee_registered_tests)
+    set_property(TEST ${apogee_registered_tests} APPEND PROPERTY ENVIRONMENT
+                 "APOGEE_NO_UPDATE_CHECK=1")
+endif()

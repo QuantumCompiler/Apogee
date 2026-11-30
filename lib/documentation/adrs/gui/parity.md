@@ -6,6 +6,8 @@
 
 *2026-11-08: a fourth carve-out, `acp` (GUI 5a): the CLI's 56a carved it out of the shell -- an agent host such as Xcode starts it over its own stdio -- and its exec line refuses it by word prefix, so 56d's `acp registration` is refused with it. The app mirrors that row; the registration's fields are drawn in Settings › Xcode, read through `acp registration --output-format json`. The refusal set is now also read from `tui_parity.cpp`'s `kRefusals` itself (`refusalSetIsTheExecLines`).*
 
+*2026-11-28: a fifth carve-out, `update` (from the CLI's 64a): it replaces the binary the app runs and repairs the install it stands on, and the CLI carved it out of the shell the same day. The app mirrors that row -- the app never updates the binary it runs; the person updates at a prompt, with the app closed -- so the carve-outs below are five, and the refusals end `reset`, `uninstall`, `update`.*
+
 ## Context
 
 The user's first hands-on run of the built app, 2026-10-20, found the structural hole. The GUI covered the design's 29 screens, but nothing held it to the CLI's whole surface. An audit against the TUI's own classification (`lib/src/cli/source/presentation/cli/tui_parity.cpp`, the CLI's ADR 0010) measured **8 whole command families with no GUI place**: `knowledge`, `embed`, `symphonies`, `train`, `datasets`, `agents`, `mcp` and `review`. It also found partials (execute sessions, prose graphs, task recipes, `analyze`) and no recorded carve-outs.

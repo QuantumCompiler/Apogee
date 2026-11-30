@@ -12,6 +12,7 @@
 #include "agentloop/rerank.h"
 #include "agentloop/retriever.h"
 #include "agentloop/validate.h"
+#include "contracts/collection_name.h"
 #include "contracts/config.h"
 #include "contracts/layout.h"
 #include "httpserver/handler.h"
@@ -61,9 +62,9 @@ constexpr int kHttpQueryTopK = 20;
     return it->get<bool>();
 }
 
+/// The collections' read rule (CLI-M45); empty is the default collection.
 [[nodiscard]] bool plain_name(std::string_view name) {
-    return name.find("..") == std::string_view::npos && name.find('/') == std::string_view::npos &&
-           name.find('\\') == std::string_view::npos;
+    return name.empty() || !harness::name_leaves_folder(name);
 }
 
 [[nodiscard]] nlohmann::json envelope(const commands::CaptureResult& result) {
@@ -223,8 +224,8 @@ HttpResponse admin_capture_knowledge(const AdminConfigContext& context, Handler&
         // The clerk, the overrides, the normalisation, the validation -- and
         // then nothing: the HTTP twin of `capture --dry-run`. The draft lives
         // with the client from here.
-        const commands::CaptureResult result =
-            commands::draft_capture(plane.harness(), *loaded.config, inputs, clerk);
+        const commands::CaptureResult result = commands::draft_capture(
+            plane.harness(), *loaded.config, context.config_path, inputs, clerk);
         if (!result.ok()) {
             return failure(result);
         }
@@ -280,7 +281,7 @@ HttpResponse admin_create_knowledge(const AdminConfigContext& context, Handler& 
         return loaded.failure;
     }
     const commands::StoreDecision decision =
-        commands::decide_store(plane.harness(), *loaded.config, db, retriever);
+        commands::decide_store(plane.harness(), *loaded.config, context.config_path, db, retriever);
     const commands::CaptureResult result = commands::store_record(
         plane.harness(), *loaded.config, context.config_path, std::move(record), raw, decision);
     if (!result.ok()) {

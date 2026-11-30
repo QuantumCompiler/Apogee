@@ -429,6 +429,479 @@ foreach(session_file ${SESSION_FILES})
     endif()
 endforeach()
 
+# --- a collection is named, never pathed (CLI-M45) -------------------------
+# `--rag <path>` once opened any SQLite file on the machine and wrote the
+# store's whole schema into it (1 table became 49, a WAL beside it): the
+# reader behind --rag, auto_rag, an agent's collection and serve --rag
+# checked no name. Each now refuses in embed's words before anything is
+# opened, and the foreign file keeps its bytes and its folder its listing.
+file(COPY_FILE "${APOGEE_WORK_DIR}/embeddings/notes.db" "${APOGEE_WORK_DIR}/foreign.db")
+file(SHA256 "${APOGEE_WORK_DIR}/foreign.db" FOREIGN_BEFORE)
+function(expect_foreign_untouched what)
+    file(SHA256 "${APOGEE_WORK_DIR}/foreign.db" now)
+    if(NOT now STREQUAL FOREIGN_BEFORE)
+        message(FATAL_ERROR "${what} changed foreign.db's bytes")
+    endif()
+    file(GLOB beside "${APOGEE_WORK_DIR}/foreign.db*")
+    list(LENGTH beside count)
+    if(NOT count EQUAL 1)
+        message(FATAL_ERROR "${what} left files beside foreign.db: ${beside}")
+    endif()
+endfunction()
+function(expect_plain_name_refusal what)
+    if(NOT APOGEE_ERR MATCHES "is not a plain collection name")
+        message(FATAL_ERROR "${what} did not refuse in the read rule's words:\n${APOGEE_OUT}${APOGEE_ERR}")
+    endif()
+    if(APOGEE_OUT MATCHES "mock response")
+        message(FATAL_ERROR "${what} answered after the refusal:\n${APOGEE_OUT}")
+    endif()
+endfunction()
+foreach(pathed "../foreign" "${APOGEE_WORK_DIR}/foreign")
+    apogee_run(1 complete -m mock --rag "${pathed}" "what does the zarquon protocol require?")
+    expect_plain_name_refusal("complete --rag ${pathed}")
+    apogee_run(1 analyze -a meeting-minutes -m mock --rag "${pathed}" "notes")
+    expect_plain_name_refusal("analyze --rag ${pathed}")
+    execute_process(
+        COMMAND "${APOGEE_BIN}" chat -m mock --rag "${pathed}"
+        INPUT_FILE "${APOGEE_WORK_DIR}/question.txt"
+        RESULT_VARIABLE chat_code OUTPUT_VARIABLE APOGEE_OUT ERROR_VARIABLE APOGEE_ERR)
+    if(NOT chat_code EQUAL 1)
+        message(FATAL_ERROR "chat --rag ${pathed}: expected exit 1, got ${chat_code}\n${APOGEE_ERR}")
+    endif()
+    expect_plain_name_refusal("chat --rag ${pathed}")
+    # Bounded: a serve that failed to refuse would listen until killed.
+    execute_process(
+        COMMAND "${APOGEE_BIN}" serve -m mock --port 0 --rag "${pathed}"
+        TIMEOUT 30
+        RESULT_VARIABLE serve_code OUTPUT_VARIABLE APOGEE_OUT ERROR_VARIABLE APOGEE_ERR)
+    if(NOT serve_code EQUAL 1)
+        message(FATAL_ERROR "serve --rag ${pathed}: expected exit 1, got ${serve_code}\n${APOGEE_ERR}")
+    endif()
+    expect_plain_name_refusal("serve --rag ${pathed}")
+endforeach()
+# An interactive analyze's `/rag <path>` is refused in place, the session's
+# choice unchanged.
+file(WRITE "${APOGEE_WORK_DIR}/rag-lines.txt" "/rag ../foreign\n/rag\n")
+execute_process(
+    COMMAND "${APOGEE_BIN}" analyze -a meeting-minutes -m mock --interactive
+    INPUT_FILE "${APOGEE_WORK_DIR}/rag-lines.txt"
+    RESULT_VARIABLE analyze_code OUTPUT_VARIABLE APOGEE_OUT ERROR_VARIABLE APOGEE_ERR)
+if(NOT "${APOGEE_OUT}${APOGEE_ERR}" MATCHES "'\\.\\./foreign' is not a plain collection name"
+   OR NOT "${APOGEE_OUT}${APOGEE_ERR}" MATCHES "retrieval off")
+    message(FATAL_ERROR "/rag ../foreign was not refused in place:\n${APOGEE_OUT}${APOGEE_ERR}")
+endif()
+file(REMOVE "${APOGEE_WORK_DIR}/rag-lines.txt")
+expect_foreign_untouched("--rag <path>")
+# embed's own refusal, the rule this item lifted into contracts, unchanged.
+apogee_run(1 embed query -- ../foreign zarquon)
+expect_plain_name_refusal("embed query ../foreign")
+
+# An older config holding a path still loads; the turn that would read it
+# refuses with the same words, and check fails the row naming the key.
+string(REPLACE "\"auto_rag\": \"notes\"" "\"auto_rag\": \"../foreign\"" PATHED_AUTO_RAG
+       "${WITH_AUTO_RAG}")
+file(WRITE "${CONFIG_FILE}" "${PATHED_AUTO_RAG}")
+apogee_run(0 config get auto_rag)
+expect_equal("${APOGEE_OUT}" "../foreign" "a pathed auto_rag still loads")
+apogee_run(1 complete -m mock "what does the zarquon protocol require?")
+expect_plain_name_refusal("complete under a pathed auto_rag")
+execute_process(
+    COMMAND "${APOGEE_BIN}" chat -m mock
+    INPUT_FILE "${APOGEE_WORK_DIR}/question.txt"
+    RESULT_VARIABLE chat_code OUTPUT_VARIABLE APOGEE_OUT ERROR_VARIABLE APOGEE_ERR)
+expect_plain_name_refusal("a chat turn under a pathed auto_rag")
+execute_process(COMMAND "${APOGEE_BIN}" check
+    RESULT_VARIABLE check_code OUTPUT_VARIABLE APOGEE_OUT ERROR_VARIABLE APOGEE_ERR)
+if(NOT APOGEE_OUT MATCHES "auto_rag[^\n]*'\\.\\./foreign' is not a plain collection name")
+    message(FATAL_ERROR "check did not fail the pathed auto_rag:\n${APOGEE_OUT}")
+endif()
+expect_foreign_untouched("a pathed auto_rag")
+
+# An agent's collection, hand-written as a path: loads, every run refuses,
+# check fails it naming the key -- and no door adds one.
+file(WRITE "${CONFIG_FILE}" "${WITH_AUTO_RAG}")
+apogee_run(0 agents create pathed --no-schema)
+file(READ "${CONFIG_FILE}" WITH_AGENT)
+string(REPLACE "\"save_subdir\": \"pathed\"" "\"collection\": \"../foreign\", \"save_subdir\": \"pathed\""
+       PATHED_AGENT "${WITH_AGENT}")
+if(PATHED_AGENT STREQUAL WITH_AGENT)
+    message(FATAL_ERROR "the agent's entry was not found to hand-edit:\n${WITH_AGENT}")
+endif()
+file(WRITE "${CONFIG_FILE}" "${PATHED_AGENT}")
+apogee_run(0 agents list)
+if(NOT APOGEE_OUT MATCHES "\npathed ")
+    message(FATAL_ERROR "a config with a pathed agent collection did not load:\n${APOGEE_OUT}")
+endif()
+apogee_run(1 analyze -a pathed -m mock "notes")
+expect_plain_name_refusal("analyze under a pathed agent collection")
+execute_process(COMMAND "${APOGEE_BIN}" check
+    RESULT_VARIABLE check_code OUTPUT_VARIABLE APOGEE_OUT ERROR_VARIABLE APOGEE_ERR)
+if(NOT APOGEE_OUT MATCHES "agents\\.pathed\\.collection")
+    message(FATAL_ERROR "check did not name the pathed agent collection:\n${APOGEE_OUT}")
+endif()
+file(READ "${CONFIG_FILE}" BEFORE_PATHED_ADD)
+apogee_run(1 agents create other --collection ../foreign)
+expect_plain_name_refusal("agents create --collection ../foreign")
+file(READ "${CONFIG_FILE}" AFTER_PATHED_ADD)
+if(NOT AFTER_PATHED_ADD STREQUAL BEFORE_PATHED_ADD)
+    message(FATAL_ERROR "a refused agents create changed the config")
+endif()
+if(EXISTS "${APOGEE_WORK_DIR}/prompts/other.txt")
+    message(FATAL_ERROR "a refused agents create wrote the agent's prompt")
+endif()
+expect_foreign_untouched("a pathed agent collection")
+
+# Every store under embeddings/ reads as before, whatever its name.
+file(COPY_FILE "${APOGEE_WORK_DIR}/embeddings/notes.db" "${APOGEE_WORK_DIR}/embeddings/my notes.db")
+file(COPY_FILE "${APOGEE_WORK_DIR}/embeddings/notes.db" "${APOGEE_WORK_DIR}/embeddings/a..b.db")
+foreach(odd "my notes" "a..b")
+    apogee_run(0 complete -m mock -v --rag "${odd}" "what does the zarquon protocol require?")
+    if(NOT "${APOGEE_OUT}${APOGEE_ERR}" MATCHES "chunk\\(s\\) from '${odd}'")
+        message(FATAL_ERROR "--rag '${odd}' no longer reads:\n${APOGEE_OUT}${APOGEE_ERR}")
+    endif()
+    apogee_run(0 embed query -- "${odd}" zarquon)
+endforeach()
+file(REMOVE "${APOGEE_WORK_DIR}/foreign.db" "${APOGEE_WORK_DIR}/embeddings/my notes.db"
+     "${APOGEE_WORK_DIR}/embeddings/a..b.db" "${APOGEE_WORK_DIR}/prompts/pathed.txt")
+file(WRITE "${CONFIG_FILE}" "${WITH_AUTO_RAG}")
+
+# --- CLI-M46: a collection the config can't hold is refused before it is written
+# `embed ingest "my notes"` wrote the store, then the config refused the name
+# and the command exited 0: 23 of 30 probed names left a store that forgot
+# its chunking and its graph. A new name is now asked the create rule and a
+# dry run of its registration first; a store already on disk, or a name the
+# config refers to, goes ahead with one note on stderr.
+set(M46_BASE "${WITH_AUTO_RAG}")
+set(EMBEDDINGS "${APOGEE_WORK_DIR}/embeddings")
+# The last line of stderr: what the Mac app shows as a run's failure.
+function(last_stderr_line out)
+    string(STRIP "${APOGEE_ERR}" stripped)
+    string(REGEX REPLACE ".*\n" "" last "${stripped}")
+    set(${out} "${last}" PARENT_SCOPE)
+endfunction()
+function(expect_config_is expected what)
+    file(READ "${CONFIG_FILE}" now)
+    if(NOT now STREQUAL expected)
+        message(FATAL_ERROR "${what} changed the config:\n${now}")
+    endif()
+endfunction()
+# Exactly one line on stderr, in the verb's voice, and none of it on stdout.
+# stderr less the entity-vector skip, which a graph build with no embedder
+# says as a note of its own (CLI-M58) -- set aside where a registration's
+# note is counted.
+function(without_vector_skip out text)
+    string(REGEX REPLACE "apogee graph: entity vectors skipped for [^\n]*\n" "" text "${text}")
+    set(${out} "${text}" PARENT_SCOPE)
+endfunction()
+
+function(expect_one_note prefix what)
+    without_vector_skip(notes "${APOGEE_ERR}")
+    string(STRIP "${notes}" stripped)
+    if(stripped MATCHES "\n" OR NOT stripped MATCHES "^${prefix}")
+        message(FATAL_ERROR "${what}: expected one '${prefix}' line on stderr, got:\n${APOGEE_ERR}")
+    endif()
+    if(APOGEE_OUT MATCHES "cannot be registered|${prefix}")
+        message(FATAL_ERROR "${what}: the note reached stdout:\n${APOGEE_OUT}")
+    endif()
+endfunction()
+
+foreach(odd "my notes" "a@b" "café" "null" ".x" "-x")
+    apogee_run(1 embed ingest -- "${odd}" "${CORPUS_DIR}")
+    last_stderr_line(last)
+    if(NOT last MATCHES "^apogee embed: .*a name is letters, digits.*nothing was written$")
+        message(FATAL_ERROR "embed ingest '${odd}' did not refuse in the create rule's words:\n${APOGEE_ERR}")
+    endif()
+    if(EXISTS "${EMBEDDINGS}/${odd}.db")
+        message(FATAL_ERROR "a refused ingest of '${odd}' wrote its store")
+    endif()
+    expect_config_is("${M46_BASE}" "a refused ingest of '${odd}'")
+endforeach()
+
+# The length cap: 245 bytes is refused before any file exists. A 244-byte
+# store already on disk still reads, and registers (POSIX: Windows paths
+# that long need the long-path setting).
+string(REPEAT "n" 245 LONG_245)
+apogee_run(1 embed ingest -- "${LONG_245}" "${CORPUS_DIR}")
+last_stderr_line(last)
+if(NOT last MATCHES "at most 200; nothing was written$")
+    message(FATAL_ERROR "a 245-byte name was not refused by the cap:\n${APOGEE_ERR}")
+endif()
+file(GLOB long_files "${EMBEDDINGS}/nnnnnnnnnnnnnnnnnnnn*")
+if(long_files)
+    message(FATAL_ERROR "a refused 245-byte name left files: ${long_files}")
+endif()
+if(NOT CMAKE_HOST_WIN32)
+    string(REPEAT "n" 244 LONG_244)
+    file(COPY_FILE "${EMBEDDINGS}/notes.db" "${EMBEDDINGS}/${LONG_244}.db")
+    apogee_run(0 embed ingest -- "${LONG_244}" "${CORPUS_DIR}")
+    if(NOT APOGEE_OUT MATCHES "registered '${LONG_244}'")
+        message(FATAL_ERROR "a 244-byte store on disk did not register:\n${APOGEE_OUT}${APOGEE_ERR}")
+    endif()
+    apogee_run(0 embed query -- "${LONG_244}" zarquon)
+    file(REMOVE "${EMBEDDINGS}/${LONG_244}.db")
+    file(WRITE "${CONFIG_FILE}" "${M46_BASE}")
+endif()
+
+# A store already on disk under such a name reads, deletes, and takes an
+# ingest with one note, the config untouched.
+file(COPY_FILE "${EMBEDDINGS}/notes.db" "${EMBEDDINGS}/my notes.db")
+apogee_run(0 embed list)
+if(NOT APOGEE_OUT MATCHES "my notes")
+    message(FATAL_ERROR "embed list lost a store the config cannot hold:\n${APOGEE_OUT}")
+endif()
+apogee_run(0 embed info -- "my notes")
+apogee_run(0 embed query -- "my notes" zarquon)
+apogee_run(0 embed delete --yes -- "my notes")
+if(EXISTS "${EMBEDDINGS}/my notes.db")
+    message(FATAL_ERROR "embed delete --yes left the store")
+endif()
+file(COPY_FILE "${EMBEDDINGS}/notes.db" "${EMBEDDINGS}/my notes.db")
+apogee_run(0 embed ingest -- "my notes" "${CORPUS_DIR}")
+expect_one_note("apogee embed: " "an ingest into an existing 'my notes'")
+if(NOT APOGEE_ERR MATCHES "chunking" OR NOT APOGEE_ERR MATCHES "plain name and re-ingest")
+    message(FATAL_ERROR "the note did not name what is lost and the way out:\n${APOGEE_ERR}")
+endif()
+expect_config_is("${M46_BASE}" "an ingest into an existing 'my notes'")
+# --graph on it: the build that follows does not say it again.
+apogee_run(0 embed ingest --graph -q -- "my notes" "${CORPUS_DIR}")
+string(REGEX MATCHALL "cannot be registered" said "${APOGEE_ERR}")
+list(LENGTH said said_count)
+if(NOT said_count EQUAL 1)
+    message(FATAL_ERROR "embed ingest --graph said the registration ${said_count} times:\n${APOGEE_ERR}")
+endif()
+expect_config_is("${M46_BASE}" "embed ingest --graph into an existing 'my notes'")
+file(REMOVE "${EMBEDDINGS}/my notes.db")
+
+# Hand-written JSONC entries: an enabled one is written into, re-chunked by
+# its own entry and rebuilt with no edit; one whose graph the editor cannot
+# enable is told so before extraction, and builds.
+set(EXTRACTOR_SCRIPT "${APOGEE_WORK_DIR}/extractor.json")
+file(WRITE "${EXTRACTOR_SCRIPT}"
+    "{\"turns\": [{\"text\": \"{\\\"entities\\\": [{\\\"name\\\": \\\"Zarquon\\\", \\\"type\\\": \\\"system\\\", \\\"description\\\": \\\"requires widgets\\\"}, {\\\"name\\\": \\\"Widget\\\", \\\"type\\\": \\\"system\\\", \\\"description\\\": \\\"each one logged\\\"}], \\\"relations\\\": [{\\\"source\\\": \\\"Zarquon\\\", \\\"target\\\": \\\"Widget\\\", \\\"relation\\\": \\\"requires\\\", \\\"description\\\": \\\"\\\"}]}\"}]}\n")
+set(ECHO_SCRIPT "${APOGEE_WORK_DIR}/echo.json")
+file(WRITE "${ECHO_SCRIPT}" "{\"turns\": [{\"text\": \"SYSTEM WAS: {{system}}\"}]}\n")
+apogee_run(0 config add-backend extractor --type mock --model-path "${EXTRACTOR_SCRIPT}")
+apogee_run(0 config add-backend echo --type mock --model-path "${ECHO_SCRIPT}")
+file(READ "${CONFIG_FILE}" M46_BACKENDS)
+apogee_run(0 embed ingest -q --chunk-size 64 --chunk-overlap 8 plain64 "${CORPUS_DIR}")
+string(REGEX MATCH "([0-9]+) chunk\\(s\\)" _ "${APOGEE_OUT}")
+set(CHUNKS_64 "${CMAKE_MATCH_1}")
+string(REPLACE "\n{\n"
+    "\n{\n  \"embeddings\": {\"my notes\": {\"chunk_size\": 64, \"chunk_overlap\": 8, \"graph\": {\"enabled\": true}}, \"a@b\": {\"chunk_size\": 64}},\n"
+    HAND_WRITTEN "${M46_BACKENDS}")
+file(WRITE "${CONFIG_FILE}" "${HAND_WRITTEN}")
+apogee_run(0 embed ingest -- "my notes" "${CORPUS_DIR}")
+string(REGEX MATCH "([0-9]+) chunk\\(s\\)" _ "${APOGEE_OUT}")
+if(NOT CMAKE_MATCH_1 STREQUAL CHUNKS_64 OR NOT APOGEE_ERR STREQUAL "")
+    message(FATAL_ERROR "a hand-written entry's chunking was not read, or it complained "
+        "(${CMAKE_MATCH_1} vs ${CHUNKS_64}):\n${APOGEE_OUT}${APOGEE_ERR}")
+endif()
+apogee_run(0 graph build "my notes" -m extractor -q)
+expect_config_is("${HAND_WRITTEN}" "a rebuild of an enabled hand-written entry")
+# Its one note is the entity-vector skip (no embedder here), on stderr in the
+# house voice and not on stdout (CLI-M58); nothing about its registration.
+without_vector_skip(notes "${APOGEE_ERR}")
+if(NOT notes STREQUAL "" OR NOT APOGEE_ERR MATCHES
+        "^apogee graph: entity vectors skipped for \"my notes\" -- [^\n]*; entity search will be full-text only[.]\n$"
+   OR APOGEE_OUT MATCHES "entity vectors skipped")
+    message(FATAL_ERROR "a rebuild of an enabled hand-written entry complained, or did not say "
+                        "its vector skip once on stderr:\n${APOGEE_OUT}${APOGEE_ERR}")
+endif()
+file(COPY_FILE "${EMBEDDINGS}/notes.db" "${EMBEDDINGS}/a@b.db")
+apogee_run(0 graph build a@b -m extractor -q)
+expect_one_note("apogee graph: " "graph build a@b")
+if(NOT APOGEE_ERR MATCHES "graph.enabled cannot be set on 'a@b'" OR APOGEE_ERR MATCHES "could not set")
+    message(FATAL_ERROR "graph build a@b did not say the graph cannot be enabled, once:\n${APOGEE_ERR}")
+endif()
+if(NOT APOGEE_OUT MATCHES "Graph build complete")
+    message(FATAL_ERROR "graph build a@b did not build:\n${APOGEE_OUT}")
+endif()
+expect_config_is("${HAND_WRITTEN}" "graph build a@b")
+file(REMOVE "${EMBEDDINGS}/my notes.db" "${EMBEDDINGS}/a@b.db" "${EMBEDDINGS}/plain64.db")
+
+# A name the config refers to -- a named graph's member -- is written with
+# one note, and retrieval expands through the graph that names it.
+string(REPLACE "\n{\n"
+    "\n{\n  \"graphs\": {\"team\": {\"collections\": [\"notes\", \"my notes\"], \"extract_backend\": \"extractor\"}},\n"
+    REFERENCED "${M46_BACKENDS}")
+file(WRITE "${CONFIG_FILE}" "${REFERENCED}")
+apogee_run(0 embed ingest --graph -q -- "my notes" "${CORPUS_DIR}")
+expect_one_note("apogee embed: " "embed ingest --graph into a referenced 'my notes'")
+expect_config_is("${REFERENCED}" "embed ingest --graph into a referenced 'my notes'")
+apogee_run(0 complete -m echo --rag "my notes" --retriever lexical "zarquon protocol widgets")
+if(NOT APOGEE_OUT MATCHES "\\[Knowledge graph: team\\]")
+    message(FATAL_ERROR "retrieval did not expand through the graph naming 'my notes':\n${APOGEE_OUT}${APOGEE_ERR}")
+endif()
+file(REMOVE "${EMBEDDINGS}/my notes.db" "${EMBEDDINGS}/graphs/team.db")
+file(WRITE "${CONFIG_FILE}" "${M46_BACKENDS}")
+
+# A new reference at add is held to the create rule too.
+apogee_run(1 config add-graph g --collections "new one")
+if(NOT APOGEE_ERR MATCHES "member collection name 'new one'.*a name is letters, digits")
+    message(FATAL_ERROR "add-graph took a member the config cannot hold:\n${APOGEE_ERR}")
+endif()
+expect_config_is("${M46_BACKENDS}" "a refused add-graph")
+apogee_run(1 agents create h --collection "new one")
+if(NOT APOGEE_ERR MATCHES "a name is letters, digits")
+    message(FATAL_ERROR "agents create took a collection the config cannot hold:\n${APOGEE_ERR}")
+endif()
+expect_config_is("${M46_BACKENDS}" "a refused agents create")
+if(EXISTS "${APOGEE_WORK_DIR}/prompts/h.txt")
+    message(FATAL_ERROR "a refused agents create wrote the agent's prompt")
+endif()
+
+# Case variants: on a folding filesystem `Notes` is the `notes` store, as
+# before; on a case-sensitive one it is a new name refused, naming `notes`.
+file(GLOB DB_BEFORE "${EMBEDDINGS}/*.db")
+if(EXISTS "${EMBEDDINGS}/NOTES.db")
+    apogee_run(0 embed ingest Notes "${CORPUS_DIR}")
+else()
+    apogee_run(1 embed ingest Notes "${CORPUS_DIR}")
+    last_stderr_line(last)
+    if(NOT last MATCHES "differs only in case from the collection 'notes'")
+        message(FATAL_ERROR "a case variant was not refused naming 'notes':\n${APOGEE_ERR}")
+    endif()
+endif()
+file(GLOB DB_AFTER "${EMBEDDINGS}/*.db")
+if(NOT DB_AFTER STREQUAL DB_BEFORE)
+    message(FATAL_ERROR "a case variant made a second store: ${DB_AFTER}")
+endif()
+file(WRITE "${CONFIG_FILE}" "${M46_BASE}")
+
+# --- CLI-M52: a refused agent or MCP scaffold writes nothing ---------------
+# `agents create -- -x` wrote prompts/-x.txt and schemas/-x-output.json, then
+# the config refused the name: the rerun looped on "prompt file already
+# exists", `--force` wrote them again, and on APFS `--force FOO` beside `foo`
+# replaced foo. `mcp create -- -m` left mcp/-m/ the same way. The config's
+# own add now runs on its text before the first file.
+set(SCAFFOLDS "${APOGEE_WORK_DIR}/prompts" "${APOGEE_WORK_DIR}/schemas"
+    "${APOGEE_WORK_DIR}/mcp")
+function(scaffold_listing out)
+    set(listing "")
+    foreach(dir ${SCAFFOLDS})
+        file(GLOB_RECURSE found LIST_DIRECTORIES true "${dir}/*")
+        list(APPEND listing ${found})
+    endforeach()
+    list(SORT listing)
+    set(${out} "${listing}" PARENT_SCOPE)
+endfunction()
+# Refused twice (and a third time with --force when FORCE is set), each run
+# one stderr line in the verb's voice naming `said`, stdout empty, the same
+# words both times, and the scaffold folders and the config as they were.
+function(expect_scaffold_refusal verb said)
+    cmake_parse_arguments(PARSE_ARGV 2 refusal "FORCE" "" "")
+    scaffold_listing(listing_before)
+    file(READ "${CONFIG_FILE}" config_before)
+    set(runs plain again)
+    if(refusal_FORCE)
+        list(APPEND runs force)
+    endif()
+    set(first "")
+    foreach(run ${runs})
+        set(args ${verb} create ${refusal_UNPARSED_ARGUMENTS})
+        if(run STREQUAL "force")
+            set(args ${verb} create --force ${refusal_UNPARSED_ARGUMENTS})
+        endif()
+        apogee_run(1 ${args})
+        list(JOIN args " " shown)
+        string(STRIP "${APOGEE_ERR}" err)
+        string(FIND "${err}" "${said}" at)
+        if(NOT APOGEE_OUT STREQUAL "" OR err MATCHES "\n" OR NOT err MATCHES "^apogee ${verb}: "
+           OR at EQUAL -1)
+            message(FATAL_ERROR "apogee ${shown}: expected one 'apogee ${verb}: ' line naming "
+                "'${said}', stdout empty; got\n  stdout: ${APOGEE_OUT}\n  stderr: ${APOGEE_ERR}")
+        endif()
+        if(first STREQUAL "")
+            set(first "${err}")
+        elseif(NOT err STREQUAL first)
+            message(FATAL_ERROR "apogee ${shown} ('${run}') refused otherwise than the first run:\n"
+                "  first: ${first}\n  now:   ${err}")
+        endif()
+        scaffold_listing(listing_after)
+        if(NOT listing_after STREQUAL listing_before)
+            message(FATAL_ERROR "a refused apogee ${shown} wrote files: ${listing_after}")
+        endif()
+        expect_config_is("${config_before}" "a refused apogee ${shown}")
+    endforeach()
+endfunction()
+
+set(BOTH_FORMATS "is not one both config formats can edit")
+string(REPEAT "n" 201 LONG_201)
+expect_scaffold_refusal(agents "agent name '-x' ${BOTH_FORMATS}" FORCE -- -x)
+expect_scaffold_refusal(agents "agent name '.x' (as '-x') ${BOTH_FORMATS}" -- .x)
+expect_scaffold_refusal(agents "agent name ':y' (as '-y') ${BOTH_FORMATS}" -- :y)
+expect_scaffold_refusal(agents "agent name 'null' ${BOTH_FORMATS}" null)
+expect_scaffold_refusal(agents "is 201 bytes -- a new name is at most 200" -- "${LONG_201}")
+expect_scaffold_refusal(mcp "MCP server name '-m' ${BOTH_FORMATS}" FORCE -- -m)
+expect_scaffold_refusal(mcp "MCP server name '.z' (as '-z') ${BOTH_FORMATS}" -- .z)
+expect_scaffold_refusal(mcp "MCP server name ':y' (as '-y') ${BOTH_FORMATS}" -- :y)
+expect_scaffold_refusal(mcp "MCP server name 'null' ${BOTH_FORMATS}" null)
+expect_scaffold_refusal(mcp "is 201 bytes -- a new name is at most 200" -- "${LONG_201}")
+
+# A case variant collides first, its neighbour's files there or not, and the
+# neighbour's entry and prompt are as they were.
+apogee_run(0 agents create foo --description "the original")
+apogee_run(0 mcp create foo)
+file(READ "${APOGEE_WORK_DIR}/prompts/foo.txt" FOO_PROMPT)
+expect_scaffold_refusal(agents "agent 'FOO' collides with existing 'foo'" FOO)
+expect_scaffold_refusal(mcp "MCP server 'FOO' collides with existing 'foo'" FOO)
+file(READ "${APOGEE_WORK_DIR}/prompts/foo.txt" FOO_PROMPT_AFTER)
+file(READ "${CONFIG_FILE}" WITH_FOO)
+if(NOT FOO_PROMPT_AFTER STREQUAL FOO_PROMPT OR NOT WITH_FOO MATCHES "the original")
+    message(FATAL_ERROR "a refused FOO changed foo")
+endif()
+file(REMOVE "${APOGEE_WORK_DIR}/prompts/foo.txt" "${APOGEE_WORK_DIR}/schemas/foo-output.json")
+file(REMOVE_RECURSE "${APOGEE_WORK_DIR}/mcp/foo")
+expect_scaffold_refusal(agents "agent 'FOO' collides with existing 'foo'" FOO)
+expect_scaffold_refusal(mcp "MCP server 'FOO' collides with existing 'foo'" FOO)
+# Its own files gone, an existing entry is refused as existing.
+expect_scaffold_refusal(agents "agent 'foo' already exists; pass --force to replace it" foo)
+expect_scaffold_refusal(mcp "MCP server 'foo' already exists; pass --force to replace it" foo)
+file(WRITE "${CONFIG_FILE}" "${M46_BASE}")
+
+# A config-less home and a broken config: refused, nothing written.
+file(RENAME "${CONFIG_FILE}" "${CONFIG_FILE}.away")
+foreach(verb agents mcp)
+    scaffold_listing(listing_before)
+    apogee_run(1 ${verb} create plain)
+    last_stderr_line(last)
+    scaffold_listing(listing_after)
+    if(NOT last MATCHES "^apogee ${verb}: .*config init" OR NOT listing_after STREQUAL listing_before
+       OR EXISTS "${CONFIG_FILE}")
+        message(FATAL_ERROR "${verb} create in a config-less home wrote, or did not name "
+            "config init:\n${APOGEE_ERR}${listing_after}")
+    endif()
+endforeach()
+file(RENAME "${CONFIG_FILE}.away" "${CONFIG_FILE}")
+file(WRITE "${CONFIG_FILE}" "backends: [not, a, mapping]\n")
+foreach(verb agents mcp)
+    scaffold_listing(listing_before)
+    apogee_run(1 ${verb} create plain)
+    last_stderr_line(last)
+    scaffold_listing(listing_after)
+    if(NOT last MATCHES "^apogee ${verb}: " OR last MATCHES "written"
+       OR NOT listing_after STREQUAL listing_before)
+        message(FATAL_ERROR "${verb} create over a broken config wrote:\n${APOGEE_ERR}${listing_after}")
+    endif()
+endforeach()
+file(WRITE "${CONFIG_FILE}" "${M46_BASE}")
+
+# Guards: a plain name still creates both files and the entry, and a
+# register-only duplicate keeps its words.
+apogee_run(0 agents create plain)
+if(NOT EXISTS "${APOGEE_WORK_DIR}/prompts/plain.txt"
+   OR NOT EXISTS "${APOGEE_WORK_DIR}/schemas/plain-output.json")
+    message(FATAL_ERROR "agents create plain did not write its files")
+endif()
+apogee_run(0 mcp create echoer --command /bin/echo)
+apogee_run(1 mcp create echoer --command /bin/echo)
+last_stderr_line(last)
+if(NOT last STREQUAL "apogee mcp: updating config: MCP server 'echoer' already exists; pass --force to replace it")
+    message(FATAL_ERROR "a register-only duplicate changed its words:\n${APOGEE_ERR}")
+endif()
+file(REMOVE "${APOGEE_WORK_DIR}/prompts/plain.txt" "${APOGEE_WORK_DIR}/schemas/plain-output.json")
+file(WRITE "${CONFIG_FILE}" "${M46_BASE}")
+
 # --- vector and hybrid retrieval through the real binary ------------------
 # A mock embedder from config (a mock entry with an embedding_model) stands in
 # for a real one: free, deterministic, and -- the point -- a second one with a
@@ -499,13 +972,31 @@ endif()
 set(EXTRA_DIR "${APOGEE_WORK_DIR}/extra")
 file(MAKE_DIRECTORY "${EXTRA_DIR}")
 file(WRITE "${EXTRA_DIR}/added.md" "the zarquon widgets are also logged weekly.\n")
-apogee_run(0 embed ingest vecs "${EXTRA_DIR}/added.md" --retriever vector)
+apogee_run(0 embed ingest vecs "${EXTRA_DIR}/added.md" --retriever vector -q)
 if(NOT APOGEE_OUT MATCHES "1 vector\\(s\\) \\[mock-embed-b\\]")
     message(FATAL_ERROR "the partial re-ingest did not embed under mock-embed-b: ${APOGEE_OUT}")
 endif()
-if(NOT APOGEE_OUT MATCHES
-        "warning: 1 source\\(s\\) keep vectors from 'mock-embed-a' -- [^\n]* with 'mock-embed-b'")
-    message(FATAL_ERROR "the partial re-ingest did not warn naming both models: ${APOGEE_OUT}")
+# CLI-M58 (revising 57s's placement): the warning is a note, said once on
+# stderr in the house voice, and stdout is the outcome line alone.
+expect_equal("${APOGEE_OUT}" "1 file(s), 1 chunk(s), 1 vector(s) [mock-embed-b]"
+             "the partial re-ingest's stdout")
+if(NOT APOGEE_ERR MATCHES
+        "^apogee embed: warning: 1 source\\(s\\) keep vectors from 'mock-embed-a' -- [^\n]* with 'mock-embed-b'\n$")
+    message(FATAL_ERROR "the partial re-ingest did not warn naming both models, once, on stderr: "
+                        "${APOGEE_ERR}")
+endif()
+# On one pipe the note follows the outcome it is about: stderr is tied to
+# stdout, so the outcome is flushed before the note is written.
+execute_process(
+    COMMAND "${APOGEE_BIN}" embed ingest vecs "${EXTRA_DIR}/added.md" --retriever vector -q
+    RESULT_VARIABLE merged_code
+    OUTPUT_VARIABLE merged
+    ERROR_VARIABLE merged
+)
+if(NOT merged_code EQUAL 0 OR NOT merged MATCHES
+        "^1 file\\(s\\), 1 chunk\\(s\\), 1 vector\\(s\\) \\[mock-embed-b\\][^\n]*\napogee embed: warning: 1 source\\(s\\) keep vectors from 'mock-embed-a' -- ")
+    message(FATAL_ERROR "on one pipe the note did not follow the outcome (exit ${merged_code}):\n"
+                        "${merged}")
 endif()
 apogee_run(0 embed info vecs)
 if(APOGEE_OUT MATCHES "\\[mock-embed-b\\]" OR APOGEE_OUT MATCHES "\\[mock-embed-a\\]")
@@ -527,8 +1018,8 @@ endif()
 # Every source under mock-embed-b -- the rest in a second run -- and the
 # store is one space again, queried as a vector.
 apogee_run(0 embed ingest vecs "${CORPUS_DIR}" --retriever vector)
-if(APOGEE_OUT MATCHES "warning:")
-    message(FATAL_ERROR "re-ingesting the last sources still warned: ${APOGEE_OUT}")
+if(APOGEE_ERR MATCHES "warning:" OR APOGEE_OUT MATCHES "warning:")
+    message(FATAL_ERROR "re-ingesting the last sources still warned: ${APOGEE_OUT}${APOGEE_ERR}")
 endif()
 apogee_run(0 embed info vecs)
 if(NOT APOGEE_OUT MATCHES "\\[mock-embed-b\\]")
@@ -543,9 +1034,32 @@ endif()
 apogee_run(0 embed delete vecs --source added.md)
 apogee_run(0 config set-default-embedding embedder)
 apogee_run(0 embed ingest vecs "${CORPUS_DIR}")
-if(NOT APOGEE_OUT MATCHES "vector\\(s\\) \\[mock-embed-a\\]" OR APOGEE_OUT MATCHES "warning:")
-    message(FATAL_ERROR "re-ingesting under mock-embed-a did not bind it again: ${APOGEE_OUT}")
+if(NOT APOGEE_OUT MATCHES "vector\\(s\\) \\[mock-embed-a\\]" OR APOGEE_ERR MATCHES "warning:"
+   OR APOGEE_OUT MATCHES "warning:")
+    message(FATAL_ERROR "re-ingesting under mock-embed-a did not bind it again: "
+                        "${APOGEE_OUT}${APOGEE_ERR}")
 endif()
+
+# CLI-M58: under a paid embedder an auto ingest indexes for text search only
+# and says so -- one stderr note in the house voice, stdout the result. A mock
+# embedder is metered when its script says so (the generator mock's seam).
+file(WRITE "${APOGEE_WORK_DIR}/paid-embed.json" "{\"metered\": true}\n")
+apogee_run(0 config add-backend paidembed --type mock --embedding-model mock-embed-p
+           --model-path "${APOGEE_WORK_DIR}/paid-embed.json")
+apogee_run(0 config set-default-embedding paidembed)
+apogee_run(0 embed ingest paid "${CORPUS_DIR}" -q)
+if(NOT APOGEE_OUT MATCHES "^[0-9]+ file\\(s\\), [0-9]+ chunk\\(s\\)\n"
+   OR APOGEE_OUT MATCHES "vector\\(s\\)" OR APOGEE_OUT MATCHES "text search only")
+    message(FATAL_ERROR "a paid embedder's auto ingest did not keep stdout the result: ${APOGEE_OUT}")
+endif()
+if(NOT APOGEE_ERR MATCHES
+        "^apogee embed: indexed for text search only: 'mock-embed-p' is a paid embedder, and vectorising a whole collection through it takes --retriever vector \\(or a retriever: vector pin\\)\n$")
+    message(FATAL_ERROR "a paid embedder's auto ingest did not say its note once on stderr: "
+                        "${APOGEE_ERR}")
+endif()
+apogee_run(0 embed delete --yes -- paid)
+apogee_run(0 config set-default-embedding embedder)
+apogee_run(0 config delete-backend paidembed)
 
 # The same decision on a conversational surface, and the status line names it.
 apogee_run(0 complete -m mock -v --rag vecs --retriever vector "what does zarquon require?")
@@ -684,6 +1198,31 @@ apogee_run(0 config get tools.allowed_hosts)
 expect_equal("${APOGEE_OUT}" "" "no allowed hosts once the last is deleted")
 apogee_run(1 config delete-allowed-host 127.0.0.1)
 apogee_run(1 config add-allowed-host https://example.com/)
+
+# A pasted URL -- a hand edit, since no verb writes one -- allows nothing, and
+# `check` names the verb that removes it, which takes it as written: the file
+# is back to its bytes (CLI-M40). `check --fix` leaves it where it is (M11).
+# The entry is one word by the renderer's rule, bare here (CLI-M61).
+string(REPLACE "\"allowed_hosts\": []"
+    "\"allowed_hosts\": [\"https://not-a-host.example/path\"]" PASTED "${BEFORE_ALWAYS}")
+file(WRITE "${CONFIG_FILE}" "${PASTED}")
+apogee_run(0 check --fix)
+if(NOT APOGEE_OUT MATCHES "delete-allowed-host https://not-a-host\\.example/path")
+    message(FATAL_ERROR "check does not name the verb for a pasted URL:\n${APOGEE_OUT}")
+endif()
+file(READ "${CONFIG_FILE}" AFTER_CHECK)
+if(NOT AFTER_CHECK STREQUAL PASTED)
+    message(FATAL_ERROR "check --fix touched the config")
+endif()
+apogee_run(1 config delete-allowed-host https://typo.example/)
+apogee_run(0 config delete-allowed-host https://not-a-host.example/path)
+if(NOT APOGEE_OUT MATCHES "removed 'https://not-a-host\\.example/path' from tools\\.allowed_hosts")
+    message(FATAL_ERROR "delete-allowed-host did not say what it removed:\n${APOGEE_OUT}")
+endif()
+file(READ "${CONFIG_FILE}" AFTER_PASTED)
+if(NOT AFTER_PASTED STREQUAL BEFORE_ALWAYS)
+    message(FATAL_ERROR "delete-allowed-host did not remove the pasted URL as written")
+endif()
 
 # --- concurrent edits all land (55f) ---------------------------------------
 # Sixteen editors at once, each a process of its own, on the shipped template:
@@ -944,6 +1483,72 @@ file(READ "${TAILED_FILE}" TAILED_AFTER)
 if(NOT TAILED_AFTER MATCHES "^backends:   # my models\n" OR TAILED_AFTER MATCHES "\nbackends:")
     message(FATAL_ERROR "the add did not land under the commented header:\n${TAILED_AFTER}")
 endif()
+
+# --- CLI-M43: the gate's edits land, or say they did not --------------------
+# Ruby Psych's exact dump writes the host list compact, at its key's indent:
+# a website in it is revoked with exactly its line gone, and an add then a
+# delete gives back the bytes. A deny under a quoted `permissions` header,
+# which the loader would not read, is refused naming `config migrate`, and
+# the file is left as it was -- since CLI-M44 by the header's own spelling.
+set(PSYCH_FILE "${APOGEE_WORK_DIR}/psych/config.yaml")
+set(PSYCH_KEPT "---\nbackends:\n  m:\n    type: mock\n    model: m\nmodels:\n  default: m\ntools:\n  allowed_hosts:\n  - docs.python.org\n")
+file(WRITE "${PSYCH_FILE}" "${PSYCH_KEPT}  - example.com\n")
+apogee_run(0 --config "${PSYCH_FILE}" config delete-allowed-host example.com)
+file(READ "${PSYCH_FILE}" PSYCH_AFTER)
+if(NOT PSYCH_AFTER STREQUAL PSYCH_KEPT)
+    message(FATAL_ERROR "delete-allowed-host on Psych's dump did not take its line alone:\n"
+                        "${PSYCH_AFTER}")
+endif()
+apogee_run(0 --config "${PSYCH_FILE}" config add-allowed-host pypi.org)
+file(READ "${PSYCH_FILE}" PSYCH_AFTER)
+if(NOT PSYCH_AFTER STREQUAL "${PSYCH_KEPT}  - pypi.org\n")
+    message(FATAL_ERROR "add-allowed-host on Psych's dump did not add at the items' indent:\n"
+                        "${PSYCH_AFTER}")
+endif()
+apogee_run(0 --config "${PSYCH_FILE}" config delete-allowed-host pypi.org)
+file(READ "${PSYCH_FILE}" PSYCH_AFTER)
+if(NOT PSYCH_AFTER STREQUAL PSYCH_KEPT)
+    message(FATAL_ERROR "add then delete on Psych's dump did not give back its bytes:\n"
+                        "${PSYCH_AFTER}")
+endif()
+set(QUOTED_FILE "${APOGEE_WORK_DIR}/quoted/config.yaml")
+set(QUOTED_TEXT "backends:\n  m:\n    type: mock\n    model: m\n\"permissions\":\n  run_command: allow\n")
+file(WRITE "${QUOTED_FILE}" "${QUOTED_TEXT}")
+apogee_run(1 --config "${QUOTED_FILE}" config set-permission run_command deny)
+if(NOT APOGEE_ERR MATCHES "the key permissions is written" OR
+   NOT APOGEE_ERR MATCHES "apogee config migrate" OR APOGEE_OUT MATCHES "= deny")
+    message(FATAL_ERROR "a deny under a quoted header was not refused by name:\n"
+                        "stdout: ${APOGEE_OUT}\nstderr: ${APOGEE_ERR}")
+endif()
+file(READ "${QUOTED_FILE}" QUOTED_AFTER)
+if(NOT QUOTED_AFTER STREQUAL QUOTED_TEXT)
+    message(FATAL_ERROR "a refused set-permission changed the file:\n${QUOTED_AFTER}")
+endif()
+
+# --- CLI-M44: the YAML editor refuses, by name, the layouts it does not write
+# A 4-space YAML config, the form Go's yaml.v3 writes: an edit is refused
+# naming the indent and `config migrate`, never "not valid YAML", the bytes
+# as they were. Migrated, the same edit lands.
+set(FOUR_FILE "${APOGEE_WORK_DIR}/four/config.yaml")
+set(FOUR_TEXT "backends:\n    m:\n        type: mock\n        model: m\nmodels:\n    default: m\ntools:\n    allowed_hosts:\n        - docs.python.org\n")
+file(WRITE "${FOUR_FILE}" "${FOUR_TEXT}")
+apogee_run(1 --config "${FOUR_FILE}" config add-allowed-host pypi.org)
+if(NOT APOGEE_ERR MATCHES "indented 4 spaces, where the editor writes 2" OR
+   NOT APOGEE_ERR MATCHES "apogee config migrate" OR APOGEE_ERR MATCHES "not valid YAML" OR
+   APOGEE_OUT MATCHES "includes")
+    message(FATAL_ERROR "add-allowed-host on a 4-space file was not refused by its layout:\n"
+                        "stdout: ${APOGEE_OUT}\nstderr: ${APOGEE_ERR}")
+endif()
+file(READ "${FOUR_FILE}" FOUR_AFTER)
+if(NOT FOUR_AFTER STREQUAL FOUR_TEXT)
+    message(FATAL_ERROR "a refused add-allowed-host changed the file:\n${FOUR_AFTER}")
+endif()
+apogee_run(0 --config "${FOUR_FILE}" config migrate)
+set(FOUR_JSON "${APOGEE_WORK_DIR}/four/config.json")
+apogee_run(0 --config "${FOUR_JSON}" config add-allowed-host pypi.org)
+apogee_run(0 --config "${FOUR_JSON}" config get tools.allowed_hosts)
+string(REPLACE "\r\n" "\n" FOUR_LISTED "${APOGEE_OUT}")
+expect_equal("${FOUR_LISTED}" "docs.python.org\npypi.org" "the add once the file is migrated")
 
 # On JSONC: a multi-line prompt reads back with its newlines, and a
 # number-looking name, default and model stay text -- check names no

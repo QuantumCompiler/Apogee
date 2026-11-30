@@ -4,8 +4,12 @@
 
 #include <array>
 #include <stdexcept>
+#include <string>
 #include <system_error>
+#include <utility>
+#include <vector>
 
+#include "contracts/suggested_command.h"
 #include "operations/code_exec_server.h"
 #include "platform/child_process.h"
 #include "platform/platform.h"
@@ -36,15 +40,20 @@ constexpr std::array<McpPreset, 3> kPresets{{
                        "another MCP host (a desktop assistant, an editor)",
         .provides = "the read-only native tools: files, git, notes, document search, graph "
                     "navigation; the status reads: models_list, models_status, train_status, "
-                    "train_versions, check; and complete, where the config lists it under a "
-                    "local backend's mcp_serve",
+                    "train_versions, check; the graph and knowledge reads: list_graphs, "
+                    "graph_stats, graph_report, knowledge_list, knowledge_info, knowledge_query; "
+                    "complete, where the config lists it under a local backend's mcp_serve; and "
+                    "graph_update and collection_refresh, where it lists update under a named "
+                    "graph's or ingest under a local collection's",
         .server_name = "apogee",
         .try_tool = "list_notes",
         .try_arguments = "{}",
         .refusal = "'self' is Apogee's own tools, served for another MCP host: registered into "
                    "Apogee it would serve Apogee the tools it already has natively. Give "
-                   "another host its entry instead (apogee mcp presets)",
+                   "another host its entry instead",
         .note = "",
+        // 58c: a coding host's entry leaves out the tools that host has.
+        .coding_host_profile = "knowledge",
     },
     // 56d: Xcode's own tools, through the stdio bridge Xcode 26.3 and later
     // ship -- Apple's documented registration, `xcrun mcpbridge`.
@@ -80,6 +89,19 @@ constexpr std::array<McpPreset, 3> kPresets{{
 }
 
 }  // namespace
+
+std::string refusal_of(const McpPreset& preset) {
+    if (preset.refusal.empty()) {
+        return {};
+    }
+    return std::string{preset.refusal} + " (" + harness::printed_program() + " mcp presets)";
+}
+
+std::string no_mcp_servers() {
+    return "No MCP servers configured. See what Apogee ships ready to register: " +
+           harness::printed_program() +
+           " mcp presets -- or create one: " + harness::printed_program() + " mcp create <name>";
+}
 
 std::span<const McpPreset> mcp_presets() noexcept {
     return kPresets;
@@ -147,12 +169,12 @@ McpPresetResolution resolve_mcp_preset(const McpPreset& preset, const McpPresetH
     if (!std::filesystem::exists(registration.script, code)) {
         out.missing = registration.script.filename().string() + " is not seeded under " +
                       registration.script.parent_path().string();
-        out.remedy = "apogee check --fix";
+        out.remedy = harness::printed_program() + " check --fix";
         return out;
     }
     if (registration.interpreter.empty()) {
         out.missing = registration.missing;
-        out.remedy = "apogee train setup";
+        out.remedy = harness::printed_program() + " train setup";
     }
     return out;
 }
@@ -160,11 +182,12 @@ McpPresetResolution resolve_mcp_preset(const McpPreset& preset, const McpPresetH
 McpPresetResolution resolve_preset_for_create(std::string_view name, const McpPresetHost& host) {
     const McpPreset* preset = find_mcp_preset(name);
     if (preset == nullptr) {
-        throw std::runtime_error("no preset named '" + std::string{name} + "' (the presets: " +
-                                 names_listed() + " -- see: apogee mcp presets)");
+        throw std::runtime_error("no preset named '" + std::string{name} +
+                                 "' (the presets: " + names_listed() +
+                                 " -- see: " + harness::printed_program() + " mcp presets)");
     }
     if (!preset->refusal.empty()) {
-        throw std::runtime_error(std::string{preset->refusal});
+        throw std::runtime_error(refusal_of(*preset));
     }
     McpPresetResolution resolution = resolve_mcp_preset(*preset, host);
     if (!resolution.runnable()) {
@@ -178,6 +201,17 @@ McpPresetResolution resolve_preset_for_create(std::string_view name, const McpPr
 
 nlohmann::json mcp_host_entry(const McpPresetResolution& resolution) {
     return nlohmann::json{{"command", resolution.command}, {"args", resolution.args}};
+}
+
+nlohmann::json mcp_coding_host_entry(const McpPreset& preset,
+                                     const McpPresetResolution& resolution) {
+    if (preset.coding_host_profile.empty()) {
+        return nullptr;
+    }
+    std::vector<std::string> args = resolution.args;
+    args.emplace_back("--profile");
+    args.emplace_back(preset.coding_host_profile);
+    return nlohmann::json{{"command", resolution.command}, {"args", std::move(args)}};
 }
 
 std::string registered_xcode_server(const harness::Config& config) {
@@ -213,16 +247,24 @@ nlohmann::json mcp_presets_document(const McpPresetHost& host) {
             }
         }
         if (preset.refusal.empty()) {
-            row["register"] = "apogee mcp create " + std::string{preset.server_name} + " --from " +
-                              std::string{preset.name};
+            row["register"] =
+                harness::render({.verbs = {"mcp", "create"},
+                                 .parts = {harness::operand(std::string{preset.server_name}),
+                                           harness::option("--from", std::string{preset.name})}});
         } else {
-            row["refusal"] = preset.refusal;
+            row["refusal"] = refusal_of(preset);
         }
         if (!preset.note.empty()) {
             row["note"] = preset.note;
         }
         row["host_entry"] =
             nlohmann::json{{"name", preset.server_name}, {"server", mcp_host_entry(resolution)}};
+        // 58c: beside the full entry, never in its place (ADR 0006).
+        if (const nlohmann::json coding = mcp_coding_host_entry(preset, resolution);
+            !coding.is_null()) {
+            row["coding_host_entry"] =
+                nlohmann::json{{"name", preset.server_name}, {"server", coding}};
+        }
         data.push_back(std::move(row));
     }
     return nlohmann::json{{"object", "list"}, {"data", std::move(data)}};

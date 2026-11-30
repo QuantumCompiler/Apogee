@@ -11,6 +11,7 @@
 #include <system_error>
 
 #include "contracts/config_edit.h"
+#include "contracts/suggested_command.h"
 
 namespace apogee::training {
 namespace {
@@ -42,8 +43,10 @@ std::string percent_of(double score) {
 /// lost the lock to it say.
 std::string held_refusal(std::string_view id, const platform::PidLock::Holder& holder) {
     return "pipeline " + std::string{id} + " is " + pipeline_holder_text(holder) +
-           " -- it cannot be resumed while it runs; 'apogee train pipeline status " +
-           std::string{id} + "' shows how far it has got";
+           " -- it cannot be resumed while it runs; '" +
+           harness::render({.verbs = {"train", "pipeline", "status"},
+                            .parts = {harness::operand(std::string{id})}}) +
+           "' shows how far it has got";
 }
 
 /// The pipeline's lock for the whole run (57g): taken over from a dead
@@ -650,8 +653,8 @@ std::string resume_refusal(const PipelineRunManifest& existing) {
     // the cycle promoted, so its candidate was discarded (57h).
     if (is_cycle_pass(existing.pipeline_run_id)) {
         return "pipeline " + existing.pipeline_run_id +
-               " is a cycle pass, and its candidate was discarded -- 'apogee train cycle run' "
-               "runs the next pass";
+               " is a cycle pass, and its candidate was discarded -- '" +
+               harness::printed_program() + " train cycle run' runs the next pass";
     }
     return {};
 }

@@ -72,8 +72,13 @@ paths_of() {
         mod)
             # The Claude plugin's own tree: its manifest, hooks module and
             # layers, its contract, tests and checks, and the npm pins they
-            # run with.
+            # run with -- and the Claude Code plugin in its claude-code/.
             echo "lib/src/mod/"
+            # Read by the Claude Code plugin's check (2026-11-28, the mod's
+            # 2a): the repository's marketplace that serves it, and the
+            # release name its manifest's version is held to.
+            echo ".claude-plugin/marketplace.json"
+            echo "lib/release/VERSION"
             # This declaration.
             echo "lib/scripts/changed.sh"
             # Its pipeline's own definition.

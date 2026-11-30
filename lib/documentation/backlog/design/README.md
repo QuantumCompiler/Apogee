@@ -7,12 +7,12 @@ An item that needs an app or the CLI to change gets a sibling in that queue ([th
 ## Lifecycle
 
 1. A change is **discussed in chat** and gets a line on [ROADMAP.md](../../assistant/design/ROADMAP.md).
-2. Once specced, it gets **its own document here**, written as a ticket ([Document format](#document-format)): a kebab-case filename in its table's folder, listed in the index in build order. The same pass adds it to the [backlog overview](../README.md#keeping-this-page-true).
+2. Once specced, it gets **its own document here**, written as a ticket ([Document format](#document-format)): a kebab-case filename in its table's folder, listed in the index in build order. The same pass adds it to the [backlog overview](../README.md#keeping-this-page-true), and to its **The build order** at its step when it is in the release in progress.
 3. When an agent **takes** it, the document **is** the working spec:
-   - confirm scope with the user first (its **Open questions**);
-   - mark its row 🚧 and its ticket's header Status (🚧 In progress);
+   - mark it taken at once, before anything else, so no other session takes it meanwhile: its row 🚧 and its ticket's header Status (🚧 In progress), and its row in the [backlog overview](../README.md#keeping-this-page-true) with it (Status 🚧, listed under **Being built now**);
+   - confirm scope with the user (its **Open questions**);
    - build. One item at a time.
-4. When it **ships**, it is recorded in [MILESTONES.md](../../assistant/design/MILESTONES.md). The document and its row are **deleted**, and every item it gated has its index row and its ticket's header updated in the same pass: **Blocked by** loses the shipped id, **Status** turns 🟢 Ready when that was its last gate, and the shipped id leaves any **Blocks**. Its row leaves the [backlog overview](../README.md#keeping-this-page-true) too, with the counts, "can start today" and any "Waits on" it satisfied updated.
+4. When it **ships**, it is recorded in [MILESTONES.md](../../assistant/design/MILESTONES.md). The document and its row are **deleted**, and every item it gated has its index row and its ticket's header updated in the same pass: **Blocked by** loses the shipped id, **Status** turns 🟢 Ready when that was its last gate, and the shipped id leaves any **Blocks**. Its row leaves the [backlog overview](../README.md#keeping-this-page-true) too, with the counts, "can start today" and any "Waits on" it satisfied updated, and **The build order**'s steps worked out again (an item that waited only on it moves up).
 
 **The standing invariant:** every document here is pending work.
 
@@ -29,4 +29,4 @@ The ticket format ([the Apple apps' README → Document format](../darwin/README
 
 Build order: the topmost item whose gate is satisfied is the next one to build.
 
-**Track 1, the design prototype in React** (1a–1v) has shipped, complete in **v0.2.1** — in development on its branch, released when it merges into `stable`. Opened 2026-11-14 from that day's brainstorm (the user's idea and calls), it rebuilt the design in React and TypeScript with the production GUIs' layers, reading the CLI's own recorded output, built into one `lib/design/main.html` that opens with a double-click, and retired the old one-file prototype (frozen at `b375fac9`); its law is the design's [ADR 0001](../../adrs/design/react-design-prototype.md). Its story is [ROADMAP.md](../../assistant/design/ROADMAP.md), and each item's record is in [Milestone A](../../assistant/design/MILESTONES.md#milestone-a--the-design-prototype-in-react). No version table is open: nothing is planned after v0.2.1 yet.
+**Track 1, the design prototype in React** (1a–1v) has shipped, complete in [v0.2.1](https://github.com/QuantumCompiler/Apogee/releases/tag/v0.2.1), released 2026-11-26. Opened 2026-11-14 from that day's brainstorm (the user's idea and calls), it rebuilt the design in React and TypeScript with the production GUIs' layers, reading the CLI's own recorded output, built into one `lib/design/main.html` that opens with a double-click, and retired the old one-file prototype (frozen at `b375fac9`); its law is the design's [ADR 0001](../../adrs/design/react-design-prototype.md). Its story is [ROADMAP.md](../../assistant/design/ROADMAP.md), and each item's record is in [Milestone A](../../assistant/design/MILESTONES.md#milestone-a--the-design-prototype-in-react). No version table is open: nothing is planned after v0.2.1 yet.

@@ -427,6 +427,41 @@ TEST_CASE("the editor's refusals are the same in JSONC", "[config_edit][jsonc]")
                       Catch::Matchers::ContainsSubstring("not valid JSON"));
 }
 
+TEST_CASE("a JSONC host list loses an entry as written, or every spelling of a host",
+          "[config_edit][jsonc][hosts][CLI-M40]") {
+    using namespace apogee::harness;
+    std::string pasted{kJsonc};
+    const std::string listed = R"("allowed_hosts": ["docs.python.org"])";
+    REQUIRE(pasted.find(listed) != std::string::npos);
+    pasted.replace(pasted.find(listed), listed.size(),
+                   R"("allowed_hosts": ["docs.python.org", "https://not-a-host.example/path", )"
+                   R"("Example.COM.", "example.com"])");
+    const auto with = [&](std::string_view list) {
+        std::string expected{kJsonc};
+        expected.replace(expected.find(listed), listed.size(),
+                         std::string{R"("allowed_hosts": )"} + std::string{list});
+        return expected;
+    };
+    CHECK(remove_allowed_host(pasted, "https://not-a-host.example/path") ==
+          with(R"(["docs.python.org", "Example.COM.", "example.com"])"));
+    CHECK(remove_allowed_host(pasted, "example.com") ==
+          with(R"(["docs.python.org", "https://not-a-host.example/path"])"));
+    (void)parse_config(remove_allowed_host(pasted, "example.com"), "<edited>");
+    CHECK_THROWS_AS(remove_allowed_host(pasted, "https://typo.example/"), ConfigEditError);
+    CHECK_THROWS_AS(remove_allowed_host(pasted, "pypi.org"), ConfigEditError);
+    CHECK(remove_allowed_host(add_allowed_host(pasted, "pypi.org"), "pypi.org") == pasted);
+
+    // One host a line, with comments: both spellings go, every comment on
+    // the entries kept stays where it was.
+    constexpr std::string_view kLines =
+        "{\n  \"tools\": {\n    \"allowed_hosts\": [\n      \"docs.python.org\",  // the docs\n"
+        "      \"Example.COM.\",\n      // pypi for packages\n      \"pypi.org\",\n"
+        "      \"example.com\"  // again\n    ]\n  }\n}\n";
+    CHECK(remove_allowed_host(kLines, "example.com") ==
+          "{\n  \"tools\": {\n    \"allowed_hosts\": [\n      \"docs.python.org\",  // the docs\n"
+          "      // pypi for packages\n      \"pypi.org\"\n    ]\n  }\n}\n");
+}
+
 TEST_CASE("section names and format read JSONC", "[config_edit][jsonc]") {
     using namespace apogee::harness;
     CHECK(section_entry_names(kJsonc, "backends") == std::vector<std::string>{"claude", "local"});
@@ -539,6 +574,101 @@ TEST_CASE("rename_backend in a JSONC config: the key where it stands, every refe
     const apogee::harness::Config config = apogee::harness::parse_config(renamed, "renamed");
     CHECK(config.find_backend("gemma4-12b") != nullptr);
     CHECK(config.mcp_server_names() == std::vector<std::string>{"gemma"});
+}
+
+namespace {
+
+/// `kRenameJsonc` with every reference written in another case (CLI-M54),
+/// and the traps in other cases: a key that only begins with the name, an
+/// MCP server and a collection keyed like it.
+constexpr std::string_view kRenameMixedJsonc = R"({
+  // The backends.
+  "backends": {
+    // The local model, quantized.
+    "gemma": {  // the one we use
+      "type": "llamacpp",
+      "model_path": "/models/gemma.gguf"  // 12B
+    },
+    "GEMMA-old": {"type": "mock"},
+    "claude": {"type": "anthropic"}
+  },
+  "models": {
+    "default": "GEMMA",  // the chat
+    "default_utility": "Gemma",
+    "default_vision": "claude"
+  },
+  "suites": {
+    "duo": {"members": {"chat": "gEmMa", "utility": {"backend": "GEMMA", "window": 8192}}}
+  },
+  "embeddings": {
+    "GEMMA": {"backend": "Gemma", "rerank": "GEMMA", "graph": {"extract_backend": "Gemma"}}
+  },
+  "mcp_servers": {
+    "GEMMA": {"command": "/bin/echo"}
+  },
+  "training": {
+    "judge_backend": "GEMMA",
+    "cycle": {
+      "backend": "Gemma",
+      "sources": [{"type": "sessions", "log_consent": true, "backend": "GEMMA"}]
+    }
+  }
+}
+)";
+
+}  // namespace
+
+TEST_CASE("rename_backend in a JSONC config: every reference whatever its case, by any case",
+          "[config][jsonc][rename][CLI-M54]") {
+    std::string expected{kRenameMixedJsonc};
+    const auto swap = [&expected](std::string_view from, std::string_view to) {
+        const std::size_t at = expected.find(from);
+        REQUIRE(at != std::string::npos);
+        expected.replace(at, from.size(), to);
+    };
+    swap("\"gemma\": {  // the one we use", "\"gemma4-12b\": {  // the one we use");
+    swap("\"default\": \"GEMMA\",", "\"default\": \"gemma4-12b\",");
+    swap("\"default_utility\": \"Gemma\"", "\"default_utility\": \"gemma4-12b\"");
+    swap("{\"chat\": \"gEmMa\", \"utility\": {\"backend\": \"GEMMA\"",
+         "{\"chat\": \"gemma4-12b\", \"utility\": {\"backend\": \"gemma4-12b\"");
+    swap(
+        "{\"backend\": \"Gemma\", \"rerank\": \"GEMMA\", \"graph\": {\"extract_backend\": "
+        "\"Gemma\"}}",
+        "{\"backend\": \"gemma4-12b\", \"rerank\": \"gemma4-12b\", \"graph\": "
+        "{\"extract_backend\": \"gemma4-12b\"}}");
+    swap("\"judge_backend\": \"GEMMA\"", "\"judge_backend\": \"gemma4-12b\"");
+    swap("\"backend\": \"Gemma\",\n      \"sources\"",
+         "\"backend\": \"gemma4-12b\",\n      \"sources\"");
+    swap("\"log_consent\": true, \"backend\": \"GEMMA\"}",
+         "\"log_consent\": true, \"backend\": \"gemma4-12b\"}");
+    for (const std::string_view old_name : {"gemma", "GEMMA", "Gemma"}) {
+        CAPTURE(old_name);
+        const std::string renamed =
+            apogee::harness::rename_backend(kRenameMixedJsonc, old_name, "gemma4-12b");
+        CHECK(renamed == expected);
+        const apogee::harness::Config config = apogee::harness::parse_config(renamed, "renamed");
+        CHECK(config.find_backend("gemma4-12b") != nullptr);
+        CHECK(config.find_backend("GEMMA-old") != nullptr);
+        CHECK(config.mcp_server_names() == std::vector<std::string>{"GEMMA"});
+    }
+    // A case variant to a change of case is the backend's own name.
+    std::string recased;
+    REQUIRE_NOTHROW(recased = apogee::harness::rename_backend(kRenameMixedJsonc, "GEMMA", "Gemma"));
+    CHECK(recased.find("\"Gemma\": {  // the one we use") != std::string::npos);
+    CHECK(apogee::harness::parse_config(recased, "recased").models.default_backend == "Gemma");
+    // The exact spelling's golden is untouched.
+    CHECK(apogee::harness::rename_backend(kRenameJsonc, "GEMMA", "gemma4-12b") ==
+          apogee::harness::rename_backend(kRenameJsonc, "gemma", "gemma4-12b"));
+}
+
+TEST_CASE("rename_backend in a JSONC config leaves a rerank's off and on",
+          "[config][jsonc][rename][CLI-M54]") {
+    constexpr std::string_view kText =
+        "{\n  \"backends\": {\"OFF\": {\"type\": \"mock\"}},\n"
+        "  \"embeddings\": {\"a\": {\"rerank\": \"off\"}, \"b\": {\"rerank\": \"Off\"}}\n}\n";
+    CHECK(apogee::harness::rename_backend(kText, "off", "judge") ==
+          "{\n  \"backends\": {\"judge\": {\"type\": \"mock\"}},\n"
+          "  \"embeddings\": {\"a\": {\"rerank\": \"off\"}, \"b\": {\"rerank\": \"judge\"}}\n}\n");
 }
 
 // --- 55f: names, lists and hashes, in JSONC as in YAML ------------------------
@@ -784,4 +914,49 @@ TEST_CASE("every set and delete on an odd JSONC name names rename-backend, never
     }
     // A name the rule takes, absent, is simply not there.
     CHECK_THROWS_WITH(delete_backend(kOdd, "absent"), "backend 'absent' not found in config");
+}
+
+TEST_CASE("a symphony name the bridge would quote is refused at add and by name at delete",
+          "[config_edit][jsonc][M53][names]") {
+    // CLI-M53: the symphony branch takes 55f's add rule on both paths and
+    // 57e's refusal by name. Before it, `-y` added into an existing section
+    // was written plain, read back as the JSON key "-y", bridged quoted on the
+    // next edit, and never found again.
+    using namespace apogee::harness;
+    SymphonySpec spec;
+    SymphonyStage stage;
+    stage.name = "s";
+    stage.role = "chat";
+    stage.prompt = "Echo: {{input}}";
+    spec.stages.push_back(stage);
+    const std::string with = append_symphony(kJsonc, "first", spec, false);
+    for (const std::string_view name : {"-y", "-", "--x"}) {
+        INFO(name);
+        const std::string added = "symphony name '" + std::string{name} +
+                                  "' is not one both config formats can edit -- a name is "
+                                  "letters, digits, '_', '-', '.' and '/', first neither '-' nor "
+                                  "'.', and not null";
+        CHECK_THROWS_WITH(append_symphony(kJsonc, name, spec, false), added);
+        CHECK_THROWS_WITH(append_symphony(with, name, spec, false), added);
+    }
+
+    // A "-x" a person wrote, or an older binary did: still loaded, but every
+    // write and the delete refuse it by name, never "not found".
+    std::string odd = with;
+    odd.replace(odd.find("\"first\": {"), 0,
+                "\"-x\": {\"stages\": [{\"name\": \"s\", \"role\": \"chat\", \"prompt\": "
+                "\"Hand: {{input}}\"}]},\n    ");
+    REQUIRE(parse_config(odd, "<t>").find_symphony("-x") != nullptr);
+    const std::string named =
+        "symphony '-x' is not one both config formats can edit -- a name "
+        "is letters, digits, '_', '-', '.' and '/', first neither '-' nor "
+        "'.', and not null";
+    CHECK_THROWS_WITH(delete_symphony(odd, "-x"), named);
+    CHECK_THROWS_WITH(append_symphony(odd, "-x", spec, true),
+                      Catch::Matchers::StartsWith("symphony name '-x' is not one both config "
+                                                  "formats can edit -- "));
+    // An absent plain name keeps its own words, and a plain name's append and
+    // delete stay exact inverses (guards).
+    CHECK_THROWS_WITH(delete_symphony(odd, "nope"), "symphony 'nope' not found in config");
+    CHECK(delete_symphony(append_symphony(with, "duo", spec, false), "duo") == with);
 }

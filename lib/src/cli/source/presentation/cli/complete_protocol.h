@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <optional>
@@ -142,6 +143,11 @@ struct Completion {
 /// them: `models convert <model> --from <TAB>` offers that model's ids.
 struct CompletionContext {
     const harness::Config* config = nullptr;
+    /// The file `config` was loaded from -- empty when none was, a config
+    /// that would not load among them -- for a kind that asks of it as its
+    /// verb asks: `--mcp-serve`'s, judging the entry an edit would leave and
+    /// building the one provider it names with the install's keys (CLI-M64).
+    std::filesystem::path config_path{};
     /// The positionals given so far to the command in play, in order.
     std::vector<std::string> positionals;
     /// The value each flag was given, by the spelling used -- the last one
@@ -152,6 +158,16 @@ struct CompletionContext {
     /// offers only what a session registers (`OFFERED_TOOL`). The platform's
     /// answer by default; a test sets it to see either side on any host.
     bool child_processes = platform::supports_child_processes();
+    /// The subcommands the walk descended into, in order, each by its name
+    /// (`task`, `run`): which verb the line is for, for a kind whose offer
+    /// differs between verbs -- `complete`'s suite pin, fixed for its one
+    /// run, which a session verb's `/suite` can move (CLI-M36). Empty at the
+    /// top level and on a session's own line.
+    std::vector<std::string> command{};
+    /// The line reached `--`: every word after it is a positional, so a name
+    /// starting with a dash is read as a name there and nowhere else -- what
+    /// a kind offering such names asks before it offers one (CLI-M45).
+    bool options_ended = false;
 };
 
 /// The names of one kind that exist now.
@@ -191,10 +207,13 @@ inline constexpr const char* kCompletionProtocolVar = "APOGEE_COMPLETION_PROTOCO
 /// whole protocol is testable without a config file or a parser.
 ///
 /// Names come from `sources`; without one, a name kind says what it wants, as
-/// free text does.
+/// free text does. `config_path` is the file `config` was loaded from, for
+/// the kinds that ask of it (`CompletionContext::config_path`); empty, none
+/// is read.
 [[nodiscard]] Completion complete_words(const CompletionRequest& request,
                                         const harness::Config& config, const CommandSpec& root,
-                                        const CompletionSources& sources = {});
+                                        const CompletionSources& sources = {},
+                                        const std::filesystem::path& config_path = {});
 
 /// `complete_words(...).candidates`.
 [[nodiscard]] std::vector<std::string> completion_candidates(const CompletionRequest& request,

@@ -15,6 +15,7 @@
 #include "cli/tui_child.h"
 #include "cli/tui_common.h"
 #include "contracts/layout.h"
+#include "contracts/suggested_command.h"
 #include "operations/dataset_core.h"
 #include "operations/training_reads.h"
 #include "training/datasets.h"
@@ -144,7 +145,7 @@ tui::ListOptions train_view_options(const RootContext& context,
             .prefill = [prefill](const tui::ListRow& /*row*/) { return prefill; },
             .confirm =
                 [spend](const tui::ListRow& /*row*/, const std::string& line) {
-                    return "Start 'apogee train " + line + "'? " + spend;
+                    return "Start '" + typed_command("train", line) + "'? " + spend;
                 },
             .here = true};
     };
@@ -160,10 +161,10 @@ tui::ListOptions train_view_options(const RootContext& context,
             .label = "cycle",
             .confirm =
                 [](const tui::ListRow& /*row*/) {
-                    return std::string{
-                        "Run the training cycle once ('apogee train cycle run')? It "
-                        "trains, gates and may promote -- this machine is held until "
-                        "it ends"};
+                    return std::string{"Run the training cycle once ('" +
+                                       harness::printed_program() +
+                                       " train cycle run')? It trains, gates and may promote -- "
+                                       "this machine is held until it ends"};
                 },
             .run =
                 [&context, progress, binary](const tui::ListRow& /*row*/) {
@@ -185,16 +186,18 @@ tui::ListOptions train_view_options(const RootContext& context,
             .confirm =
                 [version_of](const tui::ListRow& row) {
                     const std::string backend = version_of(row).value_or(VersionRow{}).backend;
-                    return "Roll " + backend +
-                           " back to its previous version ('apogee train "
-                           "rollback " +
-                           backend + "')?";
+                    return "Roll " + backend + " back to its previous version ('" +
+                           harness::render({.verbs = {"train", "rollback"},
+                                            .parts = {harness::operand(backend)}}) +
+                           "')?";
                 },
             .run =
                 [&context, binary, version_of](const tui::ListRow& row) {
-                    return child_answer(
-                        context, binary,
-                        {"train", "rollback", version_of(row).value_or(VersionRow{}).backend});
+                    // The backend after `--`, so a dash-led name is the
+                    // verb's operand (CLI-M51).
+                    return child_answer(context, binary,
+                                        {"train", "rollback", "--",
+                                         version_of(row).value_or(VersionRow{}).backend});
                 }}};
     return options;
 }
@@ -254,7 +257,7 @@ tui::ListOptions datasets_view_options(const RootContext& context,
             .prefill = [prefill](const tui::ListRow& /*row*/) { return prefill; },
             .confirm =
                 [spend](const tui::ListRow& /*row*/, const std::string& line) {
-                    return "Start 'apogee datasets " + line + "'? " + spend;
+                    return "Start '" + typed_command("datasets", line) + "'? " + spend;
                 },
             .here = true};
     };
@@ -270,13 +273,18 @@ tui::ListOptions datasets_view_options(const RootContext& context,
                         .label = "delete",
                         .confirm =
                             [](const tui::ListRow& row) {
-                                return "Delete dataset " + row.key + " ('apogee datasets delete " +
-                                       row.key + "')?";
+                                return "Delete dataset " + row.key + " ('" +
+                                       harness::render({.verbs = {"datasets", "delete"},
+                                                        .parts = {harness::operand(row.key)}}) +
+                                       "')?";
                             },
                         .run =
                             [&context, binary](const tui::ListRow& row) {
+                                // Options, then `--`, then the name: a
+                                // dash-led name is the verb's operand
+                                // (CLI-M51).
                                 return child_answer(context, binary,
-                                                    {"datasets", "delete", row.key, "--yes"});
+                                                    {"datasets", "delete", "--yes", "--", row.key});
                             }}};
     return options;
 }

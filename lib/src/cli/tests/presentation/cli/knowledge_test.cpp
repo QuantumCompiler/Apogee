@@ -784,18 +784,152 @@ TEST_CASE(
 
     REQUIRE(fixture.run({"knowledge", "reindex"}, &out, &err) == 0);
     INFO(err);
-    CHECK(out.find("Note: 2 of 3 record(s) in \"knowledge\" have no vectors") != std::string::npos);
-    CHECK(out.find("Reindexed 3 record(s) in \"knowledge\" [mock-space]") != std::string::npos);
+    // The mixed collection's note is one stderr line, the two joined, and
+    // stdout is the outcome alone (CLI-M58).
+    CHECK(out == "Reindexed 3 record(s) in \"knowledge\" [mock-space]\n");
+    CHECK(err ==
+          "apogee knowledge: note: 2 of 3 record(s) in \"knowledge\" have no vectors (captured "
+          "lexically) -- reindexing embeds every record, including those; pass an id to reindex "
+          "just one.\n");
     const Store store = fixture.store();
     CHECK(store.vectorless_count() == 0);
     CHECK(store.chunks().embedding_model().model == "mock-space");
     CHECK(store.chunks().stats().lexical_only == 0);
     CHECK(bytes(store.get(first)->raw_ref) == archive);
     // One record, no note; an unknown one refused; a bad -m refused.
-    REQUIRE(fixture.run({"knowledge", "reindex", first}, &out) == 0);
+    REQUIRE(fixture.run({"knowledge", "reindex", first}, &out, &err) == 0);
     CHECK(out.find("Reindexed 1 record(s)") != std::string::npos);
     CHECK(out.find("Note:") == std::string::npos);
+    CHECK(err.find("note:") == std::string::npos);
     CHECK(fixture.run({"knowledge", "reindex", "kr-nope"}, &out, &err) == 1);
     CHECK(err.find("no record 'kr-nope'") != std::string::npos);
     CHECK(fixture.run({"knowledge", "reindex", "-m", "nope"}, &out, &err) == 1);
+}
+
+TEST_CASE(
+    "under a paid embedder an auto capture says it indexed for text search only on stderr, while "
+    "--json carries the note and --dry-run predicts it",
+    "[commands][knowledge][notes][M58]") {
+    // CLI-M58: the real capture wrote the paid-embedder note on stdout,
+    // beside its notes on stderr. A mock embedder is metered when its script
+    // says so -- the seam the factory honours for a generator mock.
+    const Fixture fixture;
+    write(fixture.home.path() / "paid-embed.json", R"({"metered": true})");
+    {
+        std::string config = bytes(fixture.config_path);
+        const std::string models = "models:\n  default: clerk\n";
+        REQUIRE(config.starts_with(models));
+        config = models + "  default_embedding: paidembed\n" + config.substr(models.size()) +
+                 "  paidembed:\n    type: mock\n    embedding_model: mock-paid\n    model_path: " +
+                 (fixture.home.path() / "paid-embed.json").string() + "\n";
+        write(fixture.config_path, config);
+    }
+    const std::string note =
+        "indexed for text search only: 'mock-paid' is a paid embedder, and vectorising a whole "
+        "collection through it takes --retriever vector (or a retriever: vector pin)";
+    std::string out;
+    std::string err;
+    REQUIRE(fixture.run({"knowledge", "capture", "one"}, &out, &err) == 0);
+    INFO(out << err);
+    CHECK(out.find("indexed for text search only") == std::string::npos);
+    CHECK(out.find("(retriever: lexical) -- searchable by text; no vector written") !=
+          std::string::npos);
+    CHECK(err.find("apogee knowledge: " + note + "\n") != std::string::npos);
+
+    // The JSON face carries it as a field, one document as before.
+    REQUIRE(fixture.run({"knowledge", "capture", "--json", "two"}, &out, &err) == 0);
+    const nlohmann::json json = nlohmann::json::parse(out);
+    CHECK(json.at("note") == note);
+    CHECK(err.find("indexed for text search only") == std::string::npos);
+
+    // A dry run's prediction keeps it on stdout.
+    REQUIRE(fixture.run({"knowledge", "capture", "--dry-run", "three"}, &out, &err) == 0);
+    CHECK(out.find("(retriever: lexical)\n" + note + "\n") != std::string::npos);
+    CHECK(err.find("indexed for text search only") == std::string::npos);
+}
+
+TEST_CASE("a capture into a new collection the config cannot hold is refused before the clerk",
+          "[commands][knowledge][M46]") {
+    // CLI-M46: the record, the raw archive and the store were written, then
+    // the config refused the name and the capture exited 0.
+    const Fixture fixture;
+    const Footprint before = fixture.footprint();
+    std::string out;
+    std::string err;
+    CHECK(fixture.run({"knowledge", "capture", "--db", "kn x", "Ada: drop it? Bob: yes"}, &out,
+                      &err) == 1);
+    const std::string last = err.substr(err.rfind('\n', err.size() - 2) + 1);
+    CHECK(last.starts_with("apogee knowledge: "));
+    CHECK(last.find("a name is letters, digits") != std::string::npos);
+    CHECK(last.find("nothing was written") != std::string::npos);
+    CHECK_FALSE(std::filesystem::exists(fixture.collection("kn x")));
+    CHECK(fixture.footprint() == before);
+}
+
+TEST_CASE("a capture into a knowledge.db the config cannot register is written, and said once",
+          "[commands][knowledge][M46]") {
+    // A hand-set `knowledge.db: team notes` is a name the config refers to:
+    // not new, so the record is stored and one note says what it lacks.
+    const Fixture fixture{"knowledge:\n  db: team notes\n"};
+    const std::string config_before = bytes(fixture.config_path);
+    std::string out;
+    std::string err;
+    REQUIRE(fixture.run({"knowledge", "capture", "Ada: drop it? Bob: yes"}, &out, &err) == 0);
+    CHECK(std::filesystem::exists(fixture.collection("team notes")));
+    CHECK(err.find("apogee knowledge: 'team notes' cannot be registered in the config") !=
+          std::string::npos);
+    CHECK(std::count(err.begin(), err.end(), '\n') == 1);
+    CHECK(out.find("cannot be registered") == std::string::npos);
+    CHECK(out.find("registered '") == std::string::npos);
+    CHECK(bytes(fixture.config_path) == config_before);
+}
+
+TEST_CASE(
+    "knowledge query --output-format json is --json's answer as one document, its collection named",
+    "[commands][knowledge][query][58b]") {
+    // 58b: `mcp serve`'s knowledge_query serves this document, so the read
+    // has its twin on the command line first, as list and info do (37c).
+    const Fixture fixture;
+    {
+        Store store = fixture.store();
+        Record shipped;
+        shipped.id = "kr-20260913T120010Z-00000a";
+        shipped.intent = "the cancel control was removed after testing";
+        shipped.decision = "remove it";
+        shipped.status = "shipped";
+        shipped.discipline = "eng";
+        shipped.timestamp = "2026-09-13T12:00:10.000000Z";
+        store.put(shipped, {}, "raw");
+    }
+    std::string out;
+    std::string err;
+    REQUIRE(fixture.run({"knowledge", "query", "cancel", "--output-format", "json"}, &out, &err) ==
+            0);
+    INFO(out << err);
+    // One line, the one encoder every read writes through.
+    CHECK(out.find('\n') == out.size() - 1);
+    nlohmann::json document = nlohmann::json::parse(out);
+    CHECK(document["object"] == "knowledge.query");
+    CHECK(document["db"] == "knowledge");
+    CHECK(document["retriever"] == "lexical");
+    REQUIRE(document["records"].size() == 1);
+    CHECK(document["records"][0]["record"]["id"] == "kr-20260913T120010Z-00000a");
+
+    // The facts --json prints, whole: the document is that object, named.
+    std::string pretty;
+    REQUIRE(fixture.run({"knowledge", "query", "cancel", "--json"}, &pretty, &err) == 0);
+    document.erase("object");
+    document.erase("db");
+    CHECK(document == nlohmann::json::parse(pretty));
+
+    // The text is unchanged, and a refusal is the command's own.
+    REQUIRE(fixture.run({"knowledge", "query", "cancel"}, &out, &err) == 0);
+    CHECK(out.starts_with("Top 1 result(s) for \"cancel\" in \"knowledge\" [lexical]:"));
+    CHECK(fixture.run({"knowledge", "query", "cancel", "--db", "nope", "--output-format", "json"},
+                      &out, &err) == 1);
+    CHECK(out.empty());
+    CHECK(err.find("no knowledge collection named 'nope'") != std::string::npos);
+    REQUIRE(fixture.run({"__complete", "knowledge", "query", "--output-format", ""}, &out, &err) ==
+            0);
+    CHECK(out == "text\njson\n");
 }

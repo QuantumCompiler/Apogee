@@ -6,7 +6,7 @@ The architecture reference for the Claude plugin. The contributor entry point is
 
 ## Layout
 
-As built by the scaffold (1a, 2026-11-21) and grown by the tools, slash commands and status line (1b, 2026-11-21), the pane (1c, 2026-11-21) and the pipeline (1d, 2026-11-21; [MILESTONES](MILESTONES.md#milestone-a--the-mod-is-born)), per [ADR 0001](../../adrs/mod/layer-enforcement.md) (four layers, dependencies down; a package is a folder `src/<layer>/<package>/`, its tests at `tests/<layer>/<package>/`):
+As built by the scaffold (1a, 2026-11-21) and grown by the tools, slash commands and status line (1b, 2026-11-21), the pane (1c, 2026-11-21) and the pipeline (1d, 2026-11-21; [MILESTONES](MILESTONES.md#milestone-a--the-mod-is-born)), with the Claude Code plugin beside them (2a, 2026-11-28; [below](#the-claude-code-plugin-2a)) and the graphs and knowledge records in the commands and the pane (2b, 2026-11-28; [below](#graphs-and-knowledge-records-2b)), per [ADR 0001](../../adrs/mod/layer-enforcement.md) (four layers, dependencies down; a package is a folder `src/<layer>/<package>/`, its tests at `tests/<layer>/<package>/`):
 
 ```
 lib/src/mod/
@@ -16,18 +16,28 @@ lib/src/mod/
   hooks/register.tsx                  the composition root: every on(...) (session.start, command.run for
                                       /apogee, ui.render for the pane, tool.run for mcp__apogee__*), the options
                                       read once, $ handed down
+  claude-code/                        the Claude Code plugin (2a), static files outside the layers: no hooks
+                                      module, no build, never in the zip (below)
+    .claude-plugin/plugin.json        its manifest: name apogee, version lib/release/VERSION's
+    .mcp.json                         its one server: apogee mcp serve --profile knowledge, the apogee on PATH
+    skills/apogee/SKILL.md            when to reach for Apogee: the situations, each with its tools
+    dev/                              the dev variant: the same plugin naming apogee-dev, beside its own
+                                      marketplace (apogee-dev); its skill a copy, held byte for byte
   types/index.d.ts                    the contract: the $.state values (apogee.binary, .tools, .jobs, .status,
                                       .pane) and the document shapes the pane keeps
   src/infrastructure/discovery/       finding the binary: candidates, locate, the install hints
   src/infrastructure/runner/          the process runner: runBinary (process.run), superviseBinary (process.spawn)
   src/infrastructure/timer/           $.clock wrapped: now, after, every
   src/data/documents/                 the documents, tolerant: check, models list|status, train status, train
-                                      versions, the MCP server's frames, config get's one value
+                                      versions, graph list (graphs.ts), knowledge list|query (knowledge.ts),
+                                      the MCP server's frames, config get's one value
   src/data/state/                     the atoms: binary (binary-1), tools (tools-2), jobs (jobs-1), status (status-1),
-                                      pane (pane-1)
+                                      pane (pane-2)
   src/business/binary/                findBinary: the answer kept, the absence said once a session
-  src/business/client/                the session's binary; readDocument, a command's document through the runner
-  src/business/commands/              the /apogee set: plan (argv per word), reads, the confirmed actions
+  src/business/client/                the session's binary; readDocument, a command's document through the runner;
+                                      isOlderBinary, a read the binary's parser refused (exit status 106 or 109)
+  src/business/commands/              the /apogee set: plan (argv per word, the knowledge query's question after --),
+                                      reads, the confirmed actions
   src/business/served/                apogee mcp serve, one exchange a run: listServed, callServed
   src/business/surfaces/              what the session start offers: the served tools, apogee_complete's offer;
                                       keepRegistered, what the engine took
@@ -37,11 +47,12 @@ lib/src/mod/
                                       from its start, begun from a timer), the lost jobs
   src/business/status/                the status line's reads and its poll
   src/business/pane/                  the pane's reads (serialized, kept), its visibility-scoped poll, and what it
-                                      offers: Promote's runs and backends, Roll back's ledgers
+                                      offers: Promote's runs and backends, Roll back's ledgers, the newest records
   src/presentation/notices/           the not-installed toast
   src/presentation/session/           the session start, in order
-  src/presentation/commands/          /apogee: registered, its documents formatted; confirm.ts, the one shown-command
-                                      confirmation, shared with the pane
+  src/presentation/commands/          /apogee: registered, its documents formatted (a graph's and a record's words
+                                      shared with the pane), an older binary said with its update; confirm.ts,
+                                      the one shown-command confirmation, shared with the pane
   src/presentation/tools/             the served tools, apogee_complete and apogee_job: registered, answered
   src/presentation/status/            the status line's words
   src/presentation/pane/              the pane: opened and looked at (open.ts), its words (words.ts), its drawing
@@ -52,6 +63,8 @@ lib/src/mod/
                                       recorded.ts (recorded documents), handmade.ts (hand-made ones)
   tests/<layer>/<package>/*.test.ts   claude plugin test's hermetic tests
   tests/architecture/layering/        the layering check (check.mjs) and its planted violations, run by node
+  tests/claude-code/                  the Claude Code plugin's check, run by node (plugin.test.mjs), over
+                                      recorded/: mcp serve --profile knowledge's listings, mcp presets' self row
   tests/pipeline/                     the pipeline's proofs, run by node: changed.test.mjs (changed.sh mod),
                                       workflow.test.mjs (mod.yml parsed and held to its shape, its gate and
                                       install steps run), package.test.mjs (the zip read back by unzip),
@@ -62,6 +75,8 @@ lib/src/mod/
   package.json, package-lock.json     the checks' toolchain: typescript 6.0.3 and the npm scripts
   tsconfig.json                       the API header's options; includes vendor/claude-code, hooks, src, types, tests
 ```
+
+Outside this folder, at the repository's root, `.claude-plugin/marketplace.json` is the marketplace that serves the Claude Code plugin.
 
 Not in git: `node_modules/`; `build/`, where `npm run package` writes the zip; and `.claude-plugin/types/`, the declarations the engine lays beside the mod each time it loads it from a folder. The mod's tsconfig never includes that folder, so a loaded mod's two copies do not collide.
 
@@ -84,7 +99,7 @@ Set up at `session.start`, awaited, after discovery: `/apogee` is registered wha
 
 | Tool | What answers it |
 |---|---|
-| Every tool `apogee mcp serve` lists but `complete` (22 since the CLI's 54a, in v0.2.1: the native reads and the five status reads), by its own name, description and schema | One run of `<binary> mcp serve` a call: the handshake (`initialize`, `notifications/initialized`) and one `tools/call` on its stdin, the reply read back from its stdout (the CLI's own client's way, `lib/src/cli/tests/scripts/py/mcp_serve_client.py`), within 120 s. The server's error result is the call's error, in its words. |
+| Every tool `apogee mcp serve` lists but `complete` (22 since the CLI's 54a, in v0.2.1: the native reads and the five status reads; 28 since its 58b, the six graph and knowledge reads after them), by its own name, description and schema | One run of `<binary> mcp serve` a call: the handshake (`initialize`, `notifications/initialized`) and one `tools/call` on its stdin, the reply read back from its stdout (the CLI's own client's way, `lib/src/cli/tests/scripts/py/mcp_serve_client.py`), within 120 s. The server's error result is the call's error, in its words. |
 | `apogee_complete` (`prompt`, `backend`, `max_tokens`), offered only for a local, unmetered backend and saying so | Where the listing names the served `complete` (the person's config lists it under a backend's `mcp_serve:`): that tool, its backends its schema's `enum`, each at the bound the server's description says (`<name> (at most N tokens)`; the schema's `maximum` is only the widest), a bound left out never sent so the server holds each backend to its own. Otherwise the configured `llamacpp` and `mlx` backends of `models list` that chat (no `kind`, or `chat` or `vision`), only where `models status` names no active suite and a utility model that is unset or local and unmetered (the one-shot calls those, the served `complete` never does). Each is held to 1024 tokens a call, or its entry's own `max_tokens` when lower (`config get backends.<name>.max_tokens`): `<binary> complete -m <backend> -n <bound> --rag "" -- <prompt>` (retrieval off as the served complete has it; the prompt after `--`). A call runs within ten minutes on either path. With neither, it is not registered and `/apogee` says why. |
 | `apogee_job` (`id`) | The job kept in `apogee.jobs`: still running and for how long, its answer or what it printed, why it failed, or lost (a copy of the mod that is gone left it running). Runs nothing. |
 
@@ -98,6 +113,8 @@ The listing is read once a session start (10 s); the names the mod registered ar
 | `/apogee check` | `check --output-format json` | every row by section with its status and remedy, and the counts (the report is read whatever the exit status) |
 | `/apogee models` | `models list --output-format json` | each backend and stored model by section, with its type, model, state and note |
 | `/apogee train status` | `train status --output-format json` | what runs, the newest pipeline, the cycle, each active version, the recent runs |
+| `/apogee graphs` (or `graph list`) | `graph list --output-format json` | every graph, a line each: its name, kind (`named` or `collection`) and size, or `not built`, or `unreadable: <why>`, and its last build (2b, [below](#graphs-and-knowledge-records-2b)) |
+| `/apogee knowledge <question>` | `knowledge query --top-k 5 --rerank off --output-format json -- <question>` | the collection, the question and the retriever that ran, the search's notes, then the records best first: id, branch, discipline, capture time and score, the why and the decision under each (2b) |
 | `/apogee promote <run> --as <backend>` | `train promote <run> --as <backend>`, after the yes | what it printed, or its status and last words |
 | `/apogee rollback <backend>` | `train rollback <backend>`, after the yes | the same |
 | `/apogee pane` | nothing itself: opens the pane (below), which reads | `Apogee's pane is open.`, or why it is not drawn yet or could not be opened |
@@ -120,21 +137,79 @@ A field a document lacked is said under what is shown. Promote and rollback ask 
 | Backends and models | `models status`, `models list` | the roles, `field: value`; the rows by section (`backend · type · model · state`, an MLX row's kind beside its type), each note under its row |
 | Training | `train status` | what runs, the newest pipeline, the cycle (the lines `/apogee train status` says: a history it could not read as `Cycle: history unreadable -- <path>: <reason>`, a dead pass's lock as `stopped -- cycle.lock is left; remove <path> to run again`, said once as the cycle's state or on a `Cycle lock:` line of its own); the recent runs, each with its gate where gated, **Promote** on a `complete` one |
 | Version ledger | `train versions` | the document as-is: each ledger and its active version, **Roll back** where a version below it is listed; each version with every field it carries |
+| Knowledge (2b) | `graph list`, `knowledge list` | **Graphs**: every graph in `/apogee graphs`' words. **Newest records**: the first five `knowledge list` lists (newest first), each with its branch, discipline and capture time and its intent dim under it, then how many more. No button of its own |
 
 Each document not read yet is `Reading <document>…`; one that failed is the command and why; one that failed after a good read keeps it, `Shown as read <age> ago; the latest read failed: …`; a field it lacked is `<document> lacked: <fields>`. Empty is said: `No backends configured and no models stored.`, `No backend is configured.`, `Nothing trained yet: no runs, no pipeline, no cycle.` (only when the document names no cycle history, readable or not, and no lock), `No version promoted yet.` As a widget (the desktop app's minimized form) it is one line, `Apogee: <what runs> · <each active version>`, with no buttons: a document not read yet is `training unread` or `ledger unread`, one that failed with no good read before it is `training read failed` or `ledger read failed`, and a good read kept past a later failure carries its age, `(read 10 min ago; the latest read failed)`.
 
 **Its buttons.** **Promote** opens a pick of the configured `llamacpp` and `mlx` backends `models list` names, each once, and **Cancel**; a backend not listed is `/apogee promote <run> --as <backend>`, said under the pick. With no `models list` to pick from, the pick says which: `models list is still being read, so no backend can be picked yet` or `models list gave no document, so no backend can be picked`, never that it names none; a good read kept past a later failure still offers its backends. A backend picked, or **Roll back**, asks as `/apogee` does (`src/presentation/commands/confirm.ts`, shared): `$.ui.ask` with the exact command, `Run it` or `Cancel`, the argv `plan.ts`'s `promotePlan` and `rollbackPlan` make. Only `Run it` runs it, supervised, as a job from its start; its answer is toasted, and its end too.
 
-**Its reads** (`src/business/pane/`): all four documents when it opens (begun from a `$.clock` timer, outside the command's dispatch), on Read again, and after every confirmed command ends while it is open, the pane's and `/apogee`'s alike (read back, never mirrored). Every read of the pane waits for the one before it. **The poll**: `train status` every 15 s, one read-only run, only while the pane is shown: before each tick's read `$.ui.panes()` must list it open, placed and the tab in front. A hidden tick reads nothing; a closed pane ends the poll; a read still running is not started twice; one poll a copy. A session start resumes a pane the engine kept open across a reload. The state is `apogee.pane` (shape `pane-1`): each document as last read, and the run whose backend is being picked.
+**Its reads** (`src/business/pane/`): all six documents (1c's four, and since 2b `graph list` and `knowledge list`) when it opens (begun from a `$.clock` timer, outside the command's dispatch), on Read again, and after every confirmed command ends while it is open, the pane's and `/apogee`'s alike (read back, never mirrored). Every read of the pane waits for the one before it. **The poll**: `train status` every 15 s, one read-only run, only while the pane is shown: before each tick's read `$.ui.panes()` must list it open, placed and the tab in front. A hidden tick reads nothing; a closed pane ends the poll; a read still running is not started twice; one poll a copy. A session start resumes a pane the engine kept open across a reload. The state is `apogee.pane` (shape `pane-2` since 2b): each document as last read (and whether the latest attempt was one the binary is too old for), and the run whose backend is being picked.
 
 **Its tests** loop over `terminal` and `desktop` (`tests/support/pane.ts`'s `SURFACES`, as reference.md advises), the machine answering `$.ui.open` and `$.ui.panes()`; a test hides the pane by its row or closes it by emptying the list.
+
+## Graphs and knowledge records (2b)
+
+The CLI's 58b serves the graphs and the knowledge records; 2b (2026-11-28) shows them to the person. Claude needed nothing new: 1b's registration takes every tool the server lists but `complete`, so a binary with 58b gives a session `list_graphs`, `graph_stats`, `graph_report`, `knowledge_list`, `knowledge_info` and `knowledge_query` by their own names (28 served tools, held to a recording of the branch build by `tests/presentation/tools/tools.test.ts`).
+
+**The documents** (`src/data/documents/graphs.ts`, `knowledge.ts`):
+- `graph list`: each row's name, kind, `built`, nodes, edges, `last_build` (null is none) and a store's `error`. Its `collections` and `sources` are not read.
+- `knowledge list`: the collection and its records, newest first.
+- `knowledge query`: the records best first with their scores, the retriever, `reranked` and the notes.
+
+A record is read for its id, intent, decision, status (its branch), discipline, link, timestamp and `supersedes`, never its provenance or `raw_ref`. `graph stats` is not read: each `graph list` row is the stats read itself.
+
+**The two words.** `/apogee graphs` and `/apogee knowledge <question>` are in the set's table above. The question is every word after `knowledge`, one space between them, passed after `--`. The query never reranks, as the served `knowledge_query` never does (a rerank is a generation call), and keeps the CLI's default branch, `shipped`. A record's date is its `timestamp`, whole, said `captured <timestamp>`. With nothing that answers: `No record answers it.` With no graph: `No graph yet: none is configured, and no collection holds one.` With no question: the usage, and nothing runs.
+
+**An older binary.** A read that exits 106 (CLI11's RequiredError: `graph` with no `list`) or 109 (its ExtrasError: `knowledge query` with no `--output-format`) with no document is one the binary predates (`isOlderBinary`, `src/business/client/client.ts`; the macOS app's 109 rule, `DocumentOrText.swift`). The two commands and the pane's Knowledge section then say so: `Apogee 0.2.1 at <path> is too old to list graphs: graph list --output-format json came with Apogee 0.2.2, and this binary refused it. Update it with: <its channel's install>`. The install named is the README's one-liner on release (never `apogee update`, which a binary that old does not have), `make -C lib/src/cli install MODE=dev` on dev and `MODE=test` on test, by the channel the binary reported, else the place it was found. Every other read keeps its own failure words. Any failure that is no refusal of the words, such as no config or no record ever captured, is said in the CLI's words.
+
+**In the pane**, the Knowledge section comes last (the table above). Its two documents are read with the others (at the open, on Read again, after a confirmed command) and never polled. On a binary too old for `graph list`, the Graphs half says so while the records, 37c's long-served `knowledge list`, are still drawn. The section has no refresh button: refreshing a graph or a collection is the CLI's (58d serves it to Claude where the person lists it).
+
+**The recordings** (`tests/support/recorded.ts`, the block after 1b's) are the branch build's documents. Its comment says how they were taken: `env -i` and throwaway homes under the session scratchpad, mock backends, a code graph, a collection's graph, an unbuilt named graph, one whose store is no database, and six captured records. They are `graph list`'s three, `knowledge list`'s, two `knowledge query`s, the refusal where no record was ever captured, and the server's 28-tool listing and a `list_graphs` call. An older binary's two refusals are hand-made in `tests/support/handmade.ts` in CLI11's shape, since only the branch build is run. Record them again from the branch build the same way when the CLI changes a document.
+
+## The Claude Code plugin (2a)
+
+`claude-code/` is Apogee for Claude Code: a plugin of static files (2a, 2026-11-28), the Claude Code half of the user's "both hosts" call, beside the desktop mod above. It has no hooks module, no TypeScript and no build, so ADR 0001's layers have nothing to hold there; the layering check does not read it, and the zip leaves it out. It shares no code with the desktop mod.
+
+| File | What it is |
+|---|---|
+| `.claude-plugin/plugin.json` | `name` `apogee`, `version` (always `lib/release/VERSION`'s), a description, the author and the repository's MIT license. No hooks, commands, agents, options or engine floor. |
+| `.mcp.json` | One server, `apogee`: `"command": "apogee"`, `"args": ["mcp", "serve", "--profile", "knowledge"]`. That is the coding host's entry `apogee mcp presets` prints (`self`'s `coding_host_entry`, the CLI's 58c), its name and argv exactly; the entry's command is the binary's own path, and the plugin's is the `apogee` on the person's `PATH`. The profile leaves out the 8 file and git tools Claude Code has of its own, and the server introduces itself with the person's inventory each time it starts (the CLI's 58a). |
+| `skills/apogee/SKILL.md` | When to reach for Apogee: the person's indexed documents and decisions (`search_documents`, `knowledge_query`), how code in a project they built a graph of connects (`graph_query`, `graph_path`, `graph_explain`), their local models (`models_status`), and what exists now (`list_collections`, `list_graphs`, `knowledge_list`); then, under **Only where the server offers them**, a bounded side task for a local model (`complete`, the CLI's 54b) and a listed graph's or collection's refresh (`graph_update`, `collection_refresh`, 58d). It names tools and situations only, never what the person has: that is the server's introduction. Its code spans are tool names only (and the server's), so the check reads each one as a claim. |
+| `dev/` | The dev variant: the same manifest, its description naming `apogee-dev`; `.mcp.json` naming `apogee-dev` with the same argv; the skill, copied byte for byte; and `.claude-plugin/marketplace.json`, a marketplace named `apogee-dev` whose one plugin is the folder itself (`"source": "./"`). The repository's marketplace never lists it. It is a whole plugin because a manifest's `mcpServers` adds to the folder's `.mcp.json` rather than replacing it, a `skills` path must start with `./` and may not climb out of the folder, and `validate --strict` fails a linked folder. |
+
+**The marketplace.** `.claude-plugin/marketplace.json` at the repository's root is named `apogee`, owned by `QuantumCompiler`, and lists one plugin: `apogee`, at `./lib/src/mod/claude-code`, its description the manifest's and its version left to the manifest (at install the manifest's wins, and validate warns when an entry's differs). `/plugin marketplace add QuantumCompiler/Apogee` reads it from the repository's default branch, `stable`, so a release's merge is the plugin's release and there is no separate artifact; `/plugin install apogee@apogee` then installs it (on Claude Code 2.1.275 or later, `/plugin install apogee --marketplace QuantumCompiler/Apogee` does both, the validator's advice).
+
+**The check** (`tests/claude-code/plugin.test.mjs`, 8 tests under `npm run test:node`, so every runner keeps it), hermetic:
+- the folder holds exactly the seven files above: static files only, no slash command, hook or status line;
+- the manifest is `apogee` at `lib/release/VERSION`'s version and declares no component of its own;
+- `.mcp.json` is one server, `apogee`, `command` and `args` alone, the argv the recording was taken with and the coding host's entry from the recorded `mcp presets` (its name, its argv, its command's file name);
+- the recording is the knowledge profile's: 20 read-only tools with no config, none of the 8 host tools, and `complete`, `graph_update` and `collection_refresh` after them where a config offers them, the introduction present;
+- every code span of the skill is a served tool (or `apogee`), every snake_case word too, the ticket's situations each named with its tools, and the three offered-only tools named under **Only where the server offers them** alone, never in the description;
+- the dev variant is the release plugin but for `apogee-dev`, its skill the release's byte for byte, served by `apogee-dev`'s marketplace from `./`;
+- the root marketplace serves the release plugin alone, `apogee@apogee`, overriding nothing.
+
+Its recordings are in `tests/claude-code/recorded/`: `capture.json` says how they were taken (the binary, the argv, the requests on its stdin), `serve-knowledge.jsonl` and `serve-knowledge-offered.jsonl` are `apogee mcp serve --profile knowledge`'s stdout with no config and with `complete`, a graph's `update` and a collection's `ingest` listed, byte for byte, and `presets-self.json` is `mcp presets --output-format json`'s `self` row, the binary's path written as `/Users/someone/.local/bin/apogee`. A tool the CLI renames fails the skill's check once the listing is recorded again; record it the way `capture.json` says, in throwaway homes, with the branch build. `npm run validate:claude-code` is the dev-host gate beside it, in `check`: `claude plugin validate --strict` over `claude-code`, `claude-code/dev` and the root marketplace. No runner runs it; its directory checks warn only of the icon.
+
+**A release roll** moves both manifests' `version` with `lib/release/VERSION`: `changed.sh mod` declares that file and the root marketplace, so a bump runs the mod's pipeline, whose check fails until the two manifests say the new number.
+
+### Trying it: a development install drives apogee-dev
+
+A live pass installs the dev variant, which runs `apogee-dev` over `~/.apogee-dev`, never the production `apogee` (the dev channel law, [CLAUDE.md](CLAUDE.md#working-process)):
+
+1. `make -C lib/src/cli install MODE=dev` puts `apogee-dev` in `~/.local/bin`, which must be on the `PATH` Claude Code starts servers with. Give it something to read: `apogee-dev embed ingest <collection> <folder>`, `apogee-dev graph build --source <tree> --graph <name>`.
+2. In Claude Code: `/plugin marketplace add <this checkout>/lib/src/mod/claude-code/dev`, an absolute path, then `/plugin install apogee@apogee-dev`. (`claude --plugin-dir lib/src/mod/claude-code/dev` loads it for one session instead.)
+3. `/mcp` lists the `apogee` server, its 20 tools (more where the config offers `complete` or a refresh) and its instructions; a question about an indexed document or a graph should reach `search_documents` or `graph_query`.
+4. Afterwards, uninstall the plugin and remove the `apogee-dev` marketplace from `/plugin`.
+
+Install one of the two at a time: the release plugin and the dev variant are both named `apogee`, with a server `apogee` and a skill `apogee:apogee` each.
 
 ## The contracts the mod builds against
 
 - The `--output-format json` documents (models list|status, train status, train versions, check, …) — measured live by the mod spike (2026-10-21); `train versions` is the ledger shape http-api.md's `GET /v1/admin/training/versions` documents, read by the pane since 1c; the tests read the recordings (`lib/src/darwin/tests/business/reads/Fixtures/`, copied into `tests/support/recorded.ts`).
 - `train promote <run> --as <backend>` and `train rollback <backend>` — text out, no `--yes` and no question of their own (`train.cpp`).
 - Machine mode, for anything session-grade later.
-- `apogee mcp serve` (the hidden `__mcp-tools` its alias) — the MCP server, reached one exchange a run (above): 22 read-only tools since the CLI's 54a, the spike's 17 plus the five status reads (`models_list`, `models_status`, `train_status`, `train_versions`, `check`), each answering with its command's JSON document byte for byte; since the CLI's 54b also `complete`, the one tool not read-only, listed only where the person's config lists it under a local backend's `mcp_serve:` (absent otherwise -- the mod's fallback is the CLI path); the registration JSON printed by `apogee mcp presets`.
+- `graph list` and `knowledge query` with `--output-format json` (the CLI's 58b) and `knowledge list --output-format json` (37c) — the graph and knowledge documents 2b reads ([above](#graphs-and-knowledge-records-2b)), recorded from the branch build into `tests/support/recorded.ts`.
+- `apogee mcp serve` (the hidden `__mcp-tools` its alias) — the MCP server, reached one exchange a run (above): 22 read-only tools since the CLI's 54a, the spike's 17 plus the five status reads (`models_list`, `models_status`, `train_status`, `train_versions`, `check`), and 28 since its 58b, with `list_graphs`, `graph_stats`, `graph_report`, `knowledge_list`, `knowledge_info` and `knowledge_query` after them, each answering with its command's JSON document byte for byte (`graph_report` its Markdown); since the CLI's 54b also `complete`, the one tool not read-only, listed only where the person's config lists it under a local backend's `mcp_serve:` (absent otherwise -- the mod's fallback is the CLI path); the registration JSON printed by `apogee mcp presets`.
 
 ## Build & test
 
@@ -142,21 +217,22 @@ From `lib/src/mod/`, with node 26 and npm (Homebrew's, at `/opt/homebrew/bin`):
 
 ```sh
 npm ci                                   # TypeScript 6.0.3 into node_modules/, from the lock file
-npm run check                            # the five below, in order; exit 0 when the mod is sound
+npm run check                            # the six below, in order; exit 0 when the mod is sound
 npm run typecheck                        # tsc -p . (against vendor/claude-code, no engine needed)
 npm run layering                         # the layering check over the tree: "layering: N files and M imports hold ADR 0001"
-npm run test:node                        # node --test "tests/**/*.test.mjs": the check's planted violations, the pipeline's proofs
+npm run test:node                        # node --test "tests/**/*.test.mjs": the check's planted violations, the pipeline's proofs, the Claude Code plugin's check
 npm run validate                         # claude plugin validate --strict .
+npm run validate:claude-code             # the same over claude-code/, claude-code/dev and the root marketplace
 npm run test:plugin                      # claude plugin test .: every tests/**/*.test.ts(x), hermetic
 npm run package                          # build/apogee-mod.zip: the plugin a person loads, zipped (the pipeline's artifact)
 npm run validate:package                 # that zip, unpacked, through claude plugin validate --strict -- or the skip, said
 ```
 
-`validate` and `test:plugin` run `$CLAUDE`, or `claude` on PATH when it is unset, and need **Claude Code 2.1.326 or newer**: an older CLI refuses the layered module (2.1.289: `$ is followed only into a function declared in this same file, never across an import`). Point `CLAUDE` at a newer binary when the one on PATH is older, for example the desktop app's engine: `CLAUDE="$HOME/Library/Application Support/Claude/claude-code/<version>/<build>/claude.app/Contents/MacOS/claude" npm run check`. `test:node` builds throwaway commits in a `git clone --shared` under `$TMPDIR`, never in this checkout, and removes it after.
+`validate`, `validate:claude-code` and `test:plugin` run `$CLAUDE`, or `claude` on PATH when it is unset, and need **Claude Code 2.1.326 or newer**: an older CLI refuses the layered module (2.1.289: `$ is followed only into a function declared in this same file, never across an import`). Point `CLAUDE` at a newer binary when the one on PATH is older, for example the desktop app's engine: `CLAUDE="$HOME/Library/Application Support/Claude/claude-code/<version>/<build>/claude.app/Contents/MacOS/claude" npm run check`. `test:node` builds throwaway commits in a `git clone --shared` under `$TMPDIR`, never in this checkout, and removes it after; it also runs the Claude Code plugin's check (`tests/claude-code/`), which reads that folder, the root marketplace and `lib/release/VERSION`.
 
 Adding a package to the toolchain: `npm install --save-exact <name>` (only what the mod's checks need; the plugin itself imports nothing from npm). Moving the engine floor: replace `vendor/claude-code/index.d.ts` whole with the new build's `claude-code.d.ts` (its first line names the build), raise `engines` in plugin.json, and run `npm run check`.
 
-`check` is the dev-host gate and stays the five above; `package` and `validate:package` are the pipeline's last two steps, and a developer can run them too.
+`check` is the dev-host gate and stays the six above; `package` and `validate:package` are the pipeline's last two steps, and a developer can run them too.
 
 **The zip** (`scripts/package.mjs`): `.claude-plugin/plugin.json`, `hooks/`, `src/` and `types/`, at its top, as the engine's own plugin files have `.claude-plugin/` at theirs, so the folder it unzips into is the plugin (`claude --plugin-dir <folder>`). Left out: what the engine lays beside a loaded mod (`.claude-plugin/types/`), the checks' own files (`tests/`, `vendor/`, `scripts/`, `package.json` and its lock, `tsconfig.json`, `node_modules/`), and what editors and hosts leave behind (a name starting with a dot, `*~`, `*.swp`, `*.log`); a symbolic link is refused by name, a top folder that is one included. The same tree packs to the same bytes (path order, every entry dated 1980-01-01, `rw-r--r--`, deflated by node's zlib, so no zip tool is needed). `--root` and `--out` pack another tree or write elsewhere.
 
@@ -175,7 +251,7 @@ validate: the zipped plugin is not validated on this host; claude plugin validat
 
 | Job | Runs |
 |---|---|
-| `what changed (mod)` | `ubuntu-24.04`, the whole history: `lib/scripts/latest-release.sh`'s commit, then `lib/scripts/changed.sh mod "$commit" HEAD` on the test merge (`lib/src/mod/`, `lib/scripts/changed.sh`, `.github/workflows/mod.yml`); on request, `mod=true` |
+| `what changed (mod)` | `ubuntu-24.04`, the whole history: `lib/scripts/latest-release.sh`'s commit, then `lib/scripts/changed.sh mod "$commit" HEAD` on the test merge (`lib/src/mod/`, `.claude-plugin/marketplace.json` and `lib/release/VERSION` since 2a, `lib/scripts/changed.sh`, `.github/workflows/mod.yml`); on request, `mod=true` |
 | `build mod` | `ubuntu-24.04` either way, no job-level `if:`: when the mod changed, node from `package.json`'s `engines` (`actions/setup-node`), then in `lib/src/mod` `npm ci`, `npm run typecheck`, `npm run layering`, `npm run test:node`, `npm run package`; the `claude` CLI installed headlessly (`npm install --prefix "$RUNNER_TEMP/claude-code" @anthropic-ai/claude-code@latest`, never into the mod's toolchain, a failed install said and never a failure); `npm run validate:package` with `CLAUDE` that binary; the zip kept as the artifact `apogee-mod`. When it did not, every step is skipped but `Unchanged`, and the job passes under its name |
 
 So `tsc`, the layering check and the node tests gate on every runner; `claude plugin validate` gates where the CLI installs at the floor, the skip said wherever it does not; and **`claude plugin test` is a dev-host gate always**, as is validate wherever the runner skipped it (the dev-host gates, [CLAUDE.md](CLAUDE.md#release-and-install-infrastructure)). `tests/pipeline/workflow.test.mjs` holds the file's shape (its triggers, the two names, no job-level `if:`, every step the gate's but `Unchanged`, the npm scripts in order, the artifact) and runs its gate step over throwaway commits and its install step over a stand-in npm, so a change to the workflow changes that test with it. The release pull request's run is the first on GitHub; its two jobs join the required checks by the user's `required-checks.py --pr <N> --apply` after it passes. No release carries the zip yet.

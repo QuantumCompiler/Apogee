@@ -16,6 +16,7 @@
 #include "contracts/config.h"
 #include "contracts/config_edit.h"
 #include "contracts/paths.h"
+#include "contracts/suggested_command.h"
 #include "machine/json_reporter.h"
 #include "mcp/registry.h"
 #include "operations/mcp_presets.h"
@@ -25,6 +26,16 @@
 
 namespace apogee::commands {
 namespace {
+
+/// `mcp test <server> <tool> <arguments>`: one call a person can try, each
+/// word by the one renderer (CLI-M61) -- the arguments, a JSON object, one
+/// word quoted by its rule.
+[[nodiscard]] std::string mcp_test_command(const std::string& server, const std::string& tool,
+                                           const std::string& arguments) {
+    return harness::render(
+        {.verbs = {"mcp", "test"},
+         .parts = {harness::operand(server), harness::operand(tool), harness::operand(arguments)}});
+}
 
 [[noreturn]] void fail(const std::string& message) {
     std::cerr << "apogee mcp: " << message << "\n";
@@ -122,14 +133,16 @@ void bind_create(CLI::App& parent, const RootContext& context) {
         std::cout << "  command: " << result.command << "\n"
                   << "  config:  " << result.config_path.string() << "\n\n";
         if (preset != nullptr) {
-            std::cout << "Test it:  apogee mcp test " << result.name << " " << preset->try_tool
-                      << " '" << preset->try_arguments << "'\n";
+            std::cout << "Test it:  "
+                      << mcp_test_command(result.name, std::string{preset->try_tool},
+                                          std::string{preset->try_arguments})
+                      << "\n";
             if (!preset->note.empty()) {
                 std::cout << preset->note << "\n";
             }
         } else {
-            std::cout << "Test it:  apogee mcp test " << result.name
-                      << " echo '{\"text\":\"hi\"}'\n";
+            std::cout << "Test it:  " << mcp_test_command(result.name, "echo", R"({"text":"hi"})")
+                      << "\n";
         }
         std::cout << "It connects at the start of the next tool-using run.\n";
     });
@@ -174,7 +187,7 @@ void bind_list(CLI::App& parent, const RootContext& context) {
                 write_document(std::cout, operations::mcp_servers_document(config));
                 return;
             }
-            std::cout << operations::kNoMcpServers << "\n";
+            std::cout << operations::no_mcp_servers() << "\n";
             return;
         }
         if (json) {
@@ -231,15 +244,27 @@ void bind_presets(CLI::App& parent, const RootContext& context) {
                 runs += " " + argument;
             }
             if (preset.refusal.empty()) {
-                std::cout << indent << "register: apogee mcp create " << preset.server_name
-                          << " --from " << preset.name << "\n";
+                std::cout << indent << "register: "
+                          << harness::render(
+                                 {.verbs = {"mcp", "create"},
+                                  .parts = {harness::operand(std::string{preset.server_name}),
+                                            harness::option("--from", std::string{preset.name})}})
+                          << "\n";
                 if (resolution.runnable()) {
                     std::cout << indent << "runs:     " << runs << "\n";
                 }
             } else {
                 std::cout << indent << "for another MCP host: \"" << preset.server_name
-                          << "\": " << operations::mcp_host_entry(resolution).dump() << "\n"
-                          << indent
+                          << "\": " << operations::mcp_host_entry(resolution).dump() << "\n";
+                // 58c: both entries, the full one and the coding host's.
+                if (const nlohmann::json coding =
+                        operations::mcp_coding_host_entry(preset, resolution);
+                    !coding.is_null()) {
+                    std::cout << indent
+                              << "for a coding host, without the file and git tools it has: \""
+                              << preset.server_name << "\": " << coding.dump() << "\n";
+                }
+                std::cout << indent
                           << "not registered into Apogee: it already has these tools natively\n";
             }
             if (!resolution.runnable()) {
@@ -270,7 +295,8 @@ void bind_test(CLI::App& parent, const RootContext& context) {
         const harness::Config config = load(config_path_for(context));
         const harness::McpServerConfig* entry = config.find_mcp_server(*server);
         if (entry == nullptr) {
-            fail("no MCP server named '" + *server + "' (see: apogee mcp list)");
+            fail("no MCP server named '" + *server + "' (see: " + harness::printed_program() +
+                 " mcp list)");
         }
         // Only the named server, force-enabled: a disabled one is testable.
         mcp::ServerSpec spec{*server, entry->command, entry->args, entry->env, true};
@@ -315,8 +341,9 @@ void bind_enable(CLI::App& parent, const RootContext& context, bool enabled) {
 }
 
 /// One server behind both spellings: `mcp serve` and its alias.
-void serve_or_fail(const RootContext& context) {
-    const int status = serve_mcp(context, std::cin, std::cout, std::cerr);
+void serve_or_fail(const RootContext& context,
+                   const ServeProfile& profile = serve_profiles().front()) {
+    const int status = serve_mcp(context, std::cin, std::cout, std::cerr, profile);
     if (status != 0) {
         throw CLI::RuntimeError(status);
     }
@@ -329,15 +356,42 @@ void bind_serve(CLI::App& parent, const RootContext& context) {
         "MCP host to spawn");
     cmd->footer(
         "Speaks MCP's JSON-RPC on stdin and stdout until stdin ends: the read-only native tools "
-        "(files, git, notes, document search, graph navigation) and the status reads "
-        "(models_list, models_status, train_status, train_versions, check), each answering with "
-        "the command's own --output-format json document. Nothing writes, and no port is "
-        "opened. A model generates only where the config lists complete under a backend's "
-        "mcp_serve -- one local and unmetered by its own provider's word, its calls bounded "
-        "(apogee config set-backend <name> --mcp-serve complete). search_documents may embed "
-        "the query through the collection's embedder: one small call per search, which a paid "
-        "embedder bills, as a chat's search does. The entry a host takes: apogee mcp presets.");
-    cmd->callback([&context]() { serve_or_fail(context); });
+        "(files, git, notes, document search, graph navigation), the status reads "
+        "(models_list, models_status, train_status, train_versions, check) and the graph and "
+        "knowledge reads (list_graphs, graph_stats, graph_report, knowledge_list, "
+        "knowledge_info, knowledge_query), each answering with the command's own "
+        "--output-format json document -- graph_report with its Markdown. No port is opened, and "
+        "nothing writes but the refreshes the config lists, each over what Apogee already "
+        "records: graph_update where a named graph lists update under its mcp_serve (its source "
+        "trees re-parsed, no model; apogee graph build <name> --mcp-serve update), and "
+        "collection_refresh where a collection lists ingest (the files it records re-ingested "
+        "through its embedder, which must be local and unmetered; apogee embed ingest <name> "
+        "<path> --mcp-serve ingest). A model generates only where the config lists complete under "
+        "a "
+        "backend's mcp_serve -- one local and unmetered by its own provider's word, its calls "
+        "bounded (apogee config set-backend <name> --mcp-serve complete). search_documents may "
+        "embed the query through the collection's embedder: one small call per search, which a "
+        "paid embedder bills, as a chat's search does; so may knowledge_query, through the "
+        "records' embedder, and never a rerank judge. "
+        "With --profile knowledge, for a coding host such as Claude Code, it serves the same "
+        "tools without the file and git reads that host already has: notes, document search, "
+        "graph navigation, every read above, and complete where listed. "
+        "The entry a host takes: apogee mcp presets.");
+    // 58c: the profiles are one table (`serve_profiles`); the help, the
+    // check and the completion all read it.
+    std::string profiles;
+    for (const ServeProfile& each : serve_profiles()) {
+        profiles += std::string{profiles.empty() ? "" : ", or "} + std::string{each.name} + " (" +
+                    std::string{each.summary} + ")";
+    }
+    auto profile = std::make_shared<std::string>(kServeProfileAll);
+    cmd->add_option("--profile", *profile, "Which tools to serve: " + profiles)
+        ->check(CLI::IsMember(serve_profile_names()))
+        ->capture_default_str();
+    cmd->callback([&context, profile]() {
+        // The check above took only a profile's word.
+        serve_or_fail(context, *find_serve_profile(*profile));
+    });
 }
 
 }  // namespace

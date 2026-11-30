@@ -19,7 +19,9 @@
 /// tools and status reads over this process's own stdin/stdout, so any MCP
 /// host -- or Apogee's own test fleet -- can use them with nothing to
 /// install. The hidden `__mcp-tools` is its alias, kept for the hosts
-/// registered with it before the verb was public.
+/// registered with it before the verb was public, and serves the full set
+/// only; `mcp serve --profile knowledge` (58c) serves a coding host the same
+/// set less the file and git tools it has.
 namespace apogee::commands {
 
 /// `mcp list --output-format json` (28h): every configured server connected

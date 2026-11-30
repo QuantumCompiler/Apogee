@@ -33,10 +33,12 @@
 #include "cli/job_stream.h"
 #include "cli/models_pull.h"
 #include "cli/train_stream.h"
+#include "contracts/backend_door.h"
 #include "contracts/config_edit.h"
 #include "contracts/errors.h"
 #include "contracts/layout.h"
 #include "contracts/paths.h"
+#include "contracts/suggested_command.h"
 #include "machine/json_reporter.h"
 #include "models/quantize.h"
 #include "modelstore/gguf_inspect.h"
@@ -67,6 +69,24 @@
 
 namespace apogee::commands {
 namespace {
+
+/// The train commands this file prints, each by the one renderer (CLI-M61):
+/// a run id or a backend's name is one word, with its `--` when it starts
+/// with a dash.
+[[nodiscard]] std::string chat_with(const std::string& backend) {
+    return harness::render({.verbs = {"chat"}, .parts = {harness::option("-m", backend)}});
+}
+
+[[nodiscard]] std::string rollback_command(const std::string& backend) {
+    return harness::render({.verbs = {"train", "rollback"}, .parts = {harness::operand(backend)}});
+}
+
+/// `train promote <run> --as <backend>`: the person names the backend.
+[[nodiscard]] std::string promote_as_backend(const std::string& run) {
+    return harness::render(
+        {.verbs = {"train", "promote"},
+         .parts = {harness::operand(run), harness::option_placeholder("--as", "<backend>")}});
+}
 
 [[noreturn]] void fail_user(const std::string& message) {
     std::cerr << "apogee train: " << message << "\n";
@@ -187,17 +207,18 @@ struct Providers {
         name == "mlx" ? training::RequirementSet::Mlx : training::RequirementSet::Peft;
     if (!env.status().has(set)) {
         fail_user("the '" + std::string{name} +
-                  "' requirement set is not installed in the Python environment -- run "
-                  "'apogee train setup --trainer " +
-                  std::string{name} + "'");
+                  "' requirement set is not installed in the Python environment -- run '" +
+                  harness::render({.verbs = {"train", "setup"},
+                                   .parts = {harness::option("--trainer", std::string{name})}}) +
+                  "'");
     }
     const std::filesystem::path scripts = harness::training_scripts_dir();
     const std::filesystem::path script =
         scripts / (name == "mlx" ? training::kMlxScriptName : training::kPeftScriptName);
     std::error_code code;
     if (!std::filesystem::is_regular_file(script, code)) {
-        fail_user("the shipped driver is missing: " + script.string() +
-                  " -- run 'apogee check --fix' to seed it");
+        fail_user("the shipped driver is missing: " + script.string() + " -- run '" +
+                  harness::printed_program() + " check --fix' to seed it");
     }
     if (name == "mlx") {
         return training::make_mlx_trainer(env.interpreter(), scripts);
@@ -319,7 +340,8 @@ struct Providers {
     const std::optional<training::RunManifest> manifest =
         training::read_manifest(store.run_dir(run_id), error);
     if (!manifest.has_value()) {
-        fail_user("no run '" + run_id + "': " + error + " ('apogee train status' lists the runs)");
+        fail_user("no run '" + run_id + "': " + error + " ('" + harness::printed_program() +
+                  " train status' lists the runs)");
     }
     return *manifest;
 }
@@ -495,9 +517,14 @@ struct PromoteChecks {
                 " has nothing to act on: this promote is gated on run " + manifest.run_id +
                 "'s recorded eval -- only an adapter promote onto an entry whose base is "
                 "quantized scores its candidate where it will serve. Drop it, or score the "
-                "run with 'apogee train eval " +
-                manifest.run_id +
-                (request.suite.empty() ? " --judge <backend>'" : " --suite <path|name>'");
+                "run with '" +
+                harness::render(
+                    {.verbs = {"train", "eval"},
+                     .parts = {harness::operand(manifest.run_id),
+                               request.suite.empty()
+                                   ? harness::option_placeholder("--judge", "<backend>")
+                                   : harness::option_placeholder("--suite", "<path|name>")}}) +
+                "'";
             return checks;
         }
     }
@@ -541,17 +568,25 @@ struct PromoteChecks {
             checks.error =
                 "an adapter promote registers the adapter on an entry that runs the base it "
                 "was trained over, and '" +
-                request.backend +
-                "' is not configured -- add it first ('apogee config add-backend " +
-                request.backend +
-                " --type llamacpp --model-path <base.gguf>', or --type mlx with the base's MLX "
-                "directory), then promote --adapter into it";
+                request.backend + "' is not configured -- add it first ('" +
+                harness::render(
+                    {.verbs = {"config", "add-backend"},
+                     .parts = {harness::operand(request.backend),
+                               harness::option("--type", "llamacpp"),
+                               harness::option_placeholder("--model-path", "<base.gguf>")}}) +
+                "', or --type mlx with the base's MLX directory), then promote --adapter into it";
             return checks;
         }
         if (existing->model_path.empty()) {
+            // Renamed first where the editors refuse the name (CLI-M50).
+            const std::vector<harness::SuggestedCommand> door = harness::set_backend_door(
+                checks.existing_key, {harness::option_placeholder("--model-path", "<base>")});
             checks.error = "adapters apply over the entry's model_path, and '" +
-                           checks.existing_key + "' names none -- set it with 'apogee config " +
-                           "set-backend " + checks.existing_key + " --model-path <base>'";
+                           checks.existing_key + "' names none -- " +
+                           harness::backend_door_with("set it", door) +
+                           (harness::renames_first(door)
+                                ? ", then promote into " + std::string{harness::kNewBackendName}
+                                : std::string{});
             return checks;
         }
         if (!request.quantize.empty() || request.keep_fused) {
@@ -586,7 +621,8 @@ struct PromoteChecks {
         if (!models::quantize_supported()) {
             checks.error =
                 "--quantize needs a build with llama.cpp compiled in (-DAPOGEE_ENABLE_LLAMA=ON). "
-                "Promote without it and run 'apogee models quantize' on the F16 GGUF";
+                "Promote without it and run '" +
+                harness::printed_program() + " models quantize' on the F16 GGUF";
             return checks;
         }
     }
@@ -1015,8 +1051,11 @@ struct PromotionHold {
     std::string error;
     if (training::valid_run_id(target.run_id) &&
         training::read_manifest(store.run_dir(target.run_id), error).has_value()) {
-        again = "; promote its run again over these weights: apogee train promote " +
-                target.run_id + " --as " + key + " --adapter";
+        again = "; promote its run again over these weights: " +
+                harness::render(
+                    {.verbs = {"train", "promote"},
+                     .parts = {harness::operand(target.run_id), harness::option("--as", key),
+                               harness::option("--adapter")}});
     }
     if (target.base_sha256.empty()) {
         return version + "'s adapter " + target.adapter_path +
@@ -1051,9 +1090,14 @@ struct PromotionHold {
     }
     for (const harness::AdapterConfig& adapter : adapters) {
         if (!same_path(adapter.path, version_path)) {
+            // Renamed first where the editors refuse the name (CLI-M50).
+            const std::vector<harness::SuggestedCommand> door =
+                harness::set_backend_door(key, {harness::option("--adapters", "")});
             return "'" + key + "' is an mlx entry, which applies one adapter, and it already " +
-                   "applies " + adapter.path + " -- take it off with 'apogee config set-backend " +
-                   key + " --adapters \"\"', then promote again";
+                   "applies " + adapter.path + " -- " +
+                   harness::backend_door_with("take it off", door) + ", then promote again" +
+                   (harness::renames_first(door) ? " into " + std::string{harness::kNewBackendName}
+                                                 : std::string{});
         }
     }
     return {};
@@ -1390,10 +1434,10 @@ void run_adapter_promote(const harness::Config& config, const std::filesystem::p
     for (const std::string& failed : result.pruned.failed) {
         std::cerr << "apogee train: warning: could not prune " << failed << "\n";
     }
-    std::cout << "\nChat with it:\n  apogee chat -m " << result.backend_key << "\n";
+    std::cout << "\nChat with it:\n  " << chat_with(result.backend_key) << "\n";
     const std::optional<training::VersionLedger> ledger = store.list_versions(result.backend_key);
     if (ledger.has_value() && ledger->kept() > 1) {
-        std::cout << "Roll back if needed:\n  apogee train rollback " << result.backend_key << "\n";
+        std::cout << "Roll back if needed:\n  " << rollback_command(result.backend_key) << "\n";
     }
 }
 
@@ -1479,11 +1523,13 @@ struct ResumeCommand {
     const training::ResumeSpec spec =
         training::find_resume_spec(manifest, config.training.pipelines);
     ResumeCommand out;
-    out.command = "apogee train pipeline resume " + manifest.pipeline_run_id;
+    harness::SuggestedCommand command{.verbs = {"train", "pipeline", "resume"},
+                                      .parts = {harness::operand(manifest.pipeline_run_id)}};
     if (spec.ref.empty()) {
-        out.command += " --pipeline <spec>";
+        command.parts.push_back(harness::option_placeholder("--pipeline", "<spec>"));
         out.problem = spec.problem;
     }
+    out.command = harness::render(command);
     return out;
 }
 
@@ -1512,7 +1558,8 @@ void print_cycle_pass_line(const training::PipelineRunManifest& manifest) {
         return;
     }
     std::cout << "A cycle pass: its candidate was discarded, and no other verb resumes it -- "
-                 "'apogee train cycle run' runs the next pass\n";
+                 "'" +
+                     harness::printed_program() + " train cycle run' runs the next pass\n";
 }
 
 /// A run's outcome as its verb prints it -- with `config`, where its resume
@@ -1535,8 +1582,8 @@ void print_pipeline_summary(const training::PipelineRunManifest& manifest,
     }
     const std::string promotable = manifest.promote_run_id();
     if (!promotable.empty() && manifest.complete()) {
-        std::cout << "\nPromote the last passing stage:\n  apogee train promote " << promotable
-                  << " --as <backend>\n";
+        std::cout << "\nPromote the last passing stage:\n  " << promote_as_backend(promotable)
+                  << "\n";
     }
     // Where its resume starts (57h), unless another process runs it now.
     if (config != nullptr && !operations::resume_stage_text(manifest).empty() &&
@@ -1582,8 +1629,8 @@ void print_pipeline_table(const training::PipelineRunManifest& manifest,
     const bool cycle_pass = training::is_cycle_pass(manifest.pipeline_run_id);
     const std::string promotable = manifest.promote_run_id();
     if (!promotable.empty() && !cycle_pass) {
-        std::cout << "\nPromote the last passing stage:\n  apogee train promote " << promotable
-                  << " --as <backend>\n";
+        std::cout << "\nPromote the last passing stage:\n  " << promote_as_backend(promotable)
+                  << "\n";
     }
     // A live holder's run is its to finish: no resume is offered while it
     // runs (57g).
@@ -1851,8 +1898,9 @@ StudentResolution resolve_student(const harness::Config& config,
                 "'" + std::string{name} + "' is a backend entry (" +
                 std::string{backend != nullptr ? harness::to_string(backend->type) : "?"} +
                 "), not a snapshot: a backend runs a GGUF, and only full-precision SafeTensors "
-                "snapshots are trainable. Pull one with 'apogee models pull <owner>/<repo> "
-                "--safetensors' and name it";
+                "snapshots are trainable. Pull one with '" +
+                harness::printed_program() +
+                " models pull <owner>/<repo> --safetensors' and name it";
             return resolution;
         }
     }
@@ -1870,7 +1918,9 @@ StudentResolution resolve_student(const harness::Config& config,
         } else {
             resolution.error = choice.error +
                                " -- only full-precision SafeTensors weights are trainable; pull "
-                               "them with 'apogee models pull <owner>/<repo> --safetensors'";
+                               "them with '" +
+                               harness::printed_program() +
+                               " models pull <owner>/<repo> --safetensors'";
         }
         return resolution;
     }
@@ -1896,14 +1946,15 @@ std::filesystem::path resolve_dataset(const std::filesystem::path& datasets_dir,
     if (std::filesystem::is_regular_file(given, code)) {
         return std::filesystem::absolute(given, code);
     }
-    if (training::valid_dataset_name(name_or_path)) {
+    // A name by the read rule (CLI-M55), so every listed dataset resolves.
+    if (training::dataset_read_error(name_or_path).empty()) {
         const training::DatasetStore store{datasets_dir};
         if (store.exists(name_or_path)) {
             return store.path_for(name_or_path);
         }
     }
-    error = "no dataset named '" + std::string{name_or_path} +
-            "' and no such file -- 'apogee datasets list' shows the datasets";
+    error = "no dataset named '" + std::string{name_or_path} + "' and no such file -- '" +
+            harness::printed_program() + " datasets list' shows the datasets";
     return {};
 }
 
@@ -1949,7 +2000,7 @@ SuiteResolution resolve_suite(const std::filesystem::path& training_dir,
         return resolution;
     }
     const std::string name{name_or_path};
-    if (training::valid_dataset_name(name)) {
+    if (training::dataset_read_error(name).empty()) {
         for (const std::filesystem::path& candidate :
              {training_dir / "suites" / (name + ".jsonl"),
               training_dir / "datasets" / (name + ".eval.jsonl")}) {
@@ -2040,7 +2091,8 @@ std::string train_status_text(const RootContext& context) {
         lock_said = true;
     } else if (config.training.cycle.configured()) {
         out << "Cycle: configured (pipeline '" << config.training.cycle.pipeline << "' -> "
-            << config.training.cycle.backend << "), no runs yet ('apogee train cycle run')\n";
+            << config.training.cycle.backend
+            << "), no runs yet ('" + harness::printed_program() + " train cycle run')\n";
     } else {
         out << "Cycle: not configured (training.cycle)\n";
     }
@@ -2053,7 +2105,8 @@ std::string train_status_text(const RootContext& context) {
         out << "Pipeline: " << active->id << " RUNNING (" << active->passed << "/" << active->stages
             << " stage(s) passed)\n";
     } else if (pipelines.empty()) {
-        out << "Pipeline: none yet ('apogee train pipeline run --pipeline <spec>')\n";
+        out << "Pipeline: none yet ('" + harness::printed_program() +
+                   " train pipeline run --pipeline <spec>')\n";
     } else {
         // Not the active one, so a `running` latest is a run no live process
         // holds (57g): stopped without saying so.
@@ -2072,7 +2125,8 @@ std::string train_status_text(const RootContext& context) {
         }
     }
     if (runs.empty()) {
-        out << "Runs: none yet ('apogee train run <snapshot> --dataset <name>')\n";
+        out << "Runs: none yet ('" + harness::printed_program() +
+                   " train run <snapshot> --dataset <name>')\n";
     } else {
         const std::size_t shown = std::min<std::size_t>(runs.size(), 5);
         out << "Runs: " << runs.size() << " (" << running << " running); recent " << shown << ":\n";
@@ -2145,10 +2199,10 @@ training::PythonEnv require_python_env(const harness::Config& config, std::strin
         platform::is_terminal(platform::StandardStream::In) && !stdin_is_piped();
     if (!interactive) {
         // Said on stderr and, when the run streams, as its `error` (M29).
-        const std::string refused =
-            "the Python environment has not been created yet. Run 'apogee train setup' first (it "
-            "creates " +
-            env.dir().string() + ", never touching the system Python)";
+        const std::string refused = "the Python environment has not been created yet. Run '" +
+                                    harness::printed_program() +
+                                    " train setup' first (it creates " + env.dir().string() +
+                                    ", never touching the system Python)";
         std::cerr << "apogee " << purpose << ": " << refused << "\n";
         tell_job_failure(refused);
         throw CLI::RuntimeError(kUserError);
@@ -2159,7 +2213,7 @@ training::PythonEnv require_python_env(const harness::Config& config, std::strin
     std::string answer;
     std::getline(std::cin, answer);
     if (answer != "y" && answer != "Y" && answer != "yes") {
-        fail_user("not created. Run 'apogee train setup' when ready");
+        fail_user("not created. Run '" + harness::printed_program() + " train setup' when ready");
     }
     const training::PythonChoice choice =
         training::choose_base_python(config.training.python, host_sets(training::detect_host()), {},
@@ -2236,8 +2290,8 @@ void run_train_setup(const harness::Config& config, const SetupRequest& request)
                 platform::is_terminal(platform::StandardStream::In) && !stdin_is_piped();
             if (!interactive) {
                 fail_user("the environment at " + env.dir().string() +
-                          " is replaced only on your word -- rerun with --yes: apogee train "
-                          "setup --rebuild --yes");
+                          " is replaced only on your word -- rerun with --yes: " +
+                          harness::printed_program() + " train setup --rebuild --yes");
             }
             std::cerr << "Rebuild " << env.dir().string() << python_note(before.base_version)
                       << " on " << choice.path.string() << python_note(choice.version)
@@ -2291,11 +2345,16 @@ void run_train_setup(const harness::Config& config, const SetupRequest& request)
     std::cout << "\npython env: " << describe_status(env.status()) << "\n";
     if (sets.empty()) {
         std::cout << "\nNothing installed yet. Add a requirement set when a command needs it:\n"
-                  << "  apogee train setup --with prepare     # Parquet in 'datasets prepare'\n"
-                  << "  apogee train setup --trainer auto     # the trainer stack for this host\n"
-                  << "  apogee train setup --with convert     # the GGUF converter, for promote\n"
-                  << "  apogee train setup --with mlx-vlm     # images, for an mlx vision model\n"
-                  << "  apogee train setup --with video       # torch and diffusers, for video\n";
+                  << "  " + harness::printed_program() +
+                         " train setup --with prepare     # Parquet in 'datasets prepare'\n"
+                  << "  " + harness::printed_program() +
+                         " train setup --trainer auto     # the trainer stack for this host\n"
+                  << "  " + harness::printed_program() +
+                         " train setup --with convert     # the GGUF converter, for promote\n"
+                  << "  " + harness::printed_program() +
+                         " train setup --with mlx-vlm     # images, for an mlx vision model\n"
+                  << "  " + harness::printed_program() +
+                         " train setup --with video       # torch and diffusers, for video\n";
     }
 }
 
@@ -2531,8 +2590,13 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
                   << "  adapter:  " << manifest.adapter_dir << "\n"
                   << "  manifest: " << training::manifest_path(request.output_dir).string()
                   << "\n\nGate it, then promote it:\n"
-                  << "  apogee train eval " << request.run_id << " --suite <path|name>\n"
-                  << "  apogee train promote " << request.run_id << " --as <backend>\n";
+                  << "  "
+                  << harness::render(
+                         {.verbs = {"train", "eval"},
+                          .parts = {harness::operand(request.run_id),
+                                    harness::option_placeholder("--suite", "<path|name>")}})
+                  << "\n"
+                  << "  " << promote_as_backend(request.run_id) << "\n";
     });
 
     // ---- eval --------------------------------------------------------------
@@ -2672,11 +2736,14 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
         std::cout << "  recorded in "
                   << training::manifest_path(store.run_dir(manifest.run_id)).string() << "\n";
         if (result.results.passed) {
-            std::cout << "\nReady to promote:\n  apogee train promote " << manifest.run_id
-                      << " --as <backend>\n";
+            std::cout << "\nReady to promote:\n  " << promote_as_backend(manifest.run_id) << "\n";
         } else {
-            std::cout << "\nRe-train or adjust the suite, then re-run:\n  apogee train eval "
-                      << manifest.run_id << " --suite " << suite_name << " --force\n";
+            std::cout << "\nRe-train or adjust the suite, then re-run:\n  "
+                      << harness::render({.verbs = {"train", "eval"},
+                                          .parts = {harness::operand(manifest.run_id),
+                                                    harness::option("--suite", suite_name),
+                                                    harness::option("--force")}})
+                      << "\n";
         }
     });
 
@@ -2826,12 +2893,11 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
         for (const std::string& failed : result.pruned.failed) {
             std::cerr << "apogee train: warning: could not prune " << failed << "\n";
         }
-        std::cout << "\nChat with it:\n  apogee chat -m " << result.backend_key << "\n";
+        std::cout << "\nChat with it:\n  " << chat_with(result.backend_key) << "\n";
         const std::optional<training::VersionLedger> ledger =
             store.list_versions(result.backend_key);
         if (ledger.has_value() && ledger->kept() > 1) {
-            std::cout << "Roll back if needed:\n  apogee train rollback " << result.backend_key
-                      << "\n";
+            std::cout << "Roll back if needed:\n  " << rollback_command(result.backend_key) << "\n";
         }
     });
 
@@ -2853,8 +2919,10 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
             fail_user("the version ledger is unreadable: " + error);
         }
         if (!ledger.has_value()) {
-            fail_user("no version history for backend '" + *rollback_backend +
-                      "' -- 'apogee train promote <run> --as " + *rollback_backend +
+            fail_user("no version history for backend '" + *rollback_backend + "' -- '" +
+                      harness::render({.verbs = {"train", "promote"},
+                                       .parts = {harness::placeholder("<run>"),
+                                                 harness::option("--as", *rollback_backend)}}) +
                       "' creates the first version");
         }
         const training::RollbackTarget target = training::rollback_target(*ledger);
@@ -3230,8 +3298,8 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
                 fail_user("the pipeline run is unreadable: " + unread);
             }
             if (!existing.has_value()) {
-                fail_user("no pipeline run '" + *resume_id +
-                          "' ('apogee train pipeline status' lists them)");
+                fail_user("no pipeline run '" + *resume_id + "' ('" + harness::printed_program() +
+                          " train pipeline status' lists them)");
             }
             // What no spec changes, before one is looked for (57h): a live
             // holder, a complete run, a cycle pass -- whose own spec would
@@ -3299,8 +3367,8 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
         if (pipe_status_id->empty()) {
             const std::vector<training::PipelineSummary> pipelines = store.list_pipelines();
             if (pipelines.empty()) {
-                std::cout << "no pipeline runs yet ('apogee train pipeline run --pipeline "
-                             "<spec>')\n";
+                std::cout << "no pipeline runs yet ('" + harness::printed_program() +
+                                 " train pipeline run --pipeline <spec>')\n";
                 return;
             }
             std::cout << "  " << pad("PIPELINE", 30) << pad("SPEC", 16) << pad("STATUS", 10)
@@ -3347,7 +3415,9 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
         }
         if (config.training.pipelines.empty()) {
             std::cout << "no named pipelines -- add one under training.pipelines, or run a spec "
-                         "file with 'apogee train pipeline run --pipeline <file>'\n";
+                         "file with '" +
+                             harness::printed_program() +
+                             " train pipeline run --pipeline <file>'\n";
             return;
         }
         std::size_t width = 4;
@@ -3444,7 +3514,8 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
             std::cerr << "[regime] skipped: " << problem << "\n";
         }
         if (book.regimes.empty()) {
-            std::cout << "no regimes -- 'apogee check --fix' seeds the shipped ones\n";
+            std::cout << "no regimes -- '" + harness::printed_program() +
+                             " check --fix' seeds the shipped ones\n";
             return;
         }
         std::size_t width = 4;
@@ -3694,8 +3765,8 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
         }
         if (!promoting) {
             if (!outcome.promote_run_id.empty()) {
-                std::cout << "\nRegime complete. Promote when ready:\n  apogee train promote "
-                          << outcome.promote_run_id << " --as <backend>\n";
+                std::cout << "\nRegime complete. Promote when ready:\n  "
+                          << promote_as_backend(outcome.promote_run_id) << "\n";
             }
             return;
         }
@@ -3717,15 +3788,18 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
         }
         if (!result.ok) {
             std::cerr << "apogee train: regime " << spec.name << ": promote: " << result.error
-                      << "\n  promote by hand: apogee train promote " << outcome.promote_run_id
-                      << " --as " << spec.promote_as << "\n";
+                      << "\n  promote by hand: "
+                      << harness::render({.verbs = {"train", "promote"},
+                                          .parts = {harness::operand(outcome.promote_run_id),
+                                                    harness::option("--as", spec.promote_as)}})
+                      << "\n";
             throw CLI::RuntimeError(result.refused ? kUserError : kBackendError);
         }
         std::cout << "\nregime " << spec.name << " complete -- " << result.backend_key
                   << " is now v" << result.version
                   << (result.target == training::PromoteTarget::Mlx ? "\n  mlx: " : "\n  gguf: ")
-                  << result.weights_path << "\n\nChat with it:\n  apogee chat -m "
-                  << result.backend_key << "\n";
+                  << result.weights_path << "\n\nChat with it:\n  " << chat_with(result.backend_key)
+                  << "\n";
     });
 
     // ---- cycle -------------------------------------------------------------
@@ -3754,7 +3828,8 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
                     "training.cycle is not configured: it needs 'pipeline' (a training.pipelines "
                     "entry or a spec file), 'backend' (where a passing cycle promotes) and at "
                     "least one entry under 'sources' -- see the training block in the starter "
-                    "config (apogee config init)");
+                    "config (" +
+                    harness::printed_program() + " config init)");
             }
             const harness::PipelineSpec spec = resolve_pipeline_spec(config, settings.pipeline);
             // The datasets are the merged sources; only the suites are resolved.
@@ -3920,8 +3995,8 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
                           << "\n  the candidate was discarded; nothing reached inference\n";
                 if (outcome.halted_now) {
                     std::cout << "  " << outcome.history.halt_reason
-                              << "\n  the loop is halted: fix the data or the suite, then 'apogee "
-                                 "train cycle resume'\n";
+                              << "\n  the loop is halted: fix the data or the suite, then '" +
+                                     harness::printed_program() + " train cycle resume'\n";
                 }
                 throw CLI::RuntimeError(kBackendError);
             }
@@ -3950,7 +4025,8 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
                 fail_user("the cycle history is unreadable: " + error);
             }
             if (!document.has_value()) {
-                fail_user("no cycle history yet ('apogee train cycle run' writes it)");
+                fail_user("no cycle history yet ('" + harness::printed_program() +
+                          " train cycle run' writes it)");
             }
             write_document(std::cout, *document);
             return;
@@ -3966,7 +4042,8 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
         if (!training::history_exists(cycle_dir)) {
             std::cout << "no cycle runs yet"
                       << (config.training.cycle.configured()
-                              ? " -- 'apogee train cycle run' performs one gated pass"
+                              ? " -- '" + harness::printed_program() +
+                                    " train cycle run' performs one gated pass"
                               : " -- configure training.cycle first")
                       << "\n";
             // A first pass killed before it wrote any history (57g).
@@ -4003,11 +4080,12 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
         }
         if (already) {
             std::cout << "already halted: " << reason
-                      << "\n  'apogee train cycle resume' clears it\n";
+                      << "\n  '" + harness::printed_program() + " train cycle resume' clears it\n";
             return;
         }
-        std::cout << "cycle halted -- 'apogee train cycle run' refuses until 'apogee train cycle "
-                     "resume'\n";
+        std::cout << "cycle halted -- '" + harness::printed_program() +
+                         " train cycle run' refuses until '" + harness::printed_program() +
+                         " train cycle resume'\n";
         // A pass is said only when one is running (57g); a dead one's lock
         // is said as what it is.
         if (const training::CycleLockState lock = training::cycle_lock_state(cycle_dir);

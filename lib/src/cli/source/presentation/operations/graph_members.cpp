@@ -5,6 +5,9 @@
 #include <set>
 #include <system_error>
 
+#include "contracts/collection_name.h"
+#include "contracts/config_yaml.h"
+#include "contracts/suggested_command.h"
 #include "graph/code_languages.h"
 #include "operations/collections.h"
 #include "operations/graph_sources.h"
@@ -47,6 +50,12 @@ bool GraphMembers::any_data() const {
 GraphMembers open_graph_members(const harness::NamedGraphConfig& named) {
     GraphMembers out;
     for (const std::string& collection : named.collections) {
+        // A member written as a path is never opened (CLI-M45): it maps to
+        // null, as a missing one does, and `check` names it.
+        if (harness::name_leaves_folder(collection)) {
+            out.stores[collection] = nullptr;
+            continue;
+        }
         const std::filesystem::path path = collection_path(collection);
         out.stores[collection] =
             file_exists(path) ? std::make_unique<embedstore::Store>(path) : nullptr;
@@ -61,9 +70,17 @@ NamedGraphValidation validate_named_graph(const harness::Config& config, std::st
         out.error = "a graph needs a name";
         return out;
     }
-    if (name.find("..") != std::string_view::npos || name.find('/') != std::string_view::npos ||
-        name.find('\\') != std::string_view::npos) {
+    // The collections' read rule (CLI-M45), in the graph's own words.
+    if (harness::name_leaves_folder(name)) {
         out.error = "'" + std::string{name} + "' is not a plain graph name";
+        return out;
+    }
+    // A new graph's name keeps the collections' margin (CLI-M46): its
+    // database and build lock sit beside each other under `graphs/`.
+    if (config.find_graph(name) == nullptr && name.size() > harness::kNewCollectionNameMax) {
+        out.error = "graph name '" + std::string{name} + "' is " + std::to_string(name.size()) +
+                    " bytes -- a new name is at most " +
+                    std::to_string(harness::kNewCollectionNameMax);
         return out;
     }
     if (graph.collections.empty() && graph.sources.empty()) {
@@ -73,10 +90,15 @@ NamedGraphValidation validate_named_graph(const harness::Config& config, std::st
         return out;
     }
     for (const std::string& collection : graph.collections) {
-        if (collection.empty() || collection.find("..") != std::string::npos ||
-            collection.find('/') != std::string::npos ||
-            collection.find('\\') != std::string::npos) {
+        if (harness::name_leaves_folder(collection)) {
             out.error = "'" + collection + "' is not a plain collection name";
+            return out;
+        }
+        // A new member is one the config can hold (CLI-M46), unless a store
+        // or the config already names it: an ingest could never register it.
+        if (const std::string refused = new_collection_error(collection, &config);
+            !refused.empty()) {
+            out.error = "member " + refused;
             return out;
         }
     }
@@ -95,7 +117,8 @@ NamedGraphValidation validate_named_graph(const harness::Config& config, std::st
     }
     if (!graph.extract_backend.empty() && config.find_backend(graph.extract_backend) == nullptr) {
         out.error = "extraction backend '" + graph.extract_backend +
-                    "' is not configured (add it with 'apogee config add-backend')";
+                    "' is not configured (add it with '" + harness::printed_program() +
+                    " config add-backend')";
         return out;
     }
     // Source trees (27k): absolute, each label once and never a member
@@ -134,8 +157,19 @@ NamedGraphValidation validate_named_graph(const harness::Config& config, std::st
         return out;
     }
     for (const std::string& collection : graph.collections) {
-        if (config.find_embedding(collection) == nullptr &&
-            !file_exists(collection_path(collection))) {
+        if (config.find_embedding(collection) != nullptr ||
+            file_exists(collection_path(collection))) {
+            continue;
+        }
+        // "Registers it" only of a name the config can hold (CLI-M46): one the
+        // config refers to already but cannot hold is written without an entry.
+        if (!harness::yaml_plain_key(collection)) {
+            const std::string held = harness::collection_create_error(collection, {});
+            out.warnings.push_back("member collection '" + collection +
+                                   "' is not configured yet, and an ingest writes it without an "
+                                   "entry: " +
+                                   held);
+        } else {
             out.warnings.push_back("member collection '" + collection +
                                    "' is not configured yet (ingest registers it on first use)");
         }

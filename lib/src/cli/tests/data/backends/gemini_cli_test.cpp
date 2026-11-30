@@ -3,16 +3,21 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
 #include "backends/gemini_cli_events.h"
+#include "contracts/cancellation.h"
 #include "contracts/errors.h"
+#include "contracts/provider.h"
 #include "support/fake_child.h"
 #include "transport/jsonl_framer.h"
 
@@ -718,5 +723,285 @@ TEST_CASE("gemini: a cancelled or timed-out side request leaves the conversation
                   ChatMessage::user("next")}),
             {});
         CHECK(value_after(fixture.spawner->commands.back(), "--resume") == "sid-1");
+    }
+}
+
+// --- M63: the CLI's own model list, from 0.70.0 -------------------------------
+
+namespace {
+
+/// What `gemini models list --output-format json` prints, in the shape the
+/// vendor's PR #29880 gives it (an array of entries, each with `modelId`,
+/// `id`, `name`, `displayName`, `description` and `contextLimits`; since
+/// #30253, v0.70.0, `contextLimits` leaves out an output limit it does not
+/// know). Written from the ticket's evidence, not recorded: no Gemini CLI at
+/// 0.70.0 or later was run for this item.
+constexpr const char* kListing = R"([
+  {"modelId": "auto", "id": "auto", "name": "auto", "displayName": "Auto",
+   "description": "Let the CLI choose", "contextLimits": {}},
+  {"modelId": "gemini-2.5-pro", "id": "gemini-2.5-pro", "name": "gemini-2.5-pro",
+   "displayName": "Gemini 2.5 Pro", "description": "Pro", "contextLimits": {"outputTokens": 65536}},
+  {"modelId": "gemini-2.5-flash", "id": "gemini-2.5-flash", "name": "gemini-2.5-flash",
+   "displayName": "Gemini 2.5 Flash", "description": "Flash", "contextLimits": {}}
+])";
+
+/// A provider over a fake child for the listing: the version ask is the
+/// first spawn's script, the listing the second's.
+struct Listing {
+    std::shared_ptr<FakeSpawner> spawner = std::make_shared<FakeSpawner>();
+    std::unique_ptr<GeminiCliProvider> provider;
+
+    explicit Listing(std::vector<std::string> scripts,
+                     std::chrono::milliseconds bound = std::chrono::milliseconds{30000}) {
+        spawner->stdout_scripts = std::move(scripts);
+        GeminiCliProvider::Options options;
+        options.backend_name = "gem-sub";
+        options.model = "gemini-3.5-flash";  // the entry's own: never on the listing
+        options.catalog_timeout = bound;
+        options.version_timeout = bound;
+        auto copy = spawner;
+        provider = std::make_unique<GeminiCliProvider>(
+            std::move(options),
+            [copy](const apogee::platform::ChildCommand& command, std::string& error) {
+                return (*copy)(command, error);
+            },
+            [] { return std::string{kPinnedId}; });
+    }
+
+    [[nodiscard]] std::vector<apogee::harness::ModelInfo> list(
+        const apogee::harness::CancellationToken& cancellation = {}) const {
+        auto* catalog = dynamic_cast<apogee::harness::CatalogListing*>(provider.get());
+        REQUIRE(catalog != nullptr);
+        return catalog->list_catalog(cancellation);
+    }
+};
+
+[[nodiscard]] std::vector<std::string> ids_of(
+    const std::vector<apogee::harness::ModelInfo>& models) {
+    std::vector<std::string> ids;
+    for (const auto& model : models) {
+        ids.push_back(model.id);
+    }
+    return ids;
+}
+
+const std::vector<std::string> kVersionArgv{"--version"};
+const std::vector<std::string> kListingArgv{"models", "list", "--output-format", "json"};
+
+}  // namespace
+
+TEST_CASE(
+    "gemini: the listing asks the version first, then runs models list and nothing a turn "
+    "passes",
+    "[backends][gemini][catalog][M63]") {
+    const Listing listing{{"0.71.1\n", kListing}};
+    const auto models = listing.list();
+    REQUIRE(listing.spawner->commands.size() == 2);
+    CHECK(listing.spawner->commands[0] == kVersionArgv);
+    CHECK(listing.spawner->commands[1] == kListingArgv);
+    CHECK(GeminiCliProvider::catalog_arguments() == kListingArgv);
+    for (const auto& child : listing.spawner->children) {
+        CHECK(child->stdin_closed);
+    }
+    // Not a turn: no prompt, no session, no approval pin, no model, and
+    // never the unsanitised output.
+    for (const auto& args : listing.spawner->commands) {
+        for (const char* turn_flag :
+             {"--prompt", "-p", "--session-id", "--resume", "--approval-mode", "--model", "-m",
+              "--raw-output", "-y", "--yolo"}) {
+            INFO(turn_flag);
+            CHECK_FALSE(has(args, turn_flag));
+        }
+    }
+    CHECK(ids_of(models) == std::vector<std::string>{"gemini-2.5-pro", "gemini-2.5-flash"});
+}
+
+TEST_CASE(
+    "gemini: only a CLI at 0.70.0 or later is asked to list, and an older one keeps its "
+    "aliases",
+    "[backends][gemini][catalog][M63]") {
+    for (const char* lists : {"0.71.1\n", "0.70.0", "  0.70.0  \r\n", "v0.70.1\n", "1.0.0\n",
+                              "0.71.0-preview.1\n", "0.80.0-nightly.20261201.abc\n"}) {
+        INFO(lists);
+        const Listing listing{{lists, kListing}};
+        CHECK(listing.list().size() == 2);
+        CHECK(listing.spawner->commands.size() == 2);
+    }
+    for (const char* older : {"0.69.0\n", "0.46.0\n", "0.67.0\n", "0.70.0-preview.2\n", "\n", "",
+                              "gemini 0.x\n", "gemini 0.71.1\n", "0.71\n", "0.71.1 extra\n"}) {
+        INFO(older);
+        const Listing listing{{older, kListing}};
+        const std::string said = thrown_by([&listing] { return listing.list(); });
+        CHECK(said.starts_with("gem-sub: "));
+        CHECK(said.find("lists no models before 0.70.0 -- its aliases stand") != std::string::npos);
+        // The version alone was asked: `models` never reaches an older CLI.
+        REQUIRE(listing.spawner->commands.size() == 1);
+        CHECK(listing.spawner->commands.front() == kVersionArgv);
+    }
+    // Each is said as what it is.
+    const Listing old{{"0.46.0\n"}};
+    CHECK(thrown_by([&old] { return old.list(); }) ==
+          "gem-sub: this Gemini CLI is 0.46.0, which lists no models before 0.70.0 -- its "
+          "aliases stand");
+    const Listing odd{{"gemini 0.x\n"}};
+    CHECK(thrown_by([&odd] { return odd.list(); }) ==
+          "gem-sub: this Gemini CLI said no version Apogee can read ('gemini 0.x'), and a Gemini "
+          "CLI lists no models before 0.70.0 -- its aliases stand");
+    const Listing silent{{""}};
+    CHECK(thrown_by([&silent] {
+              return silent.list();
+          }).find("said no version Apogee can read (it printed none)") != std::string::npos);
+}
+
+TEST_CASE("gemini: the version is read whole or not at all", "[backends][gemini][catalog][M63]") {
+    using Version = GeminiCliProvider::Version;
+    const auto read = [](std::string_view line) { return GeminiCliProvider::parse_version(line); };
+    REQUIRE(read("0.71.1\n").has_value());
+    CHECK(read("0.71.1\n")->number == std::array<int, 3>{0, 71, 1});
+    CHECK_FALSE(read("0.71.1\n")->prerelease);
+    CHECK(read("0.71.0-preview.1")->prerelease);
+    CHECK(read("1.2.3+build.7")->number == std::array<int, 3>{1, 2, 3});
+    CHECK_FALSE(read("1.2.3+build.7")->prerelease);
+    for (std::string_view unread : {"", "gemini 0.x", "0.71", "0.71.1.2", "-0.71.1", "0.7a.1",
+                                    "0.71.1-", "0.71.1 (preview)", "99999999999.0.0"}) {
+        INFO(unread);
+        CHECK_FALSE(read(unread).has_value());
+    }
+    // The first line is the version; a second line is not read.
+    CHECK(read("0.70.0\nwarning: something\n").has_value());
+    CHECK(GeminiCliProvider::lists_models(Version{.number = {0, 70, 0}}));
+    CHECK(GeminiCliProvider::lists_models(Version{.number = {0, 71, 0}, .prerelease = true}));
+    CHECK_FALSE(GeminiCliProvider::lists_models(Version{.number = {0, 70, 0}, .prerelease = true}));
+    CHECK_FALSE(GeminiCliProvider::lists_models(Version{.number = {0, 69, 9}}));
+    CHECK(GeminiCliProvider::lists_models(Version{.number = {1, 0, 0}}));
+}
+
+TEST_CASE("gemini: the listing's ids are the CLI's own, verbatim, with auto left out",
+          "[backends][gemini][catalog][M63]") {
+    const auto models = GeminiCliProvider::parse_catalog("gem-sub", kListing);
+    REQUIRE(models.size() == 2);
+    CHECK(ids_of(models) == std::vector<std::string>{"gemini-2.5-pro", "gemini-2.5-flash"});
+    CHECK(models.front().name == "Gemini 2.5 Pro");
+    CHECK(models.front().provider == "gemini-cli");
+    CHECK(models.front().backend == "gem-sub");
+    // An entry with no output limit, no description or no limits at all is
+    // read: only the id and a name are taken.
+    CHECK(models.back().name == "Gemini 2.5 Flash");
+
+    // `modelId` is the id `--model` takes, kept as printed; `auto` is left out
+    // by either field; the name falls back from displayName to name to the id.
+    const auto pinned = GeminiCliProvider::parse_catalog("gem-sub", R"([
+      {"modelId": "gemini-3.8-flash", "id": "flash-3.8", "name": "Gemini 3.8 Flash"},
+      {"modelId": "Gemini-Preview_X:1", "displayName": ""},
+      {"modelId": "auto-gemini-3", "id": "auto"},
+      {"modelId": "auto"}
+    ])");
+    REQUIRE(pinned.size() == 2);
+    CHECK(ids_of(pinned) == std::vector<std::string>{"gemini-3.8-flash", "Gemini-Preview_X:1"});
+    CHECK(pinned.front().name == "Gemini 3.8 Flash");
+    CHECK(pinned.back().name == "Gemini-Preview_X:1");
+    CHECK(GeminiCliProvider::parse_catalog("gem-sub", "[]").empty());
+}
+
+TEST_CASE(
+    "gemini: a listing printed in another shape is refused, naming the backend, never read "
+    "in part",
+    "[backends][gemini][catalog][M63]") {
+    for (const char* odd : {
+             "not json",                                                // not JSON
+             R"({"models": [{"modelId": "gemini-2.5-pro"}]})",          // an object
+             R"([{"modelId": "gemini-2.5-pro"}, "gemini-2.5-flash"])",  // an entry not an object
+             R"([{"modelId": "gemini-2.5-pro"}, {"id": "gemini-2.5-flash"}])",  // no id
+             R"([{"modelId": ""}])",                                            // an empty id
+             R"([{"modelId": 25}])",                                            // a non-string id
+             R"([{"modelId": "gemini-2.5-pro"}, {"modelId": "gemi)",            // a truncated array
+         }) {
+        INFO(odd);
+        const std::string said =
+            thrown_by([odd] { return GeminiCliProvider::parse_catalog("gem-sub", odd); });
+        CHECK(said ==
+              "gem-sub: 'gemini models list' printed no list Apogee can read -- the CLI's "
+              "output may have changed shape");
+        // And over the child, the same.
+        const Listing listing{{"0.70.0\n", odd}};
+        CHECK(thrown_by([&listing] { return listing.list(); }) == said);
+    }
+}
+
+TEST_CASE("gemini: a failed version ask or listing says its status and the CLI's own words",
+          "[backends][gemini][catalog][M63]") {
+    SECTION("the listing") {
+        Listing listing{{"0.71.1\n", kListing}};
+        listing.spawner->exit_statuses = {0, 41};
+        listing.spawner->stderr_script = "[STARTUP] warming up\nError: not signed in";
+        CHECK(thrown_by([&listing] { return listing.list(); }) ==
+              "gem-sub: 'gemini models list' exited with status 41: [STARTUP] warming "
+              "up\nError: not signed in");
+    }
+    SECTION("the version") {
+        Listing listing{{"0.71.1\n", kListing}};
+        listing.spawner->exit_statuses = {3};
+        listing.spawner->stderr_script = "boom";
+        CHECK(thrown_by([&listing] { return listing.list(); }) ==
+              "gem-sub: 'gemini --version' exited with status 3: boom");
+        CHECK(listing.spawner->commands.size() == 1);
+    }
+    SECTION("a spawn that fails") {
+        Listing listing{{"0.71.1\n", kListing}};
+        listing.spawner->failing_spawns = {1};
+        CHECK(thrown_by([&listing] { return listing.list(); }) ==
+              "gem-sub: scripted spawn failure");
+    }
+    SECTION("the tail is bounded") {
+        Listing listing{{"0.71.1\n", kListing}};
+        listing.spawner->exit_statuses = {0, 1};
+        listing.spawner->stderr_script = std::string(20000, 'x') + "the last words";
+        const std::string said = thrown_by([&listing] { return listing.list(); });
+        CHECK(said.ends_with("the last words"));
+        CHECK(said.size() < 8192 + 100);
+    }
+}
+
+TEST_CASE(
+    "gemini: a version ask or listing that hangs is cut off at its bound and terminated, "
+    "and a cancel stops it",
+    "[backends][gemini][catalog][M63]") {
+    SECTION("the listing") {
+        Listing listing{{"0.71.1\n", ""}, std::chrono::milliseconds{50}};
+        listing.spawner->stalling_spawns = {1};
+        CHECK(thrown_by([&listing] { return listing.list(); }) ==
+              "gem-sub: the Gemini CLI did not list its models in time");
+        REQUIRE(listing.spawner->children.size() == 2);
+        CHECK(listing.spawner->children[1]->terminated);
+    }
+    SECTION("the version") {
+        Listing listing{{"", kListing}, std::chrono::milliseconds{50}};
+        listing.spawner->stalling_spawns = {0};
+        CHECK(thrown_by([&listing] { return listing.list(); }) ==
+              "gem-sub: the Gemini CLI did not say its version in time");
+        REQUIRE(listing.spawner->children.size() == 1);
+        CHECK(listing.spawner->children[0]->terminated);
+    }
+    SECTION("cancelled before it starts: nothing runs") {
+        const Listing listing{{"0.71.1\n", kListing}};
+        const auto cancellation = apogee::harness::CancellationToken::create();
+        cancellation.cancel();
+        CHECK_THROWS_AS(listing.list(cancellation), apogee::harness::CancelledError);
+        CHECK(listing.spawner->commands.empty());
+    }
+    SECTION("cancelled while it lists") {
+        Listing listing{{"0.71.1\n", ""}};
+        listing.spawner->stalling_spawns = {1};
+        const auto cancellation = apogee::harness::CancellationToken::create();
+        std::thread canceller{[cancellation] {
+            std::this_thread::sleep_for(std::chrono::milliseconds{50});
+            cancellation.cancel();
+        }};
+        const auto started = std::chrono::steady_clock::now();
+        CHECK_THROWS_AS(listing.list(cancellation), apogee::harness::CancelledError);
+        canceller.join();
+        CHECK(std::chrono::steady_clock::now() - started < std::chrono::seconds{10});
+        REQUIRE(listing.spawner->children.size() == 2);
+        CHECK(listing.spawner->children[1]->terminated);
     }
 }

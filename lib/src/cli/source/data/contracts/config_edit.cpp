@@ -22,6 +22,8 @@
 #include "contracts/host.h"
 #include "contracts/jsonc.h"
 #include "contracts/layout.h"
+#include "contracts/mcp_serve.h"
+#include "contracts/suggested_command.h"
 #include "platform/platform.h"
 
 namespace apogee::harness {
@@ -33,6 +35,14 @@ namespace {
 constexpr std::string_view kEntryNameRule =
     "a name is letters, digits, '_', '-', '.' and '/', first neither '-' nor '.', and not null";
 
+/// A remove that names no entry, as the line editor reads the list -- told
+/// apart from the transform's other refusals so the read-back can ask the
+/// loader whether it reads the list the same way (CLI-M43).
+class HostNotListed : public ConfigEditError {
+public:
+    using ConfigEditError::ConfigEditError;
+};
+
 }  // namespace
 
 /// The line editor: every transform, defined once over the YAML text the
@@ -42,10 +52,18 @@ constexpr std::string_view kEntryNameRule =
 namespace yaml_text {
 namespace {
 
+/// The layout the line editor edits is the one it writes (CLI-M44): every
+/// mapping level 2 spaces in from its key -- entries under a map section at
+/// exactly `kEntryIndent`, their fields at `kFieldIndent`, a field's own
+/// block 2 deeper again -- and a list's `- ` items at their key's own indent
+/// (compact) or deeper. A section in any other indent, a key it looks for
+/// written quoted or spaced, is refused by name with `config migrate` named,
+/// never read as absent or written beside.
+constexpr std::size_t kLevelStep = 2;
 /// Entries under a map section sit at exactly this indent.
-constexpr std::size_t kEntryIndent = 2;
+constexpr std::size_t kEntryIndent = kLevelStep;
 /// Their fields sit at this one.
-constexpr std::size_t kFieldIndent = 4;
+constexpr std::size_t kFieldIndent = kEntryIndent + kLevelStep;
 
 /// A source line, terminator included.
 ///
@@ -144,6 +162,14 @@ AfterKey after_key(std::string_view line_body, std::size_t at) {
     return next > at && line_body[next] == '#' ? AfterKey::Comment : AfterKey::Value;
 }
 
+bool equals_folded(std::string_view lhs, std::string_view rhs) {
+    return lhs.size() == rhs.size() &&
+           std::equal(lhs.begin(), lhs.end(), rhs.begin(), [](char a, char b) {
+               return std::tolower(static_cast<unsigned char>(a)) ==
+                      std::tolower(static_cast<unsigned char>(b));
+           });
+}
+
 /// `<section>:` at column 0, alone or with a comment after it (57e):
 /// `backends:   # my models` is the section's header as YAML reads it, and
 /// an edit lands under it with the comment kept.
@@ -153,6 +179,266 @@ bool is_section_header(std::string_view line_body, std::string_view section) {
         return false;
     }
     return after_key(line_body, section.size() + 1) != AfterKey::Value;
+}
+
+/// The text between a double-quoted scalar's quotes, its escapes read as
+/// yaml-cpp reads them (defined with the value writers below).
+std::string unescaped(std::string_view inner);
+
+/// A scalar token's text: a quoted one unquoted (a double-quoted one's
+/// escapes read, `unescaped`), a plain one as it stands.
+std::string token_text_of(std::string_view token) {
+    if (token.size() >= 2 && token.front() == '\'' && token.back() == '\'') {
+        std::string out;
+        for (std::size_t i = 1; i + 1 < token.size(); ++i) {
+            out += token[i];
+            if (token[i] == '\'' && i + 2 < token.size() && token[i + 1] == '\'') {
+                ++i;  // '' is one quote
+            }
+        }
+        return out;
+    }
+    if (token.size() >= 2 && token.front() == '"' && token.back() == '"') {
+        return unescaped(token.substr(1, token.size() - 2));
+    }
+    return std::string{token};
+}
+
+/// Where the key that starts at `at` ends -- the `:` after it: past a quoted
+/// key's closing quote and any blanks after that (CLI-M44: `"a" :`), or the
+/// `:` a plain key runs to (`: ` or `:` at the end); npos when there is none.
+std::size_t key_token_end(std::string_view line, std::size_t at) {
+    if (at < line.size() && (line[at] == '"' || line[at] == '\'')) {
+        const char quote = line[at];
+        for (std::size_t i = at + 1; i < line.size(); ++i) {
+            if (quote == '"' && line[i] == '\\') {
+                ++i;
+                continue;
+            }
+            if (line[i] == quote) {
+                const std::size_t colon = line.find_first_not_of(" \t", i + 1);
+                return colon != std::string_view::npos && line[colon] == ':'
+                           ? colon
+                           : std::string_view::npos;
+            }
+        }
+        return std::string_view::npos;
+    }
+    for (std::size_t i = at; i < line.size(); ++i) {
+        if (line[i] == ':' && (i + 1 == line.size() || line[i + 1] == ' ' || line[i + 1] == '\t')) {
+            return i;
+        }
+        if (line[i] == '#' && i > at && (line[i - 1] == ' ' || line[i - 1] == '\t')) {
+            return std::string_view::npos;
+        }
+    }
+    return std::string_view::npos;
+}
+
+/// The key written from `at` to its `:` at `colon`, as YAML reads it: a
+/// quoted one unquoted, a plain one without the blanks before its colon.
+std::string key_text(std::string_view line, std::size_t at, std::size_t colon) {
+    std::string_view token = line.substr(at, colon - at);
+    while (!token.empty() && (token.back() == ' ' || token.back() == '\t')) {
+        token.remove_suffix(1);
+    }
+    return token_text_of(token);
+}
+
+/// The refusal for a key the editor looks for, written in a spelling YAML
+/// reads as that key and the editor does not find (CLI-M44): quoted, or a
+/// blank before its colon. Passed by, the lookup read it as absent and wrote
+/// a second key beside it, which the loader never reads.
+ConfigEditError key_spelling_refusal(std::string_view dotted, std::string_view written,
+                                     std::string_view key) {
+    return ConfigEditError(
+        "the key " + std::string{dotted} + " is written '" + std::string{written} +
+        "', and the editor finds a key only written bare, '" + std::string{key} +
+        ":' -- rewrite it so, or carry the file to JSONC with '" + harness::printed_program() +
+        " config migrate', whose every form the editor edits");
+}
+
+/// Refuses `line_body` when it writes `key` at `indent` in a spelling other
+/// than the bare `key:` the editor finds (CLI-M44) -- `"key":`, `'key':`,
+/// `key :` -- compared folded for an entry's name. A name no plain key spells
+/// (`yaml_plain_key`) is quoted wherever it is written, and left to the
+/// lookup's own words, which name the way to it; so is a line writing the key
+/// bare, or another key.
+void refuse_key_spelling(std::string_view line_body, std::size_t indent, std::string_view key,
+                         std::string_view dotted, bool folded = false) {
+    if (is_blank(line_body) || is_comment(line_body) || indent_of(line_body) != indent ||
+        !yaml_plain_key(key)) {
+        return;
+    }
+    const std::size_t colon = key_token_end(line_body, indent);
+    if (colon == std::string_view::npos) {
+        return;
+    }
+    const std::string_view token = line_body.substr(indent, colon - indent);
+    const bool bare = !token.empty() && token.front() != '"' && token.front() != '\'' &&
+                      token.back() != ' ' && token.back() != '\t';
+    const std::string text = key_text(line_body, indent, colon);
+    if (bare || !(folded ? equals_folded(text, key) : text == key)) {
+        return;
+    }
+    throw key_spelling_refusal(dotted, line_body.substr(indent, colon - indent + 1), key);
+}
+
+/// `parts` joined by dots, as a refusal names a key: `backends.m.model`.
+std::string dotted_path(std::initializer_list<std::string_view> parts) {
+    std::string out;
+    for (const std::string_view part : parts) {
+        out += (out.empty() ? "" : ".") + std::string{part};
+    }
+    return out;
+}
+
+/// Whether `line_body` is a block list's item at `indent`: a `-` there, then
+/// nothing, a space or a tab -- `-docs` is a scalar, never an item.
+bool is_list_item(std::string_view line_body, std::size_t indent) {
+    return line_body.substr(indent, 1) == "-" &&
+           (line_body.size() == indent + 1 || line_body[indent + 1] == ' ' ||
+            line_body[indent + 1] == '\t');
+}
+
+/// `count` spaces, as a refusal says them.
+std::string spaces(std::size_t count) {
+    return std::to_string(count) + (count == 1 ? " space" : " spaces");
+}
+
+/// The refusal for a level written in another indent than the editor's
+/// (CLI-M44): the level, the indent measured, the one the editor writes, and
+/// `config migrate` -- never "not valid YAML" or "not found", the words an
+/// edit splicing its 2-space lines into the file gave before.
+ConfigEditError layout_refusal(std::string_view dotted, std::size_t measured,
+                               std::size_t expected) {
+    return ConfigEditError(
+        "the lines under " + std::string{dotted} + ": are indented " + spaces(measured) +
+        ", where the editor writes " + std::to_string(expected) +
+        " -- it edits the 2-space layout Apogee writes, each level 2 spaces in from its key; "
+        "re-indent the file so, or carry it to JSONC with '" +
+        harness::printed_program() + " config migrate', whose every form the editor edits");
+}
+
+/// Half-open line range of a section's body, excluding its header.
+struct SectionRange {
+    bool found = false;
+    std::size_t header = 0;   ///< index of the `<section>:` line
+    std::size_t begin = 0;    ///< first body line
+    std::size_t end = 0;      ///< one past the last body line
+    std::string_view name{};  ///< the section's key, as a refusal names it
+};
+
+/// Where the quoted scalar's closing `quote` sits on `line`, from `from` --
+/// an escaped character (`\"` inside double quotes, `''` inside single) is
+/// none -- or npos: its text carries on over the next line.
+std::size_t closing_quote(std::string_view line, std::size_t from, char quote) {
+    for (std::size_t i = from; i < line.size(); ++i) {
+        if (quote == '"' && line[i] == '\\') {
+            ++i;
+        } else if (line[i] == quote) {
+            if (quote == '\'' && i + 1 < line.size() && line[i + 1] == '\'') {
+                ++i;
+                continue;
+            }
+            return i;
+        }
+    }
+    return std::string_view::npos;
+}
+
+/// The quote a scalar starting at `from` on `line` opens and leaves open at
+/// the line's end, or nullopt: a plain scalar, or a quoted one closed there.
+std::optional<char> quote_left_open(std::string_view line, std::size_t from) {
+    from = line.find_first_not_of(" \t", from);
+    if (from == std::string_view::npos || (line[from] != '"' && line[from] != '\'')) {
+        return std::nullopt;
+    }
+    if (closing_quote(line, from + 1, line[from]) != std::string_view::npos) {
+        return std::nullopt;
+    }
+    return line[from];
+}
+
+/// Measures the layout of a section's lines (CLI-M44): every mapping under
+/// it -- its entries, their fields, a field's own block, at any depth -- sits
+/// `kLevelStep` in from its key, the layout the editor writes, or the edit is
+/// refused naming the level and the indent measured. A list's `- ` items are
+/// values, read in the indent the editor's list readers take (at their key's
+/// own indent, or deeper), and what sits under an item is not measured; nor
+/// is a value's own text: a block scalar's, a scalar on the lines below its
+/// key, a plain one carried on, a quoted one left open until its quote
+/// closes. A section an edit does not look up is never measured, so a
+/// section in another layout refuses only the edits of its own.
+void require_layout(const Lines& lines, const SectionRange& range) {
+    struct Level {
+        std::size_t indent = 0;
+        std::string path;
+    };
+
+    std::vector<Level> keys{{0, std::string{range.name}}};
+    bool open = true;                     // the last key is alone on its line
+    std::optional<std::size_t> list_at;   // a block list's `- ` items sit here
+    std::optional<std::size_t> value_at;  // a value's own lines sit deeper than this
+    std::optional<char> quote;            // a quoted scalar's text, until this closes
+    for (std::size_t i = range.begin; i < range.end; ++i) {
+        const std::string_view line = body(lines[i]);
+        if (quote.has_value()) {
+            if (closing_quote(line, 0, *quote) != std::string_view::npos) {
+                quote.reset();
+            }
+            continue;
+        }
+        if (is_blank(line) || is_comment(line)) {
+            continue;
+        }
+        const std::size_t at = indent_of(line);
+        if (list_at.has_value() && (at > *list_at || (at == *list_at && is_list_item(line, at)))) {
+            continue;
+        }
+        list_at.reset();
+        if (value_at.has_value() && at > *value_at) {
+            continue;
+        }
+        value_at.reset();
+        if (line[at] == '\t') {
+            return;  // a tab in the indentation: the loader's to refuse
+        }
+        while (keys.size() > 1 && keys.back().indent >= at) {
+            keys.pop_back();
+            open = false;
+        }
+        if (is_list_item(line, at)) {
+            list_at = at;
+            open = false;
+            continue;
+        }
+        const std::size_t colon = key_token_end(line, at);
+        if (colon == std::string_view::npos && line[at] != '?') {
+            // Text: under a key alone on its line, that key's scalar written
+            // on the lines below it, every deeper line its own.
+            value_at = open ? keys.back().indent : at;
+            quote = quote_left_open(line, at);
+            open = false;
+            continue;
+        }
+        // The first key under a key alone on its line sets its level.
+        if (open && at != keys.back().indent + kLevelStep) {
+            throw layout_refusal(keys.back().path, at, keys.back().indent + kLevelStep);
+        }
+        open = false;
+        if (colon == std::string_view::npos || after_key(line, colon + 1) == AfterKey::Value) {
+            // A key holding its value (or YAML's explicit `? key`): deeper
+            // lines carry it on.
+            value_at = at;
+            if (colon != std::string_view::npos) {
+                quote = quote_left_open(line, colon + 1);
+            }
+            continue;
+        }
+        keys.push_back({at, keys.back().path + "." + key_text(line, at, colon)});
+        open = true;
+    }
 }
 
 /// The refusal for a key whose own line holds its value -- a flow mapping
@@ -166,7 +452,8 @@ ConfigEditError inline_value_refusal(std::string_view dotted, std::string_view k
         "the " + std::string{dotted} + ": line holds more than its key -- the editor edits the " +
         "block form, '" + std::string{key} +
         ":' alone with its fields under it; rewrite it so, or carry the file to JSONC with "
-        "'apogee config migrate', whose every form the editor edits");
+        "'" +
+        harness::printed_program() + " config migrate', whose every form the editor edits");
 }
 
 /// The name in a `  <name>:` entry line -- a comment after it allowed (57e:
@@ -196,32 +483,21 @@ std::optional<std::string_view> entry_name(std::string_view line_body) {
     return name;
 }
 
-bool equals_folded(std::string_view lhs, std::string_view rhs) {
-    return lhs.size() == rhs.size() &&
-           std::equal(lhs.begin(), lhs.end(), rhs.begin(), [](char a, char b) {
-               return std::tolower(static_cast<unsigned char>(a)) ==
-                      std::tolower(static_cast<unsigned char>(b));
-           });
-}
-
-/// Half-open line range of a section's body, excluding its header.
-struct SectionRange {
-    bool found = false;
-    std::size_t header = 0;   ///< index of the `<section>:` line
-    std::size_t begin = 0;    ///< first body line
-    std::size_t end = 0;      ///< one past the last body line
-    std::string_view name{};  ///< the section's key, as a refusal names it
-};
-
 /// The section `<section>:` -- its header, alone or with a comment after it,
 /// and its body. Throws ConfigEditError when the file writes the section on
 /// its header's own line (`memory: {recall: true}`, 57e): a shape the editor
 /// does not see into, refused before any editor appends a second block
-/// beside it and prints a success the loader never reads.
+/// beside it and prints a success the loader never reads. So it does, by
+/// name, when the header is written quoted or spaced (`"backends":`,
+/// `models :`), or the section's lines in another layout than the editor's
+/// (CLI-M44, `require_layout`): every editor looks its section up here.
 SectionRange find_section(const Lines& lines, std::string_view section) {
     SectionRange range;
     range.name = section;
     for (std::size_t i = 0; i < lines.size(); ++i) {
+        if (is_top_level(body(lines[i]))) {
+            refuse_key_spelling(body(lines[i]), 0, section, section);
+        }
         if (const std::string_view text = body(lines[i]);
             is_top_level(text) && text.starts_with(section) && text.size() > section.size() &&
             text[section.size()] == ':' && after_key(text, section.size() + 1) == AfterKey::Value &&
@@ -241,6 +517,7 @@ SectionRange find_section(const Lines& lines, std::string_view section) {
                 break;
             }
         }
+        require_layout(lines, range);
         return range;
     }
     return range;
@@ -566,6 +843,16 @@ Lines format_backend_entry(std::string_view name, const BackendConfig& backend,
 }
 
 /// Renders one collection entry's lines (key line first), each terminated.
+/// Bare words, comma-separated, as a flow list of names holds them -- the
+/// tables' names need no quoting.
+std::string joined_words(const std::vector<std::string>& words) {
+    std::string out;
+    for (const std::string& word : words) {
+        out += (out.empty() ? "" : ", ") + word;
+    }
+    return out;
+}
+
 Lines format_embedding_entry(std::string_view name, const EmbeddingConfig& collection,
                              std::string_view terminator) {
     Lines out;
@@ -594,6 +881,9 @@ Lines format_embedding_entry(std::string_view name, const EmbeddingConfig& colle
     }
     if (!collection.rerank.empty()) {
         field("rerank", yaml_scalar(collection.rerank));
+    }
+    if (!collection.mcp_serve.empty()) {
+        field("mcp_serve", "[" + joined_words(collection.mcp_serve) + "]");
     }
     return out;
 }
@@ -625,11 +915,16 @@ std::pair<std::size_t, std::size_t> entry_extent(const Lines& lines, std::size_t
 /// written on its own line -- `  a: {type: mock}`, or a tab after the colon
 /// as `find_section` takes it -- is refused by name (57e), as a section
 /// written so is: neither "not found" nor a second `a:` appended beside it
-/// would be true.
+/// would be true. So is an entry whose key is written quoted or spaced
+/// (CLI-M44).
 std::optional<std::size_t> find_entry_line(const Lines& lines, const SectionRange& section,
                                            std::string_view name) {
+    const std::string dotted = std::string{section.name} + "." + std::string{name};
     for (std::size_t i = section.begin; i < section.end; ++i) {
         const std::string_view line = body(lines[i]);
+        // `  "a":` is entry `a` to YAML: refused by name (CLI-M44), never
+        // "not found" or a second `a:` beside it.
+        refuse_key_spelling(line, kEntryIndent, name, dotted, /*folded=*/true);
         const std::optional<std::string_view> candidate = entry_name(line);
         if (candidate.has_value() && equals_folded(*candidate, name)) {
             return i;
@@ -643,7 +938,7 @@ std::optional<std::size_t> find_entry_line(const Lines& lines, const SectionRang
             (line[colon + 1] == ' ' || line[colon + 1] == '\t') &&
             equals_folded(line.substr(kEntryIndent, colon - kEntryIndent), name) &&
             after_key(line, colon + 1) == AfterKey::Value) {
-            throw inline_value_refusal(std::string{section.name} + "." + std::string{name}, name);
+            throw inline_value_refusal(dotted, name);
         }
     }
     return std::nullopt;
@@ -691,7 +986,8 @@ ConfigEditError missing_entry(std::string_view noun, std::string_view section,
                               "' is not one both config formats can edit -- " +
                               std::string{kEntryNameRule};
         if (section == "backends") {
-            refusal += "; rename it with 'apogee config rename-backend'";
+            refusal +=
+                "; rename it with '" + harness::printed_program() + " config rename-backend'";
         }
         return ConfigEditError(refusal);
     }
@@ -717,9 +1013,8 @@ std::string append_entry(std::string_view content, std::string_view section, std
                               "' is not one both config formats can edit -- " +
                               std::string{kEntryNameRule};
         if (section == "backends") {
-            refusal +=
-                "; a backend already named otherwise is reached by 'apogee config "
-                "rename-backend'";
+            refusal += "; a backend already named otherwise is reached by '" +
+                       harness::printed_program() + " config rename-backend'";
         }
         throw ConfigEditError(refusal);
     }
@@ -977,11 +1272,13 @@ std::string set_mcp_server_enabled(std::string_view content, std::string_view na
     }
     const auto [begin, end] = entry_extent(lines, *key_line, range.end);
     const std::string value = enabled ? "true" : "false";
+    const std::string key = dotted_path({"mcp_servers", name, "enabled"});
     for (std::size_t i = begin + 1; i < end; ++i) {
         const std::string_view line = body(lines[i]);
         if (is_blank(line) || is_comment(line) || indent_of(line) != kFieldIndent) {
             continue;
         }
+        refuse_key_spelling(line, kFieldIndent, "enabled", key);
         const std::string_view rest = line.substr(kFieldIndent);
         if (!rest.starts_with("enabled:")) {
             continue;
@@ -1111,6 +1408,11 @@ Lines format_graph_entry(std::string_view name, const NamedGraphConfig& graph,
     }
     if (graph.max_entities != NamedGraphConfig{}.max_entities) {
         field("max_entities", std::to_string(graph.max_entities));
+    }
+    // A listing (58d) is carried by every write of the whole entry, so
+    // `graph build --source` never drops the person's consent.
+    if (!graph.mcp_serve.empty()) {
+        field("mcp_serve", "[" + joined_words(graph.mcp_serve) + "]");
     }
     return out;
 }
@@ -1531,6 +1833,15 @@ std::string append_symphony(std::string_view content, std::string_view name,
         throw ConfigEditError("symphony name '" + std::string{name} +
                               "' is not one (letters, digits, '_' and '-')");
     }
+    // 55f's add rule, ahead of both paths (CLI-M53): a name the JSONC bridge
+    // would quote, written plain into an existing section, read back as a
+    // key no later edit or delete finds. A replace of one already there is
+    // refused too, as every other section's add refuses it.
+    if (!yaml_plain_key(name)) {
+        throw ConfigEditError("symphony name '" + std::string{name} +
+                              "' is not one both config formats can edit -- " +
+                              std::string{kEntryNameRule});
+    }
     Lines lines = split_lines(content);
     const std::string terminator = dominant_terminator(lines);
     Lines entry;
@@ -1596,7 +1907,9 @@ std::string delete_symphony(std::string_view content, std::string_view name) {
     }
     const std::optional<std::size_t> key_line = find_entry_line(lines, range, name);
     if (!key_line.has_value()) {
-        throw ConfigEditError("symphony '" + std::string{name} + "' not found in config");
+        // 57e's refusal (CLI-M53): a name no plain key spells is said to be
+        // one, whether or not the config holds it -- never "not found".
+        throw missing_entry("symphony", "symphonies", name);
     }
     auto [begin, end] = symphony_extent(lines, *key_line, range.end);
     // The blank separator above it goes too: the exact inverse of the append.
@@ -1641,6 +1954,8 @@ std::string set_suite_member(std::string_view content, std::string_view suite,
     std::optional<std::size_t> members_line;
     for (std::size_t i = entry_begin + 1; i < entry_end; ++i) {
         const std::string_view line = body(lines[i]);
+        refuse_key_spelling(line, kFieldIndent, "members",
+                            dotted_path({"suites", suite, "members"}));
         if (key_at(line, kFieldIndent) != std::optional<std::string_view>{"members"}) {
             continue;
         }
@@ -1671,6 +1986,8 @@ std::string set_suite_member(std::string_view content, std::string_view suite,
     std::optional<std::size_t> role_line;
     std::optional<std::size_t> later_role;
     for (std::size_t i = block_begin + 1; i < block_end; ++i) {
+        refuse_key_spelling(body(lines[i]), kMemberIndent, role,
+                            dotted_path({"suites", suite, "members", role}));
         const std::optional<std::string_view> name = key_at(body(lines[i]), kMemberIndent);
         if (!name.has_value()) {
             continue;
@@ -1736,6 +2053,7 @@ std::string set_suite_field(std::string_view content, std::string_view suite, st
     std::optional<std::size_t> field_line;
     std::optional<std::size_t> before_line;
     for (std::size_t i = entry_begin + 1; i < entry_end; ++i) {
+        refuse_key_spelling(body(lines[i]), kFieldIndent, key, dotted_path({"suites", suite, key}));
         const std::optional<std::string_view> name = key_at(body(lines[i]), kFieldIndent);
         if (name == std::optional<std::string_view>{key}) {
             field_line = i;
@@ -1829,6 +2147,7 @@ std::string set_backend_path_field(std::string_view content, std::string_view na
 
     const std::string prefix = std::string{key} + ":";
     const std::string after_prefix = std::string{after_field} + ":";
+    const std::string dotted = dotted_path({"backends", name, key});
     std::optional<std::size_t> type_line;
     std::optional<std::size_t> after_line;
     for (std::size_t i = begin + 1; i < end; ++i) {
@@ -1836,6 +2155,7 @@ std::string set_backend_path_field(std::string_view content, std::string_view na
         if (is_blank(line) || is_comment(line) || indent_of(line) != kFieldIndent) {
             continue;
         }
+        refuse_key_spelling(line, kFieldIndent, key, dotted);
         const std::string_view field = line.substr(kFieldIndent);
         if (field.starts_with("type:")) {
             type_line = i;
@@ -1876,8 +2196,10 @@ std::string remove_backend_field(std::string_view content, std::string_view name
     }
     const auto [begin, end] = entry_extent(lines, *key_line, range.end);
     const std::string prefix = std::string{key} + ":";
+    const std::string dotted = dotted_path({"backends", name, key});
     for (std::size_t i = begin + 1; i < end; ++i) {
         const std::string_view line = body(lines[i]);
+        refuse_key_spelling(line, kFieldIndent, key, dotted);
         if (!is_blank(line) && !is_comment(line) && indent_of(line) == kFieldIndent &&
             line.substr(kFieldIndent).starts_with(prefix)) {
             remove_field(lines, i, end, kFieldIndent);
@@ -1928,11 +2250,13 @@ std::string set_backend_adapters(std::string_view content, std::string_view name
     std::optional<std::size_t> field_line;
     std::optional<std::size_t> path_line;
     std::optional<std::size_t> type_line;
+    const std::string dotted = dotted_path({"backends", name, "adapters"});
     for (std::size_t i = begin + 1; i < end; ++i) {
         const std::string_view line = body(lines[i]);
         if (is_blank(line) || is_comment(line) || indent_of(line) != kFieldIndent) {
             continue;
         }
+        refuse_key_spelling(line, kFieldIndent, "adapters", dotted);
         const std::string_view field = line.substr(kFieldIndent);
         if (field.starts_with("adapters:")) {
             field_line = i;
@@ -2015,7 +2339,8 @@ std::vector<std::string_view> backend_text_fields() {
 /// Each name is a bare word, so the list needs no quoting; whether it names
 /// something the entry can run is the loader's question, asked on the
 /// edit's own re-parse. `field` names the line in a refusal.
-std::string flow_list_of_names(std::string_view field, std::string_view value) {
+std::string flow_list_of_names(std::string_view field, std::string_view value,
+                               std::string_view example = {}) {
     std::string list;
     std::size_t start = 0;
     while (start <= value.size()) {
@@ -2031,10 +2356,13 @@ std::string flow_list_of_names(std::string_view field, std::string_view value) {
         if (word.empty() || !std::ranges::all_of(word, [](char c) {
                 return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
             })) {
-            throw ConfigEditError(
-                std::string{field} + ": '" + std::string{value} +
-                "' is not a comma-separated list of tool names (e.g. " +
-                (field == "mcp_serve" ? "complete" : "web_search,code_execution") + ")");
+            throw ConfigEditError(std::string{field} + ": '" + std::string{value} +
+                                  "' is not a comma-separated list of tool names (e.g. " +
+                                  (!example.empty() ? std::string{example}
+                                   : field == "mcp_serve"
+                                       ? std::string{"complete"}
+                                       : std::string{"web_search,code_execution"}) +
+                                  ")");
         }
         list += (list.empty() ? "" : ", ") + std::string{word};
         if (comma == std::string_view::npos) {
@@ -2045,12 +2373,70 @@ std::string flow_list_of_names(std::string_view field, std::string_view value) {
     return "[" + list + "]";
 }
 
+/// Sets `<section>.<name>.mcp_serve` (58d) to the flow list `value` names:
+/// replaced where it stands, a comment after it kept, or written after the
+/// entry's last field; an empty `value` removes the line and its value's
+/// lines. `noun` names the entry in a refusal, `example` the list it takes.
+std::string set_entry_mcp_serve(std::string_view content, std::string_view section,
+                                std::string_view noun, std::string_view name,
+                                std::string_view value, std::string_view example) {
+    const std::string rendered =
+        value.empty() ? std::string{} : flow_list_of_names("mcp_serve", value, example);
+    Lines lines = split_lines(content);
+    const std::string terminator = dominant_terminator(lines);
+    const SectionRange range = find_section(lines, section);
+    if (!range.found) {
+        throw ConfigEditError("no '" + std::string{section} + ":' section in this config");
+    }
+    const std::optional<std::size_t> key_line = find_entry_line(lines, range, name);
+    if (!key_line.has_value()) {
+        throw missing_entry(noun, section, name);
+    }
+    const auto [begin, end] = entry_extent(lines, *key_line, range.end);
+    const std::string dotted = dotted_path({section, name, "mcp_serve"});
+    for (std::size_t i = begin + 1; i < end; ++i) {
+        const std::string_view line = body(lines[i]);
+        if (is_blank(line) || is_comment(line) || indent_of(line) != kFieldIndent) {
+            continue;
+        }
+        refuse_key_spelling(line, kFieldIndent, "mcp_serve", dotted);
+        if (!line.substr(kFieldIndent).starts_with("mcp_serve:")) {
+            continue;
+        }
+        if (rendered.empty()) {
+            remove_field(lines, i, end, kFieldIndent);
+        } else {
+            replace_field_value(lines, i, end, kFieldIndent, rendered, terminator);
+        }
+        return join_lines(lines);
+    }
+    if (rendered.empty()) {
+        return std::string{content};  // nothing listed, nothing to take back
+    }
+    if (!lines[end - 1].empty() && lines[end - 1].back() != '\n') {
+        lines[end - 1] += terminator;
+    }
+    lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(end),
+                 std::string(kFieldIndent, ' ') + "mcp_serve: " + rendered + terminator);
+    return join_lines(lines);
+}
+
+std::string set_graph_mcp_serve(std::string_view content, std::string_view name,
+                                std::string_view value) {
+    return set_entry_mcp_serve(content, "graphs", "graph", name, value, kServedUpdate);
+}
+
+std::string set_embedding_mcp_serve(std::string_view content, std::string_view name,
+                                    std::string_view value) {
+    return set_entry_mcp_serve(content, "embeddings", "collection", name, value, kServedIngest);
+}
+
 std::string set_backend_field(std::string_view content, std::string_view name,
                               std::string_view field, std::string_view value) {
     if (field == "api_key") {
-        throw ConfigEditError(
-            "a key is never taken on the command line -- store it with 'apogee auth add' "
-            "(asked with echo off, or --stdin, or --from-env)");
+        throw ConfigEditError("a key is never taken on the command line -- store it with '" +
+                              harness::printed_program() +
+                              " auth add' (asked with echo off, or --stdin, or --from-env)");
     }
     const std::vector<std::string_view> fields = backend_editable_fields();
     if (std::ranges::find(fields, field) == fields.end()) {
@@ -2123,6 +2509,10 @@ std::string set_embedding_graph_enabled(std::string_view content, std::string_vi
         if (is_blank(line) || is_comment(line)) {
             continue;
         }
+        if (!graph_line.has_value()) {
+            refuse_key_spelling(line, kFieldIndent, "graph",
+                                dotted_path({"embeddings", collection, "graph"}));
+        }
         if (graph_line.has_value()) {
             if (indent_of(line) <= kFieldIndent) {
                 graph_end = i;  // the next sibling field ends the block
@@ -2137,6 +2527,8 @@ std::string set_embedding_graph_enabled(std::string_view content, std::string_vi
     if (graph_line.has_value()) {
         for (std::size_t i = *graph_line + 1; i < graph_end; ++i) {
             const std::string_view line = body(lines[i]);
+            refuse_key_spelling(line, kGraphFieldIndent, "enabled",
+                                dotted_path({"embeddings", collection, "graph", "enabled"}));
             if (is_blank(line) || is_comment(line) || indent_of(line) != kGraphFieldIndent ||
                 !line.substr(kGraphFieldIndent).starts_with("enabled:")) {
                 continue;
@@ -2188,6 +2580,7 @@ std::string set_section_rendered(std::string_view content, std::string_view sect
             if (indent != kEntryIndent) {
                 continue;
             }
+            refuse_key_spelling(line, kEntryIndent, field, dotted_path({section_name, field}));
             const std::string_view rest = line.substr(kEntryIndent);
             const std::size_t colon = rest.find(':');
             if (colon == std::string_view::npos || rest.substr(0, colon) != field) {
@@ -2270,6 +2663,7 @@ std::string set_subsection_rendered(std::string_view content, std::string_view s
             continue;
         }
         last_in_section = i;
+        refuse_key_spelling(line, kSubIndent, sub, dotted_path({section_name, sub}));
         if (key_at(line, kSubIndent) == sub) {
             std::string_view rest = line.substr(kSubIndent + sub.size() + 1);
             while (!rest.empty() && rest.front() == ' ') {
@@ -2295,6 +2689,7 @@ std::string set_subsection_rendered(std::string_view content, std::string_view s
         if (indent_of(line) <= kSubIndent) {
             break;  // the block ended
         }
+        refuse_key_spelling(line, kFieldIndent, field, dotted_path({section_name, sub, field}));
         if (key_at(line, kFieldIndent) == field) {
             replace_field_value(lines, i, section.end, kFieldIndent, rendered, terminator);
             return join_lines(lines);
@@ -2502,6 +2897,7 @@ HostList find_host_list(const Lines& lines, const SectionRange& section) {
         if (list.key_found || indent_of(line) != kEntryIndent) {
             continue;
         }
+        refuse_key_spelling(line, kEntryIndent, kAllowedHostsKey, "tools.allowed_hosts");
         const std::string_view rest = line.substr(kEntryIndent);
         if (!rest.starts_with(kAllowedHostsKey) || rest.size() <= kAllowedHostsKey.size() ||
             rest[kAllowedHostsKey.size()] != ':') {
@@ -2524,15 +2920,35 @@ HostList find_host_list(const Lines& lines, const SectionRange& section) {
         if (value_end(original, value) > value) {
             throw ConfigEditError("tools.allowed_hosts is not a list; edit it by hand");
         }
-        // A block list: the `- item` lines nested under the key.
+        // A block list: the `- item` lines nested under the key, or written
+        // at the key's own indent -- the compact form PyYAML and Ruby's Psych
+        // write, by `field_extent`'s rule (CLI-M43). The list ends at the
+        // first content line at or above the key's indent that is no item.
+        std::optional<std::size_t> item_indent;
         for (std::size_t j = i + 1; j < section.end; ++j) {
             const std::string_view item_line = body(lines[j]);
             if (is_blank(item_line) || is_comment(item_line)) {
                 continue;
             }
             const std::size_t indent = indent_of(item_line);
-            if (indent <= kEntryIndent || item_line.substr(indent, 1) != "-") {
+            const bool dash = is_list_item(item_line, indent);
+            if (indent < kEntryIndent) {
                 break;
+            }
+            if (!item_indent.has_value()) {
+                if (!dash) {
+                    break;  // `allowed_hosts:` alone, the next key or no list under it
+                }
+                item_indent = indent;
+            } else if (indent <= kEntryIndent && (indent != *item_indent || !dash)) {
+                break;  // the next key, at the key's own indent
+            }
+            if (indent != *item_indent || !dash) {
+                // A deeper line is the item before it carried on, as the
+                // loader reads it: never split from its value.
+                throw ConfigEditError(
+                    "tools.allowed_hosts holds an item written over more than one line -- write "
+                    "each `- host` on one line");
             }
             const std::size_t start = indent + 1;
             std::size_t token = start;
@@ -2545,6 +2961,24 @@ HostList find_host_list(const Lines& lines, const SectionRange& section) {
         }
     }
     return list;
+}
+
+/// `tools.allowed_hosts`' entries as the line editor reads them -- as
+/// written, `${VAR}` and all -- or none where it reads no list.
+std::vector<std::string> allowed_host_entries(std::string_view content) {
+    const Lines lines = split_lines(content);
+    std::vector<std::string> values;
+    try {
+        const SectionRange section = find_section(lines, "tools");
+        if (section.found) {
+            for (const ListItem& item : find_host_list(lines, section).items) {
+                values.push_back(item.value);
+            }
+        }
+    } catch (const ConfigEditError&) {
+        values.clear();  // a list it refuses: none it reads
+    }
+    return values;
 }
 
 }  // namespace
@@ -2600,7 +3034,10 @@ std::string add_allowed_host(std::string_view content, std::string_view host) {
         }
         return join_lines(lines);
     }
-    const std::string& last = lines[list.items.back().line];
+    std::string& last = lines[list.items.back().line];
+    if (!last.ends_with('\n')) {
+        last += terminator;  // the file's unterminated last line: the item ends here
+    }
     const std::string indent(indent_of(last), ' ');
     lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(list.items.back().line + 1),
                  indent + "- " + written + terminator);
@@ -2608,33 +3045,60 @@ std::string add_allowed_host(std::string_view content, std::string_view host) {
 }
 
 std::string remove_allowed_host(std::string_view content, std::string_view host) {
-    const std::string canonical = checked_host(host);
     Lines lines = split_lines(content);
     const SectionRange section = find_section(lines, "tools");
     const HostList list = section.found ? find_host_list(lines, section) : HostList{};
 
-    for (std::size_t index = 0; index < list.items.size(); ++index) {
-        const ListItem& item = list.items[index];
-        if (canonical_host(item.value) != canonical) {
-            continue;
-        }
-        if (!list.flow) {
-            lines.erase(lines.begin() + static_cast<std::ptrdiff_t>(item.line));
-            return join_lines(lines);
-        }
-        // The exact inverse of the add: the first item takes the separator
-        // after it, any other the separator before it.
-        std::string& line = lines[list.key_line];
-        if (list.items.size() == 1) {
-            line.erase(list.open + 1, list.close - list.open - 1);
-        } else if (index == 0) {
-            line.erase(item.begin, list.items[1].begin - item.begin);
-        } else {
-            line.erase(list.items[index - 1].end, item.end - list.items[index - 1].end);
+    // Every entry the argument names, by the one predicate (CLI-M40): as
+    // written, or each spelling of the same host -- never `checked_host`
+    // first, which refused an entry no host can name.
+    std::vector<std::string> values;
+    values.reserve(list.items.size());
+    for (const ListItem& item : list.items) {
+        values.push_back(item.value);
+    }
+    const std::vector<std::size_t> matches = allowed_host_matches(values, host);
+    if (matches.empty()) {
+        // Nothing named, nothing deleted: a miss says so (26o), in the words
+        // a host and a non-host have always had.
+        throw HostNotListed("'" + checked_host(host) + "' is not in tools.allowed_hosts");
+    }
+    // Last first, so an earlier match's offsets stay where they were.
+    if (!list.flow) {
+        for (auto match = matches.rbegin(); match != matches.rend(); ++match) {
+            lines.erase(lines.begin() + static_cast<std::ptrdiff_t>(list.items[*match].line));
         }
         return join_lines(lines);
     }
-    throw ConfigEditError("'" + canonical + "' is not in tools.allowed_hosts");
+    std::string& line = lines[list.key_line];
+    if (matches.size() == list.items.size()) {
+        line.erase(list.open + 1, list.close - list.open - 1);
+        return join_lines(lines);
+    }
+    // The exact inverse of the add, one match at a time: an entry with one
+    // kept before it takes the separator before it; a leading run takes the
+    // separator after each, up to the first entry kept.
+    std::vector<bool> removed(list.items.size(), false);
+    for (const std::size_t match : matches) {
+        removed[match] = true;
+    }
+    std::vector<std::pair<std::size_t, std::size_t>> spans;  // [begin, end) in the line
+    bool kept_before = false;
+    for (std::size_t index = 0; index < list.items.size(); ++index) {
+        if (!removed[index]) {
+            kept_before = true;
+            continue;
+        }
+        if (kept_before) {
+            spans.emplace_back(list.items[index - 1].end, list.items[index].end);
+        } else {
+            spans.emplace_back(list.items[index].begin, list.items[index + 1].begin);
+        }
+    }
+    for (auto span = spans.rbegin(); span != spans.rend(); ++span) {
+        line.erase(span->first, span->second - span->first);
+    }
+    return join_lines(lines);
 }
 
 std::string format_config(std::string_view content) {
@@ -2665,52 +3129,6 @@ std::string format_config(std::string_view content) {
 // ---- renaming a backend (46a) ----------------------------------------------
 
 namespace {
-
-/// A scalar token's text: a quoted one unquoted (a double-quoted one's
-/// escapes read, `unescaped`), a plain one as it stands.
-std::string token_text_of(std::string_view token) {
-    if (token.size() >= 2 && token.front() == '\'' && token.back() == '\'') {
-        std::string out;
-        for (std::size_t i = 1; i + 1 < token.size(); ++i) {
-            out += token[i];
-            if (token[i] == '\'' && i + 2 < token.size() && token[i + 1] == '\'') {
-                ++i;  // '' is one quote
-            }
-        }
-        return out;
-    }
-    if (token.size() >= 2 && token.front() == '"' && token.back() == '"') {
-        return unescaped(token.substr(1, token.size() - 2));
-    }
-    return std::string{token};
-}
-
-/// Where the key that starts at `at` ends: past its closing quote, or at the
-/// `:` a plain key runs to (`: ` or `:` at the end); npos when there is none.
-std::size_t key_token_end(std::string_view line, std::size_t at) {
-    if (at < line.size() && (line[at] == '"' || line[at] == '\'')) {
-        const char quote = line[at];
-        for (std::size_t i = at + 1; i < line.size(); ++i) {
-            if (quote == '"' && line[i] == '\\') {
-                ++i;
-                continue;
-            }
-            if (line[i] == quote) {
-                return i + 1 < line.size() && line[i + 1] == ':' ? i + 1 : std::string_view::npos;
-            }
-        }
-        return std::string_view::npos;
-    }
-    for (std::size_t i = at; i < line.size(); ++i) {
-        if (line[i] == ':' && (i + 1 == line.size() || line[i + 1] == ' ' || line[i + 1] == '\t')) {
-            return i;
-        }
-        if (line[i] == '#' && i > at && (line[i - 1] == ' ' || line[i - 1] == '\t')) {
-            return std::string_view::npos;
-        }
-    }
-    return std::string_view::npos;
-}
 
 /// Where a value starting at `from` ends: before a ` #` comment outside its
 /// quotes and its trailing blanks.
@@ -2757,6 +3175,20 @@ bool reference_path(const std::vector<std::string>& path,
     });
 }
 
+/// Whether a reference's value `text`, under key `key`, names backend
+/// `old_name` and is not already `new_name` (CLI-M54): the whole value
+/// compared case aside, as the loader's keys compare, so `FOO` names `foo`
+/// and `food` does not -- and a value that already reads as a change of
+/// case's new name is left as written. A rerank's `off` and `on` are words,
+/// read before any backend (`kRerankOff`, `kRerankOn`), never a name.
+bool names_renamed(std::string_view key, std::string_view text, std::string_view old_name,
+                   std::string_view new_name) {
+    if (key == "rerank" && (text == kRerankOff || text == kRerankOn)) {
+        return false;
+    }
+    return equals_folded(text, old_name) && text != new_name;
+}
+
 /// A flow mapping's values naming `old_name` replaced, each at a reference
 /// path under `path` -- `{chat: root, utility: helper}` as a suite's members.
 std::string rename_in_flow_map(std::string_view flow, std::vector<std::string> path,
@@ -2791,8 +3223,10 @@ std::string rename_in_flow_map(std::string_view flow, std::vector<std::string> p
             if (from != std::string::npos) {
                 const std::size_t last = item.find_last_not_of(" \t");
                 path.push_back(key);
-                if (reference_path(path, patterns) && token_text_of(std::string_view{item}.substr(
-                                                          from, last + 1 - from)) == old_name) {
+                if (reference_path(path, patterns) &&
+                    names_renamed(
+                        key, token_text_of(std::string_view{item}.substr(from, last + 1 - from)),
+                        old_name, new_name)) {
                     item = item.substr(0, from) + yaml_scalar(new_name) + item.substr(last + 1);
                 }
                 path.pop_back();
@@ -2825,6 +3259,11 @@ std::string rename_backend(std::string_view content, std::string_view old_name,
         if (is_blank(line) || is_comment(line) || indent_of(line) != kEntryIndent) {
             continue;
         }
+        // A name every format edits is found written bare, as every other
+        // editor finds it (CLI-M44); a name none does is found as written.
+        // Either case aside, as `find_entry_line` finds an entry (CLI-M54).
+        refuse_key_spelling(line, kEntryIndent, old_name, dotted_path({"backends", old_name}),
+                            /*folded=*/true);
         const std::size_t end = key_token_end(line, kEntryIndent);
         if (end == std::string_view::npos) {
             continue;
@@ -2833,7 +3272,7 @@ std::string rename_backend(std::string_view content, std::string_view old_name,
             rest != std::string_view::npos && line[rest] != '#') {
             continue;  // a `key: value` line, no entry
         }
-        if (token_text_of(line.substr(kEntryIndent, end - kEntryIndent)) == old_name) {
+        if (equals_folded(key_text(line, kEntryIndent, end), old_name)) {
             key_line = i;
             break;
         }
@@ -2894,7 +3333,7 @@ std::string rename_backend(std::string_view content, std::string_view old_name,
         if (end == std::string_view::npos) {
             continue;  // a list's scalar, or text
         }
-        const std::string key = token_text_of(line.substr(at, end - at));
+        const std::string key = key_text(line, at, end);
         const std::size_t from = line.find_first_not_of(" \t", end + 1);
         const std::size_t stop =
             from == std::string_view::npos ? from : value_token_end(line, from);
@@ -2917,7 +3356,8 @@ std::string rename_backend(std::string_view content, std::string_view old_name,
                   rename_in_flow_map(value, path, patterns, old_name, new_name) + raw.substr(stop);
             continue;
         }
-        if (reference_path(path, patterns) && token_text_of(value) == old_name) {
+        if (reference_path(path, patterns) &&
+            names_renamed(key, token_text_of(value), old_name, new_name)) {
             raw = raw.substr(0, from) + yaml_scalar(new_name) + raw.substr(stop);
         }
     }
@@ -2928,14 +3368,208 @@ std::string rename_backend(std::string_view content, std::string_view old_name,
 
 namespace {
 
-/// Applies a YAML transform to `content` in its own format: YAML directly; a
-/// JSONC config through the bridge -- its value written as YAML, the
-/// transform applied, the result spliced back into the JSONC text in place,
-/// so every comment and every byte the edit does not touch stays (28i).
+/// The byte-order mark a UTF-8 text may open with.
+constexpr std::string_view kUtf8Mark = "\xEF\xBB\xBF";
+
+}  // namespace
+
+std::optional<ForeignEncoding> foreign_encoding(std::string_view content) {
+    // YAML's detection table, in its order: each pattern's first bytes, -1
+    // for any byte.
+    struct Detected {
+        std::array<int, 4> opens{};
+        std::size_t length = 0;
+        std::string_view encoding{};
+    };
+
+    static constexpr std::array<Detected, 8> kTable{{
+        {{0x00, 0x00, 0xFE, 0xFF}, 4, "UTF-32 text (big-endian)"},
+        {{0x00, 0x00, 0x00, -1}, 4, "UTF-32 text (big-endian)"},
+        {{0xFF, 0xFE, 0x00, 0x00}, 4, "UTF-32 text (little-endian)"},
+        {{-1, 0x00, 0x00, 0x00}, 4, "UTF-32 text (little-endian)"},
+        {{0xFE, 0xFF, 0, 0}, 2, "UTF-16 text (big-endian)"},
+        {{0x00, -1, 0, 0}, 2, "UTF-16 text (big-endian)"},
+        {{0xFF, 0xFE, 0, 0}, 2, "UTF-16 text (little-endian)"},
+        {{-1, 0x00, 0, 0}, 2, "UTF-16 text (little-endian)"},
+    }};
+    for (const Detected& detected : kTable) {
+        bool opens = content.size() >= detected.length;
+        for (std::size_t i = 0; opens && i < detected.length; ++i) {
+            opens = detected.opens.at(i) < 0 ||
+                    static_cast<unsigned char>(content[i]) == detected.opens.at(i);
+        }
+        if (opens) {
+            return ForeignEncoding{.encoding = detected.encoding, .nul = 0};
+        }
+    }
+    if (const std::size_t nul = content.find('\0'); nul != std::string_view::npos) {
+        return ForeignEncoding{.encoding = {}, .nul = nul};
+    }
+    return std::nullopt;
+}
+
+namespace {
+
+/// What `line` is as a document marker, `---` or `...` alone or with a
+/// comment or a node after it, or "" -- with `content` set when a node
+/// follows on its line.
+std::string_view document_marker(std::string_view line, bool& content) {
+    for (const std::string_view marker : {std::string_view{"---"}, std::string_view{"..."}}) {
+        if (line.starts_with(marker) && (line.size() == 3 || line[3] == ' ' || line[3] == '\t')) {
+            const std::size_t next = line.find_first_not_of(" \t", 3);
+            content = next != std::string_view::npos && line[next] != '#';
+            return marker;
+        }
+    }
+    content = false;
+    return {};
+}
+
+/// Where the first document of `content` -- a YAML text past any byte-order
+/// mark -- ends (CLI-M44), as a byte offset (npos when it runs to the end),
+/// and the first later document holding content, if there is one: a `---`
+/// before any node starts the first document, a later `---` or any `...`
+/// ends it, and after the end only blank lines, comments and markers with
+/// nothing but a comment after them hold nothing.
+struct DocumentEnd {
+    std::size_t offset = std::string_view::npos;
+    std::optional<LaterDocument> later{};
+};
+
+DocumentEnd find_document_end(std::string_view content) {
+    DocumentEnd out;
+    const yaml_text::Lines lines = yaml_text::split_lines(content);
+    bool started = false;  // the first document has begun: a node, or its `---`
+    std::size_t offset = 0;
+    for (std::size_t i = 0; i < lines.size(); offset += lines[i].size(), ++i) {
+        const std::string_view line = yaml_text::body(lines[i]);
+        bool node = false;
+        const std::string_view marker = document_marker(line, node);
+        if (marker.empty()) {
+            started = started || (!yaml_text::is_blank(line) && !yaml_text::is_comment(line) &&
+                                  line.front() != '%');
+            continue;
+        }
+        if (marker == "---" && !started) {
+            started = true;  // the first document's own start
+            continue;
+        }
+        out.offset = offset;
+        // The `---` that opened the document now being read, since the end;
+        // after a `...` none has, and a node starts one where it stands.
+        std::optional<std::size_t> opened;
+        for (std::size_t j = i; j < lines.size(); ++j) {
+            const std::string_view later = yaml_text::body(lines[j]);
+            bool holds = false;
+            const std::string_view at = document_marker(later, holds);
+            if (at == "---") {
+                opened = j;
+            } else if (at == "...") {
+                opened.reset();
+            }
+            if (!at.empty() ? holds
+                            : !yaml_text::is_blank(later) && !yaml_text::is_comment(later)) {
+                out.later =
+                    LaterDocument{.marker = marker, .marker_line = i, .line = opened.value_or(j)};
+                return out;
+            }
+        }
+        return out;
+    }
+    return out;
+}
+
+}  // namespace
+
+std::optional<LaterDocument> later_yaml_document(std::string_view content) {
+    if (content.starts_with(kUtf8Mark)) {
+        content.remove_prefix(kUtf8Mark.size());
+    }
+    return find_document_end(content).later;
+}
+
+namespace {
+
+/// Refuses a config that is not UTF-8 text (CLI-M44), naming what it is
+/// (`foreign_encoding`). yaml-cpp decodes such a file itself while the editor
+/// edits its bytes, so an edit appended UTF-8 to UTF-16 text and printed a
+/// success the loader never read.
+void refuse_encoding(std::string_view content) {
+    const std::optional<ForeignEncoding> foreign = foreign_encoding(content);
+    if (!foreign.has_value()) {
+        return;
+    }
+    if (!foreign->encoding.empty()) {
+        throw ConfigEditError("this config is " + std::string{foreign->encoding} +
+                              ", and the editor edits UTF-8 alone -- save it as UTF-8; "
+                              "nothing was changed");
+    }
+    throw ConfigEditError("this config holds a NUL byte at offset " + std::to_string(foreign->nul) +
+                          ", which no UTF-8 text does -- save it as UTF-8; nothing was "
+                          "changed");
+}
+
+/// A YAML config's text, cut where the line editor edits it (CLI-M44): a
+/// UTF-8 byte-order mark before it, kept as it is; then its first document,
+/// the one `YAML::Load` reads; then the rest from the marker that ends it --
+/// a `...`, or the `---` starting a second document -- which holds nothing
+/// but blank lines, comments and markers.
+struct YamlText {
+    std::string_view mark;
+    std::string_view document;
+    std::string_view rest;
+};
+
+/// `content` cut into its `YamlText`. A rest holding anything the loader
+/// would read as a later document's content is refused by name, naming the
+/// hand edit -- `config migrate` refuses that shape too: the editor edits the
+/// first document alone, and a key it found or wrote in a later one would
+/// print a success the loader never reads.
+YamlText yaml_text_of(std::string_view content) {
+    YamlText out;
+    if (content.starts_with(kUtf8Mark)) {
+        out.mark = content.substr(0, kUtf8Mark.size());
+        content.remove_prefix(kUtf8Mark.size());
+    }
+    out.document = content;
+    const DocumentEnd end = find_document_end(content);
+    if (end.later.has_value()) {
+        throw ConfigEditError("this config holds a second YAML document, after the '" +
+                              std::string{end.later->marker} + "' on line " +
+                              std::to_string(end.later->marker_line + 1) +
+                              ", which Apogee never reads -- move what it holds into the "
+                              "first document, or delete it, by hand");
+    }
+    if (end.offset != std::string_view::npos) {
+        out.document = content.substr(0, end.offset);
+        out.rest = content.substr(end.offset);
+    }
+    return out;
+}
+
+/// Applies a YAML transform to the first document of `content`
+/// (`yaml_text_of`), the byte-order mark and the rest kept as they are.
+template <typename Transform>
+std::string in_yaml_document(std::string_view content, Transform&& transform) {
+    const YamlText text = yaml_text_of(content);
+    if (text.mark.empty() && text.rest.empty()) {
+        return std::forward<Transform>(transform)(content);
+    }
+    return std::string{text.mark} + std::forward<Transform>(transform)(text.document) +
+           std::string{text.rest};
+}
+
+/// Applies a YAML transform to `content` in its own format: YAML directly --
+/// its first document, after a UTF-8 byte-order mark (CLI-M44); a JSONC
+/// config through the bridge -- its value written as YAML, the transform
+/// applied, the result spliced back into the JSONC text in place, so every
+/// comment and every byte the edit does not touch stays (28i). A text that is
+/// not UTF-8 is refused first, in either format (CLI-M44).
 template <typename Transform>
 std::string in_format(std::string_view content, Transform&& transform) {
+    refuse_encoding(content);
     if (!jsonc::looks_like_jsonc(content)) {
-        return std::forward<Transform>(transform)(content);
+        return in_yaml_document(content, std::forward<Transform>(transform));
     }
     nlohmann::ordered_json current;
     try {
@@ -2982,11 +3616,14 @@ std::vector<std::vector<std::string>> backend_reference_paths() {
 
 namespace {
 
-/// The values naming `old_name` at `path`'s matches under `node`, replaced.
+/// The values naming `old_name` at `path`'s matches under `node`, replaced:
+/// in any case, as the YAML half matches them (CLI-M54).
 void rename_references(nlohmann::ordered_json& node, const std::vector<std::string>& path,
                        std::size_t at, std::string_view old_name, std::string_view new_name) {
     if (at == path.size()) {
-        if (node.is_string() && node.get_ref<const std::string&>() == old_name) {
+        if (node.is_string() &&
+            yaml_text::names_renamed(path.back(), node.get_ref<const std::string&>(), old_name,
+                                     new_name)) {
             node = std::string{new_name};
         }
         return;
@@ -3021,7 +3658,10 @@ std::string rename_backend_jsonc(std::string_view content, std::string_view old_
     }
     const jsonc::Value& backends =
         root.children.at(static_cast<std::size_t>(backends_at - root.keys.begin()));
-    const auto entry = std::ranges::find(backends.keys, old_name);
+    // The entry by its name in any case, as the loader finds it (CLI-M54).
+    const auto entry = std::ranges::find_if(backends.keys, [old_name](const std::string& key) {
+        return yaml_text::equals_folded(key, old_name);
+    });
     if (backends.kind != jsonc::Kind::Object || entry == backends.keys.end()) {
         throw ConfigEditError("no backend named '" + std::string{old_name} + "'");
     }
@@ -3059,19 +3699,31 @@ std::string rename_backend(std::string_view content, std::string_view old_name,
         throw ConfigEditError("'" + std::string{old_name} + "' is already its name");
     }
     // A name taken -- the same folded, as add-backend refuses one -- unless it
-    // is this backend's own, a change of case.
-    for (const std::string& name : section_entry_names(content, "backends")) {
-        if (name != old_name && yaml_text::fold_collision({name}, new_name).has_value()) {
-            throw ConfigEditError("a backend named '" + name + "' already exists");
+    // is this backend's own, a change of case: its own whatever case
+    // `old_name` is written in (CLI-M54).
+    const auto refuse_taken = [&](std::string_view text) {
+        for (const std::string& name : section_entry_names(text, "backends")) {
+            if (!yaml_text::equals_folded(name, old_name) &&
+                yaml_text::fold_collision({name}, new_name).has_value()) {
+                throw ConfigEditError("a backend named '" + name + "' already exists");
+            }
+            if (name == new_name) {
+                throw ConfigEditError("a backend named '" + name + "' already exists");
+            }
         }
-        if (name == new_name) {
-            throw ConfigEditError("a backend named '" + name + "' already exists");
-        }
-    }
+    };
+    // Not through `in_format` -- the JSONC half edits the JSONC itself -- but
+    // with its refusals: a text that is not UTF-8, and a YAML config's first
+    // document alone (CLI-M44).
+    refuse_encoding(content);
     if (jsonc::looks_like_jsonc(content)) {
+        refuse_taken(content);
         return rename_backend_jsonc(content, old_name, new_name);
     }
-    return yaml_text::rename_backend(content, old_name, new_name, backend_reference_paths());
+    return in_yaml_document(content, [&](std::string_view text) {
+        refuse_taken(text);
+        return yaml_text::rename_backend(text, old_name, new_name, backend_reference_paths());
+    });
 }
 
 std::string yaml_scalar(std::string_view value) {
@@ -3080,7 +3732,8 @@ std::string yaml_scalar(std::string_view value) {
 
 std::vector<std::string> section_entry_names(std::string_view content, std::string_view section) {
     if (!jsonc::looks_like_jsonc(content)) {
-        return yaml_text::section_entry_names(content, section);
+        // The first document's, as the loader reads it (CLI-M44).
+        return yaml_text::section_entry_names(yaml_text_of(content).document, section);
     }
     std::vector<std::string> names;
     try {
@@ -3129,6 +3782,20 @@ std::string set_embedding_graph_enabled(std::string_view content, std::string_vi
                                         bool enabled) {
     return in_format(content, [&](std::string_view text) {
         return yaml_text::set_embedding_graph_enabled(text, collection, enabled);
+    });
+}
+
+std::string set_graph_mcp_serve(std::string_view content, std::string_view name,
+                                std::string_view value) {
+    return in_format(content, [&](std::string_view text) {
+        return yaml_text::set_graph_mcp_serve(text, name, value);
+    });
+}
+
+std::string set_embedding_mcp_serve(std::string_view content, std::string_view name,
+                                    std::string_view value) {
+    return in_format(content, [&](std::string_view text) {
+        return yaml_text::set_embedding_mcp_serve(text, name, value);
     });
 }
 
@@ -3393,6 +4060,9 @@ std::vector<SettableScalar> settable_scalars() {
         {.key = "training.python",
          .kind = ScalarKind::Text,
          .about = "the Python a new training environment is made from (M19)"},
+        {.key = "update.check",
+         .kind = ScalarKind::Boolean,
+         .about = "say once a day, at a terminal, when a newer release is out (64a)"},
     };
 }
 
@@ -3428,43 +4098,44 @@ std::string scalar_refusal(std::string_view key) {
         if (has_segment(key, secret)) {
             return named +
                    " holds a secret, and a secret never goes in the config file -- store it with "
-                   "'apogee auth add'";
+                   "'" +
+                   harness::printed_program() + " auth add'";
         }
     }
 
     struct Door {
         std::string_view prefix;
-        std::string_view door;
+        std::string door;
     };
 
-    static constexpr std::array<Door, 9> kDoors{{
-        {"backends",
-         "a backend's fields have their verb: 'apogee config set-backend <name> "
-         "--<field> <value>'"},
-        {"models",
-         "the role pointers have their verbs: 'apogee config set-default <backend>' "
-         "and the set-default-* beside it"},
-        {"suites",
-         "a suite has its verbs: 'apogee config add-suite' and 'apogee config "
-         "set-suite'"},
-        {"permissions",
-         "a tool's level has its verb: 'apogee config set-permission <tool> "
-         "<ask|allow|deny>'"},
-        {"tools.allowed_hosts",
-         "the websites have their verbs: 'apogee config "
-         "add-allowed-host <host>' and delete-allowed-host"},
-        {"mcp_servers",
-         "an MCP server has its verbs: 'apogee mcp create', 'apogee mcp "
-         "enable'/'disable' and 'apogee config delete-mcp-server'"},
-        {"embeddings", "a collection is made by 'apogee embed ingest' and kept by its verbs"},
-        {"graphs", "a named graph has its verbs: 'apogee config add-graph' and delete-graph"},
-        {"agents", "an agent has its verbs: 'apogee agents create', edit and delete"},
+    // Built at each call, never static: each door begins with the build's own
+    // words and the root flag of this run (CLI-M49).
+    const std::string program = harness::printed_program();
+    const std::array<Door, 9> doors{{
+        {"backends", "a backend's fields have their verb: '" + program +
+                         " config set-backend <name> --<field> <value>'"},
+        {"models", "the role pointers have their verbs: '" + program +
+                       " config set-default <backend>' and the set-default-* beside it"},
+        {"suites", "a suite has its verbs: '" + program + " config add-suite' and '" + program +
+                       " config set-suite'"},
+        {"permissions", "a tool's level has its verb: '" + program +
+                            " config set-permission <tool> <ask|allow|deny>'"},
+        {"tools.allowed_hosts", "the websites have their verbs: '" + program +
+                                    " config add-allowed-host <host>' and delete-allowed-host"},
+        {"mcp_servers", "an MCP server has its verbs: '" + program + " mcp create', '" + program +
+                            " mcp enable'/'disable' and '" + program +
+                            " config delete-mcp-server'"},
+        {"embeddings",
+         "a collection is made by '" + program + " embed ingest' and kept by its verbs"},
+        {"graphs",
+         "a named graph has its verbs: '" + program + " config add-graph' and delete-graph"},
+        {"agents", "an agent has its verbs: '" + program + " agents create', edit and delete"},
     }};
-    for (const Door& door : kDoors) {
+    for (const Door& door : doors) {
         if (key == door.prefix ||
             (key.starts_with(door.prefix) && key.size() > door.prefix.size() &&
              key[door.prefix.size()] == '.')) {
-            return named + " is not a key 'config set' moves -- " + std::string{door.door};
+            return named + " is not a key 'config set' moves -- " + door.door;
         }
     }
     return named + " is not a key 'config set' moves -- it moves: " + scalar_keys_list();
@@ -3523,33 +4194,208 @@ std::string set_scalar(std::string_view content, std::string_view key, std::stri
         content, [&](std::string_view text) { return yaml_text::set_scalar(text, key, rendered); });
 }
 
+namespace {
+
+/// The config as the loader reads `text` -- the read-back's view (CLI-M43),
+/// never a load from disk -- or none when it does not parse: a result that
+/// breaks the file is `edit_config_file`'s re-parse to refuse, as before.
+std::optional<Config> loader_reading(std::string_view text) {
+    try {
+        return parse_config(text, "<edited config>");
+    } catch (const ConfigError&) {
+        return std::nullopt;
+    }
+}
+
+/// The refusal for a gate edit the loader would read without its change
+/// (CLI-M43): what would not take effect, what the loader reads instead,
+/// that nothing was changed, and the way to a file the editor sees whole --
+/// `config migrate` for YAML, whose layouts it may not see. Since CLI-M44 the
+/// line editor refuses a quoted or spaced key and a later document by name
+/// before this is asked, so what reaches it is a key YAML reads that the
+/// editor's lookups pass: one written twice, or in the explicit `? key` form.
+ConfigEditError not_landed(std::string_view content, std::string_view change,
+                           std::string_view reading) {
+    std::string message = std::string{change} +
+                          " would not take effect -- as Apogee reads this file, " +
+                          std::string{reading} + " -- so nothing was changed: ";
+    if (jsonc::looks_like_jsonc(content)) {
+        message += "the line editor does not see where this file writes it; edit it by hand";
+    } else {
+        message +=
+            "the line editor does not see where this file writes it (a key written twice, or in "
+            "YAML's explicit '? key' form); carry the file to JSONC with '" +
+            harness::printed_program() + " config migrate', whose every form the editor edits";
+    }
+    return ConfigEditError(message);
+}
+
+/// A remove's change as its refusals say it: the host, or the entry as
+/// written when the argument is none.
+std::string removal(std::string_view host) {
+    const std::optional<std::string> canonical = canonical_host(host);
+    return "removing " + (canonical.has_value() ? *canonical : "'" + std::string{host} + "'") +
+           " from tools.allowed_hosts";
+}
+
+/// The refusal for a remove the loader would still read the host in: an
+/// entry spelled through `${VAR}` named when one expands to it -- the loader
+/// expands it, the line editor reads it as written (CLI-M40's count) --
+/// else the layout `not_landed` names.
+ConfigEditError not_removed(std::string_view content, std::string_view host) {
+    const std::string change = removal(host);
+    std::vector<std::string> entries;
+    (void)in_format(content, [&](std::string_view text) {
+        entries = yaml_text::allowed_host_entries(text);
+        return std::string{text};
+    });
+    for (const std::string& entry : entries) {
+        const std::array<std::string, 1> expanded{expand_env(entry)};
+        if (entry.find("${") != std::string::npos && expanded[0] != entry &&
+            !allowed_host_matches(expanded, host).empty()) {
+            return ConfigEditError(change +
+                                   " would not take effect -- as Apogee reads this file, the list "
+                                   "still holds it, through the entry '" +
+                                   entry +
+                                   "', which the line editor reads as written -- so nothing was "
+                                   "changed: edit that entry by hand");
+        }
+    }
+    return not_landed(content, change, "the list still holds it");
+}
+
+}  // namespace
+
+// The gate's three edits read their effect back (CLI-M43): what the model may
+// do unasked is a level, a host listed, a host gone, and each is checked in
+// the loader's reading of the result -- and, where the text changed, that
+// the loader reads the line the editor wrote: an edit whose effect already
+// held proves nothing by its result, and a line written where the loader
+// never looks is the shadow 57e refuses.
+
 std::string set_permission(std::string_view content, std::string_view tool,
                            std::string_view level) {
-    return in_format(content, [&](std::string_view text) {
-        return yaml_text::set_permission(text, tool, level);
-    });
+    const auto edit = [&](std::string_view written) {
+        return in_format(content, [&](std::string_view text) {
+            return yaml_text::set_permission(text, tool, written);
+        });
+    };
+    std::string edited = edit(level);
+    const std::optional<PermissionLevel> wanted = permission_level_from_string(level);
+    const std::optional<Config> reading = loader_reading(edited);
+    if (!reading.has_value() || !wanted.has_value()) {
+        return edited;
+    }
+    const std::string change =
+        "setting permissions." + std::string{tool} + " to " + std::string{level};
+    const std::string key = "permissions." + std::string{tool};
+    if (reading->permissions.level(tool) != *wanted) {
+        throw not_landed(content, change,
+                         key + " is " + std::string{to_string(reading->permissions.level(tool))});
+    }
+    // The level already read so: the same edit with another level shows
+    // whether the loader reads the line the editor writes.
+    if (const std::optional<Config> before = loader_reading(content);
+        before.has_value() && before->permissions.level(tool) == *wanted) {
+        const PermissionLevel other =
+            *wanted == PermissionLevel::Deny ? PermissionLevel::Allow : PermissionLevel::Deny;
+        if (const std::optional<Config> probe = loader_reading(edit(to_string(other)));
+            probe.has_value() && probe->permissions.level(tool) != other) {
+            throw not_landed(content, change,
+                             key + " is " + std::string{level} +
+                                 " already, and the line the editor would write is not one it "
+                                 "reads");
+        }
+    }
+    return edited;
 }
 
 std::string add_allowed_host(std::string_view content, std::string_view host) {
-    return in_format(
+    std::string edited = in_format(
         content, [&](std::string_view text) { return yaml_text::add_allowed_host(text, host); });
+    const std::optional<std::string> canonical = canonical_host(host);
+    const std::optional<Config> reading = loader_reading(edited);
+    if (!reading.has_value() || !canonical.has_value()) {
+        return edited;
+    }
+    const std::string change = "adding " + *canonical + " to tools.allowed_hosts";
+    if (!host_listed(reading->tools.allowed_hosts, *canonical)) {
+        throw not_landed(content, change, "the list lacks it");
+    }
+    // A line written is read as one entry more, or the loader never reads it.
+    if (const std::optional<Config> before = loader_reading(content);
+        edited != content && before.has_value() &&
+        reading->tools.allowed_hosts.size() != before->tools.allowed_hosts.size() + 1) {
+        throw not_landed(content, change,
+                         "the list holds it already, and the line the editor would write is not "
+                         "one it reads");
+    }
+    return edited;
 }
 
 std::string remove_allowed_host(std::string_view content, std::string_view host) {
-    return in_format(
-        content, [&](std::string_view text) { return yaml_text::remove_allowed_host(text, host); });
+    const std::optional<Config> before = loader_reading(content);
+    const auto names = [&](const std::optional<Config>& reading) {
+        return reading.has_value() &&
+               !allowed_host_matches(reading->tools.allowed_hosts, host).empty();
+    };
+    std::string edited;
+    try {
+        edited = in_format(content, [&](std::string_view text) {
+            return yaml_text::remove_allowed_host(text, host);
+        });
+    } catch (const HostNotListed&) {
+        // The line editor names no entry; the loader may read one it does
+        // not see, and then "not in tools.allowed_hosts" would be untrue.
+        if (names(before)) {
+            throw not_removed(content, host);
+        }
+        throw;
+    }
+    const std::optional<Config> reading = loader_reading(edited);
+    if (names(reading)) {
+        throw not_removed(content, host);
+    }
+    // A line taken is an entry fewer, or the loader never read it.
+    if (before.has_value() && reading.has_value() &&
+        reading->tools.allowed_hosts.size() >= before->tools.allowed_hosts.size()) {
+        throw not_landed(content, removal(host),
+                         "the list does not hold it, and the line the editor would remove is not "
+                         "one it reads");
+    }
+    return edited;
 }
 
 std::string format_config(std::string_view content) {
-    // Whitespace only, never a key or a value: the same tidy in either format.
+    // Whitespace only, never a key or a value: the same tidy in either format,
+    // and in any layout -- but of UTF-8 text alone (CLI-M44), where a line's
+    // end is its own byte.
+    refuse_encoding(content);
     return yaml_text::format_config(content);
+}
+
+Config parse_edited_config(std::string_view text) {
+    constexpr std::string_view kOrigin = "<edited config>";
+    try {
+        return parse_config(text, kOrigin);
+    } catch (const ConfigError& e) {
+        // The loader's words without its origin, which names no file here.
+        std::string_view detail = e.what();
+        if (detail.starts_with(kOrigin) && detail.substr(kOrigin.size()).starts_with(": ")) {
+            detail.remove_prefix(kOrigin.size() + 2);
+        }
+        throw ConfigEditError(
+            "the edit was not applied because its result would not load, so nothing was "
+            "changed: " +
+            std::string{detail});
+    }
 }
 
 std::string read_config_file(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary);
     if (!in) {
-        throw ConfigError(path.string() +
-                          ": cannot open config file (run 'apogee config init' to create one)");
+        throw ConfigError(path.string() + ": cannot open config file (run '" +
+                          harness::printed_program() + " config init' to create one)");
     }
     std::ostringstream buffer;
     buffer << in.rdbuf();

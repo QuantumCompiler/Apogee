@@ -203,3 +203,25 @@ TEST_CASE("a built-in CLI model resolves bare on its CLI's entry, with no fetch"
     // A model no list names still runs through `<backend>:<model>` (34).
     CHECK(resolve_session_model(fixture.config, "claude:claude-next").pinned == "claude-next");
 }
+
+TEST_CASE("with the Gemini CLI's list fetched, its ids and its aliases each resolve bare",
+          "[operations][backend-names][aliases][M63]") {
+    // M63: the fetched ids lead the roster and the aliases stay beside them,
+    // so `-m gemini-2.5-pro` and item 35's `-m flash` both land on `gem` --
+    // the one resolution a launch, `/model` and a resume's saved pin read.
+    Fixture fixture;
+    fixture.backend("gem", BackendType::GeminiCli);
+    apogee::backends::RosterCache cache;
+    cache.rosters["gemini-cli"] = apogee::backends::ProviderRoster{
+        {{"gemini-2.5-pro", "Gemini 2.5 Pro"}, {"gemini-2.5-flash", "Gemini 2.5 Flash"}},
+        "2026-12-01"};
+    REQUIRE(apogee::backends::save_roster_cache(cache).empty());
+    for (const char* name : {"gemini-2.5-pro", "gemini-2.5-flash", "flash", "pro", "flash-lite"}) {
+        INFO(name);
+        const auto resolved = resolve_session_model(fixture.config, name);
+        CHECK(resolved.backend == "gem");
+        CHECK(resolved.pinned == name);
+        CHECK(resolved.roster == "gemini-cli");
+        CHECK(resolved.refusal.empty());
+    }
+}

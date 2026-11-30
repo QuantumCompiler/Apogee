@@ -26,6 +26,7 @@
 #include "cli/models_pull.h"
 #include "contracts/layout.h"
 #include "contracts/paths.h"
+#include "contracts/suggested_command.h"
 #include "harness/roles.h"
 #include "machine/json_reporter.h"
 #include "models/lineage.h"
@@ -48,6 +49,26 @@ namespace {
 [[noreturn]] void fail(const std::string& message) {
     std::cerr << "apogee models: " << message << "\n";
     throw CLI::RuntimeError(1);
+}
+
+/// The doors `models info` and `models list` name, each by the one renderer
+/// (CLI-M61): a handle or a backend's name is one word, with its `--` when
+/// it starts with a dash.
+[[nodiscard]] std::string models_repair(const std::string& handle) {
+    return harness::render({.verbs = {"models", "repair"}, .parts = {harness::operand(handle)}});
+}
+
+[[nodiscard]] std::string convert_mlx(const std::string& handle) {
+    return harness::render({.verbs = {"models", "convert"},
+                            .parts = {harness::operand(handle), harness::option("--mlx")}});
+}
+
+/// `config add-backend <name> --type mlx --model-path <the path below>`.
+[[nodiscard]] std::string mlx_add_door(const std::string& name) {
+    return harness::render(
+        {.verbs = {"config", "add-backend"},
+         .parts = {harness::operand(name), harness::option("--type", "mlx"),
+                   harness::option_placeholder("--model-path", "<the path below>")}});
 }
 
 /// Whether this backend type names a local file Apogee can inspect.
@@ -548,8 +569,11 @@ std::vector<ModelRow> build_model_rows(const harness::Config& config,
                     case secrets::KeySource::None:
                         row.state = "no key";
                         row.attention = true;
-                        row.note = "no API key found; run 'apogee auth add " +
-                                   std::string{harness::to_string(backend.type)} + "'";
+                        row.note = "no API key found; run '" +
+                                   harness::render({.verbs = {"auth", "add"},
+                                                    .parts = {harness::operand(std::string{
+                                                        harness::to_string(backend.type)})}}) +
+                                   "'";
                         break;
                 }
             }
@@ -674,8 +698,8 @@ std::vector<ModelRow> build_model_rows(const harness::Config& config,
             }
             if (models::config_is_download_record(stored.dir)) {
                 row.attention = true;
-                row.note = "damaged by an older pull -- 'apogee models repair " + stored.model +
-                           "/safetensors/" + stored.id + "'";
+                row.note = "damaged by an older pull -- '" +
+                           models_repair(stored.model + "/safetensors/" + stored.id) + "'";
             }
             snapshot_rows.emplace_back(rows.size(), stored.dir);
             rows.push_back(std::move(row));
@@ -794,7 +818,8 @@ std::vector<ModelRow> build_model_rows(const harness::Config& config,
             row.profile = "-";
             row.state = "old layout";
             row.verified = "-";
-            row.note = "run 'apogee models migrate' to move it into the model store";
+            row.note = "run '" + harness::printed_program() +
+                       " models migrate' to move it into the model store";
             rows.push_back(std::move(row));
         }
         for (const models::LegacySnapshot& flat : legacy.snapshots) {
@@ -808,7 +833,8 @@ std::vector<ModelRow> build_model_rows(const harness::Config& config,
             row.profile = "-";
             row.state = "old layout";
             row.verified = "-";
-            row.note = "run 'apogee models migrate' to move it into the model store";
+            row.note = "run '" + harness::printed_program() +
+                       " models migrate' to move it into the model store";
             rows.push_back(std::move(row));
         }
     }
@@ -832,10 +858,11 @@ std::vector<ModelRow> build_model_rows(const harness::Config& config,
 
     // Every model a configured entry runs beyond its own (M13, 35): each
     // configured type's roster -- fetched, or carried for a CLI that prints
-    // none -- as a row under its owner, named as it is selected
-    // (`<owner>:<id>`), so it sorts beside the entry. The owner is the type's
-    // first entry by key, as a bare id resolves. Zero network here: fetching
-    // is registration's and --refresh's, never a listing's.
+    // none, or both for the Gemini CLI (M63) -- as a row under its owner,
+    // named as it is selected (`<owner>:<id>`), so it sorts beside the entry,
+    // each row said as what it is. The owner is the type's first entry by
+    // key, as a bare id resolves. Zero network here: fetching is
+    // registration's and --refresh's, never a listing's.
     for (const auto& [type, roster] : backends::known_rosters().rosters) {
         const auto owner =
             std::ranges::find_if(config.backends, [&wanted = type](const auto& entry) {
@@ -849,11 +876,11 @@ std::vector<ModelRow> build_model_rows(const harness::Config& config,
             row.backend = owner->first + ":" + model.id;
             row.type = type;
             row.model = model.id;
-            row.provenance = roster.built_in ? "built in" : "roster";
+            row.provenance = model.built_in ? "built in" : "roster";
             row.architecture = "-";
             row.profile = "-";
             row.state = "-";
-            row.verified = (roster.built_in ? "reviewed " : "fetched ") + roster.fetched_at;
+            row.verified = (model.built_in ? "reviewed " : "fetched ") + roster.date_of(model);
             row.roster = true;
             rows.push_back(std::move(row));
         }
@@ -861,6 +888,21 @@ std::vector<ModelRow> build_model_rows(const harness::Config& config,
 
     std::ranges::sort(rows,
                       [](const ModelRow& a, const ModelRow& b) { return a.backend < b.backend; });
+    // Under one entry, the fetched ids lead and the carried rows follow
+    // (M63: a Gemini CLI's aliases after its own list), each by name.
+    for (auto run = rows.begin(); run != rows.end();) {
+        if (!run->roster) {
+            ++run;
+            continue;
+        }
+        const std::string type = run->type;
+        const auto end = std::find_if(run, rows.end(), [&type](const ModelRow& row) {
+            return !row.roster || row.type != type;
+        });
+        std::stable_partition(run, end,
+                              [](const ModelRow& row) { return row.provenance == "roster"; });
+        run = end;
+    }
     return rows;
 }
 
@@ -910,7 +952,8 @@ ModelGroup model_group(const ModelRow& row) {
 std::string render_model_table(const std::vector<ModelRow>& all_rows, const ansi::Style& style,
                                bool all) {
     if (all_rows.empty()) {
-        return "no backends configured -- run 'apogee config init' to write a starter config\n";
+        return "no backends configured -- run '" + harness::printed_program() +
+               " config init' to write a starter config\n";
     }
 
     // The tables, in their order, each with its rows in the listing's order
@@ -1263,9 +1306,10 @@ void render_gguf(std::ostream& out, const std::filesystem::path& path,
         const std::filesystem::path id_dir = path.parent_path();
         if (models::is_weight_id(id_dir.filename().string()) &&
             id_dir.parent_path().filename() == models::kGgufFormat) {
-            out << "repair:       apogee models repair "
-                << id_dir.parent_path().parent_path().filename().string() << "/gguf/"
-                << id_dir.filename().string() << "\n";
+            out << "repair:       "
+                << models_repair(id_dir.parent_path().parent_path().filename().string() + "/gguf/" +
+                                 id_dir.filename().string())
+                << "\n";
         } else {
             out << "repair:       re-download the file, or point model_path at another\n";
         }
@@ -1353,9 +1397,10 @@ void render_gguf(std::ostream& out, const std::filesystem::path& path,
         << "\n";
     const std::string backends = backends_on(config, stored.file);
     out << "backends:     "
-        << (backends.empty() ? "none -- 'apogee config add-backend <name> --type llamacpp "
-                               "--model-path <the path below>'"
-                             : backends)
+        << (backends.empty()
+                ? "none -- '" + harness::printed_program() +
+                      " config add-backend <name> --type llamacpp --model-path <the path below>'"
+                : backends)
         << "\n";
     out << "model_path:   " << stored.file.string() << "\n";
     if (!stored.projector.empty()) {
@@ -1518,14 +1563,16 @@ void render_gguf(std::ostream& out, const std::filesystem::path& path,
         const bool text_only = mlx && offer.has_value() && !offer->converter.has_value();
         if (head.has_value()) {
             // Its one conversion: a drafter, never a GGUF (53i).
-            out << "made from it: nothing yet -- 'apogee models convert " << handle
-                << " --mlx' makes an MLX drafter of it\n";
+            out << "made from it: nothing yet -- '" << convert_mlx(handle)
+                << "' makes an MLX drafter of it\n";
         } else if (diffusion.has_value()) {
             // Its one conversion: an MLX video model, never a GGUF (53k).
-            out << "made from it: nothing yet -- 'apogee models convert " << handle
-                << " --mlx' makes an MLX video model of it\n";
+            out << "made from it: nothing yet -- '" << convert_mlx(handle)
+                << "' makes an MLX video model of it\n";
         } else {
-            out << "made from it: nothing yet -- 'apogee models convert " << handle
+            out << "made from it: nothing yet -- '"
+                << harness::render(
+                       {.verbs = {"models", "convert"}, .parts = {harness::operand(handle)}})
                 << "' makes a GGUF of it"
                 << (text_only ? " (--mlx --text-only an MLX model of its language model)"
                     : mlx     ? " (--mlx an MLX model)"
@@ -1547,11 +1594,11 @@ void render_gguf(std::ostream& out, const std::filesystem::path& path,
         }
     }
     if (models::config_is_download_record(stored.dir)) {
-        out << "repair:       apogee models repair " << handle << "\n";
+        out << "repair:       " << models_repair(handle) << "\n";
     } else if ((consumed.has_value() || !mlx_made.empty()) &&
                backends_on(config, stored.dir).empty()) {
-        out << "listing:      folded -- a conversion consumed it; 'apogee models list --all' "
-               "shows it\n";
+        out << "listing:      folded -- a conversion consumed it; '" + harness::printed_program() +
+                   " models list --all' shows it\n";
     }
     return out.str();
 }
@@ -1573,21 +1620,21 @@ void render_gguf(std::ostream& out, const std::filesystem::path& path,
     if (!backends.empty()) {
         out << backends;
     } else if (kind.backend()) {
-        out << "none -- 'apogee config add-backend " << models::stored_mlx_name(stored)
-            << " --type mlx --model-path <the path below>'";
+        out << "none -- '" << mlx_add_door(models::stored_mlx_name(stored)) << "'";
     } else if (kind.embeds()) {
         // An mlx entry the embedding role names (53h).
-        out << "none -- 'apogee config add-backend " << models::stored_mlx_name(stored)
-            << " --type mlx --model-path <the path below>', then 'apogee config "
-               "set-default-embedding "
-            << models::stored_mlx_name(stored) << "'";
+        out << "none -- '" << mlx_add_door(models::stored_mlx_name(stored)) << "', then '"
+            << harness::render({.verbs = {"config", "set-default-embedding"},
+                                .parts = {harness::operand(models::stored_mlx_name(stored))}})
+            << "'";
     } else if (kind.word == models::kMlxDrafter) {
         // A drafter runs as a backend's draft, never as one (53i).
         const std::string drafting = backends_drafting_with(config, stored.dir);
-        out << (drafting.empty() ? "none -- it runs as the draft of an mlx backend over its "
-                                   "base: 'apogee config set-backend <that backend> --draft "
-                                   "<the path below>'"
-                                 : "none of its own; the draft of " + drafting);
+        out << (drafting.empty()
+                    ? "none -- it runs as the draft of an mlx backend over its base: '" +
+                          harness::printed_program() +
+                          " config set-backend <that backend> --draft <the path below>'"
+                    : "none of its own; the draft of " + drafting);
     } else {
         out << "none -- no chat backend runs it; the kind line says what does";
     }
@@ -1625,8 +1672,9 @@ void render_gguf(std::ostream& out, const std::filesystem::path& path,
     }
     render_mlx_files(out, info, harness::BackendConfig{});
     if (!info.complete) {
-        out << "repair:       apogee models repair "
-            << models::weights_handle(stored.model, models::kMlxFormat, stored.id) << "\n";
+        out << "repair:       "
+            << models_repair(models::weights_handle(stored.model, models::kMlxFormat, stored.id))
+            << "\n";
     }
     return out.str();
 }
@@ -1679,7 +1727,7 @@ void render_gguf(std::ostream& out, const std::filesystem::path& path,
     out << "size:         " << format_progress_size(static_cast<std::int64_t>(info.bytes))
         << " on disk\n";
     if (!info.complete) {
-        out << "repair:       apogee models repair " << handle << "\n";
+        out << "repair:       " << models_repair(handle) << "\n";
     }
     return out.str();
 }
@@ -1726,11 +1774,11 @@ void render_gguf(std::ostream& out, const std::filesystem::path& path,
         first = false;
     }
     if (mlx_made.empty() && converts) {
-        out << "made from it: nothing yet -- 'apogee models convert " << handle
-            << " --mlx' makes an MLX voice model of it\n";
+        out << "made from it: nothing yet -- '" << convert_mlx(handle)
+            << "' makes an MLX voice model of it\n";
     }
     if (!info.complete) {
-        out << "repair:       apogee models repair " << handle << "\n";
+        out << "repair:       " << models_repair(handle) << "\n";
     }
     return out.str();
 }
@@ -1807,9 +1855,11 @@ namespace {
         const backends::ProviderRoster* roster = rosters.roster_for(type)) {
         for (const backends::RosterModel& model : roster->models) {
             if (model.id == pin.pinned) {
-                listed = roster->built_in ? "built into apogee (" + model.name + "), reviewed " +
-                                                roster->fetched_at
-                                          : type + "'s roster, fetched " + roster->fetched_at;
+                // Each row's own list (M63): a carried alias beside a fetch is
+                // still the binary's.
+                listed = model.built_in ? "built into apogee (" + model.name + "), reviewed " +
+                                              roster->date_of(model)
+                                        : type + "'s roster, fetched " + roster->date_of(model);
                 break;
             }
         }
@@ -1819,7 +1869,9 @@ namespace {
     out << "model:        " << pin.pinned << "\n";
     out << "backend:      " << pin.backend << " (" << type << ")\n";
     out << "listed:       " << listed << "\n";
-    out << "runs with:    /model " << selected << " -- or 'apogee chat -m " << selected << "'\n";
+    out << "runs with:    /model " << selected << " -- or '"
+        << harness::render({.verbs = {"chat"}, .parts = {harness::option("-m", selected)}})
+        << "'\n";
     return out.str();
 }
 
@@ -1871,8 +1923,9 @@ std::string render_model_info(const harness::Config& config, std::string_view na
     if (value.type == harness::BackendType::Mlx) {
         // A model directory run by the MLX driver (27a): the ladder's answer,
         // what the directory says, and how it samples -- all from files.
+        // The key as stored names the entry in a remedy's door (CLI-M50).
         const backends::MlxReadiness readiness =
-            backends::probe_mlx_backend(name, value, backends::MlxHost::current());
+            backends::probe_mlx_backend(entry->first, value, backends::MlxHost::current());
         const std::filesystem::path dir{harness::expand_env_and_home(value.model_path)};
         out << "model_path:   " << (value.model_path.empty() ? "(unset)" : dir.string()) << "\n";
         out << "runtime:      "
@@ -1923,7 +1976,7 @@ std::string render_model_info(const harness::Config& config, std::string_view na
                                                            : package.version) +
                                   " -- the embedding role names this backend; it answers no chat"
                             : "no -- mlx-embeddings is not installed (" +
-                                  std::string{backends::kMlxEmbeddingsRemedy} + ")")
+                                  backends::mlx_embeddings_remedy() + ")")
                     << "\n";
                 return out.str();
             }

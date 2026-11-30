@@ -358,6 +358,14 @@ struct ModelsConfig {
 /// suite may be named it.
 inline constexpr std::string_view kSuiteOff = "off";
 
+/// The two words a `rerank` setting takes beside a backend's name (26b):
+/// `off`, and `on` for the utility model to judge. Each is read exactly as
+/// written, before any backend is looked up (`agentloop::resolve_turn_rerank`),
+/// so a value written so names no backend whatever backends exist -- and a
+/// backend's rename leaves it (CLI-M54). `agentloop`'s constants are these.
+inline constexpr std::string_view kRerankOff = "off";
+inline constexpr std::string_view kRerankOn = "on";
+
 /// One member of a suite: the backend that answers for a role while the suite
 /// is active, and the two knobs that make a small helper small (27d).
 ///
@@ -684,6 +692,14 @@ struct EmbeddingConfig {
 
     /// The knowledge graph over this collection, when one is configured.
     GraphConfig graph{};
+
+    /// The refresh `apogee mcp serve` may run on this collection for another
+    /// MCP host (58d): `ingest` -- the files its store records re-ingested,
+    /// never a new path. Empty, the default, serves none. Only a collection
+    /// whose embedder is local and unmetered by its provider's word may list
+    /// it, which the writer asks at write and the server again at its start
+    /// and at each call. The loader refuses any other name.
+    std::vector<std::string> mcp_serve{};
 };
 
 /// One entry under `graphs:` -- a **named knowledge graph spanning several
@@ -714,6 +730,10 @@ struct NamedGraphConfig {
     int hops = 1;
     /// Neighbour entities an expansion injects, at most.
     int max_entities = 8;
+    /// The refresh `apogee mcp serve` may run on this graph for another MCP
+    /// host (58d): `update` -- its `sources` re-parsed, no model. Empty, the
+    /// default, serves none; the loader refuses any other name.
+    std::vector<std::string> mcp_serve{};
 };
 
 /// One entry under `mcp_servers:` -- a stdio MCP server the loop connects
@@ -912,6 +932,18 @@ struct MemoryConfig {
     /// a run and `/recall off` for a session. Never on `serve`, whatever
     /// this says.
     bool recall = true;
+};
+
+/// The `update:` section (64a): the update notifier's switch, moved by
+/// `config set update.check false` (or the environment's
+/// `APOGEE_NO_UPDATE_CHECK=1`).
+struct UpdateConfig {
+    /// Whether, on an interactive terminal of the release channel, a command
+    /// ends by saying -- at most once a day -- that a newer release is out.
+    /// On by default (the user's call, 2026-11-26): the one automatic network
+    /// read Apogee makes, the release document's request, sending nothing of
+    /// the person's.
+    bool check = true;
 };
 
 /// Optional search roots that pre-populate path prompts. All optional; a
@@ -1193,6 +1225,7 @@ struct Config {
     ToolsConfig tools;
     KnowledgeConfig knowledge;
     MemoryConfig memory;
+    UpdateConfig update;
     AttachmentsConfig attachments;
     UiConfig ui;
     TrainingConfig training;

@@ -15,6 +15,7 @@
 #include "backends/model_roster.h"
 #include "cli/chat.h"
 #include "cli/chat_attachments.h"
+#include "cli/permissions.h"
 #include "cli/suite_residency.h"
 #include "contracts/config.h"
 #include "knowledge/record.h"
@@ -671,6 +672,74 @@ backends:
     CHECK_FALSE(sources.backend_rosters.contains("local-ollama"));
 }
 
+TEST_CASE("/model gemini: offers the fetched ids and the CLI's aliases beside them",
+          "[chat][completer][pins][M63]") {
+    // M63: one completer for the REPL and the TUI, reading `known_rosters()`.
+    const apogee::testing::TempDir home{"m63-model-" + std::to_string(std::random_device{}())};
+    const apogee::testing::EnvGuard guard{"APOGEE_HOME", home.path().string()};
+    const apogee::harness::Config config = apogee::harness::parse_config(R"(
+backends:
+  gemini:
+    type: gemini-cli
+)",
+                                                                         "test");
+    apogee::backends::RosterCache cache;
+    cache.rosters["gemini-cli"] = apogee::backends::ProviderRoster{
+        {{"gemini-2.5-pro", "Gemini 2.5 Pro"}, {"gemini-2.5-flash", "Gemini 2.5 Flash"}},
+        "2026-12-01"};
+    REQUIRE(apogee::backends::save_roster_cache(cache).empty());
+    const ChatCompletionSources sources =
+        apogee::commands::chat_completion_sources(config, "/work");
+    // Offered as every completion offers, by name.
+    CHECK(texts(suggest_chat_input("/model gemini:", sources)) ==
+          std::vector<std::string>{"gemini:flash", "gemini:flash-lite", "gemini:gemini-2.5-flash",
+                                   "gemini:gemini-2.5-pro", "gemini:pro"});
+    CHECK(texts(suggest_chat_input("/model gemini-2.5-", sources)) ==
+          std::vector<std::string>{"gemini-2.5-flash", "gemini-2.5-pro"});
+    CHECK(texts(suggest_chat_input("/model flash", sources)) ==
+          std::vector<std::string>{"flash", "flash-lite"});
+}
+
+TEST_CASE("/model's menu heads a fetched Gemini id fetched and a carried alias built in",
+          "[chat][completer][roster][menu][M63]") {
+    // M63's merged roster in the shell's menu: each row under its own
+    // source's heading, as `models list` says it (v0.2.2's second docs pass).
+    const apogee::testing::TempDir home{"m63-menu-" + std::to_string(std::random_device{}())};
+    const apogee::testing::EnvGuard guard{"APOGEE_HOME", home.path().string()};
+    const apogee::harness::Config config = apogee::harness::parse_config(R"(
+backends:
+  gemini:
+    type: gemini-cli
+)",
+                                                                         "test");
+    apogee::backends::RosterCache cache;
+    cache.rosters["gemini-cli"] = apogee::backends::ProviderRoster{
+        {{"gemini-2.5-pro", "Gemini 2.5 Pro"}, {"gemini-2.5-flash", "Gemini 2.5 Flash"}},
+        "2026-12-01"};
+    REQUIRE(apogee::backends::save_roster_cache(cache).empty());
+    const apogee::backends::RosterCache known = apogee::backends::known_rosters();
+    const apogee::backends::ProviderRoster* merged = known.roster_for("gemini-cli");
+    REQUIRE(merged != nullptr);
+    ChatCompletionSources sources = apogee::commands::chat_completion_sources(config, "/work");
+    sources.menu = true;
+    sources.loose = true;
+    const std::string fetched = "gemini-cli's roster · fetched 2026-12-01";
+    const std::string carried = "gemini-cli's built-in list · reviewed " + merged->reviewed_at;
+    const Suggestions ids = suggest_chat_input("/model gemini-2.5-", sources);
+    CHECK(texts(ids) == std::vector<std::string>{"gemini-2.5-flash", "gemini-2.5-pro"});
+    CHECK(ids.groups == std::vector<std::string>{fetched, fetched});
+    // The shell matches loosely: `fla` reaches a fetched id too, under its own.
+    const Suggestions aliases = suggest_chat_input("/model fla", sources);
+    REQUIRE(aliases.groups.size() == aliases.candidates.size());
+    std::map<std::string, std::string> group_of;
+    for (std::size_t i = 0; i < aliases.candidates.size(); ++i) {
+        group_of[aliases.candidates[i].text] = aliases.groups[i];
+    }
+    CHECK(group_of == std::map<std::string, std::string>{{"flash", carried},
+                                                         {"flash-lite", carried},
+                                                         {"gemini-2.5-flash", fetched}});
+}
+
 TEST_CASE("/model's rows carry their menu groups in the shell, never on the terminal",
           "[chat][completer][roster][menu]") {
     // 45b: configured, then each roster with the day it was fetched, then
@@ -700,4 +769,54 @@ TEST_CASE("/model's rows carry their menu groups in the shell, never on the term
     CHECK(typed.groups.size() == typed.candidates.size());
     CHECK(typed.groups.front() == "configured");
     CHECK(typed.groups.back() == "anthropic's roster · fetched 2026-10-14");
+}
+
+TEST_CASE("/deny offers the listed and allowed websites, /allow the denied ones, each as taken",
+          "[chat][completer][permissions][CLI-M36]") {
+    // In chat, /deny and /allow take a website as well as a tool (26o), and
+    // offered the tools alone. Now /deny offers the hosts the gate lists and
+    // those this chat allowed -- the websites a no changes something for --
+    // and /allow the ones this chat denied, each as `name_gated` reads it:
+    // canonical, and never a URL, which the verb refuses. A listed or
+    // answered host shaped like a tool (`my_host`, `side_door.`'s
+    // `side_door`) is offered since the verb takes it (CLI-M39).
+    ChatCompletionSources sources = project();
+    const std::vector<std::string> gated{"run_command", "write_file"};
+    sources.gated_tools = [gated] { return gated; };
+    sources.listed_hosts = {"docs.python.org", "Example.COM.", "https://not-a-host.example/path",
+                            "my_host",         "side_door.",   "127.0.0.1"};
+    sources.allowed_hosts = [] { return std::vector<std::string>{"wiki.internal", "my_host"}; };
+    sources.denied_hosts = [] { return std::vector<std::string>{"evil.example"}; };
+    const std::vector<std::string> denied = texts(suggest_chat_input("/deny ", sources));
+    CHECK(denied == std::vector<std::string>{"run_command", "write_file", "docs.python.org",
+                                             "example.com", "my_host", "side_door", "127.0.0.1",
+                                             "wiki.internal"});
+    const std::vector<std::string> allowed = texts(suggest_chat_input("/allow ", sources));
+    CHECK(allowed == std::vector<std::string>{"run_command", "write_file", "evil.example"});
+    CHECK(texts(suggest_chat_input("/deny e", sources)) == std::vector<std::string>{"example.com"});
+    CHECK(texts(suggest_chat_input("/allow e", sources)) ==
+          std::vector<std::string>{"evil.example"});
+    // Each one offered is one the verb takes, with the hosts the chat knows.
+    std::vector<std::string> known = sources.listed_hosts;
+    for (const char* host : {"wiki.internal", "my_host", "evil.example"}) {
+        known.emplace_back(host);
+    }
+    for (const std::string& name : denied) {
+        INFO(name);
+        CHECK(apogee::commands::name_gated(name, gated, known).error.empty());
+    }
+    for (const std::string& name : allowed) {
+        INFO(name);
+        CHECK(apogee::commands::name_gated(name, gated, known).error.empty());
+    }
+    // /revoke is unchanged: the chat's own answers.
+    sources.session_permissions = [] { return std::vector<std::string>{"write_file"}; };
+    CHECK(texts(suggest_chat_input("/revoke ", sources)) == std::vector<std::string>{"write_file"});
+
+    // A chat's sources list what the gate lists.
+    apogee::harness::Config config;
+    config.tools.allowed_hosts = {"docs.python.org", "Example.COM."};
+    config.tools.search.url = "http://127.0.0.1:8888";
+    CHECK(apogee::commands::chat_completion_sources(config, "/work").listed_hosts ==
+          apogee::commands::listed_hosts(config));
 }

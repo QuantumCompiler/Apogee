@@ -143,4 +143,18 @@ struct IngestReport {
                                        const IngestProgress& progress = {},
                                        std::string_view embed_model = {});
 
+/// Re-ingests exactly the sources `store_path` records (58d): each file read
+/// again from the folder its ingest recorded, `<root>/<source>`, under the
+/// source's own name -- chunked, embedded and stored as `ingest_path` stores
+/// a file, through the same body. Never a walk: a file new in an ingested
+/// folder, or beside one ingested on its own, is not read. A source with no
+/// folder recorded (an older store's, a knowledge record) is skipped and
+/// named; a file no longer there is skipped as unreadable, and left in the
+/// collection.
+[[nodiscard]] IngestReport refresh_sources(const std::filesystem::path& store_path,
+                                           const ChunkOptions& options = {},
+                                           const EmbedChunks& embed = {},
+                                           const IngestProgress& progress = {},
+                                           std::string_view embed_model = {});
+
 }  // namespace apogee::embedstore

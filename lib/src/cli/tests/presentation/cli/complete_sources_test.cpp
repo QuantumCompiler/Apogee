@@ -4,9 +4,12 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
+#include <map>
 #include <memory>
 #include <optional>
 #include <random>
@@ -14,13 +17,18 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
+#include "agentloop/graph_context.h"
 #include "agentloop/retriever.h"
+#include "backends/factory.h"
+#include "backends/llama_runtime.h"
 #include "cli/chat_session.h"
 #include "cli/command.h"
 #include "cli/config_cmd.h"
 #include "cli/embed.h"
+#include "cli/graph.h"
 #include "cli/helpers.h"
 #include "cli/models_pull.h"
 #include "cli/permissions.h"
@@ -31,12 +39,16 @@
 #include "contracts/config.h"
 #include "contracts/config_edit.h"
 #include "contracts/layout.h"
+#include "contracts/mcp_serve.h"
 #include "embedstore/store.h"
+#include "harness/harness.h"
 #include "knowledge/record.h"
 #include "logger/session.h"
 #include "machine/json_reporter.h"
 #include "models/quantize.h"
 #include "modelstore/store.h"
+#include "operations/backend_fields.h"
+#include "operations/collections.h"
 #include "platform/child_process.h"
 #include "platform/pid_lock.h"
 #include "secrets/resolve.h"
@@ -138,6 +150,113 @@ int run_apogee(const std::vector<std::string>& args, std::string* said = nullptr
         *said = out.str();
     }
     return code;
+}
+
+/// `run_apogee` with `input` on stdin, for a session verb that reads it.
+int run_apogee_fed(const std::vector<std::string>& args, const std::string& input,
+                   std::string* said = nullptr) {
+    const std::istringstream fed{input};
+    std::streambuf* old_in = std::cin.rdbuf(fed.rdbuf());
+    const int code = run_apogee(args, said);
+    std::cin.rdbuf(old_in);
+    std::cin.clear();
+    return code;
+}
+
+/// CLI-M36's probe home (2026-11-22): two mock backends, `m` the default; a
+/// config deny of write_file; agents under each tool policy; a suite that
+/// pins its chat member, `helper`, to the notes tools, and one that pins it
+/// to the web tools, which write nothing; five allowed hosts -- one
+/// canonical only once lowercased, a URL, one shaped like a tool, and one
+/// whose canonical name is shaped like a tool -- and a search instance.
+/// `default_suite` runs the notes suite with no flags.
+struct GrantHome {
+    Home home;
+    std::filesystem::path path = home.home / "config" / "config.yaml";
+    apogee::harness::Config config;
+    c::CommandSpec tree = c::specs_from_app(c::RootCommand{c::default_registry()}.app());
+
+    explicit GrantHome(bool default_suite = false) {
+        write(default_suite);
+    }
+
+    void write(bool default_suite) {
+        const std::string yaml =
+            std::string{"models:\n  default: m\n"} +
+            (default_suite ? "  default_suite: pinned\n" : "") +
+            "backends:\n  m:\n    type: mock\n  helper:\n    type: mock\n"
+            "permissions:\n  write_file: deny\n"
+            "agents:\n  narrow:\n    tools: read-only\n  wide:\n    tools: all\n"
+            "  mute:\n    tools: none\n"
+            "suites:\n  pinned:\n    members:\n      chat:\n        backend: helper\n"
+            "        toolset: [notes]\n"
+            "  webbed:\n    members:\n      chat:\n        backend: helper\n"
+            "        toolset: [web]\n"
+            "tools:\n  allowed_hosts:\n    - docs.python.org\n    - Example.COM.\n"
+            "    - https://not-a-host.example/path\n    - my_host\n    - side_door.\n"
+            "  search:\n    url: http://127.0.0.1:8888\n"
+            "memory:\n  recall: false\n";
+        write_file(path, yaml);
+        config = apogee::harness::parse_config(yaml, "test");
+    }
+
+    /// What Tab offers after `words`, through the real `__complete` path.
+    [[nodiscard]] c::Completion offer(const std::vector<std::string>& words,
+                                      const std::string& current = "") const {
+        return c::complete_words({.words = words, .current = current}, config, tree,
+                                 c::default_completion_sources());
+    }
+
+    /// `apogee --config <this config> <args>`.
+    int run(std::vector<std::string> args, std::string* said = nullptr) const {
+        args.insert(args.begin(), {"--config", path.string()});
+        return run_apogee(args, said);
+    }
+};
+
+/// The writers this host registers, sorted, without `out`.
+[[nodiscard]] std::vector<std::string> writers_without(
+    std::initializer_list<std::string_view> out = {}) {
+    std::vector<std::string> kept;
+    for (std::string& tool :
+         c::offered_tool_names(apogee::platform::supports_child_processes(), {})) {
+        if (std::ranges::find(out, std::string_view{tool}) == out.end()) {
+            kept.push_back(std::move(tool));
+        }
+    }
+    std::ranges::sort(kept);
+    return kept;
+}
+
+/// The tools of `candidates` (those `destructive_tool_names` lists), and the
+/// rest -- the websites -- each sorted.
+[[nodiscard]] std::vector<std::string> tools_of(const std::vector<std::string>& candidates,
+                                                bool tools = true) {
+    std::vector<std::string> out;
+    for (const std::string& name : candidates) {
+        const auto writers = apogee::tools::destructive_tool_names();
+        if ((std::ranges::find(writers, std::string_view{name}) != writers.end()) == tools) {
+            out.push_back(name);
+        }
+    }
+    std::ranges::sort(out);
+    return out;
+}
+
+/// The value `line` gives the first of `spellings`, `--x=v` read as well.
+[[nodiscard]] std::string line_value(const std::vector<std::string>& line,
+                                     std::initializer_list<std::string_view> spellings) {
+    for (std::size_t i = 0; i < line.size(); ++i) {
+        for (const std::string_view spelling : spellings) {
+            if (line[i] == spelling && i + 1 < line.size()) {
+                return line[i + 1];
+            }
+            if (line[i].starts_with(std::string{spelling} + "=")) {
+                return line[i].substr(spelling.size() + 1);
+            }
+        }
+    }
+    return {};
 }
 
 [[nodiscard]] const std::string& bundled_script(std::string_view name) {
@@ -259,6 +378,70 @@ TEST_CASE("collections, datasets, kits, regimes, recipes and runs complete from 
     const c::NameList datasets = home.names(c::kDatasetValue);
     CHECK(has(datasets.names, "alpha"));
     CHECK(datasets.paths);
+    // `datasets info` and `delete` take a name, never a path (CLI-M55): the
+    // same names, and no file names when none matches.
+    const c::NameList names_only = home.names(c::kDatasetNameValue);
+    CHECK(has(names_only.names, "alpha"));
+    CHECK_FALSE(names_only.paths);
+    // A hand-placed file the read rule refuses (`...jsonl` lists as `..`; a
+    // `\` on every platform) is offered by neither kind, since both verbs
+    // refuse it; a spaced name the read rule takes is offered.
+    write_file(apogee::harness::training_datasets_dir() / "...jsonl", "{}\n");
+    write_file(apogee::harness::training_datasets_dir() / "my set.jsonl", "{}\n");
+#ifndef _WIN32
+    write_file(apogee::harness::training_datasets_dir() / "back\\slash.jsonl", "{}\n");
+#endif
+    for (const std::string_view kind : {c::kDatasetValue, c::kDatasetNameValue}) {
+        INFO(kind);
+        const std::vector<std::string> offered = home.names(kind).names;
+        CHECK(has(offered, "my set"));
+        CHECK_FALSE(has(offered, ".."));
+        CHECK_FALSE(has(offered, "back\\slash"));
+    }
+    {
+        // At Tab through the command tree: no dataset matches `zz`, so
+        // `datasets info` and `delete` say what they want, and `train run
+        // --dataset` falls back to the shell's file names.
+        const apogee::testing::EnvGuard protocol{c::kCompletionProtocolVar, "2"};
+        std::string said;
+        for (const std::string verb : {"info", "delete"}) {
+            INFO(verb);
+            REQUIRE(run_apogee({"__complete", "datasets", verb, "zz"}, &said) == 0);
+            CHECK(said.starts_with(":hint "));
+        }
+        REQUIRE(run_apogee({"__complete", "train", "run", "snap", "--dataset", "zz"}, &said) == 0);
+        CHECK(said == ":files\n");
+    }
+    {
+        // `datasets info` and `delete` read a dash-led word as a flag until
+        // `--` (CLI-M45's rule, `drop_misread_names`): a listed `-h` is
+        // offered after `--` only, and a name holding a line break, which a
+        // stub would split in two, never.
+        write_file(apogee::harness::training_datasets_dir() / "-h.jsonl", "{}\n");
+#ifndef _WIN32
+        write_file(apogee::harness::training_datasets_dir() / "a\nb.jsonl", "{}\n");
+#endif
+        const auto offered = [](std::vector<std::string> words) {
+            words.insert(words.begin(), "__complete");
+            std::string said;
+            REQUIRE(run_apogee(words, &said) == 0);
+            std::vector<std::string> lines;
+            std::istringstream in{said};
+            for (std::string line; std::getline(in, line);) {
+                lines.push_back(line);
+            }
+            return lines;
+        };
+        std::vector<std::string> lines = offered({"datasets", "delete", ""});
+        CHECK(has(lines, "my set"));
+        CHECK_FALSE(has(lines, "-h"));
+        CHECK_FALSE(has(lines, "a"));
+        CHECK_FALSE(has(lines, "b"));
+        lines = offered({"datasets", "delete", "--", ""});
+        CHECK(has(lines, "-h"));
+        CHECK_FALSE(has(lines, "a"));
+        CHECK_FALSE(has(lines, "b"));
+    }
 
     // The bundled kits, before seeding has put them anywhere.
     const std::vector<std::string> kits = home.names(c::kKitValue).names;
@@ -291,6 +474,116 @@ TEST_CASE("collections, datasets, kits, regimes, recipes and runs complete from 
     CHECK(has(home.names(c::kRunValue).names, "20260924-090000"));
 
     CHECK(home.names(c::kServerValue).names == std::vector<std::string>{"files"});
+}
+
+TEST_CASE("a collection or graph word offers only names the verb reads as one name",
+          "[commands][completion][sources][M45]") {
+    // ADR 0007's offer-is-a-contract rule, for collections (CLI-M45): a
+    // store named with a line break is never offered (a stub reads one
+    // candidate per line, so `a\nb` was offered as `a` and `b`), a comma
+    // list never offers a name holding a comma (the verb splits `c,d`), and
+    // a dash-led name only after `--`, where the verb reads it as a name --
+    // the Mac app's Graph list asks `graph stats -- ''` that way (APP-M21).
+    const Home home;
+    for (const std::string name : {"notes", "c,d", "-x"}) {
+        const apogee::embedstore::Store store{c::collection_path(name)};
+    }
+#ifndef _WIN32
+    {
+        const apogee::embedstore::Store store{c::collection_path("a\nb")};
+    }
+    // A hand-made `a\b.db`, legal on POSIX, which no reader takes.
+    {
+        const apogee::embedstore::Store store{apogee::harness::embeddings_dir() / "a\\b.db"};
+    }
+#endif
+    const auto offered = [](std::vector<std::string> words) {
+        words.insert(words.begin(), "__complete");
+        std::string said;
+        REQUIRE(run_apogee(words, &said) == 0);
+        std::vector<std::string> lines;
+        std::istringstream in{said};
+        for (std::string line; std::getline(in, line);) {
+            lines.push_back(line);
+        }
+        return lines;
+    };
+    const auto check_never_split = [](const std::vector<std::string>& lines) {
+        CHECK_FALSE(has(lines, "a"));
+        CHECK_FALSE(has(lines, "b"));
+        CHECK_FALSE(has(lines, "a\\b"));
+    };
+
+    const std::vector<std::string> plain = offered({"embed", "query", ""});
+    CHECK(has(plain, "notes"));
+    CHECK(has(plain, "c,d"));
+    CHECK_FALSE(has(plain, "-x"));
+    check_never_split(plain);
+
+    const std::vector<std::string> ended = offered({"embed", "query", "--", ""});
+    CHECK(has(ended, "notes"));
+    CHECK(has(ended, "c,d"));
+    CHECK(has(ended, "-x"));
+    check_never_split(ended);
+    // After `--` a dash-led word is a name being typed, never a flag.
+    CHECK(offered({"embed", "query", "--", "-"}) == std::vector<std::string>{"-x"});
+
+    const std::vector<std::string> graphs = offered({"graph", "stats", "--", ""});
+    CHECK(has(graphs, "notes"));
+    CHECK(has(graphs, "c,d"));
+    CHECK(has(graphs, "-x"));
+    check_never_split(graphs);
+    const std::vector<std::string> graphs_plain = offered({"graph", "stats", ""});
+    CHECK(has(graphs_plain, "notes"));
+    CHECK_FALSE(has(graphs_plain, "-x"));
+    check_never_split(graphs_plain);
+
+    // A flag's value cannot follow `--`: a dash-led name is left out there.
+    const std::vector<std::string> rag = offered({"chat", "--rag", ""});
+    CHECK(has(rag, "notes"));
+    CHECK_FALSE(has(rag, "-x"));
+    check_never_split(rag);
+
+    const std::vector<std::string> list =
+        offered({"config", "add-graph", "g", "--collections", ""});
+    CHECK(list == std::vector<std::string>{"notes"});
+    CHECK(offered({"config", "add-graph", "g", "--collections", "notes,"}).empty());
+
+    // Past `--`, the words left are positionals: a verb's subcommands are
+    // not offered there, and past the last positional nothing is, no flag.
+    CHECK(offered({"embed", "--", ""}).empty());
+    CHECK(offered({"config", "add-graph", "--", "g", ""}).empty());
+    CHECK_FALSE(offered({"config", "add-graph", "g", ""}).empty());  // its flags, before `--`
+}
+
+TEST_CASE("names that exist but none of which the verb reads are not none yet",
+          "[commands][completion][sources][M45]") {
+    const Home home;
+    {
+        const apogee::embedstore::Store store{c::collection_path("-x")};
+    }
+    const c::NameList dashed = home.names(c::kCollectionValue);
+    CHECK(dashed.names.empty());
+    CHECK(dashed.none.empty());
+}
+
+TEST_CASE("completing a record id never opens a --db written as a path",
+          "[commands][completion][sources][M45]") {
+    // CLI-M45: the record kind opened `--db`'s store to list its ids, and a
+    // store open writes the schema into what it opens -- a <TAB> after
+    // `--db ../app` would have rewritten a database outside the home.
+    const Home home;
+    // An empty file is a database SQLite would write a schema into.
+    const std::filesystem::path foreign = home.home / "outside" / "foreign.db";
+    write_file(foreign, "");
+    std::filesystem::create_directories(apogee::harness::embeddings_dir());
+    for (const std::string& pathed :
+         {std::string{"../outside/foreign"}, (foreign.parent_path() / "foreign").string()}) {
+        INFO(pathed);
+        CHECK(home.names(c::kRecordValue, {}, {{"--db", pathed}}).names.empty());
+    }
+    CHECK(std::filesystem::file_size(foreign) == 0);
+    CHECK_FALSE(std::filesystem::exists(foreign.parent_path() / "foreign.db-wal"));
 }
 
 TEST_CASE("completing a record id never creates the collection it looks in",
@@ -713,7 +1006,7 @@ TEST_CASE("allow and deny offer the tools this build offers, and set-permission 
         for (const std::string_view tool : tl::destructive_tool_names()) {
             INFO(tool << (programs ? " where programs start" : " where none can"));
             const bool is_offered = has(names, tool);
-            CHECK(c::name_gated(tool, registered, false, programs).error.empty() == is_offered);
+            CHECK(c::name_gated(tool, registered, {}, false, programs).error.empty() == is_offered);
             CHECK(tl::why_not_offered(tool, programs).empty() == is_offered);
         }
     }
@@ -768,6 +1061,351 @@ TEST_CASE("allow and deny offer no tool of a toolset the config switches off",
     }
 }
 
+TEST_CASE("a task's grant offers the writers its own ceiling takes, and the verb refuses the rest",
+          "[commands][completion][sources][permissions][task][CLI-M36]") {
+    // `task run --allow` refuses a writer the config denies, one its agent's
+    // policy leaves out and one outside the suite's pin on the task's
+    // backend; Tab offered all six whatever the line or config said (the
+    // probes of 2026-11-22). Now the offer is the ceiling's, read from the
+    // line before the cursor -- each case held three ways: the expected
+    // set; the ceiling `drive` itself composes over its full registry,
+    // tool by tool; and each writer left out run as the verb, refused
+    // with no task made.
+    GrantHome grant;
+    write_file(apogee::harness::recipes_dir() / "narrow-digest.yaml",
+               "goal: Digest the notes.\ntools: true\nagent: narrow\n");
+    const std::vector<std::string> notes{"delete_note", "write_note"};
+    const std::vector<std::string> undenied = writers_without({"write_file"});
+
+    struct Case {
+        std::vector<std::string> line;
+        bool default_suite = false;
+        std::vector<std::string> offered{};
+        std::string none{};
+    };
+
+    const std::vector<Case> cases{
+        // The config's deny.
+        {.line = {}, .offered = undenied},
+        // Each agent's policy.
+        {.line = {"--agent", "narrow"},
+         .none = "the agent 'narrow' runs with tools: read-only, so a task under it is granted "
+                 "nothing"},
+        {.line = {"--agent", "mute"},
+         .none = "the agent 'mute' runs with tools: none, so a task under it is granted nothing"},
+        {.line = {"--agent", "wide"}, .offered = undenied},
+        // A recipe's agent, and a typed one over it.
+        {.line = {"--recipe", "narrow-digest"}, .none = "the agent 'narrow' runs with tools:"},
+        {.line = {"--recipe", "narrow-digest", "--agent", "wide"}, .offered = undenied},
+        // The suite's pin, however the backend in play is its member.
+        {.line = {"--suite", "pinned"}, .offered = notes},
+        {.line = {"--suite=pinned"}, .offered = notes},
+        {.line = {"-m", "helper", "--suite", "pinned"}, .offered = notes},
+        {.line = {"--model", "helper", "--suite", "pinned"}, .offered = notes},
+        {.line = {}, .default_suite = true, .offered = notes},
+        // A pin that leaves no writer says so -- whatever the agent allows.
+        {.line = {"--suite", "webbed"}, .none = "the suite 'webbed' gives helper only web"},
+        {.line = {"--agent", "wide", "--suite", "webbed"},
+         .none = "the suite 'webbed' gives helper only web"},
+        // ... and what lifts it: no suite, or a backend outside it.
+        {.line = {"--suite", "off"}, .default_suite = true, .offered = undenied},
+        {.line = {"-m", "m", "--suite", "pinned"}, .offered = undenied},
+        {.line = {"-m", "m"}, .default_suite = true, .offered = undenied},
+        {.line = {"-m", "helper"}, .offered = undenied},
+    };
+    for (const Case& each : cases) {
+        std::string described;
+        for (const std::string& word : each.line) {
+            described += " " + word;
+        }
+        INFO("task run" << described << (each.default_suite ? " (default_suite: pinned)" : ""));
+        grant.write(each.default_suite);
+        const bool recipe = !line_value(each.line, {"--recipe"}).empty();
+        std::vector<std::string> words{"task", "run"};
+        if (!recipe) {
+            words.emplace_back("Write the report");
+        }
+        words.emplace_back("--tools");
+        words.insert(words.end(), each.line.begin(), each.line.end());
+        words.emplace_back("--allow");
+        const c::Completion got = grant.offer(words);
+        CHECK(got.candidates == each.offered);
+        if (each.offered.empty()) {
+            INFO(got.hint);
+            CHECK(got.hint.find(each.none) != std::string::npos);
+        }
+
+        // The ceiling `drive` composes: the backend `task run` chooses, its
+        // whole registry (`make_built_in_tools`) pinned, the agent's policy.
+        const std::string suite = line_value(each.line, {"--suite"});
+        apogee::harness::Config probe = grant.config;
+        if (!suite.empty()) {
+            REQUIRE(c::select_suite(probe, suite).empty());
+        }
+        const std::string backend =
+            c::task_chat_backend(grant.config, line_value(each.line, {"-m", "--model"}), suite);
+        std::string agent_name = line_value(each.line, {"--agent"});
+        if (agent_name.empty() && recipe) {
+            agent_name = "narrow";
+        }
+        const std::optional<apogee::harness::AgentConfig> agent =
+            agent_name.empty() ? std::nullopt : apogee::harness::resolve_agent(probe, agent_name);
+        const apogee::agent::ToolRegistry available = c::pin_toolset(
+            c::make_built_in_tools(c::BuiltInToolOptions{.config = &probe}), probe, backend);
+        const apogee::agent::ToolRegistry offered =
+            agent.has_value() ? c::apply_tool_policy(available, agent->tools) : available;
+        for (const std::string_view tool : apogee::tools::destructive_tool_names()) {
+            INFO(tool);
+            const std::string refused =
+                c::task_grant_refusal(probe, {std::string{tool}}, available, offered, agent_name,
+                                      agent.has_value() ? &*agent : nullptr);
+            CHECK(has(got.candidates, tool) == refused.empty());
+            if (has(got.candidates, tool)) {
+                continue;
+            }
+            // The verb, on its refusal side: exit 1, the rule's words, and
+            // no task made.
+            std::vector<std::string> args(words);
+            args.emplace_back(tool);
+            std::string said;
+            CHECK(grant.run(args, &said) == 1);
+            INFO(said);
+            CHECK(said.find(refused) != std::string::npos);
+            CHECK(apogee::tasks::list_tasks(apogee::harness::tasks_dir()).empty());
+        }
+    }
+}
+
+TEST_CASE("a task's grant is read up to the cursor: an agent typed after it is not seen",
+          "[commands][completion][sources][permissions][task][CLI-M36]") {
+    // PRECISION's precedent (`--mlx` after `--type` cannot be seen): the
+    // protocol hands over the words before the cursor, so `--agent narrow`
+    // typed later on the line is not among them. The offer is then the
+    // one the line so far allows -- narrower than the line will finally
+    // allow, never wider than what is typed.
+    const GrantHome grant;
+    CHECK(grant.offer({"task", "run", "Write the report", "--tools", "--allow"}).candidates ==
+          writers_without({"write_file"}));
+    // A `--tools` not yet typed empties nothing: it may follow, or a recipe
+    // bring it.
+    CHECK(grant.offer({"task", "run", "Write the report", "--allow"}).candidates ==
+          writers_without({"write_file"}));
+}
+
+TEST_CASE("a grant's offer never errors: an unknown agent or suite drops its filter",
+          "[commands][completion][sources][permissions][task][CLI-M36]") {
+    const GrantHome grant;
+    for (const std::vector<std::string>& line :
+         std::vector<std::vector<std::string>>{{"--agent", "nobody"},
+                                               {"--suite", "nobody"},
+                                               {"--recipe", "nobody"},
+                                               {"-m", "nobody"}}) {
+        INFO(line.front() << " " << line.back());
+        std::vector<std::string> words{"task", "run", "Write the report", "--tools"};
+        words.insert(words.end(), line.begin(), line.end());
+        words.emplace_back("--allow");
+        CHECK(grant.offer(words).candidates == writers_without({"write_file"}));
+    }
+    // A config that does not load: the list without its filters, and
+    // nothing printed but candidates.
+    write_file(grant.path, "backends: [unclosed\n");
+    std::string said;
+    CHECK(run_apogee({"--config", grant.path.string(), "__complete", "task", "run", "x", "--tools",
+                      "--agent", "narrow", "--allow", ""},
+                     &said) == 0);
+    std::string expected;
+    for (const std::string& tool : writers_without()) {
+        expected += tool + "\n";
+    }
+    CHECK(said == expected);
+}
+
+TEST_CASE("complete's --allow and --deny follow its suite's pin; the session verbs keep the rest",
+          "[commands][completion][sources][permissions][CLI-M36]") {
+    // `complete` runs once, so the suite's toolset pin on its backend is
+    // fixed: its --allow and --deny refuse a writer outside it, and Tab
+    // offered all six (2026-11-22). A session verb checks its flags against
+    // the unpinned registry, since `/suite` and `/model` can move the pin
+    // mid-session -- so its offer stays whole. A config deny narrows none of
+    // them: the session still asks.
+    const GrantHome grant{true};
+    const std::vector<std::string> notes{"delete_note", "write_note"};
+    for (const std::string flag : {"--allow", "--deny"}) {
+        for (const std::vector<std::string>& line :
+             std::vector<std::vector<std::string>>{{"-m", "helper"}, {"--model", "helper"}, {}}) {
+            INFO("complete " << (line.empty() ? "" : line.front() + " helper ") << flag);
+            std::vector<std::string> words{"complete"};
+            words.insert(words.end(), line.begin(), line.end());
+            words.emplace_back("--tools");
+            words.emplace_back(flag);
+            CHECK(tools_of(grant.offer(words).candidates) == notes);
+            for (const std::string& tool : writers_without({"delete_note", "write_note"})) {
+                INFO(tool);
+                std::vector<std::string> args(words);
+                args.push_back(tool);
+                args.emplace_back("hi");
+                std::string said;
+                CHECK(grant.run(args, &said) == 1);
+                CHECK(said.find(flag + ": '" + tool + "' is not a tool this chat asks about") !=
+                      std::string::npos);
+            }
+        }
+        // A backend outside the suite lifts the pin; a config-denied writer
+        // is offered, and runs.
+        INFO("complete -m m " << flag);
+        CHECK(tools_of(grant.offer({"complete", "-m", "m", "--tools", flag}).candidates) ==
+              writers_without());
+        std::string said;
+        CHECK(grant.run({"complete", "-m", "m", "--tools", flag, "write_file", "hi"}, &said) == 0);
+        // The session verbs keep the unpinned list, as they take it.
+        CHECK(tools_of(grant.offer({"chat", "--suite", "pinned", "-m", "helper", "--tools", flag})
+                           .candidates) == writers_without());
+    }
+    // Under --all-backends every backend runs under its own pin: offered is
+    // what each of them takes, so no run refuses it.
+    const std::vector<std::string> every =
+        tools_of(grant.offer({"complete", "--all-backends", "--tools", "--allow"}).candidates);
+    CHECK(every == notes);
+    for (const std::string& tool : writers_without()) {
+        INFO("complete --all-backends --allow " << tool);
+        std::string said;
+        CHECK(grant.run({"complete", "--all-backends", "--tools", "--allow", tool, "hi"}, &said) ==
+              0);
+        CHECK((said.find("is not a tool this chat asks about") == std::string::npos) ==
+              has(every, tool));
+    }
+    std::string said;
+    CHECK(run_apogee_fed({"--config", grant.path.string(), "chat", "--suite", "pinned", "-m",
+                          "helper", "--tools", "--deny", "edit_file"},
+                         "", &said) == 0);
+    INFO(said);
+}
+
+TEST_CASE("deny offers each host the gate lists, once and canonical, as the verb takes it",
+          "[commands][completion][sources][permissions][outbound][CLI-M36]") {
+    // `--deny` takes a website too -- the one way to refuse, for a session, a
+    // host the config lets through -- and Tab offered none (2026-11-22). The
+    // raw list would offer what --deny refuses (a URL) and a host as
+    // written rather than as it is kept. So each listed host `name_gated`
+    // reads as a website is offered by its canonical name, once.
+    const GrantHome grant;
+    const std::vector<std::string> hosts{"127.0.0.1", "docs.python.org", "example.com", "my_host",
+                                         "side_door"};
+    for (const std::string verb : {"chat", "execute", "acp", "tui", "complete"}) {
+        INFO(verb);
+        const std::vector<std::string> offered =
+            grant.offer({verb, "--tools", "--deny"}).candidates;
+        CHECK(tools_of(offered) == writers_without());
+        CHECK(tools_of(offered, false) == hosts);
+    }
+    // The in-shell sessions bind the same table on an app of their own.
+    for (const c::SessionMode mode : {c::SessionMode::Chat, c::SessionMode::Execute}) {
+        CLI::App app;
+        c::bind_session_flags(app, std::make_shared<c::SessionFlags>(), mode);
+        const std::vector<std::string> offered =
+            c::complete_words({.words = {"--tools", "--deny"}, .current = ""}, grant.config,
+                              c::specs_from_app(app), c::default_completion_sources())
+                .candidates;
+        CHECK(tools_of(offered, false) == hosts);
+    }
+
+    // The verb, both ways: each offered host is taken; each listed entry
+    // left out, refused.
+    for (const std::string& host : hosts) {
+        INFO(host);
+        std::string said;
+        CHECK(grant.run({"complete", "--tools", "--deny", host, "hi"}, &said) == 0);
+        // Denied, it is refused though the config lists it.
+        const auto approvals = std::make_shared<c::SessionApprovals>();
+        REQUIRE(c::seed_approvals(*approvals, c::PermissionPresets{.deny = {host}},
+                                  writers_without(), c::listed_hosts(grant.config))
+                    .refused.empty());
+        const apogee::agent::GateRequest reach{"fetch_url", host, "", true};
+        CHECK(c::make_permission_checker(grant.config, nullptr)(reach) ==
+              apogee::agent::Permission::Allow);
+        CHECK(c::make_permission_checker(grant.config, approvals)(reach) ==
+              apogee::agent::Permission::Deny);
+    }
+    // A URL is no website's name: Tab never offers it, since the verb
+    // refuses it. (`my_host` and `side_door.`'s `side_door`, shaped like
+    // tools, are offered and taken since CLI-M39: the config lists them.)
+    for (const std::string listed : {"https://not-a-host.example/path"}) {
+        INFO(listed);
+        std::string said;
+        CHECK(grant.run({"complete", "--tools", "--deny", listed, "hi"}, &said) == 1);
+        CHECK(said.find("--deny: '" + listed + "' is not a tool this chat asks about") !=
+              std::string::npos);
+    }
+
+    // Any other host is typed, under a hint that names both; --allow stays
+    // tools-only (26o), and --allow-host free text.
+    const c::Completion typed = grant.offer({"chat", "--tools", "--deny"}, "wiki.internal");
+    CHECK(typed.candidates.empty());
+    CHECK(typed.hint.starts_with("--deny TOOL_OR_WEBSITE: Refuse a tool or website"));
+    CHECK(tools_of(grant.offer({"chat", "--tools", "--allow"}).candidates, false).empty());
+    const c::Completion free = grant.offer({"chat", "--tools", "--allow-host"});
+    CHECK(free.candidates.empty());
+    CHECK(free.hint.starts_with("--allow-host TEXT"));
+}
+
+TEST_CASE("delete-allowed-host offers each entry it removes, by its own match, once",
+          "[commands][completion][sources][permissions][config][CLI-M36][CLI-M40]") {
+    // The raw list offered `Example.COM.` as written and could offer a host
+    // twice (CLI-M36). Now each entry is offered as the verb's own match
+    // takes it (CLI-M40): a host canonical, once -- `my_host` among them --
+    // and a malformed entry as written, which the verb now removes; and
+    // each one offered is removed.
+    const GrantHome grant;
+    const std::vector<std::string> offered =
+        grant.offer({"config", "delete-allowed-host"}).candidates;
+    CHECK(offered == std::vector<std::string>{"docs.python.org", "example.com",
+                                              "https://not-a-host.example/path", "my_host",
+                                              "side_door"});
+    for (const std::string& host : offered) {
+        INFO(host);
+        std::string said;
+        CHECK(grant.run({"config", "delete-allowed-host", host}, &said) == 0);
+    }
+    CHECK(apogee::harness::load_config(grant.path).tools.allowed_hosts.empty());
+    const apogee::harness::Config left = apogee::harness::load_config(grant.path);
+    c::CompletionContext context;
+    context.config = &left;
+    const c::NameList none = c::list_names(c::kAllowedHostValue, context);
+    CHECK(none.names.empty());
+    CHECK(none.none == "no allowed hosts yet -- 'apogee config add-allowed-host'");
+    // Only an empty entry left: nothing a shell can insert is offered, and
+    // the hint says why rather than that the list is empty.
+    apogee::harness::Config empty_entry;
+    empty_entry.tools.allowed_hosts = {""};
+    context.config = &empty_entry;
+    const c::NameList blank = c::list_names(c::kAllowedHostValue, context);
+    CHECK(blank.names.empty());
+    CHECK(blank.none.find("each one left is empty") != std::string::npos);
+}
+
+TEST_CASE("where no program can start, no grant or deny kind offers run_command",
+          "[commands][completion][sources][permissions][57k][CLI-M36]") {
+    const GrantHome grant;
+    const auto names = [&](std::string_view kind, std::vector<std::string> command, bool programs) {
+        c::CompletionContext context;
+        context.config = &grant.config;
+        context.command = std::move(command);
+        context.child_processes = programs;
+        return c::list_names(kind, context).names;
+    };
+    for (const auto& [kind, command] :
+         std::vector<std::pair<std::string_view, std::vector<std::string>>>{
+             {c::kOfferedToolValue, {"complete"}},
+             {c::kOfferedToolValue, {"chat"}},
+             {c::kToolOrWebsiteValue, {"complete"}},
+             {c::kToolOrWebsiteValue, {"chat"}},
+             {c::kTaskGrantToolValue, {"task", "run"}}}) {
+        INFO(kind << " on " << command.back());
+        CHECK_FALSE(has(names(kind, command, false), "run_command"));
+        CHECK(has(names(kind, command, true), "run_command"));
+    }
+}
+
 TEST_CASE("each flag that takes less than its neighbours declares its own kind",
           "[commands][completion][sources][names]") {
     // ADR 0007's offer-is-a-contract rule, at the declaration: the narrower
@@ -793,11 +1431,13 @@ TEST_CASE("each flag that takes less than its neighbours declares its own kind",
         return spec->positionals.front().source;
     };
 
+    // Chat-style --allow takes a tool the session offers; --deny that or a
+    // website the gate lists (CLI-M36).
     for (const std::string verb : {"chat", "execute", "acp", "tui", "complete"}) {
         INFO(verb);
         const c::CommandSpec* spec = node({verb});
         CHECK(flag_kind(*spec, "--allow") == c::kOfferedToolValue);
-        CHECK(flag_kind(*spec, "--deny") == c::kOfferedToolValue);
+        CHECK(flag_kind(*spec, "--deny") == c::kToolOrWebsiteValue);
     }
     // The in-shell sessions bind the same table on an app of their own.
     for (const c::SessionMode mode : {c::SessionMode::Chat, c::SessionMode::Execute}) {
@@ -805,9 +1445,10 @@ TEST_CASE("each flag that takes less than its neighbours declares its own kind",
         c::bind_session_flags(app, std::make_shared<c::SessionFlags>(), mode);
         const c::CommandSpec spec = c::specs_from_app(app);
         CHECK(flag_kind(spec, "--allow") == c::kOfferedToolValue);
-        CHECK(flag_kind(spec, "--deny") == c::kOfferedToolValue);
+        CHECK(flag_kind(spec, "--deny") == c::kToolOrWebsiteValue);
     }
-    CHECK(flag_kind(*node({"task", "run"}), "--allow") == c::kOfferedToolValue);
+    // A task's grant is held to the task's own ceiling (CLI-M36).
+    CHECK(flag_kind(*node({"task", "run"}), "--allow") == c::kTaskGrantToolValue);
     // A permissions: entry may name run_command on any host.
     CHECK(first_positional_kind(node({"config", "set-permission"})) == c::kToolValue);
 
@@ -1076,4 +1717,551 @@ TEST_CASE("chats complete newest first, the store by format then name, the rest 
     std::vector<std::string> names{"qwen", "Llama", "glm", "Gemma", "alpha"};
     c::order_names(names);
     CHECK(names == std::vector<std::string>{"alpha", "Gemma", "glm", "Llama", "qwen"});
+}
+
+// ---- CLI-M64: --mcp-serve offers only what its verb takes -------------------
+
+namespace {
+
+/// CLI-M64's home, the docs pass's probes of 2026-11-28 widened: a mock that
+/// chats (`local`, the default) and one whose script bills (`billed`); an
+/// embedder that bills nothing (`embed`) and one that bills (`paid`); an
+/// `openai` entry with a test key in the environment, built and never sent;
+/// a llamacpp entry with no model file (`nopath`, which cannot be built) and
+/// one whose file is not there (`gguf`, built without reading it);
+/// collections under no pin (`notes`), pinned lexical (`pinned`) and on
+/// their own embedder (`own`); a named graph with a source tree (`shop`)
+/// and one over a collection alone (`talk`). `embedder` is the embedding
+/// role, none when empty -- so `notes` falls back to `local`, which cannot
+/// embed.
+struct ServedHome {
+    Home home;
+    std::filesystem::path path = home.home / "config" / "config.yaml";
+    std::filesystem::path paid = home.home / "paid.json";
+    std::filesystem::path project = home.home / "project";
+    std::filesystem::path docs = home.home / "docs";
+    apogee::testing::EnvGuard key{"APOGEE_M64_OPENAI_KEY", "sk-test-m64-never-sent"};
+    apogee::harness::Config config;
+
+    ServedHome() {
+        write_file(paid, R"({"metered": true, "turns": [{"text": "paid"}]})");
+        write_file(project / "app.py", "def checkout():\n    return 5\n");
+        write_file(docs / "paint.md", "The painter mixed ultramarine pigment with oil.\n");
+        write({});
+    }
+
+    void write(std::string_view embedder) {
+        std::string yaml = "models:\n  default: local\n";
+        if (!embedder.empty()) {
+            yaml += "  default_embedding: " + std::string{embedder} + "\n";
+        }
+        yaml +=
+            "backends:\n"
+            "  local:\n    type: mock\n    model: mock-1\n"
+            "  embed:\n    type: mock\n    embedding_model: mock-space\n"
+            "  paid:\n    type: mock\n    embedding_model: paid-space\n    model_path: " +
+            paid.string() +
+            "\n"
+            "  billed:\n    type: mock\n    model: mock-2\n    model_path: " +
+            paid.string() +
+            "\n"
+            "  cloud:\n    type: openai\n    model: gpt-4o\n"
+            "    api_key: ${APOGEE_M64_OPENAI_KEY}\n"
+            "  nopath:\n    type: llamacpp\n"
+            "  gguf:\n    type: llamacpp\n    model_path: " +
+            (home.home / "models" / "absent.gguf").string() +
+            "\n"
+            "embeddings:\n"
+            "  notes:\n    chunk_size: 512\n"
+            "  pinned:\n    retriever: lexical\n"
+            "  own:\n    backend: embed\n"
+            "graphs:\n"
+            "  shop:\n    sources:\n      - " +
+            project.generic_string() +  // as graph build --source writes a tree
+            "\n"
+            "  talk:\n    collections: [notes]\n";
+        write_file(path, yaml);
+        config = apogee::harness::parse_config(yaml, path.string());
+    }
+
+    /// What Tab says after `words` -- the real `__complete` verb, run in
+    /// process against this config as a stub asks it (the directive
+    /// protocol, the cursor at a fresh word).
+    struct Tab {
+        std::vector<std::string> candidates;
+        std::string hint;
+    };
+
+    [[nodiscard]] Tab tab(std::vector<std::string> words) const {
+        const apogee::testing::EnvGuard protocol{"APOGEE_COMPLETION_PROTOCOL", "2"};
+        words.insert(words.begin(), {"--config", path.string(), "__complete"});
+        words.emplace_back("");
+        std::string said;
+        REQUIRE(run_apogee(words, &said) == 0);
+        Tab got;
+        std::istringstream lines{said};
+        std::string directive;
+        std::getline(lines, directive);
+        if (directive.starts_with(":hint ")) {
+            got.hint = directive.substr(6);
+        } else {
+            REQUIRE(directive == ":values");
+            for (std::string line; std::getline(lines, line);) {
+                got.candidates.push_back(line);
+            }
+        }
+        return got;
+    }
+
+    /// `apogee --config <this config> <args>`.
+    int run(std::vector<std::string> args, std::string* said) const {
+        args.insert(args.begin(), {"--config", path.string()});
+        return run_apogee(args, said);
+    }
+
+    [[nodiscard]] std::string text() const {
+        std::ifstream in{path, std::ios::binary};
+        return {std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
+    }
+};
+
+/// `words` joined, for a case's INFO.
+[[nodiscard]] std::string joined_line(const std::vector<std::string>& words) {
+    std::string out;
+    for (const std::string& word : words) {
+        out += (out.empty() ? "" : " ") + (word.empty() ? std::string{"\"\""} : word);
+    }
+    return out;
+}
+
+/// `line` with `@source` and `@paid` -- anywhere in a word -- as `served`'s
+/// project folder and billed script.
+[[nodiscard]] std::vector<std::string> placed(std::vector<std::string> line,
+                                              const ServedHome& served) {
+    for (std::string& word : line) {
+        for (const auto& [token, path] :
+             {std::pair<std::string, std::string>{"@source", served.project.string()},
+              std::pair<std::string, std::string>{"@paid", served.paid.string()}}) {
+            if (const std::size_t at = word.find(token); at != std::string::npos) {
+                word.replace(at, token.size(), path);
+            }
+        }
+    }
+    return line;
+}
+
+/// The hint for a kind whose offer is empty ends with the source's `none`.
+void check_hint_says(const std::string& hint, const std::string& none) {
+    INFO(hint);
+    CHECK(hint.ends_with(" -- " + none));
+}
+
+}  // namespace
+
+TEST_CASE("graph build --mcp-serve offers update only where the verb lists it",
+          "[commands][completion][sources][mcp-serve][graph][CLI-M64]") {
+    // `graph build notes --mcp-serve <TAB>` offered `update` on a collection,
+    // and the verb refused it (the docs pass's probe, 2026-11-28). Now the
+    // offer is the verb's own rules, `graph_build_refusal`, over the name
+    // the line gives and whether it gives `--source` -- each case held three
+    // ways: the offer and its hint; the rule called directly; and each value
+    // run as the verb, the one left out refused with nothing written, the
+    // one offered taken.
+    struct Case {
+        std::vector<std::string> line;
+        std::string name{};
+        bool offered = false;
+        std::string says{};
+    };
+
+    const std::vector<Case> cases{
+        // A collection lists ingest, through embed ingest.
+        {.line = {"notes"}, .name = "notes", .says = "'notes' is a collection -- a named graph"},
+        {.line = {"--graph", "notes"},
+         .name = "notes",
+         .says = "'notes' is a collection -- a named graph"},
+        {.line = {"notes", "--source", "@source"},
+         .name = "notes",
+         .says = "'notes' is a collection -- a source tree builds into a named graph"},
+        // A named graph with a source tree lists update.
+        {.line = {"shop"}, .name = "shop", .offered = true},
+        // A graph with no tree, or a name nothing holds, needs --source.
+        {.line = {"talk"},
+         .name = "talk",
+         .says = "graph 'talk' has no source trees -- update re-parses them"},
+        {.line = {"talk", "--source", "@source"}, .name = "talk", .offered = true},
+        {.line = {"fresh"},
+         .name = "fresh",
+         .says = "graph 'fresh' has no source trees -- update re-parses them"},
+        {.line = {"--graph", "fresh", "--source", "@source"}, .name = "fresh", .offered = true},
+        // A line naming no graph yet: the table's word, as before.
+        {.line = {}, .offered = true},
+        {.line = {"--source", "@source"}, .offered = true},
+    };
+    for (const Case& listed : cases) {
+        INFO("graph build " << joined_line(listed.line) << " --mcp-serve <TAB>");
+        const ServedHome served;  // a home of its own: nothing a case writes reaches the next
+        const Case each{.line = placed(listed.line, served),
+                        .name = listed.name,
+                        .offered = listed.offered,
+                        .says = listed.says};
+        std::vector<std::string> words{"graph", "build"};
+        words.insert(words.end(), each.line.begin(), each.line.end());
+        words.emplace_back("--mcp-serve");
+        const ServedHome::Tab got = served.tab(words);
+        CHECK(got.candidates ==
+              (each.offered ? std::vector<std::string>{"update"} : std::vector<std::string>{}));
+
+        // The verb's own rule, called directly, says the same.
+        const bool sources = std::ranges::find(each.line, "--source") != each.line.end();
+        const std::string refused =
+            each.name.empty() ? std::string{}
+                              : c::graph_build_refusal(served.config, each.name, sources,
+                                                       std::vector<std::string>{"update"});
+        CHECK(refused.empty() == each.offered);
+        if (!each.offered) {
+            CHECK(refused.starts_with(each.says));
+            check_hint_says(got.hint, refused);
+        }
+
+        // The verb: what was left out is refused in the hint's words, with
+        // nothing written; what was offered runs (a line naming no graph yet
+        // runs once it names one).
+        std::vector<std::string> args{"graph", "build"};
+        args.insert(args.end(), each.line.begin(), each.line.end());
+        args.insert(args.end(), {"--mcp-serve", "update", "-q"});
+        if (each.name.empty()) {
+            args.emplace_back("shop");
+        }
+        const std::string before = served.text();
+        std::string said;
+        const int code = served.run(args, &said);
+        INFO(said);
+        if (each.offered) {
+            CHECK(code == 0);
+            CHECK(served.text().find("mcp_serve: [update]") != std::string::npos);
+        } else {
+            CHECK(code == 1);
+            CHECK(said.find(refused) != std::string::npos);
+            CHECK(served.text() == before);
+            CHECK_FALSE(std::filesystem::exists(apogee::agentloop::graph_db_path(each.name)));
+        }
+    }
+}
+
+TEST_CASE("embed ingest --mcp-serve offers ingest only where the collection's embedder may serve",
+          "[commands][completion][sources][mcp-serve][embed][CLI-M64]") {
+    // `embed ingest notes <dir> --mcp-serve <TAB>` offered `ingest` where the
+    // collection's embedder could not be asked, and the verb refused it
+    // (2026-11-28). Now the offer asks the verb's own question of the
+    // collection as the run leaves it: the write `embed ingest` plans
+    // (`ingest_write`, through `plan_collection_write`), then its embedder's
+    // word through `collection_embedder_probe` (`ingest_embedder_answer`).
+    struct Case {
+        std::vector<std::string> line;
+        std::string embedder{};
+        bool offered = false;
+        std::string says{};
+    };
+
+    const std::vector<Case> cases{
+        // No embedder can be asked: `local`, the role's fallback, cannot embed.
+        {.line = {"notes"},
+         .says = "whether its embedder bills each call could not be asked (backend 'local' "
+                 "cannot embed)"},
+        // One local and unmetered by its word; one that bills.
+        {.line = {"notes"}, .embedder = "embed", .offered = true},
+        {.line = {"notes"}, .embedder = "paid", .says = "its embedder 'paid' bills each call"},
+        // Pinned lexical, it embeds nothing; on its own embedder, the role
+        // does not reach it.
+        {.line = {"pinned"}, .offered = true},
+        {.line = {"own"}, .embedder = "paid", .offered = true},
+        // A new name: the entry the registration would write, under the role.
+        {.line = {"fresh"}, .embedder = "embed", .offered = true},
+        {.line = {"fresh"}, .embedder = "paid", .says = "its embedder 'paid' bills each call"},
+        {.line = {"fresh"}, .says = "could not be asked (backend 'local' cannot embed)"},
+        // The run's chunking shapes the entry, never its embedder.
+        {.line = {"fresh", "--chunk-size", "256"}, .embedder = "embed", .offered = true},
+        // `--retriever lexical` is this run's flag and no part of the entry
+        // the served refresh runs under, so the verb asks the entry's
+        // embedder all the same (ruled 2026-11-28; the ticket assumed the
+        // flag shaped a new entry).
+        {.line = {"fresh", "--retriever", "lexical"},
+         .says = "could not be asked (backend 'local' cannot embed)"},
+        // A name the read rule refuses: the plan's own words.
+        {.line = {"../out"}, .says = "'../out' is not a plain collection name"},
+    };
+    for (const Case& each : cases) {
+        INFO("embed ingest " << joined_line(each.line) << " <dir> --mcp-serve <TAB>, "
+                             << (each.embedder.empty() ? "no embedding role"
+                                                       : "embedding role " + each.embedder));
+        ServedHome served;  // a home of its own: no store a case writes reaches the next
+        served.write(each.embedder);
+        const std::string& name = each.line.front();
+        std::vector<std::string> words{"embed", "ingest", name, served.docs.string()};
+        words.insert(words.end(), each.line.begin() + 1, each.line.end());
+        words.emplace_back("--mcp-serve");
+        const ServedHome::Tab got = served.tab(words);
+        CHECK(got.candidates ==
+              (each.offered ? std::vector<std::string>{"ingest"} : std::vector<std::string>{}));
+
+        // The verb's own question, asked directly: the plan, then the
+        // embedder's word on the collection as the run leaves it.
+        const auto size = std::ranges::find(each.line, "--chunk-size");
+        const c::CollectionWrite write = c::ingest_write(
+            name, &served.config, served.path,
+            c::ingest_chunking(served.config.find_embedding(name),
+                               size == each.line.end()
+                                   ? std::nullopt
+                                   : std::optional<std::size_t>{std::stoul(*(size + 1))},
+                               std::nullopt));
+        const c::CollectionWritePlan plan = c::plan_collection_write(write);
+        std::string refused = plan.refused() ? plan.words : std::string{};
+        if (refused.empty()) {
+            const c::CollectionEmbedderAnswer answer = c::ingest_embedder_answer(
+                served.config, write, c::collection_embedder_probe(served.path));
+            if (!answer.eligible()) {
+                refused = apogee::harness::mcp_serve_collection_ineligible(
+                    name, answer.embedder, answer.metered, answer.unknown);
+            }
+        }
+        CHECK(refused.empty() == each.offered);
+        if (!each.offered) {
+            CHECK(refused.find(each.says) != std::string::npos);
+            check_hint_says(got.hint, refused);
+        }
+
+        // The verb: left out, refused in the hint's words with nothing
+        // ingested or edited; offered, taken and listed.
+        std::vector<std::string> args{"embed", "ingest", name, served.docs.string()};
+        args.insert(args.end(), each.line.begin() + 1, each.line.end());
+        args.insert(args.end(), {"--mcp-serve", "ingest", "-q"});
+        const std::string before = served.text();
+        const bool stored = name != "../out" && std::filesystem::exists(c::collection_path(name));
+        std::string said;
+        const int code = served.run(args, &said);
+        INFO(said);
+        if (each.offered) {
+            CHECK(code == 0);
+            CHECK(said.find("lists ingest under mcp_serve") != std::string::npos);
+        } else {
+            CHECK(code == 1);
+            CHECK(said.find(refused) != std::string::npos);
+            CHECK(served.text() == before);
+            if (name != "../out") {
+                CHECK(std::filesystem::exists(c::collection_path(name)) == stored);
+            }
+        }
+    }
+
+    // A line naming no collection yet offers the table's word.
+    const ServedHome served;
+    CHECK(served.tab({"embed", "ingest", "--mcp-serve"}).candidates ==
+          std::vector<std::string>{"ingest"});
+}
+
+TEST_CASE(
+    "config set-backend --mcp-serve offers complete only where the entry's provider may serve",
+    "[commands][completion][sources][mcp-serve][set-backend][CLI-M64]") {
+    // `config set-backend paid --mcp-serve <TAB>` offered `complete` on an
+    // OpenAI backend, and 54b's spend rule refused it (2026-11-28). Now the
+    // offer is that rule, `backend_serve_refusal`, asked of the entry as the
+    // line's field flags before the cursor leave it (`backend_as_edited`),
+    // its one provider built through `provider_metered_probe`.
+    struct Case {
+        std::vector<std::string> line;
+        bool offered = false;
+        std::string says{};
+        std::string verb_says{};
+    };
+
+    // A build without llama.cpp (CI's unit-test rows, -DAPOGEE_ENABLE_LLAMA=OFF)
+    // cannot build a llama.cpp provider at all, so it cannot say the entry is
+    // unbilled: there the verb refuses `complete`, and the offer leaves it out.
+    const bool llama = apogee::backends::llama_available();
+    const std::vector<Case> cases{
+        // A mock that bills nothing, and one whose script bills.
+        {.line = {"local"}, .offered = true},
+        {.line = {"billed"},
+         .says = "'billed' cannot serve complete: its provider bills each call"},
+        // A cloud API bills; a provider that cannot be built cannot say.
+        {.line = {"cloud"}, .says = "'cloud' cannot serve complete: its provider bills each call"},
+        {.line = {"nopath"},
+         .says = "whether its provider bills each call could not be asked (nopath: no model_path "
+                 "configured"},
+        // A llama.cpp entry is built without its weights: a file that is not
+        // there is no reason to refuse -- where the build has llama.cpp.
+        {.line = {"gguf"},
+         .offered = llama,
+         .says = llama ? ""
+                       : "whether its provider bills each call could not be asked (gguf: "
+                         "this build has no local inference"},
+        // A name the config does not hold: the rule cannot ask it.
+        {.line = {"nobody"},
+         .says = "could not be asked (no backend of that name is configured)",
+         .verb_says = "no backend named 'nobody'"},
+        // The entry as the line's other flags leave it.
+        {.line = {"local", "--model-path", "@paid"},
+         .says = "'local' cannot serve complete: its provider bills each call"},
+        {.line = {"local", "--model-path=@paid"},
+         .says = "'local' cannot serve complete: its provider bills each call"},
+        {.line = {"billed", "--model-path", ""}, .offered = true},
+        {.line = {"gguf", "--type", "mock", "--model-path", ""}, .offered = true},
+        {.line = {"local", "--type", "llamacpp"},
+         .says = "could not be asked (local: no model_path configured"},
+        // A line naming no backend yet: the table's word, as before.
+        {.line = {}, .offered = true},
+    };
+    for (const Case& listed : cases) {
+        INFO("config set-backend " << joined_line(listed.line) << " --mcp-serve <TAB>");
+        const ServedHome served;  // a home of its own: no edit a case lands reaches the next
+        const Case each{.line = placed(listed.line, served),
+                        .offered = listed.offered,
+                        .says = listed.says,
+                        .verb_says = listed.verb_says};
+        std::vector<std::string> words{"config", "set-backend"};
+        words.insert(words.end(), each.line.begin(), each.line.end());
+        words.emplace_back("--mcp-serve");
+        const ServedHome::Tab got = served.tab(words);
+        CHECK(got.candidates ==
+              (each.offered ? std::vector<std::string>{"complete"} : std::vector<std::string>{}));
+        if (each.line.empty()) {
+            continue;  // nothing to run until a backend is named
+        }
+
+        // The rule `set_backend_fields` refuses by, asked directly of the
+        // entry the edit would leave.
+        const std::string& name = each.line.front();
+        std::vector<c::BackendFieldEdit> edits;
+        for (std::size_t i = 1; i < each.line.size(); ++i) {
+            std::string flag = each.line[i];
+            std::string value;
+            if (const std::size_t equals = flag.find('='); equals != std::string::npos) {
+                value = flag.substr(equals + 1);
+                flag.resize(equals);
+            } else {
+                value = each.line[++i];
+            }
+            std::string field = flag.substr(2);
+            std::ranges::replace(field, '-', '_');
+            edits.push_back({.field = field, .value = value});
+        }
+        const std::string refused =
+            c::backend_serve_refusal(c::backend_as_edited(served.text(), name, edits), name,
+                                     {"complete"}, c::provider_metered_probe(served.path));
+        CHECK(refused.empty() == each.offered);
+        if (!each.offered) {
+            CHECK(refused.find(each.says) != std::string::npos);
+            check_hint_says(got.hint, refused);
+        }
+
+        // The verb: left out, refused with nothing edited; offered, written.
+        std::vector<std::string> args{"config", "set-backend"};
+        args.insert(args.end(), each.line.begin(), each.line.end());
+        args.insert(args.end(), {"--mcp-serve", "complete"});
+        const std::string before = served.text();
+        std::string said;
+        const int code = served.run(args, &said);
+        INFO(said);
+        if (each.offered) {
+            CHECK(code == 0);
+            CHECK(served.text().find("mcp_serve: [complete]") != std::string::npos);
+        } else {
+            CHECK(code == 1);
+            CHECK(said.find(each.verb_says.empty() ? refused + " (nothing was edited)"
+                                                   : each.verb_says) != std::string::npos);
+            CHECK(served.text() == before);
+        }
+    }
+}
+
+TEST_CASE("the --mcp-serve offers build one provider, run none, and read no weights",
+          "[commands][completion][sources][mcp-serve][CLI-M64]") {
+    // The per-keystroke budget (ADR 0007, the ticket's default): the offer
+    // reads the config and builds at most the one provider the line names --
+    // never runs it, reads no weights, sends nothing.
+    ServedHome served;
+    // A llama.cpp entry over weights that are not there is still offered:
+    // its construction never opens them. A build without llama.cpp cannot
+    // build it at all, and so offers nothing for it.
+    CHECK(served.tab({"config", "set-backend", "gguf", "--mcp-serve"}).candidates ==
+          (apogee::backends::llama_available() ? std::vector<std::string>{"complete"}
+                                               : std::vector<std::string>{}));
+    // The collection's probe asks only its embedder's provider, and answers
+    // as a build of every backend would.
+    for (const std::string embedder : {"", "embed", "paid", "cloud", "nopath"}) {
+        served.write(embedder);
+        for (const std::string name : {"notes", "pinned", "own", "fresh"}) {
+            INFO(name << " under the role " << embedder);
+            apogee::harness::Config planned = served.config;
+            if (planned.find_embedding(name) == nullptr) {
+                planned.embeddings.emplace(name, apogee::harness::EmbeddingConfig{});
+            }
+            apogee::harness::Harness every{planned};
+            apogee::backends::BuildOptions options;
+            options.config_path = served.path;
+            (void)apogee::backends::build_providers(every, options);
+            const c::CollectionEmbedderAnswer whole =
+                c::collection_embedder_answer(every, planned, name);
+            const c::CollectionEmbedderAnswer one =
+                c::collection_embedder_probe(served.path)(planned, name);
+            CHECK(one.embedder == whole.embedder);
+            CHECK(one.metered == whole.metered);
+            CHECK(one.unknown == whole.unknown);
+        }
+    }
+#ifndef _WIN32
+    // A vendor CLI is built -- its binary found -- and never started: its
+    // stand-in records a start, and none is recorded, for the backend's
+    // offer or for a collection embedding through it.
+    served.write({});
+    const std::filesystem::path started = served.home.home / "started";
+    const std::filesystem::path binary = served.home.home / "bin" / "claude";
+    write_file(binary, "#!/bin/sh\necho started >> '" + started.string() + "'\n");
+    std::filesystem::permissions(binary, std::filesystem::perms::owner_all);
+    std::string yaml = served.text();
+    const std::string marker = "embeddings:\n";
+    yaml.insert(yaml.find(marker),
+                "  vendor:\n    type: claude-cli\n    binary: " + binary.string() + "\n");
+    yaml.insert(yaml.find(marker) + marker.size(), "  coded:\n    backend: vendor\n");
+    write_file(served.path, yaml);
+    const ServedHome::Tab backend = served.tab({"config", "set-backend", "vendor", "--mcp-serve"});
+    CHECK(backend.candidates.empty());
+    INFO(backend.hint);
+    CHECK(backend.hint.find("'vendor' cannot serve complete") != std::string::npos);
+    const ServedHome::Tab collection =
+        served.tab({"embed", "ingest", "coded", served.docs.string(), "--mcp-serve"});
+    CHECK(collection.candidates.empty());
+    CHECK_FALSE(std::filesystem::exists(started));
+#endif
+}
+
+TEST_CASE("the --mcp-serve flags declare their kinds, shown in --help",
+          "[commands][completion][sources][names][mcp-serve][CLI-M64]") {
+    const c::CommandSpec tree = c::specs_from_app(c::RootCommand{c::default_registry()}.app());
+    const auto flag_of = [&](const std::vector<std::string>& path) {
+        const c::CommandSpec* at = &tree;
+        for (const std::string& name : path) {
+            const auto next = std::ranges::find(at->subcommands, name, &c::CommandSpec::name);
+            REQUIRE(next != at->subcommands.end());
+            at = &*next;
+        }
+        const auto value = at->values.find("--mcp-serve");
+        REQUIRE(value != at->values.end());
+        return value->second;
+    };
+    CHECK(flag_of({"graph", "build"}).source == c::kServedGraphCallValue);
+    CHECK(flag_of({"embed", "ingest"}).source == c::kServedCollectionCallValue);
+    CHECK(flag_of({"config", "set-backend"}).source == c::kServedBackendCallValue);
+    for (const std::vector<std::string>& path : std::vector<std::vector<std::string>>{
+             {"graph", "build"}, {"embed", "ingest"}, {"config", "set-backend"}}) {
+        INFO(joined_line(path));
+        CHECK(flag_of(path).list);  // a comma list, as the table's was
+        std::string said;
+        std::vector<std::string> args = path;
+        args.emplace_back("--help");
+        REQUIRE(run_apogee(args, &said) == 0);
+        CHECK(said.find("--mcp-serve " + flag_of(path).type) != std::string::npos);
+        CHECK(said.find("--mcp-serve TEXT") == std::string::npos);
+    }
 }

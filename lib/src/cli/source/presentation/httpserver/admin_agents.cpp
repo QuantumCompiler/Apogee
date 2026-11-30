@@ -12,8 +12,10 @@
 #include <vector>
 
 #include "contracts/assets.h"
+#include "contracts/config.h"
 #include "contracts/config_edit.h"
 #include "contracts/paths.h"
+#include "operations/collections.h"
 #include "operations/read_views.h"
 #include "scaffold/agent.h"
 
@@ -116,15 +118,30 @@ HttpResponse scaffold_agent(const AdminConfigContext& context, const HttpRequest
     if (spec.name.empty()) {
         return error_response(400, "name is required");
     }
+    // A new collection is one the config can hold (CLI-M46), as the CLI's
+    // door refuses it: before any file, unless a store or the config names it.
+    if (!spec.collection.empty()) {
+        if (const std::string refused =
+                commands::collection_reference_error(spec.collection, context.config_path);
+            !refused.empty()) {
+            return error_response(400, refused);
+        }
+    }
+    // A config this route cannot read is answered as every admin read and
+    // write answers it, before the core runs (CLI-M52): nothing is written.
+    if (const Loaded now = load_now(context); !now.config.has_value()) {
+        return now.failure;
+    }
     scaffold::AgentResult result;
     try {
         result = scaffold::create_agent(context.config_path, spec);
     } catch (const std::exception& e) {
+        // A collision, or an existing entry or file, is a conflict; every
+        // other refusal is the error table's 400 (CLI-M52).
         const std::string what = e.what();
         const bool collision = what.find("already exists") != std::string::npos ||
-                               what.find("collides") != std::string::npos;
-        return error_response(collision ? 409 : 400, what,
-                              collision ? kConflict : std::string_view{});
+                               what.find(" collides with existing '") != std::string::npos;
+        return collision ? error_response(409, what, kConflict) : error_response(400, what);
     }
     const Loaded after = load_now(context);
     if (!after.config.has_value()) {
@@ -180,8 +197,13 @@ HttpResponse admin_get_agent(const AdminConfigContext& context, std::string_view
     if (!loaded.config.has_value()) {
         return loaded.failure;
     }
+    // In any case, as its DELETE and every other section's GET find an entry
+    // (CLI-M54) -- folded inside the walk of every agent, so the bundled
+    // seven are found as the config's entries are; the view keeps the
+    // agent's own name.
+    const harness::CaseInsensitiveLess less;
     for (const harness::NamedAgent& agent : harness::all_agents(*loaded.config)) {
-        if (agent.name != name) {
+        if (less(agent.name, name) || less(name, agent.name)) {
             continue;
         }
         nlohmann::json view = agent_view(agent);

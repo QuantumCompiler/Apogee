@@ -2,21 +2,27 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <optional>
 #include <random>
 #include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 #include "backends/model_roster.h"
 #include "cli/complete_protocol.h"
 #include "cli/complete_sources.h"
+#include "cli/line_tokens.h"
 #include "cli/registry.h"
 #include "cli/root.h"
 #include "cli/uninstall.h"
@@ -24,6 +30,7 @@
 #include "contracts/layout.h"
 #include "contracts/paths.h"
 #include "operations/backend_names.h"
+#include "platform/child_process.h"
 #include "platform/platform.h"
 #include "support/channel_guard.h"
 #include "support/env_guard.h"
@@ -239,6 +246,82 @@ backends:
     // An entry whose type has no roster offers nothing after its colon.
     request.current = "local-ollama:";
     CHECK(completion_candidates(request, config, commands()).empty());
+}
+
+TEST_CASE("after -m, a fetched Gemini roster offers its ids, and past the colon its aliases too",
+          "[commands][completion][pins][M63]") {
+    // M63: the CLI's own ids bare on their sole owner, the carried aliases
+    // beside them -- from the cache, never fetched.
+    const apogee::testing::TempDir home{"m63-pins-" + std::to_string(std::random_device{}())};
+    const apogee::testing::EnvGuard guard{"APOGEE_HOME", home.path().string()};
+    apogee::backends::RosterCache cache;
+    cache.rosters["gemini-cli"] = apogee::backends::ProviderRoster{
+        {{"gemini-2.5-pro", "Gemini 2.5 Pro"}, {"gemini-2.5-flash", "Gemini 2.5 Flash"}},
+        "2026-12-01"};
+    REQUIRE(apogee::backends::save_roster_cache(cache).empty());
+    const apogee::harness::Config config = apogee::harness::parse_config(R"(
+backends:
+  gemini:
+    type: gemini-cli
+)",
+                                                                         "test");
+    CompletionRequest request;
+    request.words = {"complete", "-m"};
+    request.current = "gemini-2.5-";
+    CHECK(completion_candidates(request, config, commands()) ==
+          std::vector<std::string>{"gemini-2.5-flash", "gemini-2.5-pro"});
+    request.current = "fla";
+    CHECK(completion_candidates(request, config, commands()) ==
+          std::vector<std::string>{"flash", "flash-lite"});
+    request.current = "gemini:";
+    CHECK(completion_candidates(request, config, commands()) ==
+          std::vector<std::string>{"gemini:flash", "gemini:flash-lite", "gemini:gemini-2.5-flash",
+                                   "gemini:gemini-2.5-pro", "gemini:pro"});
+    // The offer is a contract (ADR 0007): each final candidate resolves.
+    for (const std::string word : {"gemini-2.5-", "fla", "gemini:"}) {
+        request.current = word;
+        for (const std::string& candidate : completion_candidates(request, config, commands())) {
+            INFO(candidate);
+            CHECK(apogee::commands::resolve_session_model(config, candidate).backend == "gemini");
+        }
+    }
+}
+
+TEST_CASE(
+    "a fetched Gemini roster's notes say each row's own source: its ids fetched, its "
+    "aliases built in",
+    "[commands][completion][pins][M63]") {
+    // M63 keeps the carried aliases beside the fetched ids; a menu note says
+    // where its row came from, as `models list` does -- never the fetch's
+    // date over an alias it never fetched (v0.2.2's second docs pass).
+    const apogee::testing::TempDir home{"m63-notes-" + std::to_string(std::random_device{}())};
+    const apogee::testing::EnvGuard guard{"APOGEE_HOME", home.path().string()};
+    apogee::backends::RosterCache cache;
+    cache.rosters["gemini-cli"] = apogee::backends::ProviderRoster{
+        {{"gemini-2.5-pro", "Gemini 2.5 Pro"}, {"gemini-2.5-flash", "Gemini 2.5 Flash"}},
+        "2026-12-01"};
+    REQUIRE(apogee::backends::save_roster_cache(cache).empty());
+    const apogee::backends::RosterCache known = apogee::backends::known_rosters();
+    const apogee::backends::ProviderRoster* merged = known.roster_for("gemini-cli");
+    REQUIRE(merged != nullptr);
+    REQUIRE_FALSE(merged->reviewed_at.empty());
+    const apogee::harness::Config config = apogee::harness::parse_config(R"(
+backends:
+  gemini:
+    type: gemini-cli
+)",
+                                                                         "test");
+    const std::string fetched = "gemini-cli's roster · fetched 2026-12-01";
+    const std::string carried = "gemini-cli's built-in list · reviewed " + merged->reviewed_at;
+    const std::vector<apogee::commands::CandidateNote> notes = apogee::commands::model_notes(
+        config, {"gemini-2.5-pro", "flash", "gemini:gemini-2.5-pro", "gemini:flash", "gemini:"});
+    REQUIRE(notes.size() == 5);
+    CHECK(notes[0].group == fetched);
+    CHECK(notes[1].group == carried);
+    CHECK(notes[2].group == fetched);
+    CHECK(notes[3].group == carried);
+    CHECK(notes[4].group == fetched);  // the shelf is the fetched roster
+    CHECK(notes[4].description == "5 models");
 }
 
 TEST_CASE("config verbs taking a backend complete to backend names", "[commands][completion]") {
@@ -1054,6 +1137,19 @@ TEST_CASE("a flag that takes no value leaves the next word to the line",
     CHECK(contains(complete_line({"uninstall", "-y"}, "--"), "--keep-data"));
     // A positional after a flag is still that positional.
     CHECK(complete_full({"models", "pull", "--safetensors"}).hint.starts_with("ref "));
+    // `update`'s flags (64a), every one; the parity gate's hidden host none.
+    const std::vector<std::string> update = complete_line({"update"}, "--");
+    for (const char* flag : {"--check", "--version", "--yes", "--minimal", "--output-format"}) {
+        INFO(flag);
+        CHECK(contains(update, flag));
+    }
+    CHECK_FALSE(contains(update, "--release-folder"));
+    CHECK(complete_line({"update", "--output-format"}) == std::vector<std::string>{"text", "json"});
+    // A release is typed: no list is fetched to offer one.
+    const apogee::commands::Completion version = complete_full({"update", "--version"});
+    CHECK(version.candidates.empty());
+    CHECK_FALSE(version.files);
+    CHECK(version.hint.starts_with("--version TAG"));
 }
 
 namespace {
@@ -1358,7 +1454,10 @@ const std::vector<std::string> kFreeText{
     // What to say (50a).
     "voice say text",
     // What a composed video is about (50c), and how to edit it (50d).
-    "video compose brief", "video compose --edit"};
+    "video compose brief", "video compose --edit",
+    // A release to install (64a): its tag, typed -- offering the published
+    // ones would be a network read, which completion never makes (ADR 0007).
+    "update --version"};
 
 /// The type names CLI11 gives a number: an untagged value of any other type
 /// is free text.
@@ -1642,4 +1741,712 @@ backends:
     CHECK(apogee::commands::render_completion(
               apogee::commands::complete_words(request, config, commands()), true) ==
           ":values\nclaude\ncodex\nglm\nLlama\nwork\nclaude:\ncodex:\nwork:\n");
+}
+
+namespace {
+
+/// One line typed at a PowerShell prompt, `^` where the cursor is, and the
+/// words the stub must send `apogee __complete` for a Tab there (CLI-M37):
+/// the words before the cursor, then the word under it cut at the cursor --
+/// what the zsh stub sends, the word cut as bash cuts it -- each in brackets,
+/// so an empty word shows as `[]`.
+struct PowerShellLine {
+    std::string_view typed;
+    std::string_view sent;
+};
+
+constexpr std::array kPowerShellLines{
+    // A mid-line Tab completes the word at the cursor, never the line's last.
+    PowerShellLine{.typed = "apogee chat -m ^ --tools", .sent = "[chat][-m][]"},
+    PowerShellLine{.typed = "apogee chat -m cl^ --tools", .sent = "[chat][-m][cl]"},
+    PowerShellLine{.typed = "apogee chat -m cl^audy --tools", .sent = "[chat][-m][cl]"},
+    PowerShellLine{.typed = "apogee models delete org^ --yes", .sent = "[models][delete][org]"},
+    PowerShellLine{.typed = "apogee config add-backend x --type ^ --model m",
+                   .sent = "[config][add-backend][x][--type][]"},
+    // A cursor right after a flag types the flag, and the next word is no value.
+    PowerShellLine{.typed = "apogee chat -m^ --tools", .sent = "[chat][-m]"},
+    // A cursor touching a word's start is a fresh word, as bash sends it.
+    PowerShellLine{.typed = "apogee chat -m ^cl --tools", .sent = "[chat][-m][]"},
+    // Offsets are the elements', so text before the command shifts nothing.
+    PowerShellLine{.typed = "cd x; apogee models ^", .sent = "[models][]"},
+    PowerShellLine{.typed = "apogee models ^", .sent = "[models][]"},
+    PowerShellLine{.typed = "apogee  chat   -m  ^", .sent = "[chat][-m][]"},
+    PowerShellLine{.typed = "apogee ^", .sent = "[]"},
+    PowerShellLine{.typed = "apogee mod^", .sent = "[mod]"},
+    PowerShellLine{.typed = "apogee config add-suite s --consultable vision,ut^",
+                   .sent = "[config][add-suite][s][--consultable][vision,ut]"},
+    PowerShellLine{.typed = "apogee config add-suite s --consultable vision,^",
+                   .sent = "[config][add-suite][s][--consultable][vision,]"},
+    // CLI-M42: a word as the command will get it, its quotes removed -- a
+    // string's value before the cursor, and under it while a quote is open.
+    PowerShellLine{.typed = "apogee 'models' ^", .sent = "[models][]"},
+    PowerShellLine{.typed = "apogee \"models\" ^", .sent = "[models][]"},
+    PowerShellLine{.typed = "apogee chat --system 'Be brief' -m ^",
+                   .sent = "[chat][--system][Be brief][-m][]"},
+    PowerShellLine{.typed = "apogee chat -m 'cl^", .sent = "[chat][-m][cl]"},
+    PowerShellLine{.typed = "apogee chat -m \"cl^", .sent = "[chat][-m][cl]"},
+};
+
+/// A line the fake `apogee` answers with `answer`, and what PowerShell then
+/// offers and makes of the line once the first offer is chosen.
+struct PowerShellAnswer {
+    std::string_view label;
+    std::string_view typed;
+    std::string_view answer;
+    std::string_view offered;
+    std::string_view chosen;
+};
+
+constexpr std::array kPowerShellAnswers{
+    // A comma list: the protocol answers the whole word, and PowerShell
+    // replaces only what follows the last comma, so the head is trimmed off.
+    PowerShellAnswer{.label = "comma",
+                     .typed = "apogee config add-suite s --consultable vision,ut^",
+                     .answer = "vision,utility",
+                     .offered = "utility",
+                     .chosen = "apogee config add-suite s --consultable vision,utility"},
+    PowerShellAnswer{.label = "after a comma",
+                     .typed = "apogee config add-suite s --consultable vision,^",
+                     .answer = "vision,utility",
+                     .offered = "utility",
+                     .chosen = "apogee config add-suite s --consultable vision,utility"},
+    // A quoted word is one token, which PowerShell replaces whole: no trim,
+    // and the candidate back inside the quote it opened (CLI-M42).
+    PowerShellAnswer{.label = "quoted",
+                     .typed = "apogee config add-suite s --consultable 'vision,ut'^",
+                     .answer = "vision,utility",
+                     .offered = "'vision,utility'",
+                     .chosen = "apogee config add-suite s --consultable 'vision,utility'"},
+    // CLI-M42: a candidate inserted as the line will read it -- quoted where
+    // a bare word would not run as this one word, or where the typed word
+    // opened a quote, any quote in it doubled.
+    PowerShellAnswer{.label = "a space",
+                     .typed = "apogee embed query my^",
+                     .answer = "my notes",
+                     .offered = "'my notes'",
+                     .chosen = "apogee embed query 'my notes'"},
+    PowerShellAnswer{.label = "a quote",
+                     .typed = "apogee embed query it^",
+                     .answer = "it's",
+                     .offered = "'it''s'",
+                     .chosen = "apogee embed query 'it''s'"},
+    // Off Windows pwsh globs a native command's bare word and expands a
+    // leading `~`: a candidate holding either is quoted too.
+    PowerShellAnswer{.label = "a glob",
+                     .typed = "apogee config delete-allowed-host ^",
+                     .answer = "*.example.com",
+                     .offered = "'*.example.com'",
+                     .chosen = "apogee config delete-allowed-host '*.example.com'"},
+    PowerShellAnswer{.label = "a tilde",
+                     .typed = "apogee embed query ^",
+                     .answer = "~x",
+                     .offered = "'~x'",
+                     .chosen = "apogee embed query '~x'"},
+    PowerShellAnswer{.label = "an open quote",
+                     .typed = "apogee chat -m 'cl^",
+                     .answer = "claudy",
+                     .offered = "'claudy'",
+                     .chosen = "apogee chat -m 'claudy'"},
+};
+
+/// `typed` without its `^`, and the column the `^` marked.
+[[nodiscard]] std::pair<std::string, std::size_t> at_cursor(std::string_view typed) {
+    std::string line{typed};
+    const std::size_t cursor = line.find('^');
+    line.erase(cursor, 1);
+    return {line, cursor};
+}
+
+/// `text` as a PowerShell single-quoted string.
+[[nodiscard]] std::string powershell_literal(std::string_view text) {
+    std::string quoted = "'";
+    for (const char c : text) {
+        quoted += c;
+        if (c == '\'') {
+            quoted += '\'';
+        }
+    }
+    return quoted + "'";
+}
+
+/// What one Tab offered: the texts it inserts in order, the names it lists
+/// (the candidates as answered), the first one's type, and the line once the
+/// first is chosen -- PowerShell's own replacement range applied.
+struct TabOffer {
+    std::string texts;
+    std::string items;
+    std::string type;
+    std::string chosen;
+};
+
+/// The driver's lines, `<label>\t<texts>\t<items>\t<type>\t<chosen>`, by label.
+[[nodiscard]] std::map<std::string, TabOffer, std::less<>> tab_offers(const std::string& out) {
+    std::map<std::string, TabOffer, std::less<>> offers;
+    std::istringstream lines{out};
+    std::string line;
+    while (std::getline(lines, line)) {
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        std::vector<std::string> fields;
+        for (std::size_t start = 0;;) {
+            const std::size_t tab = line.find('\t', start);
+            fields.push_back(line.substr(start, tab - start));
+            if (tab == std::string::npos) {
+                break;
+            }
+            start = tab + 1;
+        }
+        if (fields.size() == 5) {
+            offers[fields[0]] = TabOffer{
+                .texts = fields[1], .items = fields[2], .type = fields[3], .chosen = fields[4]};
+        }
+    }
+    return offers;
+}
+
+/// The `apogee` a stub's case puts first on PATH in `bin` (CLI-M37, shared
+/// with CLI-M41's bash case): it answers by saying the words it was sent, each
+/// in brackets, on one line -- or, for a case that asks through
+/// APOGEE_FAKE_ANSWER, that answer's own lines, or (`none`) nothing.
+void write_fake_apogee(const std::filesystem::path& bin) {
+    std::filesystem::create_directories(bin);
+    const std::filesystem::path fake = bin / "apogee";
+    std::ofstream{fake, std::ios::binary} << R"(#!/bin/sh
+case "${APOGEE_FAKE_ANSWER-}" in
+'') ;;
+none) exit 0 ;;
+*) printf '%s\n' "$APOGEE_FAKE_ANSWER"; exit 0 ;;
+esac
+line=
+for word in "$@"; do line="$line[$word]"; done
+printf '%s\n' "$line"
+)";
+    std::filesystem::permissions(fake, std::filesystem::perms::owner_all,
+                                 std::filesystem::perm_options::add);
+}
+
+}  // namespace
+
+TEST_CASE("the PowerShell stub completes the word at the cursor, under either argument passing",
+          "[commands][completion][powershell]") {
+    if (!apogee::platform::supports_child_processes()) {
+        SKIP("no child processes on this platform");
+    }
+    const std::string pwsh = apogee::platform::find_on_path("pwsh");
+    if (pwsh.empty()) {
+        SKIP("no pwsh on PATH: the PowerShell stub cannot run here");
+    }
+
+    // The stub itself, dot-sourced into `pwsh -NoProfile`, with an `apogee`
+    // that answers by saying the words it was sent -- or, for a case that asks
+    // through APOGEE_FAKE_ANSWER, a candidate of its own, or (`none`) nothing.
+    const apogee::testing::TempDir work{"lifecycle-pwsh-" + std::to_string(std::random_device{}())};
+    const std::filesystem::path bin = work.path() / "bin";
+    write_fake_apogee(bin);
+    std::ofstream{work.path() / "attached-note.txt"} << "a file to complete\n";
+    const std::filesystem::path stub =
+        std::filesystem::path{APOGEE_SOURCE_DIR}.parent_path() / "completions" / "apogee.ps1";
+    REQUIRE(std::filesystem::exists(stub));
+
+    // Each Tab through TabExpansion2, PowerShell's own completion entry point,
+    // which applies the stub as a Tab at a prompt does.
+    std::string driver = "$env:PATH = " + powershell_literal(bin.string()) +
+                         " + [System.IO.Path]::PathSeparator + $env:PATH\n. " +
+                         powershell_literal(stub.string()) + "\n" + R"ps(
+function Show([string]$Label, [string]$Line, [int]$Column) {
+    $found = TabExpansion2 -inputScript $Line -cursorColumn $Column
+    $offered = @($found.CompletionMatches | Where-Object { $_.CompletionText })
+    $texts = ($offered | ForEach-Object { $_.CompletionText }) -join '|'
+    $items = ($offered | ForEach-Object { $_.ListItemText }) -join '|'
+    $type = ''
+    $chosen = ''
+    if ($offered.Count -gt 0) {
+        $type = [string]$offered[0].ResultType
+        $chosen = $Line.Substring(0, $found.ReplacementIndex) + $offered[0].CompletionText +
+            $Line.Substring($found.ReplacementIndex + $found.ReplacementLength)
+    }
+    [Console]::Out.WriteLine("$Label`t$texts`t$items`t$type`t$chosen")
+}
+)ps";
+    // The table twice: Standard passing (pwsh 7.3 and later), then Legacy --
+    // Windows PowerShell 5.1's rules, under which an empty argument is dropped.
+    for (const std::string_view mode : {"Standard", "Legacy"}) {
+        driver += "$global:PSNativeCommandArgumentPassing = '" + std::string{mode} + "'\n";
+        for (std::size_t index = 0; index < kPowerShellLines.size(); ++index) {
+            const auto [line, cursor] = at_cursor(kPowerShellLines[index].typed);
+            driver += "Show '" + std::string{mode} + ":" + std::to_string(index) + "' " +
+                      powershell_literal(line) + " " + std::to_string(cursor) + "\n";
+        }
+    }
+    driver += "$global:PSNativeCommandArgumentPassing = 'Standard'\n";
+    for (const PowerShellAnswer& answered : kPowerShellAnswers) {
+        const auto [line, cursor] = at_cursor(answered.typed);
+        driver += "$env:APOGEE_FAKE_ANSWER = " + powershell_literal(answered.answer) + "\nShow " +
+                  powershell_literal(answered.label) + " " + powershell_literal(line) + " " +
+                  std::to_string(cursor) + "\n";
+    }
+    // The bare protocol: an empty answer leaves the word to PowerShell's own
+    // path completion.
+    driver += "$env:APOGEE_FAKE_ANSWER = 'none'\nShow 'nothing' 'apogee chat --attach ' 21\n";
+    const std::filesystem::path script = work.path() / "driver.ps1";
+    std::ofstream{script, std::ios::binary} << driver;
+
+    // pwsh's caches and module data under the test's own folder, never the
+    // developer's home, and .NET's diagnostics sockets off; no telemetry and
+    // no update check. It starts in the folder, so a path completes from it.
+    apogee::platform::ChildCommand command;
+    command.program = pwsh;
+    command.arguments = {"-NoProfile", "-NonInteractive", "-File", script.string()};
+    command.working_directory = work.path().string();
+    const std::filesystem::path home_dir = work.path() / "home";
+    std::filesystem::create_directories(home_dir);
+    const std::string home = home_dir.string();
+    command.unset_environment = {"HOME",
+                                 "XDG_CACHE_HOME",
+                                 "XDG_CONFIG_HOME",
+                                 "XDG_DATA_HOME",
+                                 "APOGEE_FAKE_ANSWER",
+                                 "DOTNET_EnableDiagnostics",
+                                 "POWERSHELL_TELEMETRY_OPTOUT",
+                                 "POWERSHELL_UPDATECHECK"};
+    command.extra_environment = {{"HOME", home},
+                                 {"XDG_CACHE_HOME", home + "/.cache"},
+                                 {"XDG_CONFIG_HOME", home + "/.config"},
+                                 {"XDG_DATA_HOME", home + "/.local/share"},
+                                 {"DOTNET_EnableDiagnostics", "0"},
+                                 {"POWERSHELL_TELEMETRY_OPTOUT", "1"},
+                                 {"POWERSHELL_UPDATECHECK", "Off"}};
+    const apogee::platform::CapturedRun ran = apogee::platform::run_captured(
+        command, apogee::platform::CapturedLimits{.timeout = std::chrono::minutes{2}});
+    INFO("pwsh's run: " << ran.error);
+    INFO("pwsh's stderr: " << ran.tail);
+    REQUIRE(ran.status == 0);
+    const std::map<std::string, TabOffer, std::less<>> offers = tab_offers(ran.out);
+
+    for (const std::string_view mode : {"Standard", "Legacy"}) {
+        for (std::size_t index = 0; index < kPowerShellLines.size(); ++index) {
+            const PowerShellLine& line = kPowerShellLines[index];
+            INFO(mode << " passing, Tab at the ^ of `" << line.typed << "`");
+            const auto found = offers.find(std::string{mode} + ":" + std::to_string(index));
+            REQUIRE(found != offers.end());
+            // The name listed is the fake's answer, the words it was sent.
+            CHECK(found->second.items == "[__complete]" + std::string{line.sent});
+            CHECK(found->second.type == "ParameterValue");
+        }
+    }
+
+    for (const PowerShellAnswer& answered : kPowerShellAnswers) {
+        INFO("Tab at the ^ of `" << answered.typed << "`, answered `" << answered.answer << "`");
+        const auto found = offers.find(answered.label);
+        REQUIRE(found != offers.end());
+        CHECK(found->second.texts == answered.offered);
+        CHECK(found->second.chosen == answered.chosen);
+    }
+
+    const auto nothing = offers.find("nothing");
+    REQUIRE(nothing != offers.end());
+    INFO("offered for an empty answer: " << nothing->second.texts);
+    CHECK(nothing->second.texts.find("attached-note.txt") != std::string::npos);
+}
+
+namespace {
+
+/// One Tab in bash (CLI-M41): what the caller's shell has set and the line or
+/// words bash hands `_apogee`, as bash text run in a subshell of its own, the
+/// call bash makes (with readline's word as `$2` where a row says so), and
+/// what `COMPREPLY` then holds, joined with `|`. A Tab the fake `apogee` does
+/// not answer replies with the words the stub sent it, one bracket a word --
+/// so `[models][]` is two words arriving split, and `[models ]` one joined.
+/// That reply is a candidate like any other, so since CLI-M42 it comes back
+/// escaped as the line must read it: `\[models\]\[\]`.
+struct BashTab {
+    std::string_view label;
+    std::string_view setup;
+    std::string_view call = "_apogee";
+    std::string_view replied;
+};
+
+constexpr std::array kBashTabs{
+    BashTab{.label = "a fresh word",
+            .setup = "COMP_LINE='apogee '",
+            .replied = R"(\[__complete\]\[\])"},
+    BashTab{.label = "below the top level",
+            .setup = "COMP_LINE='apogee models '",
+            .replied = R"(\[__complete\]\[models\]\[\])"},
+    BashTab{.label = "a flag's value",
+            .setup = "COMP_LINE='apogee chat -m '",
+            .replied = R"(\[__complete\]\[chat\]\[-m\]\[\])"},
+    BashTab{.label = "a value being typed",
+            .setup = "COMP_LINE='apogee chat -m cl'",
+            .replied = R"(\[__complete\]\[chat\]\[-m\]\[cl\])"},
+    // Mid-line: the words up to the cursor, never past it.
+    BashTab{.label = "mid-line",
+            .setup = "COMP_LINE='apogee chat -m cl --tools'; COMP_POINT=17",
+            .replied = R"(\[__complete\]\[chat\]\[-m\]\[cl\])"},
+    // No COMP_LINE -- a caller driving the function by hand: COMP_WORDS.
+    BashTab{.label = "from COMP_WORDS",
+            .setup = "unset COMP_LINE COMP_POINT; COMP_WORDS=(apogee chat -m ''); COMP_CWORD=3",
+            .replied = R"(\[__complete\]\[chat\]\[-m\]\[\])"},
+    // Two candidates are two words, never one line of both pasted in.
+    BashTab{.label = "two candidates",
+            .setup = R"(export APOGEE_FAKE_ANSWER=$':values\nchat\nconfig'; COMP_LINE='apogee c')",
+            .replied = "chat|config"},
+    // A binary too old to say what its lines are sends bare candidates.
+    BashTab{.label = "a binary with no directive line",
+            .setup = R"(export APOGEE_FAKE_ANSWER=$'chat\nconfig'; COMP_LINE='apogee c')",
+            .replied = "chat|config"},
+    // Past a `:`, each candidate loses what bash will not replace: readline's
+    // word, `$2` -- found as readline finds it when a caller passes none.
+    BashTab{
+        .label = "past a word-break",
+        .setup =
+            R"(export APOGEE_FAKE_ANSWER=$':values\nllama3.2:3b\nllama3.2:1b'; COMP_LINE='apogee models pull llama3.2:')",
+        .replied = "3b|1b"},
+    BashTab{
+        .label = "past a word-break, readline's word given",
+        .setup =
+            R"(export APOGEE_FAKE_ANSWER=$':values\nllama3.2:3b\nllama3.2:1b'; COMP_LINE='apogee models pull llama3.2:')",
+        .call = "_apogee apogee '' :",
+        .replied = "3b|1b"},
+    // CLI-M42: an escaped `:` is no word-break, so readline replaces the whole
+    // word, and the candidate keeps it -- never `3b`, which would destroy it.
+    BashTab{
+        .label = "an escaped colon",
+        .setup =
+            R"(export APOGEE_FAKE_ANSWER=$':values\nllama3.2:3b'; COMP_LINE='apogee models pull llama3.2\:')",
+        .call = R"(_apogee apogee 'llama3.2\:' pull)",
+        .replied = "llama3.2:3b"},
+    BashTab{
+        .label = "an escaped colon, by hand",
+        .setup =
+            R"(export APOGEE_FAKE_ANSWER=$':values\nllama3.2:3b'; COMP_LINE='apogee models pull llama3.2\:')",
+        .replied = "llama3.2:3b"},
+    // Inside a quote, readline's word starts after it, `:` and all.
+    BashTab{
+        .label = "a colon inside a quote",
+        .setup =
+            R"(export APOGEE_FAKE_ANSWER=$':values\nllama3.2:3b'; COMP_LINE="apogee models pull 'llama3.2:")",
+        .call = "_apogee apogee llama3.2: pull",
+        .replied = "llama3.2:3b"},
+    // An answer line is a candidate as it stands, never matched against the
+    // folder, which holds fileA.txt and fileB.txt -- and, since CLI-M42,
+    // escaped, so the line does not glob it either.
+    BashTab{
+        .label = "a candidate shaped like a glob",
+        .setup =
+            R"(export APOGEE_FAKE_ANSWER=$':values\nfile*'; COMP_LINE='apogee chat --attach f')",
+        .replied = R"(file\*)"},
+    // What the caller's own shell has set changes nothing.
+    BashTab{.label = "a caller's IFS",
+            .setup = R"(IFS=$'\n'; COMP_LINE='apogee chat -m ')",
+            .replied = R"(\[__complete\]\[chat\]\[-m\]\[\])"},
+    BashTab{
+        .label = "a caller's nullglob",
+        .setup =
+            R"(shopt -s nullglob; export APOGEE_FAKE_ANSWER=$':values\nnomatch*\nchat'; COMP_LINE='apogee c')",
+        .replied = R"(nomatch\*|chat)"},
+    BashTab{
+        .label = "a caller's failglob",
+        .setup =
+            R"(shopt -s failglob; export APOGEE_FAKE_ANSWER=$':values\nnomatch*'; COMP_LINE='apogee c')",
+        .replied = R"(nomatch\*)"},
+    BashTab{.label = "a caller's set -u, and an empty answer",
+            .setup = "set -u; export APOGEE_FAKE_ANSWER=:values; COMP_LINE='apogee models list '",
+            .replied = ""},
+    BashTab{.label = "a caller's set -u, and no answer at all",
+            .setup = "set -u; export APOGEE_FAKE_ANSWER=none; COMP_LINE='apogee chat --attach '",
+            .replied = ""},
+    BashTab{
+        .label = "a caller's set -u, and a quoted line",
+        .setup =
+            R"(set -u; export APOGEE_FAKE_ANSWER=$':values\nit\'s'; COMP_LINE="apogee embed query 'it")",
+        .call = "_apogee apogee it query",
+        .replied = R"(it'\''s)"},
+    // A caller's `set -e`: a Tab never closes the shell -- not when the
+    // binary fails, nor where bash 3.2 has no compopt.
+    BashTab{.label = "a caller's set -e, and a binary that fails",
+            .setup =
+                R"(set -e; apogee() { printf ':values\nchat\n'; return 1; }; COMP_LINE='apogee c')",
+            .replied = "chat"},
+    BashTab{.label = "a caller's set -e, and an empty answer",
+            .setup = "set -e; export APOGEE_FAKE_ANSWER=:values; COMP_LINE='apogee models list '",
+            .replied = ""},
+    // CLI-M42: each word sent as the command will get it -- one level of
+    // quoting removed, nothing expanded or run.
+    BashTab{.label = "a quoted verb",
+            .setup = R"(COMP_LINE="apogee 'models' ")",
+            .replied = R"(\[__complete\]\[models\]\[\])"},
+    BashTab{.label = "a quoted value with a blank",
+            .setup = R"(COMP_LINE="apogee chat --system 'Be brief' -m ")",
+            .replied = R"(\[__complete\]\[chat\]\[--system\]\[Be\ brief\]\[-m\]\[\])"},
+    BashTab{.label = "an escaped blank",
+            .setup = R"(COMP_LINE='apogee embed query my\ notes ')",
+            .replied = R"(\[__complete\]\[embed\]\[query\]\[my\ notes\]\[\])"},
+    BashTab{.label = "double quotes' four escapes",
+            .setup = R"(COMP_LINE='apogee chat --system "a\"b\\c\$d\`e\f" -m ')",
+            .replied = R"(\[__complete\]\[chat\]\[--system\]\[a\"b\\c\$d\`e\\f\]\[-m\]\[\])"},
+    BashTab{
+        .label = "a substitution, never run",
+        .setup = R"sh(COMP_LINE='apogee chat --system "$(touch EVALUATED)" $HOME -m ')sh",
+        .replied =
+            R"(\[__complete\]\[chat\]\[--system\]\[\$\(touch\ EVALUATED\)\]\[\$HOME\]\[-m\]\[\])"},
+    // The word under the cursor, inside the quote it opened, and the reply
+    // inside it too, for readline to close.
+    BashTab{.label = "an open single quote",
+            .setup = R"(COMP_LINE="apogee chat -m 'cl")",
+            .call = "_apogee apogee cl -m",
+            .replied = "[__complete][chat][-m][cl]"},
+    BashTab{.label = "an open double quote",
+            .setup = R"(COMP_LINE='apogee chat -m "a\"b')",
+            .call = R"(_apogee apogee 'a\"b' -m)",
+            .replied = R"([__complete][chat][-m][a\"b])"},
+    BashTab{.label = "an open $' quote",
+            .setup = R"(COMP_LINE="apogee chat -m \$'cl")",
+            .call = "_apogee apogee cl -m",
+            .replied = "[__complete][chat][-m][cl]"},
+    // Readline takes the `'` after `it\` for a closing quote, so its word is
+    // the whole `$'it\'s`, replaced quote and all: the reply lands bare.
+    BashTab{.label = "a $' quote readline reads as closed",
+            .setup = R"(COMP_LINE="apogee chat -m \$'it\\'s")",
+            .call = R"(_apogee apogee "\$'it\\'s" -m)",
+            .replied = R"(\[__complete\]\[chat\]\[-m\]\[it\'s\])"},
+    // Each candidate quoted for where it lands.
+    BashTab{
+        .label = "a candidate with a blank",
+        .setup =
+            R"(export APOGEE_FAKE_ANSWER=$':values\nmy notes'; COMP_LINE='apogee embed query my')",
+        .replied = R"(my\ notes)"},
+    BashTab{
+        .label = "a candidate a bare line would split",
+        .setup =
+            R"(export APOGEE_FAKE_ANSWER=$':values\nhttps://x.test/a?b=1&c=2'; COMP_LINE='apogee config delete-allowed-host ht')",
+        .replied = R"(https://x.test/a\?b=1\&c=2)"},
+    BashTab{.label = "a candidate with a leading tilde",
+            .setup = R"(export APOGEE_FAKE_ANSWER=$':values\n~x'; COMP_LINE='apogee embed query ')",
+            .replied = R"(\~x)"},
+    BashTab{
+        .label = "a comma list, kept bare",
+        .setup =
+            R"(export APOGEE_FAKE_ANSWER=$':values\nvision,utility'; COMP_LINE='apogee config add-suite s --consultable vision,ut')",
+        .replied = "vision,utility"},
+    BashTab{
+        .label = "a candidate inside a double quote",
+        .setup =
+            R"(export APOGEE_FAKE_ANSWER=$':values\nsay "$x" `y` \\'; COMP_LINE='apogee chat --system "sa')",
+        .call = "_apogee apogee sa --system",
+        .replied = R"(say \"\$x\" \`y\` \\)"},
+    BashTab{
+        .label = "a candidate inside a $' quote",
+        .setup =
+            R"(export APOGEE_FAKE_ANSWER=$':values\nit\'s \\ "q"'; COMP_LINE="apogee chat --system \$'it")",
+        .call = "_apogee apogee it --system",
+        .replied = R"(it\'s \\ "q")"},
+};
+
+/// A bash on this host, and the version it says it is.
+struct HostBash {
+    std::string program;
+    std::string version;
+};
+
+/// The bashes this host has, each once by version: PATH's, then macOS's own
+/// `/bin/bash` where it is another -- 3.2 on a Mac, Homebrew's bash first.
+[[nodiscard]] std::vector<HostBash> host_bashes() {
+    std::vector<HostBash> found;
+    for (const std::string& program :
+         {apogee::platform::find_on_path("bash"), std::string{"/bin/bash"}}) {
+        std::error_code code;
+        if (program.empty() || !std::filesystem::exists(program, code)) {
+            continue;
+        }
+        apogee::platform::ChildCommand command;
+        command.program = program;
+        command.arguments = {"--norc", "--noprofile", "-c", R"(printf %s "$BASH_VERSION")"};
+        command.unset_environment = {"BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS"};
+        const apogee::platform::CapturedRun ran = apogee::platform::run_captured(
+            command, apogee::platform::CapturedLimits{.timeout = std::chrono::seconds{30}});
+        if (ran.status != 0 || ran.out.empty()) {
+            continue;
+        }
+        if (std::ranges::none_of(
+                found, [&ran](const HostBash& seen) { return seen.version == ran.out; })) {
+            found.push_back(HostBash{.program = program, .version = ran.out});
+        }
+    }
+    return found;
+}
+
+/// The driver's lines, `<row>\t<COMPREPLY joined with |>`, by row.
+[[nodiscard]] std::map<std::string, std::string, std::less<>> bash_replies(const std::string& out) {
+    std::map<std::string, std::string, std::less<>> replies;
+    std::istringstream lines{out};
+    std::string line;
+    while (std::getline(lines, line)) {
+        const std::size_t tab = line.find('\t');
+        if (tab != std::string::npos) {
+            replies[line.substr(0, tab)] = line.substr(tab + 1);
+        }
+    }
+    return replies;
+}
+
+}  // namespace
+
+TEST_CASE("the bash stub sends the words it is given, on every bash the host has",
+          "[commands][completion][bash]") {
+    if (!apogee::platform::supports_child_processes()) {
+        SKIP("no child processes on this platform");
+    }
+    const std::vector<HostBash> bashes = host_bashes();
+    if (bashes.empty()) {
+        SKIP("no bash on PATH or at /bin/bash: the bash stub cannot run here");
+    }
+
+    // The stub itself, sourced into `bash --norc --noprofile`, with the fake
+    // `apogee` first on PATH, in a folder a glob would match in.
+    const apogee::testing::TempDir work{"lifecycle-bash-" + std::to_string(std::random_device{}())};
+    const std::filesystem::path bin = work.path() / "bin";
+    write_fake_apogee(bin);
+    std::ofstream{work.path() / "fileA.txt"} << "a file a glob matches\n";
+    std::ofstream{work.path() / "fileB.txt"} << "another\n";
+    const std::filesystem::path stub =
+        std::filesystem::path{APOGEE_SOURCE_DIR}.parent_path() / "completions" / "apogee.bash";
+    REQUIRE(std::filesystem::exists(stub));
+
+    // Each Tab in a subshell of its own, so what one caller sets reaches no
+    // other, and a Tab the stub fails on prints no row.
+    std::string driver = R"sh(source "$1"
+PATH="$2:$PATH"
+show() {
+    set +u
+    local IFS='|'
+    printf '%s\t%s\n' "$1" "${COMPREPLY[*]}"
+}
+)sh";
+    for (std::size_t index = 0; index < kBashTabs.size(); ++index) {
+        driver += "(\n" + std::string{kBashTabs[index].setup} + "\n" +
+                  std::string{kBashTabs[index].call} + "\nshow " + std::to_string(index) + "\n)\n";
+    }
+    driver += "exit 0\n";
+
+    for (const HostBash& bash : bashes) {
+        apogee::platform::ChildCommand command;
+        command.program = bash.program;
+        command.arguments = {"--norc", "--noprofile", "-c",        driver,
+                             "_",      stub.string(), bin.string()};
+        command.working_directory = work.path().string();
+        command.unset_environment = {"APOGEE_FAKE_ANSWER", "BASH_ENV",   "ENV",
+                                     "SHELLOPTS",          "BASHOPTS",   "COMP_LINE",
+                                     "COMP_POINT",         "COMP_WORDS", "COMP_CWORD"};
+        const apogee::platform::CapturedRun ran = apogee::platform::run_captured(
+            command, apogee::platform::CapturedLimits{.timeout = std::chrono::minutes{1}});
+        INFO("bash " << bash.version << " at " << bash.program);
+        INFO("its run: " << ran.error);
+        INFO("its stderr: " << ran.tail);
+        REQUIRE(ran.status == 0);
+        const std::map<std::string, std::string, std::less<>> replies = bash_replies(ran.out);
+
+        // Nothing on a line is run: the substitution stayed text.
+        CHECK_FALSE(std::filesystem::exists(work.path() / "EVALUATED"));
+        for (std::size_t index = 0; index < kBashTabs.size(); ++index) {
+            const BashTab& tab = kBashTabs[index];
+            INFO("Tab with " << tab.label << ": " << tab.setup << "; " << tab.call);
+            const auto found = replies.find(std::to_string(index));
+            CHECK(found != replies.end());
+            if (found != replies.end()) {
+                CHECK(found->second == tab.replied);
+            }
+        }
+    }
+}
+
+namespace {
+
+/// Closed lines, split by the binary's one splitter (`line_tokens`) and by the
+/// bash stub's tokenizer (CLI-M42): the same words from both, so the stub
+/// sends what the exec line would run.
+constexpr std::array<std::string_view, 15> kClosedLines{
+    "a 'b c' d",
+    R"("x\"y")",
+    R"(a\ b)",
+    "''",
+    R"("$HOME")",
+    "a'b c'd",
+    R"('a\b')",
+    R"("a\"b" "c\\d" "e\$f" "g\h" "i\`j")",
+    R"(a\ b c\'d)",
+    "$HOME ~ *.txt `x`",
+    "  a\tb  ",
+    R"(x '' "" y)",
+    "models pull ",
+    R"sh(chat --system "$(touch EVALUATED)" -m cl)sh",
+    R"('it'\''s' "it's" 'say "hi"')",
+};
+
+}  // namespace
+
+TEST_CASE("the bash stub splits a line as the binary's splitter does",
+          "[commands][completion][bash][tokens]") {
+    if (!apogee::platform::supports_child_processes()) {
+        SKIP("no child processes on this platform");
+    }
+    const std::vector<HostBash> bashes = host_bashes();
+    if (bashes.empty()) {
+        SKIP("no bash on PATH or at /bin/bash: the bash stub cannot run here");
+    }
+    const std::filesystem::path stub =
+        std::filesystem::path{APOGEE_SOURCE_DIR}.parent_path() / "completions" / "apogee.bash";
+    REQUIRE(std::filesystem::exists(stub));
+    const apogee::testing::TempDir work{"lifecycle-tokens-" +
+                                        std::to_string(std::random_device{}())};
+
+    // Each line's words as the binary splits it, one bracket a word, with the
+    // empty word a trailing blank begins -- the word the stub completes.
+    std::vector<std::string> expected;
+    for (const std::string_view line : kClosedLines) {
+        const apogee::commands::LineTokens split = apogee::commands::line_tokens(line);
+        INFO("line_tokens on `" << line << "`");
+        REQUIRE(split.error.empty());
+        std::string words;
+        for (const std::string& word : split.words) {
+            words += "[" + word + "]";
+        }
+        if (split.trailing_space) {
+            words += "[]";
+        }
+        expected.push_back(words);
+    }
+
+    const std::string driver = R"sh(source "$1"
+shift
+for line in "$@"; do
+    __apogee_words "$line"
+    out=
+    for word in "${words[@]}"; do out="$out[$word]"; done
+    printf '%s\n' "$out"
+done
+)sh";
+    for (const HostBash& bash : bashes) {
+        apogee::platform::ChildCommand command;
+        command.program = bash.program;
+        command.arguments = {"--norc", "--noprofile", "-c", driver, "_", stub.string()};
+        command.arguments.insert(command.arguments.end(), kClosedLines.begin(), kClosedLines.end());
+        command.working_directory = work.path().string();
+        command.unset_environment = {"BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS"};
+        const apogee::platform::CapturedRun ran = apogee::platform::run_captured(
+            command, apogee::platform::CapturedLimits{.timeout = std::chrono::minutes{1}});
+        INFO("bash " << bash.version << " at " << bash.program);
+        INFO("its run: " << ran.error);
+        INFO("its stderr: " << ran.tail);
+        REQUIRE(ran.status == 0);
+        std::istringstream lines{ran.out};
+        std::string got;
+        for (std::size_t index = 0; index < kClosedLines.size(); ++index) {
+            INFO("the stub's tokenizer on `" << kClosedLines[index] << "`");
+            REQUIRE(std::getline(lines, got));
+            CHECK(got == expected[index]);
+        }
+        CHECK_FALSE(std::filesystem::exists(work.path() / "EVALUATED"));
+    }
 }

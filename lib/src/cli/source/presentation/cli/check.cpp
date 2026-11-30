@@ -15,6 +15,7 @@
 #include <optional>
 #include <span>
 #include <sstream>
+#include <stdexcept>
 #include <system_error>
 #include <tuple>
 
@@ -39,12 +40,15 @@
 #include "cli/provider_offer.h"
 #include "cli/train.h"
 #include "contracts/assets.h"
+#include "contracts/backend_door.h"
+#include "contracts/collection_name.h"
 #include "contracts/config_edit.h"
 #include "contracts/config_migrate.h"
 #include "contracts/host.h"
 #include "contracts/jsonc.h"
 #include "contracts/layout.h"
 #include "contracts/paths.h"
+#include "contracts/suggested_command.h"
 #include "embedstore/ingest.h"
 #include "embedstore/store.h"
 #include "graph/code_languages.h"
@@ -91,6 +95,40 @@ namespace {
 /// missing-key error rather than inventing a second convention: a doctor that
 /// names a different variable than the failure message does is worse than one
 /// that stays quiet.
+
+/// `config set-backend` on configured backend `name` -- the key as stored
+/// -- with `options` after it, as one door of a remedy: led, for a name the
+/// editors refuse, by the rename that reaches it, chained with ` && `
+/// (CLI-M50).
+[[nodiscard]] std::string set_backend_remedy(std::string_view name,
+                                             const std::vector<harness::CommandPart>& options) {
+    return harness::backend_door_remedy(harness::set_backend_door(name, options));
+}
+
+/// `config delete-backend` on configured backend `name`, the same way.
+[[nodiscard]] std::string delete_backend_remedy(std::string_view name) {
+    return harness::backend_door_remedy(harness::delete_backend_door(name));
+}
+
+/// The doors several rows name, each by the one renderer (CLI-M61): a name
+/// a hand edit gave -- a server `-m`, an agent `a;b`, a model handle -- is
+/// one word, with its `--` when it starts with a dash.
+[[nodiscard]] std::string models_repair(const std::string& handle) {
+    return harness::render({.verbs = {"models", "repair"}, .parts = {harness::operand(handle)}});
+}
+
+[[nodiscard]] std::string delete_mcp_server(const std::string& name) {
+    return harness::render(
+        {.verbs = {"config", "delete-mcp-server"}, .parts = {harness::operand(name)}});
+}
+
+[[nodiscard]] std::string agents_edit(const std::string& name) {
+    return harness::render({.verbs = {"agents", "edit"}, .parts = {harness::operand(name)}});
+}
+
+[[nodiscard]] std::string rollback_door(const std::string& backend) {
+    return harness::render({.verbs = {"train", "rollback"}, .parts = {harness::operand(backend)}});
+}
 
 void add(CheckReport& report, Status status, std::string section, std::string name,
          std::string detail, std::string remedy = {}) {
@@ -240,7 +278,7 @@ void check_role_pointer(CheckReport& report, const harness::Config& config,
     if (backend == nullptr) {
         add(report, Status::Fail, "Config", std::string{what},
             "names a backend that is not configured: '" + value + "'",
-            "apogee config set-default <one of your configured backends>");
+            harness::printed_program() + " config set-default <one of your configured backends>");
         return;
     }
     if (medium.has_value()) {
@@ -279,7 +317,9 @@ void check_suites(CheckReport& report, const harness::Config& config, const back
         if (suite.members.empty()) {
             add(report, Status::Warn, "Config", label,
                 "names no members -- every role falls through to the global pointers",
-                "apogee config set-suite " + name + " --<role> <backend>");
+                harness::render({.verbs = {"config", "set-suite"},
+                                 .parts = {harness::operand(name),
+                                           harness::option_placeholder("--<role>", "<backend>")}}));
             continue;
         }
         std::string members;
@@ -295,8 +335,11 @@ void check_suites(CheckReport& report, const harness::Config& config, const back
                 add(report, Status::Fail, "Config", label,
                     std::string{role} + " names a backend that is not configured: '" +
                         member.backend + "'",
-                    "apogee config set-suite " + name + " --" + std::string{role} +
-                        " <one of your configured backends>");
+                    harness::render({.verbs = {"config", "set-suite"},
+                                     .parts = {harness::operand(name),
+                                               harness::option_placeholder(
+                                                   "--" + std::string{role},
+                                                   "<one of your configured backends>")}}));
                 reported = true;
                 break;
             }
@@ -330,9 +373,12 @@ void check_suites(CheckReport& report, const harness::Config& config, const back
                 continue;  // the loader admits a consultable role with a member only
             }
             const MeteredAnswer answer = metered(config, it->second.backend);
-            const std::string fix = "apogee config set-suite " + name +
-                                    " --consultable <its local members>, or --" + role +
-                                    " <a local backend>";
+            const std::string fix =
+                harness::render({.verbs = {"config", "set-suite"},
+                                 .parts = {harness::operand(name),
+                                           harness::option_placeholder("--consultable",
+                                                                       "<its local members>")}}) +
+                ", or --" + role + " <a local backend>";
             if (!answer.unknown.empty()) {
                 add(report, Status::Warn, "Config", label,
                     "consultable " + role + " -- whether '" + it->second.backend +
@@ -354,9 +400,12 @@ void check_suites(CheckReport& report, const harness::Config& config, const back
         if (!reported && suite.validate.any()) {
             if (const auto it = suite.members.find(policy.verifier); it != suite.members.end()) {
                 const MeteredAnswer answer = metered(config, it->second.backend);
-                const std::string fix = "apogee config set-suite " + name +
-                                        " --verifier <a local member>, or --" + policy.verifier +
-                                        " <a local backend>";
+                const std::string fix =
+                    harness::render({.verbs = {"config", "set-suite"},
+                                     .parts = {harness::operand(name),
+                                               harness::option_placeholder("--verifier",
+                                                                           "<a local member>")}}) +
+                    ", or --" + policy.verifier + " <a local backend>";
                 if (!answer.unknown.empty()) {
                     add(report, Status::Warn, "Config", label,
                         "verifier " + policy.verifier + " -- whether '" + it->second.backend +
@@ -382,7 +431,9 @@ void check_suites(CheckReport& report, const harness::Config& config, const back
                     validate_suite_orchestrate(config, name, suite, metered, &symphonies);
                 !refused.empty()) {
                 add(report, Status::Fail, "Config", label, refused,
-                    "apogee config set-suite " + name + " --orchestrate off");
+                    harness::render({.verbs = {"config", "set-suite"},
+                                     .parts = {harness::operand(name),
+                                               harness::option("--orchestrate", "off")}}));
                 reported = true;
             }
         }
@@ -417,13 +468,21 @@ void check_suites(CheckReport& report, const harness::Config& config, const back
     }
 }
 
+/// `chmod <mode> <path>`, the path one word by the one renderer (CLI-M48),
+/// so a home whose folder holds a space or a quote still gets the door it
+/// names.
+[[nodiscard]] std::string chmod_command(std::string_view mode, const std::string& path) {
+    return harness::render(harness::SuggestedCommand{
+        .program = "chmod", .verbs = {std::string{mode}}, .parts = {harness::operand(path)}});
+}
+
 void check_config(CheckReport& report, const CheckInputs& inputs) {
     const std::string file = inputs.config_path.filename().string();
     if (inputs.config_missing) {
         // A fresh install has no config yet. That is a state with an obvious
         // fix, not a broken installation.
         add(report, Status::Warn, "Config", file, "not found at " + inputs.config_path.string(),
-            "apogee config init");
+            harness::printed_program() + " config init");
         return;
     }
     if (!inputs.config_error.empty()) {
@@ -431,12 +490,21 @@ void check_config(CheckReport& report, const CheckInputs& inputs) {
         return;
     }
 
-    if (inputs.config_legacy) {
+    if (inputs.config_legacy && !inputs.config_migrate_refusal.empty()) {
+        // The compat read, which migrate would refuse as it stands (CLI-M47):
+        // said before the run, in the refusal's own words.
+        add(report, Status::Warn, "Config", file,
+            "parses cleanly -- the older YAML format, still read, but migrate refuses it as it "
+            "stands: " +
+                inputs.config_migrate_refusal,
+            "fix that in " + file + " by hand, then " + harness::printed_program() +
+                " config migrate");
+    } else if (inputs.config_legacy) {
         // The compat read (28i): healthy, and on its way out.
         add(report, Status::Ok, "Config", file,
             "parses cleanly -- the older YAML format, still read; migrate converts it to " +
                 std::string{harness::kConfigFileName} + ", every comment kept",
-            "apogee config migrate");
+            harness::printed_program() + " config migrate");
     } else if (const std::size_t missing = inputs.config_missing_options.size(); missing > 0) {
         // Behind the template is healthy: the absent options have their
         // defaults. Said, so a newer release's options can be found.
@@ -444,7 +512,7 @@ void check_config(CheckReport& report, const CheckInputs& inputs) {
             "parses cleanly -- " + std::to_string(missing) +
                 (missing == 1 ? " option" : " options") +
                 " from this release's starter config not in the file (their defaults apply)",
-            "apogee config upgrade");
+            harness::printed_program() + " config upgrade");
     } else {
         add(report, Status::Ok, "Config", file, "parses cleanly");
     }
@@ -455,9 +523,9 @@ void check_config(CheckReport& report, const CheckInputs& inputs) {
         // seeded before any key or model exists, like the models row's
         // "bundles none". The offer and the scan exist to move it along.
         add(report, Status::Skipped, "Config", "backends",
-            "none configured yet -- a chat needs one; 'apogee providers scan --register' finds "
-            "this machine's providers",
-            "apogee config add-backend <name> --type <type>");
+            "none configured yet -- a chat needs one; '" + harness::printed_program() +
+                " providers scan --register' finds this machine's providers",
+            harness::printed_program() + " config add-backend <name> --type <type>");
         return;
     }
 
@@ -488,8 +556,8 @@ void check_config(CheckReport& report, const CheckInputs& inputs) {
                 "unknown key '" + key + "' -- no backend reads it, so it does nothing";
             if (meant.empty()) {
                 add(report, Status::Warn, "Config", label, said,
-                    "remove it from " + file +
-                        " ('apogee config set-backend --help' lists a backend's fields)");
+                    "remove it from " + file + " ('" + harness::printed_program() +
+                        " config set-backend --help' lists a backend's fields)");
                 continue;
             }
             if (std::ranges::find(backend.written_keys, meant) != backend.written_keys.end()) {
@@ -525,7 +593,8 @@ void check_config(CheckReport& report, const CheckInputs& inputs) {
                 // The entry exists: a door the binary accepts on it (M14).
                 add(report, Status::Warn, "Config", label,
                     std::string{type} + " -- model_path not set",
-                    "apogee config set-backend " + name + " --model-path <file.gguf>");
+                    set_backend_remedy(
+                        name, {harness::option_placeholder("--model-path", "<file.gguf>")}));
                 continue;
             }
             const std::filesystem::path model = harness::expand_env(backend.model_path);
@@ -538,10 +607,9 @@ void check_config(CheckReport& report, const CheckInputs& inputs) {
                 // is refused, so the hint never names it.
                 add(report, Status::Fail, "Config", label,
                     "model_path does not exist: " + model.string(),
-                    "apogee config set-backend " + name +
-                        " --model-path <an existing .gguf> to repoint it, or apogee config "
-                        "delete-backend " +
-                        name + " to remove it");
+                    set_backend_remedy(name, {harness::option_placeholder("--model-path",
+                                                                          "<an existing .gguf>")}) +
+                        " to repoint it, or " + delete_backend_remedy(name) + " to remove it");
                 continue;
             }
             // A full header read rather than the 4-byte magic check this used
@@ -597,9 +665,8 @@ void check_config(CheckReport& report, const CheckInputs& inputs) {
                         readiness.model_dir);
                     add(report, Status::Fail, "Config", label,
                         std::string{type} + " -- " + files.problem,
-                        stored.has_value() ? "apogee models repair " +
-                                                 models::weights_handle(
-                                                     stored->model, models::kMlxFormat, stored->id)
+                        stored.has_value() ? models_repair(models::weights_handle(
+                                                 stored->model, models::kMlxFormat, stored->id))
                                            : std::string{});
                     continue;
                 }
@@ -683,8 +750,10 @@ void check_config(CheckReport& report, const CheckInputs& inputs) {
                         std::string{secrets::conventional_variables(backend.type).front()};
                     add(report, Status::Warn, "Config", label,
                         std::string{type} + " -- no API key found",
-                        "apogee auth add " + std::string{type} + "   (or export " + variable +
-                            "=..., or set api_key: \"${" + variable + "}\" on this backend)");
+                        harness::render({.verbs = {"auth", "add"},
+                                         .parts = {harness::operand(std::string{type})}}) +
+                            "   (or export " + variable + "=..., or set api_key: \"${" + variable +
+                            "}\" on this backend)");
                     break;
                 }
             }
@@ -741,6 +810,17 @@ void check_config(CheckReport& report, const CheckInputs& inputs) {
         }
         add(report, Status::Ok, "Config", label,
             collection.retriever.empty() ? "auto" : collection.retriever);
+    }
+    // A collection is named, never pathed (CLI-M45): an older config holding
+    // a path in auto_rag still loads, every turn that would read it refuses,
+    // and this row says so -- the key named, and the hand edit, since no
+    // verb writes the key.
+    if (const std::string refused = harness::collection_read_error(config.auto_rag);
+        !config.auto_rag.empty() && !refused.empty()) {
+        add(report, Status::Fail, "Config", "auto_rag",
+            refused + " -- every turn that would read it is refused",
+            "edit auto_rag in " + inputs.config_path.string() + " to a collection's name, as '" +
+                harness::printed_program() + " embed list' shows it, or remove it");
     }
 }
 
@@ -803,8 +883,11 @@ void check_providers(CheckReport& report, const CheckInputs& inputs) {
         add(report, Status::Ok, "Providers", "provider: " + status.id,
             std::string{backends::to_string(status.tier())} + ", not registered",
             facts->needs_model
-                ? "apogee config add-backend " + status.id + " --type " + type + " --model <model>"
-                : std::string{"apogee providers scan --register"});
+                ? harness::render(
+                      {.verbs = {"config", "add-backend"},
+                       .parts = {harness::operand(status.id), harness::option("--type", type),
+                                 harness::option_placeholder("--model", "<model>")}})
+                : std::string{harness::printed_program() + " providers scan --register"});
     }
     if (cache.scanned()) {
         add(report, Status::Ok, "Providers", "scan", "last scanned " + cache.scanned_at);
@@ -812,7 +895,8 @@ void check_providers(CheckReport& report, const CheckInputs& inputs) {
         add(report, Status::Ok, "Providers", "scan",
             "not scanned yet -- versions, status-command logins and providers no backend "
             "reaches are unknown",
-            "apogee check --refresh-providers   (or apogee providers scan)");
+            harness::printed_program() + " check --refresh-providers   (or " +
+                harness::printed_program() + " providers scan)");
     }
 }
 
@@ -820,7 +904,7 @@ void check_filesystem(CheckReport& report, const CheckInputs& inputs) {
     std::error_code code;
     if (!std::filesystem::exists(inputs.home, code)) {
         add(report, Status::Fail, "Filesystem", "data directory",
-            "does not exist: " + inputs.home.string(), "apogee check --fix");
+            "does not exist: " + inputs.home.string(), harness::printed_program() + " check --fix");
         return;
     }
     add(report, Status::Ok, "Filesystem", "data directory", inputs.home.string());
@@ -832,7 +916,8 @@ void check_filesystem(CheckReport& report, const CheckInputs& inputs) {
 
         if (!std::filesystem::exists(path, code)) {
             add(report, Status::Fail, "Filesystem", label,
-                "missing -- " + std::string{entry.purpose}, "apogee check --fix");
+                "missing -- " + std::string{entry.purpose},
+                harness::printed_program() + " check --fix");
             continue;
         }
         if (!std::filesystem::is_directory(path, code)) {
@@ -860,7 +945,8 @@ void check_filesystem(CheckReport& report, const CheckInputs& inputs) {
         if (leaks) {
             add(report, Status::Fail, "Filesystem", label,
                 "is readable by other users, and may hold conversation transcripts",
-                "chmod 700 '" + path.string() + "'   (or: apogee check --fix)");
+                chmod_command("700", path.string()) + "   (or: " + harness::printed_program() +
+                    " check --fix)");
         } else {
             add(report, Status::Ok, "Filesystem", label, std::string{entry.purpose} + " (private)");
         }
@@ -905,7 +991,7 @@ void check_models(CheckReport& report, const CheckInputs& inputs) {
         const models::GgufInfo info = models::inspect_gguf(stored.file);
         if (!info.parsed) {
             add(report, Status::Fail, "Models", name, "unreadable GGUF -- " + info.parse_error,
-                "apogee models repair " + name);
+                models_repair(name));
         } else {
             add(report, Status::Ok, "Models", name,
                 info.architecture.empty() ? "valid GGUF header"
@@ -919,7 +1005,7 @@ void check_models(CheckReport& report, const CheckInputs& inputs) {
         if (models::config_is_download_record(stored.dir)) {
             add(report, Status::Warn, "Models", name,
                 "damaged by an older pull: its config.json is a download record",
-                "apogee models repair " + name);
+                models_repair(name));
         } else if (const std::optional<models::DraftHead> head =
                        models::snapshot_draft_head(stored.dir)) {
             add(report, Status::Ok, "Models", name,
@@ -940,7 +1026,7 @@ void check_models(CheckReport& report, const CheckInputs& inputs) {
         const models::MlxInfo info = models::read_mlx_info(stored.dir);
         if (!info.complete) {
             add(report, Status::Fail, "Models", name, "MLX model that " + info.problem,
-                "apogee models repair " + name);
+                models_repair(name));
         } else {
             add(report, Status::Ok, "Models", name,
                 (info.model_type.empty() ? std::string{} : info.model_type + ", ") + "MLX, " +
@@ -957,7 +1043,7 @@ void check_models(CheckReport& report, const CheckInputs& inputs) {
         const models::PipelineInfo info = models::read_pipeline_info(stored.dir);
         if (!info.complete) {
             add(report, Status::Fail, "Models", name, "pipeline that " + info.problem,
-                "apogee models repair " + name);
+                models_repair(name));
         } else {
             add(report, Status::Ok, "Models", name,
                 info.class_name + ", " + std::to_string(info.components.size()) +
@@ -974,7 +1060,7 @@ void check_models(CheckReport& report, const CheckInputs& inputs) {
         const models::VoiceInfo info = models::read_voice_info(stored.dir);
         if (!info.complete) {
             add(report, Status::Fail, "Models", name, "voice model that " + info.problem,
-                "apogee models repair " + name);
+                models_repair(name));
         } else {
             add(report, Status::Ok, "Models", name,
                 info.checkpoint + ", " + std::to_string(info.voices.size()) +
@@ -990,7 +1076,7 @@ void check_models(CheckReport& report, const CheckInputs& inputs) {
         add(report, Status::Warn, "Models", "old layout",
             std::to_string(legacy.ggufs.size() + legacy.snapshots.size()) +
                 " model(s) still in the flat layout, which nothing reads any more",
-            "apogee models migrate");
+            harness::printed_program() + " models migrate");
     }
 
     // What an interrupted pull, convert or quantize left: its whole staging
@@ -1007,7 +1093,7 @@ void check_models(CheckReport& report, const CheckInputs& inputs) {
             std::to_string(leftovers.size()) +
                 " staging folder(s) an interrupted pull, convert or quantize left behind, " +
                 format_progress_size(static_cast<std::int64_t>(bytes)),
-            "apogee check --fix");
+            harness::printed_program() + " check --fix");
     }
 
     // The prompt cache (26j): what the saved states take, against the cap
@@ -1026,15 +1112,9 @@ void check_models(CheckReport& report, const CheckInputs& inputs) {
         // The fresh-install criterion in one row: no models is CORRECT.
         // Apogee bundles none and downloads none without being asked.
         add(report, Status::Ok, "Models", "models/",
-            "no models installed -- Apogee bundles none; pull one with 'apogee models pull'");
+            "no models installed -- Apogee bundles none; pull one with '" +
+                harness::printed_program() + " models pull'");
     }
-}
-
-/// `text` as one word of a command a person copies: double-quoted when a
-/// shell would split it or read a backslash as an escape (a Windows path), as
-/// `--adapters` spells a set (53a).
-[[nodiscard]] std::string shell_word(const std::string& text) {
-    return text.find_first_of(" '\"\\") == std::string::npos ? text : "\"" + text + "\"";
 }
 
 /// The door that promotes `run` onto `name` again (53c), as it would run
@@ -1047,7 +1127,10 @@ void check_models(CheckReport& report, const CheckInputs& inputs) {
                                              const training::TrainingStore& store,
                                              const std::string& run, const std::string& name,
                                              bool quantized) {
-    const std::string promote = "apogee train promote " + run + " --as " + name + " --adapter";
+    harness::SuggestedCommand promote{
+        .verbs = {"train", "promote"},
+        .parts = {harness::operand(run), harness::option("--as", name),
+                  harness::option("--adapter")}};
     std::string error;
     const std::optional<training::RunManifest> manifest =
         training::read_manifest(store.run_dir(run), error);
@@ -1056,14 +1139,44 @@ void check_models(CheckReport& report, const CheckInputs& inputs) {
     if (quantized) {
         const bool suite_known = (recorded.has_value() && !recorded->suite.empty()) ||
                                  !inputs.config.training.eval_suite_path.empty();
-        return promote + (suite_known ? "" : " --suite <path|name>");
+        if (!suite_known) {
+            promote.parts.push_back(harness::option_placeholder("--suite", "<path|name>"));
+        }
+        return harness::render(promote);
     }
     const bool hard = training::gate_mode_from_string(
                           inputs.config.training.effective_gate_mode()) == training::GateMode::Hard;
     if (hard && !(recorded.has_value() && recorded->passed)) {
-        return "apogee train eval " + run + " --suite <path|name> --force && " + promote;
+        return harness::render_all(
+            {{.verbs = {"train", "eval"},
+              .parts = {harness::operand(run),
+                        harness::option_placeholder("--suite", "<path|name>"),
+                        harness::option("--force")}},
+             promote},
+            " && ");
     }
-    return promote;
+    return harness::render(promote);
+}
+
+/// The door that adds back the backend a version ledger names (53b, 27c):
+/// an entry of `type` over the active version's `weights`, or for an
+/// adapter version an entry over its base, then the adapter applied -- the
+/// two chained with ` && ` (CLI-M61).
+[[nodiscard]] std::string re_add_door(const std::string& backend, const std::string& type,
+                                      bool adapter, const std::string& weights) {
+    harness::SuggestedCommand add{
+        .verbs = {"config", "add-backend"},
+        .parts = {harness::operand(backend), harness::option("--type", type)}};
+    if (!adapter) {
+        add.parts.push_back(harness::option("--model-path", weights));
+        return harness::render(add);
+    }
+    add.parts.push_back(harness::option_placeholder("--model-path", "<base>"));
+    return harness::render_all(
+        {add,
+         {.verbs = {"config", "set-backend"},
+          .parts = {harness::operand(backend), harness::option("--adapters", weights)}}},
+        " && ");
 }
 
 /// The `Adapters` section (53c): a row for every adapter an entry applies,
@@ -1093,9 +1206,15 @@ void check_adapters(CheckReport& report, const CheckInputs& inputs) {
             .base = base,
             .directories = mlx,
             .hashing = {.memo = inputs.home / "cache" / "weight-hashes.json", .remember = false}};
-        const std::string set_backend = "apogee config set-backend " + name;
-        const std::string pin_all =
-            set_backend + " --adapters " + backends::spell_adapters(backend.adapters);
+        // Each door names `config set-backend` on the entry: renamed first
+        // where the editors refuse its name (CLI-M50).
+        const auto set_backend = [&entry = name](const std::vector<harness::CommandPart>& options) {
+            return set_backend_remedy(entry, options);
+        };
+        const auto with_adapters = [&set_backend](const std::vector<harness::AdapterConfig>& set) {
+            return set_backend({harness::option("--adapters", backends::join_adapters(set))});
+        };
+        const std::string pin_all = with_adapters(backend.adapters);
 
         // The run a promoted version came from (53b's ledger), while its
         // manifest is still there to promote it from again.
@@ -1155,8 +1274,7 @@ void check_adapters(CheckReport& report, const CheckInputs& inputs) {
                 (named.has_filename() ? named : named.parent_path()).filename().string();
             std::vector<harness::AdapterConfig> rest = backend.adapters;
             rest.erase(rest.begin() + static_cast<std::ptrdiff_t>(index));
-            const std::string take_off =
-                set_backend + " --adapters " + backends::spell_adapters(rest) + " to take it off";
+            const std::string take_off = with_adapters(rest) + " to take it off";
             const std::string run = promoted_from(adapter);
             if (!run.empty() && !serving.has_value()) {
                 serving = serving_base(name, backend);
@@ -1178,8 +1296,7 @@ void check_adapters(CheckReport& report, const CheckInputs& inputs) {
                         (mlx ? " -- mlx-lm applies an adapter at the scale its training wrote, "
                                "so an mlx entry's is 1"
                              : " -- a scale is above 0 and at most 2"),
-                    set_backend + " --adapters " + backends::spell_adapters(plain) +
-                        " to apply it at scale 1");
+                    with_adapters(plain) + " to apply it at scale 1");
                 continue;
             }
             switch (backends::adapter_files(adapter, check)) {
@@ -1214,7 +1331,7 @@ void check_adapters(CheckReport& report, const CheckInputs& inputs) {
                 const std::filesystem::path pinned = stored_base(adapter.base_sha256);
                 return pinned.empty()
                            ? std::string{}
-                           : set_backend + " --model-path " + shell_word(pinned.string()) +
+                           : set_backend({harness::option("--model-path", pinned.string())}) +
                                  " to run it over the weights it was pinned to";
             };
             if (backend.model_path.empty()) {
@@ -1304,7 +1421,7 @@ void check_secrets(CheckReport& report, const CheckInputs& inputs) {
     std::error_code code;
     if (!std::filesystem::exists(token, code)) {
         add(report, Status::Ok, "Secrets", label,
-            "not generated yet -- created at the first 'apogee serve'");
+            "not generated yet -- created at the first '" + harness::printed_program() + " serve'");
         return;
     }
     if (!harness::supports_private_modes()) {
@@ -1320,7 +1437,8 @@ void check_secrets(CheckReport& report, const CheckInputs& inputs) {
     if (leaks) {
         add(report, Status::Fail, "Secrets", label,
             "is readable by other users, and it is the /v1/admin bearer",
-            "chmod 600 '" + token.string() + "'   (or: apogee check --fix)");
+            chmod_command("600", token.string()) + "   (or: " + harness::printed_program() +
+                " check --fix)");
         return;
     }
     add(report, Status::Ok, "Secrets", label, "present, private (0600)");
@@ -1335,7 +1453,8 @@ void check_credential_store(CheckReport& report, const CheckInputs& inputs) {
     const std::string label = "Credential store";
     std::error_code code;
     if (!std::filesystem::exists(file, code)) {
-        add(report, Status::Ok, "Secrets", label, "none -- 'apogee auth add' creates it");
+        add(report, Status::Ok, "Secrets", label,
+            "none -- '" + harness::printed_program() + " auth add' creates it");
         return;
     }
     if (!harness::supports_private_modes()) {
@@ -1351,7 +1470,8 @@ void check_credential_store(CheckReport& report, const CheckInputs& inputs) {
     if (leaks) {
         add(report, Status::Fail, "Secrets", label,
             "is readable by other users, and it holds provider API keys",
-            "chmod 600 '" + file.string() + "'   (or: apogee check --fix)");
+            chmod_command("600", file.string()) + "   (or: " + harness::printed_program() +
+                " check --fix)");
         return;
     }
     const secrets::CredentialStore store{file};
@@ -1426,9 +1546,13 @@ void check_tools(CheckReport& report, const CheckInputs& inputs) {
         if (harness::canonical_host(host).has_value()) {
             add(report, Status::Ok, "Tools", "allowed_hosts", host);
         } else {
+            // The verb removes the entry as written (CLI-M40); `--fix` never
+            // does, since rewriting a pasted URL to its host would widen the
+            // gate unasked.
             add(report, Status::Warn, "Tools", "allowed_hosts",
                 "'" + host + "' is not a host name, so it allows nothing",
-                "write the host alone, e.g. docs.python.org, not a URL or a pattern");
+                harness::render({.verbs = {"config", "delete-allowed-host"},
+                                 .parts = {harness::operand(host)}}));
         }
     }
 
@@ -1488,9 +1612,8 @@ void check_tools(CheckReport& report, const CheckInputs& inputs) {
 /// A seeded driver an earlier Apogee wrote and nobody edited (27c): it runs,
 /// but as that Apogee shipped it, and the fix replaces it in place.
 [[nodiscard]] std::string stale_script_detail(const std::string& script) {
-    return script +
-           " is an earlier Apogee's copy, unedited -- 'apogee check --fix' brings it up to this "
-           "build's";
+    return script + " is an earlier Apogee's copy, unedited -- '" + harness::printed_program() +
+           " check --fix' brings it up to this build's";
 }
 
 /// The code-execution server (47b): the seeded script against the shipped
@@ -1507,11 +1630,11 @@ void check_code_exec(CheckReport& report, const CheckInputs& inputs) {
         case harness::SeededScript::Missing:
             add(report, Status::Warn, "MCP", "code-exec",
                 script + " is missing from " + registration.script.parent_path().string(),
-                "apogee check --fix");
+                harness::printed_program() + " check --fix");
             return;
         case harness::SeededScript::Stale:
             add(report, Status::Warn, "MCP", "code-exec", stale_script_detail(script),
-                "apogee check --fix");
+                harness::printed_program() + " check --fix");
             return;
         case harness::SeededScript::Edited:
         case harness::SeededScript::Current:
@@ -1530,7 +1653,8 @@ void check_code_exec(CheckReport& report, const CheckInputs& inputs) {
     }
     if (registration.interpreter.empty()) {
         add(report, Status::Skipped, "MCP", "code-exec",
-            copy + "; not registered, and " + registration.missing, "apogee train setup");
+            copy + "; not registered, and " + registration.missing,
+            harness::printed_program() + " train setup");
         return;
     }
     add(report, Status::Skipped, "MCP", "code-exec",
@@ -1552,8 +1676,7 @@ void check_mcp(CheckReport& report, const CheckInputs& inputs) {
         }
         if (server.command.empty()) {
             add(report, Status::Warn, "MCP", label, "no command set",
-                "set mcp_servers." + name + ".command, or: apogee config delete-mcp-server " +
-                    name);
+                "set mcp_servers." + name + ".command, or: " + delete_mcp_server(name));
             continue;
         }
         const bool bare = server.command.find('/') == std::string::npos &&
@@ -1562,7 +1685,7 @@ void check_mcp(CheckReport& report, const CheckInputs& inputs) {
             if (platform::find_on_path(server.command).empty()) {
                 add(report, Status::Fail, "MCP", label,
                     "command not found on PATH: " + server.command,
-                    "install it, or: apogee config delete-mcp-server " + name);
+                    "install it, or: " + delete_mcp_server(name));
             } else {
                 add(report, Status::Ok, "MCP", label, server.command + " (on PATH)");
             }
@@ -1571,7 +1694,7 @@ void check_mcp(CheckReport& report, const CheckInputs& inputs) {
         const std::filesystem::path command{server.command};
         if (!std::filesystem::exists(command, code)) {
             add(report, Status::Fail, "MCP", label, "command not found: " + server.command,
-                "apogee config delete-mcp-server " + name);
+                delete_mcp_server(name));
             continue;
         }
         if (harness::supports_private_modes()) {
@@ -1579,7 +1702,8 @@ void check_mcp(CheckReport& report, const CheckInputs& inputs) {
                 std::filesystem::status(command, code).permissions();
             if ((mode & std::filesystem::perms::owner_exec) == std::filesystem::perms::none) {
                 add(report, Status::Warn, "MCP", label, server.command + " is not executable",
-                    "chmod +x '" + server.command + "'   (or: apogee check --fix)");
+                    chmod_command("+x", server.command) + "   (or: " + harness::printed_program() +
+                        " check --fix)");
                 continue;
             }
         }
@@ -1657,8 +1781,8 @@ void check_xcode(CheckReport& report, const CheckInputs& inputs) {
                                            : operations::registered_xcode_server(inputs.config);
         row(Status::Ok, "mcpbridge",
             (registered.empty()
-                 ? std::string{"Xcode's tools for Apogee's agents: apogee mcp create xcode --from "
-                               "xcode"}
+                 ? std::string{"Xcode's tools for Apogee's agents: " + harness::printed_program() +
+                               " mcp create xcode --from xcode"}
                  : "Xcode's tools for Apogee's agents: registered as '" + registered + "'") +
                 " -- they answer while Xcode runs with the project open and its Settings › "
                 "Intelligence › Model Context Protocol › \"Allow External Agents to Use Xcode "
@@ -1674,8 +1798,8 @@ void check_xcode(CheckReport& report, const CheckInputs& inputs) {
     if (agents) {
         row(Status::Ok, "acp agents",
             "Xcode " + facts->version + " hosts ACP agents -- add Apogee in " +
-                std::string{operations::kAcpRegistrationWhere} +
-                ": apogee acp registration prints the fields");
+                std::string{operations::kAcpRegistrationWhere} + ": " + harness::printed_program() +
+                " acp registration prints the fields");
     } else {
         row(Status::Skipped, "acp agents",
             xcode + " hosts no ACP agents -- Apogee as Xcode's agent needs Xcode " +
@@ -1704,7 +1828,8 @@ void check_agents(CheckReport& report, const CheckInputs& inputs) {
                 // Not a failure: the compiled-in text runs meanwhile. But an
                 // edit made to a file that is not there goes nowhere.
                 add(report, Status::Warn, "Agents", "bundled: " + relative,
-                    "not seeded -- the compiled-in text is used until it is", "apogee check --fix");
+                    "not seeded -- the compiled-in text is used until it is",
+                    harness::printed_program() + " check --fix");
             }
         }
     }
@@ -1715,14 +1840,16 @@ void check_agents(CheckReport& report, const CheckInputs& inputs) {
         for (const std::filesystem::path& file : scaffold::agent_files(inputs.config_path, agent)) {
             if (!std::filesystem::exists(file, code)) {
                 add(report, Status::Fail, "Agents", label, "file missing: " + file.string(),
-                    "apogee agents create " + name + " --force   (or fix agents." + name +
-                        ".prompts / .schemas)");
+                    harness::render(
+                        {.verbs = {"agents", "create"},
+                         .parts = {harness::operand(name), harness::option("--force")}}) +
+                        "   (or fix agents." + name + ".prompts / .schemas)");
                 clean = false;
             }
         }
         if (agent.prompts.empty()) {
             add(report, Status::Warn, "Agents", label, "no prompts: the agent has no persona",
-                "apogee agents edit " + name);
+                agents_edit(name));
             clean = false;
         }
         const std::filesystem::path home = harness::home_for_config(inputs.config_path);
@@ -1737,7 +1864,7 @@ void check_agents(CheckReport& report, const CheckInputs& inputs) {
             const nlohmann::json parsed = nlohmann::json::parse(buffer.str(), nullptr, false);
             if (parsed.is_discarded() || !parsed.is_object()) {
                 add(report, Status::Fail, "Agents", label,
-                    "schema is not a JSON object: " + path.string(), "apogee agents edit " + name);
+                    "schema is not a JSON object: " + path.string(), agents_edit(name));
                 clean = false;
                 continue;
             }
@@ -1746,29 +1873,44 @@ void check_agents(CheckReport& report, const CheckInputs& inputs) {
                 add(report, Status::Fail, "Agents", label,
                     "schema is not a valid draft-07 JSON Schema: " + path.string() + " -- " +
                         valid.errors.front(),
-                    "apogee agents edit " + name);
+                    agents_edit(name));
                 clean = false;
             }
         }
         if (!agent.model.empty() && !names_a_configured_backend(config, agent.model)) {
             add(report, Status::Fail, "Agents", label,
                 "model '" + agent.model + "' is not a configured backend",
-                "apogee config add-backend " + agent.model + " --type <type>   (or change agents." +
-                    name + ".model)");
+                harness::render({.verbs = {"config", "add-backend"},
+                                 .parts = {harness::operand(agent.model),
+                                           harness::option_placeholder("--type", "<type>")}}) +
+                    "   (or change agents." + name + ".model)");
             clean = false;
         }
-        if (!agent.collection.empty() &&
-            !std::filesystem::exists(collection_path(agent.collection), code)) {
+        if (const std::string refused = harness::collection_read_error(agent.collection);
+            !agent.collection.empty() && !refused.empty()) {
+            // A path, never a name (CLI-M45): every run of the agent refuses
+            // it, and no path is built from it here.
+            add(report, Status::Fail, "Agents", label,
+                "collection: " + refused + " -- every run of the agent is refused",
+                "edit agents." + name + ".collection in " + inputs.config_path.string() +
+                    " to a collection's name, as '" + harness::printed_program() +
+                    " embed list' shows it");
+            clean = false;
+        } else if (!agent.collection.empty() &&
+                   !std::filesystem::exists(collection_path(agent.collection), code)) {
             add(report, Status::Warn, "Agents", label,
                 "collection '" + agent.collection + "' does not exist; the agent runs without it",
-                "apogee embed ingest " + agent.collection + " <path>");
+                harness::render({.verbs = {"embed", "ingest"},
+                                 .parts = {harness::operand(agent.collection),
+                                           harness::placeholder("<path>")}}));
             clean = false;
         }
         for (const std::string& server : agent.mcp) {
             if (config.find_mcp_server(server) == nullptr) {
                 add(report, Status::Warn, "Agents", label,
                     "mcp server '" + server + "' is not configured; it is skipped",
-                    "apogee mcp create " + server);
+                    harness::render(
+                        {.verbs = {"mcp", "create"}, .parts = {harness::operand(server)}}));
                 clean = false;
             }
         }
@@ -1796,7 +1938,7 @@ void check_knowledge(CheckReport& report, const CheckInputs& inputs) {
     const std::string label = "collection: " + db;
     if (!std::filesystem::exists(collection, code)) {
         add(report, Status::Ok, "Knowledge", label,
-            "no records yet -- 'apogee knowledge capture' creates it");
+            "no records yet -- '" + harness::printed_program() + " knowledge capture' creates it");
     } else {
         try {
             const knowledge::Store store{collection, {}};
@@ -1838,7 +1980,8 @@ void check_knowledge(CheckReport& report, const CheckInputs& inputs) {
     if (leaks) {
         add(report, Status::Fail, "Knowledge", archive,
             "is readable by other users, and it holds raw conversations",
-            "chmod 700 '" + raw.string() + "'   (or: apogee check --fix)");
+            chmod_command("700", raw.string()) + "   (or: " + harness::printed_program() +
+                " check --fix)");
         return;
     }
     std::size_t files = 0;
@@ -1901,8 +2044,8 @@ void check_media_readers(CheckReport& report, const CheckInputs& inputs, bool de
     const std::string no_ffmpeg = decoder ? "" : " -- but ffmpeg is not installed";
 
     std::string images = describer.empty()
-                             ? "nothing here reads them -- set a vision model with 'apogee config "
-                               "set-default-vision'"
+                             ? "nothing here reads them -- set a vision model with '" +
+                                   harness::printed_program() + " config set-default-vision'"
                              : "described by " + describer;
     if (sees) {
         images = chat + " sees them as they are; " + images;
@@ -1910,8 +2053,8 @@ void check_media_readers(CheckReport& report, const CheckInputs& inputs, bool de
     add(report, Status::Ok, "Attachments", "images", images);
 
     std::string audio = transcriber.empty()
-                            ? "nothing here hears it -- set a transcription model with 'apogee "
-                              "config set-default-transcription'"
+                            ? "nothing here hears it -- set a transcription model with '" +
+                                  harness::printed_program() + " config set-default-transcription'"
                             : "transcribed by " + transcriber;
     if (hears) {
         audio = chat + " hears up to a minute as it is; " + audio;
@@ -1998,10 +2141,15 @@ void check_memory(CheckReport& report, const CheckInputs& inputs) {
         std::filesystem::perms::none) {
         add(report, Status::Fail, "Memory", "recall",
             "the summaries' index is readable by others: " + index.string(),
-            "chmod 600 " + index.string());
+            chmod_command("600", index.string()));
         return;
     }
     add(report, Status::Ok, "Memory", "recall", counted + " -- private" + off);
+}
+
+/// `apogee graph build <name>`, by the one renderer (CLI-M48).
+[[nodiscard]] std::string graph_build_command(const std::string& name) {
+    return harness::render({.verbs = {"graph", "build"}, .parts = {harness::operand(name)}});
 }
 
 /// The `Graph` section: every collection whose `graph:` block says anything
@@ -2035,9 +2183,11 @@ void check_graphs(CheckReport& report, const CheckInputs& inputs) {
         if (!std::filesystem::exists(db, code)) {
             add(report, graph.enabled ? Status::Warn : Status::Ok, "Graph", label,
                 detail + "; no collection on disk yet",
-                graph.enabled
-                    ? "apogee embed ingest ... --db " + name + ", then apogee graph build " + name
-                    : std::string{});
+                graph.enabled ? harness::render({.verbs = {"embed", "ingest"},
+                                                 .parts = {harness::placeholder("..."),
+                                                           harness::option("--db", name)}}) +
+                                    ", then " + graph_build_command(name)
+                              : std::string{});
             continue;
         }
         try {
@@ -2046,7 +2196,7 @@ void check_graphs(CheckReport& report, const CheckInputs& inputs) {
             if (!stats.built()) {
                 add(report, graph.enabled ? Status::Warn : Status::Ok, "Graph", label,
                     detail + "; not built",
-                    graph.enabled ? "apogee graph build " + name : std::string{});
+                    graph.enabled ? graph_build_command(name) : std::string{});
                 continue;
             }
             detail += "; built: " + std::to_string(stats.nodes) + " node(s), " +
@@ -2069,18 +2219,32 @@ void check_graphs(CheckReport& report, const CheckInputs& inputs) {
     // config.
     for (const auto& [name, graph] : inputs.config.graphs) {
         const std::string label = "named graph: " + name;
+        // A name written as a path (CLI-M45): no graph is read from it, and
+        // no path is built from it here.
+        if (harness::name_leaves_folder(name)) {
+            add(report, Status::Fail, "Graph", label,
+                "'" + name + "' is not a plain graph name -- no graph is read from it",
+                "rename the graphs: entry in " + inputs.config_path.string() + " to a plain name");
+            continue;
+        }
         const std::filesystem::path collection_db = inputs.home / "embeddings" / (name + ".db");
         if (inputs.config.find_embedding(name) != nullptr ||
             std::filesystem::exists(collection_db, code)) {
             add(report, Status::Fail, "Graph", label,
                 "collides with a collection name -- the collection's own graph becomes "
                 "unreachable",
-                "rename the graph: apogee config delete-graph " + name + ", then add-graph");
+                "rename the graph: " +
+                    harness::render(
+                        {.verbs = {"config", "delete-graph"}, .parts = {harness::operand(name)}}) +
+                    ", then add-graph");
             continue;
         }
         if (graph.collections.empty() && graph.sources.empty()) {
             add(report, Status::Fail, "Graph", label, "no member collections or source trees",
-                "apogee config add-graph " + name + " --collections <a,b> --force");
+                harness::render({.verbs = {"config", "add-graph"},
+                                 .parts = {harness::operand(name),
+                                           harness::option_placeholder("--collections", "<a,b>"),
+                                           harness::option("--force")}}));
             continue;
         }
         // Source trees (27k): each a directory, every language vendored.
@@ -2115,13 +2279,25 @@ void check_graphs(CheckReport& report, const CheckInputs& inputs) {
         }
         bool members_ok = true;
         for (const std::string& member : graph.collections) {
+            if (const std::string refused = harness::collection_read_error(member);
+                !refused.empty()) {
+                // A path, never a name (CLI-M45): never opened as a member.
+                add(report, Status::Fail, "Graph", label,
+                    "member collection: " + refused + " -- it is never read",
+                    "edit graphs." + name + ".collections in " + inputs.config_path.string() +
+                        " to collections' names");
+                members_ok = false;
+                continue;
+            }
             const std::filesystem::path member_db = inputs.home / "embeddings" / (member + ".db");
             if (inputs.config.find_embedding(member) == nullptr &&
                 !std::filesystem::exists(member_db, code)) {
                 add(report, Status::Fail, "Graph", label,
                     "member collection '" + member + "' does not exist",
-                    "apogee embed ingest " + member +
-                        " <path>, or remove it from the graph's collections");
+                    harness::render(
+                        {.verbs = {"embed", "ingest"},
+                         .parts = {harness::operand(member), harness::placeholder("<path>")}}) +
+                        ", or remove it from the graph's collections");
                 members_ok = false;
             }
         }
@@ -2152,7 +2328,7 @@ void check_graphs(CheckReport& report, const CheckInputs& inputs) {
             add(report, Status::Ok, "Graph", label, detail + "; built");
         } else {
             add(report, Status::Ok, "Graph", label, detail + "; not yet built",
-                "apogee graph build " + name);
+                graph_build_command(name));
         }
     }
 }
@@ -2161,10 +2337,13 @@ void check_graphs(CheckReport& report, const CheckInputs& inputs) {
 /// rule): one its Python cannot take names the rebuild that can.
 [[nodiscard]] std::string setup_remedy(training::RequirementSet set,
                                        const training::PythonVersion& on) {
-    const std::string name{training::to_string(set)};
-    return on.known() && !training::python_range(set).contains(on)
-               ? "apogee train setup --rebuild --with " + name
-               : "apogee train setup --with " + name;
+    harness::SuggestedCommand setup{.verbs = {"train", "setup"}};
+    if (on.known() && !training::python_range(set).contains(on)) {
+        setup.parts.push_back(harness::option("--rebuild"));
+    }
+    setup.parts.push_back(
+        harness::option("--with", std::string{training::to_string(set)}, /*greedy=*/true));
+    return harness::render(setup);
 }
 
 /// One MLX set's row, once its package is there (M23).
@@ -2310,12 +2489,12 @@ void check_mlx(CheckReport& report, const CheckInputs& inputs) {
             "mlx-vlm is not installed in " + host.venv.string() + ", so " + sighted +
                 " cannot read images as they are -- the vision role describes them instead, "
                 "when one is set",
-            std::string{backends::kMlxVisionRemedy});
+            backends::mlx_vision_remedy());
     } else {
         add(report, Status::Skipped, "MLX", "vision",
             "not set up -- only an MLX vision model needs it (mlx-vlm is not installed in " +
                 host.venv.string() + ")",
-            std::string{backends::kMlxVisionRemedy});
+            backends::mlx_vision_remedy());
     }
 
     // The embedding dependency (53h): mlx-embeddings, which only an MLX
@@ -2339,13 +2518,13 @@ void check_mlx(CheckReport& report, const CheckInputs& inputs) {
         add(report, Status::Warn, "MLX", "embeddings",
             "mlx-embeddings is not installed in " + host.venv.string() + ", so " + embedders +
                 " cannot embed",
-            std::string{backends::kMlxEmbeddingsRemedy});
+            backends::mlx_embeddings_remedy());
     } else {
         add(report, Status::Skipped, "MLX", "embeddings",
             "not set up -- only an MLX embedding model needs it (mlx-embeddings is not installed "
             "in " +
                 host.venv.string() + ")",
-            std::string{backends::kMlxEmbeddingsRemedy});
+            backends::mlx_embeddings_remedy());
     }
 
     // The opt-in sets (M23): mlx-video, built from its pinned commit (53k),
@@ -2394,20 +2573,21 @@ void check_mlx(CheckReport& report, const CheckInputs& inputs) {
             case harness::SeededScript::Missing:
                 add(report, Status::Warn, "MLX", label,
                     script + " is missing from " + file.parent_path().string(),
-                    "apogee check --fix");
+                    harness::printed_program() + " check --fix");
                 break;
             case harness::SeededScript::Current:
                 add(report, Status::Ok, "MLX", label, script + " matches the shipped copy");
                 break;
             case harness::SeededScript::Stale:
                 add(report, Status::Warn, "MLX", label, stale_script_detail(script),
-                    "apogee check --fix");
+                    harness::printed_program() + " check --fix");
                 break;
             case harness::SeededScript::Edited:
                 add(report, Status::Warn, "MLX", label,
                     script +
                         " differs from the shipped copy -- your edit is kept and runs; delete the "
-                        "file and run 'apogee check --fix' to restore the shipped one");
+                        "file and run '" +
+                        harness::printed_program() + " check --fix' to restore the shipped one");
                 break;
         }
     }
@@ -2544,20 +2724,21 @@ void check_video(CheckReport& report, const CheckInputs& inputs) {
             case harness::SeededScript::Missing:
                 add(report, Status::Warn, "Video", label,
                     script + " is missing from " + file.parent_path().string(),
-                    "apogee check --fix");
+                    harness::printed_program() + " check --fix");
                 break;
             case harness::SeededScript::Current:
                 add(report, Status::Ok, "Video", label, script + " matches the shipped copy");
                 break;
             case harness::SeededScript::Stale:
                 add(report, Status::Warn, "Video", label, stale_script_detail(script),
-                    "apogee check --fix");
+                    harness::printed_program() + " check --fix");
                 break;
             case harness::SeededScript::Edited:
                 add(report, Status::Warn, "Video", label,
                     script +
                         " differs from the shipped copy -- your edit is kept and runs; delete the "
-                        "file and run 'apogee check --fix' to restore the shipped one");
+                        "file and run '" +
+                        harness::printed_program() + " check --fix' to restore the shipped one");
                 break;
         }
     }
@@ -2581,11 +2762,11 @@ void check_training(CheckReport& report, const CheckInputs& inputs) {
         add(report, Status::Skipped, "Training", "python env",
             "not set up -- only 'datasets prepare' and the trainers need it (never the system "
             "Python)",
-            "apogee train setup");
+            harness::printed_program() + " train setup");
     } else if (!status.error.empty()) {
         add(report, Status::Warn, "Training", "python env",
             "exists at " + env.dir().string() + " but its record is unreadable: " + status.error,
-            "apogee train setup");
+            harness::printed_program() + " train setup");
     } else {
         std::string sets;
         for (const std::string& set : status.sets) {
@@ -2608,19 +2789,22 @@ void check_training(CheckReport& report, const CheckInputs& inputs) {
                 // A warning, not a failure: a fresh install passes, and the
                 // remedy is the doctor's own repair.
                 add(report, Status::Warn, "Training", label,
-                    "missing from " + path.parent_path().string(), "apogee check --fix");
+                    "missing from " + path.parent_path().string(),
+                    harness::printed_program() + " check --fix");
                 break;
             case harness::SeededScript::Current:
                 add(report, Status::Ok, "Training", label, "matches the shipped copy");
                 break;
             case harness::SeededScript::Stale:
                 add(report, Status::Warn, "Training", label,
-                    stale_script_detail(std::string{script.name}), "apogee check --fix");
+                    stale_script_detail(std::string{script.name}),
+                    harness::printed_program() + " check --fix");
                 break;
             case harness::SeededScript::Edited:
                 add(report, Status::Warn, "Training", label,
                     "differs from the shipped copy -- your edit is kept and runs; delete the file "
-                    "and run 'apogee check --fix' to restore the shipped one");
+                    "and run '" +
+                        harness::printed_program() + " check --fix' to restore the shipped one");
                 break;
         }
     }
@@ -2634,7 +2818,7 @@ void check_training(CheckReport& report, const CheckInputs& inputs) {
         if (!std::filesystem::is_directory(converter, code)) {
             add(report, Status::Warn, "Training", "converter",
                 "convert_hf_to_gguf.py is not seeded under " + converter.string(),
-                "apogee check --fix");
+                harness::printed_program() + " check --fix");
         } else if (const harness::ConverterTreeState tree =
                        harness::inspect_converter_tree(converter);
                    tree.current()) {
@@ -2652,11 +2836,12 @@ void check_training(CheckReport& report, const CheckInputs& inputs) {
                                 : std::to_string(tree.missing) + " of the vendored converter's " +
                                       std::to_string(files) + " files are missing") +
                     " under " + converter.string(),
-                "apogee check --fix");
+                harness::printed_program() + " check --fix");
         } else {
             add(report, Status::Warn, "Training", "converter",
                 "differs from the vendored copy under " + converter.string() +
-                    " -- delete the directory and run 'apogee check --fix' to restore it");
+                    " -- delete the directory and run '" + harness::printed_program() +
+                    " check --fix' to restore it");
         }
     }
 
@@ -2680,7 +2865,8 @@ void check_training(CheckReport& report, const CheckInputs& inputs) {
             } else {
                 add(report, Status::Warn, "Training", "trainer",
                     choice.name + " fits this host, but its requirement set is not installed",
-                    "apogee train setup --trainer " + choice.name);
+                    harness::render({.verbs = {"train", "setup"},
+                                     .parts = {harness::option("--trainer", choice.name)}}));
             }
         }
         if (status.has(training::RequirementSet::Convert)) {
@@ -2689,14 +2875,15 @@ void check_training(CheckReport& report, const CheckInputs& inputs) {
         } else {
             add(report, Status::Warn, "Training", "convert set",
                 "not installed -- 'train promote' needs it to convert to GGUF",
-                "apogee train setup --with convert");
+                harness::printed_program() + " train setup --with convert");
         }
     }
 
     const std::vector<training::KitSummary> kits = training::list_kits(training / "kits");
     if (kits.empty()) {
         add(report, Status::Warn, "Training", "kits",
-            "none installed under " + (training / "kits").string(), "apogee check --fix");
+            "none installed under " + (training / "kits").string(),
+            harness::printed_program() + " check --fix");
     }
     for (const training::KitSummary& kit : kits) {
         const std::string label = "kit: " + kit.name;
@@ -2726,7 +2913,9 @@ void check_training(CheckReport& report, const CheckInputs& inputs) {
             add(report, Status::Warn, "Training", label,
                 "the ledger names active version " + std::to_string(ledger.active_version) +
                     ", which it does not hold",
-                "apogee train promote <run> --as " + ledger.backend);
+                harness::render({.verbs = {"train", "promote"},
+                                 .parts = {harness::placeholder("<run>"),
+                                           harness::option("--as", ledger.backend)}}));
             continue;
         }
         const bool there = active->mlx()
@@ -2739,7 +2928,7 @@ void check_training(CheckReport& report, const CheckInputs& inputs) {
             add(report, Status::Warn, "Training", label,
                 "active v" + std::to_string(active->version) + " names " + kind +
                     " that is not there: " + active->weights(),
-                "apogee train rollback " + ledger.backend + ", or promote again");
+                rollback_door(ledger.backend) + ", or promote again");
             continue;
         }
         const harness::BackendConfig* backend = inputs.config.find_backend(ledger.backend);
@@ -2747,12 +2936,8 @@ void check_training(CheckReport& report, const CheckInputs& inputs) {
             add(report, Status::Warn, "Training", label,
                 "active v" + std::to_string(active->version) +
                     " exists, but no backend of that name is configured",
-                "apogee config add-backend " + ledger.backend + " --type " +
-                    (active->mlx() ? "mlx" : "llamacpp") +
-                    (active->adapter() ? " --model-path <base> && apogee config set-backend " +
-                                             ledger.backend + " --adapters "
-                                       : std::string{" --model-path "}) +
-                    active->weights());
+                re_add_door(ledger.backend, active->mlx() ? "mlx" : "llamacpp", active->adapter(),
+                            active->weights()));
             continue;
         }
         if (active->adapter()) {
@@ -2766,7 +2951,7 @@ void check_training(CheckReport& report, const CheckInputs& inputs) {
                 add(report, Status::Warn, "Training", label,
                     "the ledger says v" + std::to_string(active->version) + " (" +
                         active->weights() + ") but the backend's adapters do not name it",
-                    "apogee train rollback " + ledger.backend + ", or promote again");
+                    rollback_door(ledger.backend) + ", or promote again");
                 continue;
             }
             add(report, Status::Ok, "Training", label,
@@ -2778,7 +2963,7 @@ void check_training(CheckReport& report, const CheckInputs& inputs) {
             add(report, Status::Warn, "Training", label,
                 "the ledger says v" + std::to_string(active->version) + " (" + active->weights() +
                     ") but the backend's model_path is " + backend->model_path,
-                "apogee train rollback " + ledger.backend + ", or promote again");
+                rollback_door(ledger.backend) + ", or promote again");
             continue;
         }
         add(report, Status::Ok, "Training", label,
@@ -2815,11 +3000,11 @@ void check_training(CheckReport& report, const CheckInputs& inputs) {
             problems.push_back("student '" + spec.student + "': " + student.error);
         }
         for (const harness::PipelineStageSpec& stage : spec.stages) {
-            const std::filesystem::path given{stage.dataset};
-            const bool found = std::filesystem::is_regular_file(given, code) ||
-                               std::filesystem::is_regular_file(
-                                   training / "datasets" / (stage.dataset + ".jsonl"), code);
-            if (!found) {
+            // The lookup a run makes (CLI-M55): a path, else a name by the
+            // read rule, so a stage that climbs out of the folder is never
+            // found there.
+            std::string unresolved;
+            if (resolve_dataset(training / "datasets", stage.dataset, unresolved).empty()) {
                 problems.push_back("stage '" + stage.name + "' names dataset '" + stage.dataset +
                                    "', which is neither a file nor under training/datasets/");
             }
@@ -2834,7 +3019,8 @@ void check_training(CheckReport& report, const CheckInputs& inputs) {
             detail += (detail.empty() ? "" : "; ") + problem;
         }
         add(report, Status::Warn, "Training", label, detail,
-            "apogee models pull <owner>/<repo> --safetensors, or apogee datasets list");
+            harness::printed_program() + " models pull <owner>/<repo> --safetensors, or " +
+                harness::printed_program() + " datasets list");
     }
 
     // The cycle: what it names must exist, a halted loop is reported with
@@ -2888,7 +3074,7 @@ void check_training(CheckReport& report, const CheckInputs& inputs) {
             add(report, Status::Warn, "Training", "cycle history",
                 "the cycle is HALTED: " + history.halt_reason + " (" +
                     std::to_string(history.consecutive_fails) + " consecutive failure(s))",
-                "apogee train cycle resume");
+                harness::printed_program() + " train cycle resume");
         } else {
             add(report, Status::Ok, "Training", "cycle history",
                 std::to_string(history.total_runs) + " run(s), " +
@@ -2905,9 +3091,8 @@ void check_training(CheckReport& report, const CheckInputs& inputs) {
     if (lock.stale()) {
         add(report, Status::Warn, "Training", "cycle lock",
             "stopped -- " + std::string{training::kLockFileName} + " is left by process " +
-                std::to_string(lock.pid) +
-                ", which is not running; every 'apogee train cycle run' refuses until it is "
-                "removed",
+                std::to_string(lock.pid) + ", which is not running; every '" +
+                harness::printed_program() + " train cycle run' refuses until it is removed",
             "remove " + lock.path.string() + " to run again");
     }
 }
@@ -3254,6 +3439,17 @@ void read_config_state(CheckInputs& state) {
         const std::string content = harness::read_config_file(state.config_path);
         state.config = harness::parse_config(content, state.config_path.string());
         state.config_legacy = !harness::jsonc::looks_like_jsonc(content);
+        if (state.config_legacy) {
+            // The migration tried on the text read, pure: what `config
+            // migrate` would refuse is said now, not promised away (CLI-M47).
+            try {
+                (void)harness::migrate_config_text(content);
+            } catch (const std::runtime_error& e) {
+                // Whatever stops it -- its refusals are ConfigErrors -- is
+                // what the run would print.
+                state.config_migrate_refusal = e.what();
+            }
+        }
         state.config_missing_options = harness::missing_template_options(content);
     } catch (const harness::ConfigError& e) {
         state.config_error = e.what();

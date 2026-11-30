@@ -4,11 +4,15 @@
 // lacked is said under it.
 import type { ApogeeToolsState } from '../../../types'
 import type { CheckReport } from '../../data/documents/check'
+import type { GraphList, GraphRow } from '../../data/documents/graphs'
+import type { KnowledgeAnswer, KnowledgeRecord } from '../../data/documents/knowledge'
 import type { ModelsList } from '../../data/documents/models'
 import type { TrainStatus } from '../../data/documents/training'
+import { isOlderBinary } from '../../business/client/client'
 import type { FoundBinary, Read } from '../../business/client/client'
-import { USAGE } from '../../business/commands/plan'
+import { GRAPH_AND_KNOWLEDGE_READS_SINCE, USAGE } from '../../business/commands/plan'
 import type { ReadDone } from '../../business/commands/reads'
+import { DEV_INSTALL_LINE, INSTALL_LINE } from '../../infrastructure/discovery/discovery'
 
 /** The set, one line a word, as `/apogee` with nothing after it lists it. */
 export function usageText(): string {
@@ -42,14 +46,115 @@ export function toolsText(tools: ApogeeToolsState): string {
   return `${served}\n${complete}`
 }
 
-/** A read of the set, done: its document formatted, or the command and why it gave none. */
-export function readText(done: ReadDone, shown: string): string {
+/**
+ * A read of the set, done: its document formatted, or the command and why it
+ * gave none -- for the graph and knowledge reads on a binary that predates
+ * them, that it is too old and how to update it.
+ */
+export function readText(done: ReadDone, binary: FoundBinary, shown: string): string {
   if (done.document.kind === 'failed') {
-    return failureText(shown, done.document)
-  }
-  const body = done.read === 'check' ? checkText(done.document.value) : done.read === 'models' ? modelsText(done.document.value) : trainText(done.document.value)
+    const older = done.read === 'graphs' ? GRAPHS_OLDER : done.read === 'knowledge' ? QUERY_OLDER : undefined
 
-  return withMissing(body, done.document.missing)
+    return older !== undefined && isOlderBinary(done.document) ? olderBinaryText(binary, older) : failureText(shown, done.document)
+  }
+
+  return withMissing(bodyOf(done), done.document.missing)
+}
+
+function bodyOf(done: ReadDone): string {
+  if (done.document.kind === 'failed') return ''
+  if (done.read === 'check') return checkText(done.document.value)
+  if (done.read === 'models') return modelsText(done.document.value)
+  if (done.read === 'graphs') return graphsText(done.document.value)
+  if (done.read === 'knowledge') return knowledgeText(done.question, done.document.value)
+
+  return trainText(done.document.value)
+}
+
+/** A read a binary can be too old for: what it does, its words, and the release they came with where that is known. */
+export type OlderRead = { doing: string; words: string; since?: string }
+
+/** `graph list`, the CLI's 58b. */
+export const GRAPHS_OLDER: OlderRead = { doing: 'list graphs', words: 'graph list --output-format json', since: GRAPH_AND_KNOWLEDGE_READS_SINCE }
+
+/** `knowledge query`'s document, the CLI's 58b. */
+export const QUERY_OLDER: OlderRead = { doing: 'answer from the knowledge records', words: 'knowledge query --output-format json', since: GRAPH_AND_KNOWLEDGE_READS_SINCE }
+
+/** `knowledge list`'s document, far older than 58b (37c), named without a release. */
+export const RECORDS_OLDER: OlderRead = { doing: 'list the knowledge records', words: 'knowledge list --output-format json' }
+
+/** A binary that refused a read's words: too old for it, and how to update it. */
+export function olderBinaryText(binary: FoundBinary, older: OlderRead): string {
+  const why = older.since === undefined ? `this binary refused ${older.words}` : `${older.words} came with Apogee ${older.since}, and this binary refused it`
+
+  return `Apogee ${binary.version} at ${binary.path} is too old to ${older.doing}: ${why}. Update it with: ${updateLine(binary)}`
+}
+
+/**
+ * How to update the binary: its channel's install, as it reported the channel
+ * (else the place it was found at). The release channel's is the README's
+ * one-liner, never `apogee update`, which a binary this old does not have.
+ */
+export function updateLine(binary: FoundBinary): string {
+  const channel = binary.channel ?? (binary.source === 'dev' || binary.source === 'test' ? binary.source : 'release')
+  if (channel === 'dev') return DEV_INSTALL_LINE
+  if (channel === 'test') return 'make -C lib/src/cli install MODE=test'
+
+  return INSTALL_LINE
+}
+
+/** `graph list`, one graph a line: every graph, with its kind and size. */
+function graphsText(list: GraphList): string {
+  const header = `apogee graph list: ${count(list.graphs.length, 'graph')}`
+  if (list.graphs.length === 0) {
+    return `${header}\n\nNo graph yet: none is configured, and no collection holds one.`
+  }
+
+  return [header, ...list.graphs.map(graph => `  ${graphText(graph)}`)].join('\n')
+}
+
+/**
+ * One graph as `/apogee graphs` and the pane say it: its name, its kind and
+ * its size -- or that it is not built, or why its store could not be read --
+ * and its last build where it has one.
+ */
+export function graphText(graph: GraphRow): string {
+  const size =
+    graph.error !== undefined
+      ? `unreadable: ${graph.error}`
+      : graph.isBuilt === false
+        ? 'not built'
+        : `${counted(graph.nodes, 'node')}, ${counted(graph.edges, 'edge')}${graph.lastBuild === undefined ? '' : ` · last built ${graph.lastBuild}`}`
+
+  return [graph.name, graph.kind === '' ? '(kind not said)' : graph.kind, size].join(' · ')
+}
+
+/** `knowledge query`: the records that answer the question, best first, as the document ranks them. */
+function knowledgeText(question: string, answer: KnowledgeAnswer): string {
+  const how = `${answer.retriever === '' ? 'retriever not said' : answer.retriever}${answer.isReranked === true ? ', reranked' : ''}`
+  const lines = [`apogee knowledge query: ${count(answer.records.length, 'record')} in ${answer.db} for "${question}" (${how})`, ...answer.notes.map(note => `  Note: ${note}`)]
+  if (answer.records.length === 0) {
+    return `${lines.join('\n')}\n\nNo record answers it.`
+  }
+  for (const found of answer.records) {
+    lines.push(`  ${recordText(found.record)}${found.score === undefined ? '' : ` · score ${found.score.toFixed(4)}`}`)
+    lines.push(`    ${found.record.intent}`)
+    const link = found.record.link === '' ? '' : `-> ${found.record.link}`
+    if (found.record.decision !== '') lines.push(`    Decision: ${found.record.decision}${link === '' ? '' : ` ${link}`}`)
+    else if (link !== '') lines.push(`    ${link}`)
+  }
+
+  return lines.join('\n')
+}
+
+/** One record's heading, as `/apogee knowledge` and the pane say it: its id, its branch, its discipline, and when it was captured. */
+export function recordText(record: KnowledgeRecord): string {
+  return [record.id, record.status === '' ? '(branch not said)' : record.status, record.discipline === '' ? '-' : record.discipline, `captured ${record.timestamp}`].join(' · ')
+}
+
+/** A count the document may lack: `?` and the plural where it did. */
+function counted(n: number | undefined, noun: string): string {
+  return n === undefined ? `? ${noun}s` : count(n, noun)
 }
 
 /** Why a command gave no document: it did not run, or answered none. */

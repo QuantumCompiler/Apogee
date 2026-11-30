@@ -15,6 +15,7 @@
 
 #include "cli/job_stream.h"
 #include "contracts/sha256.h"
+#include "contracts/suggested_command.h"
 #include "contracts/video_run.h"
 #include "modelstore/mlx_info.h"
 #include "modelstore/snapshot.h"
@@ -1068,7 +1069,7 @@ TEST_CASE(
               "runs it is its Diffusers pipeline on PyTorch, pulled whole (a repository with "
               "model_index.json at its root), or its MLX conversion on MLX through mlx-video, "
               "made with 'apogee models convert " +
-              outside.string() +
+              apogee::harness::shell_word(outside.string()) +
               " --mlx' once the set is complete: it lacks models_t5_umt5-xxl-enc-bf16.pth and "
               "Wan2.2_VAE.pth, which pulling its repository again with --safetensors fetches");
 
@@ -1168,7 +1169,7 @@ TEST_CASE("an explicit engine that cannot run is refused before a spawn, naming 
         fixture.run.options.engine = "mlx";
         fixture.run.ready.refusal = apogee::video::VideoRefusal::NoMlxVideo;
         fixture.run.ready.reason = "mlx-video is not installed in the Python environment at /venv";
-        fixture.run.ready.remedy = std::string{apogee::video::kMlxVideoSetupRemedy};
+        fixture.run.ready.remedy = apogee::video::mlx_video_setup_remedy();
         const VideoGenerateResult result = fixture.run.go();
         CHECK(result.exit_code == 1);
         CHECK(result.error ==

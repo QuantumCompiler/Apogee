@@ -1,0 +1,12 @@
+{
+  "name": "apogee",
+  "description": "Apogee's plugin for Claude Code, from the Apogee repository: Apogee's MCP server on your machine and a skill saying when to use it.",
+  "owner": { "name": "QuantumCompiler" },
+  "plugins": [
+    {
+      "name": "apogee",
+      "source": "./lib/src/mod/claude-code",
+      "description": "Apogee in Claude Code: Apogee's MCP server on this machine, registered as apogee mcp serve --profile knowledge (the person's indexed documents, knowledge graphs, decision records and local models, without the file and git tools Claude Code has of its own), and a skill saying when to reach for it. Needs apogee on PATH."
+    }
+  ]
+}

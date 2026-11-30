@@ -11,11 +11,13 @@
 #include <vector>
 
 #include "cli/models_pull.h"
+#include "cli/notes.h"
 #include "cli/train.h"
 #include "contracts/config.h"
 #include "contracts/config_edit.h"
 #include "contracts/layout.h"
 #include "contracts/paths.h"
+#include "contracts/suggested_command.h"
 #include "embedstore/store.h"
 #include "models/migrate.h"
 #include "modelstore/gguf_inspect.h"
@@ -351,8 +353,9 @@ void apply_plan(const Plan& plan, const std::filesystem::path& config_path) {
                     std::cout << "rebound  " << entry.path().filename().string() << "\n";
                 }
             } catch (const std::exception& e) {
-                std::cout << "note: could not open " << entry.path().string() << ": " << e.what()
-                          << "\n";
+                // Not the migration's result: a note, on stderr (CLI-M60).
+                say_note("models",
+                         "note: could not open " + entry.path().string() + ": " + e.what());
             }
         }
     }
@@ -394,7 +397,8 @@ void apply_plan(const Plan& plan, const std::filesystem::path& config_path) {
     if (!repaired) {
         fail(
             "every model moved, but a damaged snapshot could not be repaired -- re-run "
-            "'apogee models repair' on it when the network is back");
+            "'" +
+            harness::printed_program() + " models repair' on it when the network is back");
     }
 }
 

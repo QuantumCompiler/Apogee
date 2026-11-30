@@ -125,6 +125,25 @@ TEST_CASE("an HTTP-created agent is byte-identical to a CLI-created one: files a
               .status == 400);
 }
 
+TEST_CASE("a pathed collection is refused at POST and PUT as the CLI refuses it",
+          "[httpserver][admin][agents][parity][M45]") {
+    // CLI-M45, mode parity: the route refuses with the CLI verb's words, a
+    // 400, and the config and the tree stay as they were.
+    const Fixture fixture;
+    const std::string before = Fixture::bytes(fixture.http_config);
+    const HttpResponse posted = admin_create_agent(
+        fixture.context(),
+        with_body("POST", nlohmann::json{{"name", "reader"}, {"collection", "../x"}}));
+    CHECK(posted.status == 400);
+    CHECK(parsed(posted)["error"]["message"] == "'../x' is not a plain collection name");
+    const HttpResponse put = admin_put_agent(
+        fixture.context(), "reader", with_body("PUT", nlohmann::json{{"collection", "/etc/x"}}));
+    CHECK(put.status == 400);
+    CHECK(parsed(put)["error"]["message"] == "'/etc/x' is not a plain collection name");
+    CHECK(Fixture::bytes(fixture.http_config) == before);
+    CHECK_FALSE(std::filesystem::exists(fixture.home.path() / "http" / "prompts" / "reader.txt"));
+}
+
 TEST_CASE("list shows the bundled seven and the entries; get inlines the bodies",
           "[httpserver][admin][agents]") {
     const Fixture fixture;
@@ -173,6 +192,50 @@ TEST_CASE("list shows the bundled seven and the entries; get inlines the bodies"
     CHECK(after[0]["model"] == "local");
 }
 
+TEST_CASE("get finds an agent by its name in any case, a bundled one with its compiled-in bodies",
+          "[httpserver][admin][agents][CLI-M54]") {
+    const Fixture fixture;
+    (void)admin_create_agent(fixture.context(),
+                             with_body("POST", nlohmann::json{{"name", "mine"},
+                                                              {"prompt_body", "MY PROMPT\n"},
+                                                              {"no_schema", true}}));
+    // A config entry, named as the entry is.
+    const HttpResponse mine = admin_get_agent(fixture.context(), "MINE");
+    REQUIRE(mine.status == 200);
+    CHECK(parsed(mine)["name"] == "mine");
+    CHECK(parsed(mine)["prompt_bodies"][0]["body"] == "MY PROMPT\n");
+
+    // A bundled agent, unseeded: its compiled-in bodies, as by its own name.
+    const HttpResponse bundled = admin_get_agent(fixture.context(), "Release-Notes");
+    REQUIRE(bundled.status == 200);
+    const nlohmann::json view = parsed(bundled);
+    CHECK(view["name"] == "release-notes");
+    CHECK(view["bundled"] == true);
+    CHECK(view == parsed(admin_get_agent(fixture.context(), "release-notes")));
+    CHECK(view["prompt_bodies"][0]["body"].get<std::string>().find("release notes") !=
+          std::string::npos);
+
+    // An entry overriding a bundled agent, by another case: the entry.
+    (void)admin_create_agent(
+        fixture.context(),
+        with_body("POST", nlohmann::json{{"name", "security-review"}, {"model", "local"}}));
+    const HttpResponse overriding = admin_get_agent(fixture.context(), "SECURITY-REVIEW");
+    REQUIRE(overriding.status == 200);
+    CHECK(parsed(overriding)["name"] == "security-review");
+    CHECK(parsed(overriding)["overrides_bundled"] == true);
+    CHECK(parsed(overriding)["model"] == "local");
+
+    // Guards: an unknown name is a 404 in the name typed, and a delete by a
+    // case variant is still a 200.
+    const HttpResponse unknown = admin_get_agent(fixture.context(), "Nope");
+    CHECK(unknown.status == 404);
+    CHECK(unknown.body.find("no agent named 'Nope'") != std::string::npos);
+    HttpRequest keep;
+    keep.method = "DELETE";
+    CHECK(admin_delete_agent(fixture.context(), "MINE", keep).status == 200);
+    CHECK(admin_get_agent(fixture.context(), "mine").status == 404);
+}
+
 TEST_CASE("put edits in place with force implied; delete removes the entry and, asked, the files",
           "[httpserver][admin][agents]") {
     const Fixture fixture;
@@ -212,4 +275,104 @@ TEST_CASE("put edits in place with force implied; delete removes the entry and, 
     // A bundled agent with no entry has nothing to delete.
     CHECK(admin_delete_agent(fixture.context(), "merge-request", keep).status == 404);
     CHECK(apogee::harness::load_config(fixture.http_config).agents.empty());
+}
+
+TEST_CASE(
+    "a new collection the config cannot hold is refused at POST and PUT, as the CLI refuses it",
+    "[httpserver][admin][agents][parity][M46]") {
+    // CLI-M46: an agent naming a new collection the config cannot hold would
+    // send every ingest into a store that could never be registered.
+    const Fixture fixture;
+    const std::string before = Fixture::bytes(fixture.http_config);
+    const HttpResponse posted = admin_create_agent(
+        fixture.context(),
+        with_body("POST", nlohmann::json{{"name", "reader"}, {"collection", "new one"}}));
+    CHECK(posted.status == 400);
+    CHECK(parsed(posted)["error"]["message"].get<std::string>().find("a name is letters, digits") !=
+          std::string::npos);
+    const HttpResponse put = admin_put_agent(
+        fixture.context(), "reader", with_body("PUT", nlohmann::json{{"collection", "a@b"}}));
+    CHECK(put.status == 400);
+    CHECK(Fixture::bytes(fixture.http_config) == before);
+    CHECK_FALSE(std::filesystem::exists(fixture.home.path() / "http" / "prompts" / "reader.txt"));
+    // A plain new name is taken, as before.
+    CHECK(admin_create_agent(
+              fixture.context(),
+              with_body("POST", nlohmann::json{{"name", "reader"}, {"collection", "new_one"}}))
+              .status == 201);
+}
+
+TEST_CASE("a name the config refuses is a 400 invalid_request_error, twice, and writes nothing",
+          "[httpserver][admin][agents][parity][M52]") {
+    // CLI-M52: `POST {"name":"-x"}` wrote both files, then answered 400 with
+    // an empty type -- and the same POST again answered 409. The core's dry
+    // run refuses first, so every answer is the first one, in the error
+    // table's type for a 400.
+    const Fixture fixture;
+    const std::filesystem::path http = fixture.home.path() / "http";
+    const std::string before = Fixture::bytes(fixture.http_config);
+    for (int round = 0; round < 2; ++round) {
+        INFO("round " << round);
+        const HttpResponse posted = admin_create_agent(
+            fixture.context(), with_body("POST", nlohmann::json{{"name", "-x"}}));
+        CHECK(posted.status == 400);
+        CHECK(parsed(posted)["error"]["type"] == "invalid_request_error");
+        CHECK(parsed(posted)["error"]["message"].get<std::string>().find(
+                  "agent name '-x' is not one both config formats can edit") != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(http / "prompts" / "-x.txt"));
+        CHECK_FALSE(std::filesystem::exists(http / "schemas" / "-x-output.json"));
+    }
+    // A name that holds the word is still the name rule's 400, not a 409.
+    const HttpResponse worded = admin_create_agent(
+        fixture.context(), with_body("POST", nlohmann::json{{"name", "-collides"}}));
+    CHECK(worded.status == 400);
+    CHECK(parsed(worded)["error"]["type"] == "invalid_request_error");
+    const HttpResponse put =
+        admin_put_agent(fixture.context(), "-x", with_body("PUT", nlohmann::json::object()));
+    CHECK(put.status == 400);
+    CHECK(parsed(put)["error"]["type"] == "invalid_request_error");
+    CHECK_FALSE(std::filesystem::exists(http / "prompts" / "-x.txt"));
+    CHECK(Fixture::bytes(fixture.http_config) == before);
+}
+
+TEST_CASE("a case variant is a 409 conflict before any file, its neighbour's files gone",
+          "[httpserver][admin][agents][M52]") {
+    const Fixture fixture;
+    const std::filesystem::path http = fixture.home.path() / "http";
+    REQUIRE(
+        admin_create_agent(fixture.context(), with_body("POST", nlohmann::json{{"name", "foo2"}}))
+            .status == 201);
+    std::filesystem::remove(http / "prompts" / "foo2.txt");
+    std::filesystem::remove(http / "schemas" / "foo2-output.json");
+    const std::string before = Fixture::bytes(fixture.http_config);
+    const HttpResponse posted =
+        admin_create_agent(fixture.context(), with_body("POST", nlohmann::json{{"name", "FOO2"}}));
+    CHECK(posted.status == 409);
+    CHECK(parsed(posted)["error"]["type"] == "conflict");
+    CHECK(parsed(posted)["error"]["message"].get<std::string>().find(
+              "collides with existing 'foo2'") != std::string::npos);
+    CHECK(std::filesystem::is_empty(http / "prompts"));
+    CHECK(std::filesystem::is_empty(http / "schemas"));
+    CHECK(Fixture::bytes(fixture.http_config) == before);
+}
+
+TEST_CASE("a config broken after the server started is a 500 config_error, and nothing written",
+          "[httpserver][admin][agents][M52]") {
+    // As every admin read and write answers a config it cannot read
+    // (`load_now`), before the core runs.
+    const Fixture fixture;
+    const std::filesystem::path http = fixture.home.path() / "http";
+    std::ofstream{fixture.http_config, std::ios::binary} << "backends: [not, a, mapping]\n";
+    for (const HttpResponse& answered :
+         {admin_create_agent(fixture.context(),
+                             with_body("POST", nlohmann::json{{"name", "plain"}})),
+          admin_put_agent(fixture.context(), "plain",
+                          with_body("PUT", nlohmann::json::object()))}) {
+        CHECK(answered.status == 500);
+        CHECK(parsed(answered)["error"]["type"] == "config_error");
+        CHECK(parsed(answered)["error"]["message"].get<std::string>().starts_with(
+            "the config cannot be read: "));
+    }
+    CHECK_FALSE(std::filesystem::exists(http / "prompts"));
+    CHECK_FALSE(std::filesystem::exists(http / "schemas"));
 }

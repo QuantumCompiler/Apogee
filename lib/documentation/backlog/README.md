@@ -1,84 +1,58 @@
 # Backlog
 
-The work queue, seen one release at a time. This page is the **overview**: what each release plans across every product, with every item linked to its document. Each product's own index (its `README.md`, linked below) stays the **authority** on its rows, ids, gates and format. This page mirrors it and is updated in the same pass. The [documentation router](../CLAUDE.md) says which product a change belongs to.
+The work queue, seen one release at a time. This page is the **overview**: what is being built right now, and what each release plans across every product, with every item linked to its document. Each product's own index (its `README.md`, linked below) stays the **authority** on its rows, ids, gates and format. This page mirrors it and is updated in the same pass. The [documentation router](../CLAUDE.md) says which product a change belongs to.
 
-## v0.2.1, the release in progress
+## v0.2.2, the release in progress
 
-The branch is `v0.2.1`; the last published release is v0.2.0.
+The branch is `v0.2.2`; the last published release is [v0.2.1](https://github.com/QuantumCompiler/Apogee/releases/tag/v0.2.1), released 2026-11-26.
 
-**Still to build: nothing.** Every queue's v0.2.1 tracks have shipped in development (2026-11-21).
-- **The design:** none; track 1 is complete in development (2026-11-21). The prototype is rebuilt in React; its law (1a), its scaffold (1b), the old prototype's baseline (1c), the CLI stand-in (1d), its first screen (1e), the session screen's two halves (1u, 1v), the Sessions place around it with the console (1g), the Models place (1h), Settings (1i), the Training place (1j), the Video place with the runtime consent (1k), the compositions (1l), the Voice place (1m), the Library and Review places (1n), the Knowledge and Code graph places (1o), the Suites and Tasks places (1p), the gallery with the foundations pages (1q), the build boards as pages (1r), the parity proof (1s) and retiring the old prototype (1t) have shipped: every place and every Build and Foundations board is ported (the canvas's 5 Exploration boards are not, 1q's default), the built file is the one review surface, after 1s's report was presented you wrote "Go ahead and continue" (2026-11-21), and the old one-file prototype and the claude.ai canvas are retired.
-- **The mod:** none; track 1 is complete in development (2026-11-21). The Claude plugin is born: its scaffold, 1a, its tools, slash commands and status line, 1b, its pane, 1c, and its pipeline, 1d, have shipped.
-- **The Apple apps:** none; their three tracks for this release have shipped.
-- **The CLI:** none; its three tracks for this release have shipped.
+**Being built now:** nothing. No item in any queue is marked in progress (🚧).
 
-Outside the release, 28 maintenance items can be picked up any time: the CLI's M36–M47 (2026-11-22) and M48–M60 (2026-11-26), and the Apple apps' M21–M23 (2026-11-26). Ten wait on another maintenance item: the CLI's M42 on M37 and M41, M43 on M40, M44 on M43, M46 on M45, M49 and M50 on M48, M56 on M55, M58 on the Apple apps' M22 and M60 on M58, and the Apple apps' M23 on M21. None of the 28 waits on a decision from you.
+**Still to build: nothing.** Every item planned for v0.2.2, in every product, has shipped.
+- **The CLI:** nothing left to build. Track 58, Claude aware of Apogee, is complete: the MCP server serves graphs and knowledge records since 58b shipped, introduces itself since 58a shipped, offers a lighter set to coding hosts since 58c shipped, and refreshes what you list since 58d shipped. Track 64, self-update, is complete since `apogee update` (64a) shipped. All 2026-11-28.
+- **The mod:** nothing left to build. Track 2, Claude aware of Apogee, is complete: Apogee as a Claude Code plugin since 2a shipped, and the desktop mod's graphs and knowledge records since 2b shipped, both 2026-11-28.
+- **The Apple apps:** none in this release; their next is v0.2.4.
+- **The design:** none planned yet.
 
-**Can start today** (nothing gates it): no release item; any maintenance item below that waits on nothing (the CLI's M36–M41, M45, M47, M48, M51–M55, M57 and M59; the Apple apps' M21 and M22).
+Outside the release, 2 maintenance items can be picked up any time: the CLI's M65 and M66, both specced 2026-11-29 from v0.2.2's [pull-request run](../assistant/cli/MILESTONES.md#2026-11-29--v022s-pull-request-run-one-rendering-fix-and-the-tests-held-to-every-build) (M64, the last before them, shipped 2026-11-28); the Apple apps have none. Neither waits on another item, and neither waits on a decision from you.
 
-### The design ([queue](design/README.md#index))
+**Can start today** (nothing gates them): no item of the release is left, so only the maintenance items below that wait on nothing: the CLI's M65 and M66.
 
-**Track 1:** the design prototype is rebuilt in React and TypeScript, using the same layers and screen modules as the Mac app. It reads the CLI's own recorded output, and it builds into one `lib/design/main.html` that opens with a double-click. The old one-file prototype, frozen at `b375fac9` (1c's baseline), is retired. New screens are drawn in the React app. The law, 1a, has shipped: the design's [ADR 0001](../adrs/design/react-design-prototype.md). So has the scaffold, 1b: the empty app, its module map and layering check, and one `npm run check` ([DEVELOPER.md](../assistant/design/DEVELOPER.md)). So has the old prototype's baseline, 1c: its still frames at that revision, re-made by `npm run baseline` ([DEVELOPER.md](../assistant/design/DEVELOPER.md#the-old-prototypes-baseline)). So has the CLI stand-in, 1d: the app's three lower layers, answering every read, command, job and chat from the CLI's own recordings ([DEVELOPER.md](../assistant/design/DEVELOPER.md#the-cli-stand-in)). So has the first screen, 1e: the tokens generated from tokens.json, the shell with its 11 places, the composition root, and the system monitor on the CLI's recorded `system` document, so the built file opens at the monitor ([DEVELOPER.md](../assistant/design/DEVELOPER.md#styles-the-shell-and-the-first-screen)). The session screen, 1f, was split on 2026-11-19 into 1u and 1v, and 1f stays spent. Its first half, 1u, has shipped too: the session's turn grown only from the CLI's recorded streams, its header and composer, the answer's markdown and code, and the presets `chat:new`, `chat:private`, `chat:play` and `chat:suite`. So has its second, 1v: the five scenarios and the session's states replayed from captured or hand-made streams, the nine presets from `chat` to `chat:compacting`, and `chat` the default start again ([DEVELOPER.md](../assistant/design/DEVELOPER.md#the-session)). So has 1g: the sidebar's list of the CLI's saved chats on every screen, the inspector beside the session, the execute door and the console, with the presets `execute` and `console` ([DEVELOPER.md](../assistant/design/DEVELOPER.md#the-sessions-place-and-the-console)). So has 1h: the Models place -- its four tabs, its sheets and five confirms -- on the CLI's recordings, a pull and a conversion landing in Stored weights, and its nine presets ([DEVELOPER.md](../assistant/design/DEVELOPER.md#the-models-place)). So has 1i: Settings -- its ten panes over the CLI's reads and verbs, Appearance restyling the whole app, Keyboard listing the shell's keys -- and its thirteen presets ([DEVELOPER.md](../assistant/design/DEVELOPER.md#settings)). So has 1j: the Training place -- its five tabs, the promote and pull sheets, a pipeline, a cycle pass, a promote and a pull replayed from the CLI's streams -- and its ten presets ([DEVELOPER.md](../assistant/design/DEVELOPER.md#the-training-place)). So has 1k: the Video place's clips over the records the CLI wrote, a clip's page with its player, the generate form, a run replayed from its stream, and the one-time install consent and card, with the player, the phase row, the install card and the consent sheet in the shared styles module, and its four presets ([DEVELOPER.md](../assistant/design/DEVELOPER.md#the-video-place-and-the-runtime-consent)). So has 1l: the compositions in Video's second tab -- a brief planned on paper and rendered scene by scene from the project the composer saves, Stop and Resume, an edit previewed and rendered as a new video -- the chosen voice shared through `styles`, and its five presets ([DEVELOPER.md](../assistant/design/DEVELOPER.md#the-compositions)). So has 1m: the Voice place -- the speeches over the records the CLI wrote beside their WAVs, the speak card with the voice model's own voices, the selected speech with its waveform, player and sentence timings, a speech spoken from a hand-made stream and read back from the folder -- and its preset `voice` ([DEVELOPER.md](../assistant/design/DEVELOPER.md#the-voice-place)). So has 1n: the Library and Review places -- the agents, symphonies and MCP servers, the person's own definition files edited in place and closed asked first, Review's dry run, its targets, the last sweep and its skills -- and their ten presets ([DEVELOPER.md](../assistant/design/DEVELOPER.md#library-and-review)). So has 1o: the Knowledge and Code graph places -- the decision records and the collections on the CLI's recordings, the code graph on the recorded `demo` graph with its Functions and Files views, the notes prose graph, the More menu's export, dedupe and delete, and Ask about this landing in a new session -- and their six presets ([DEVELOPER.md](../assistant/design/DEVELOPER.md#knowledge-and-the-code-graph)). So has 1p: the Suites and Tasks places -- the recorded suites and the CLI's verdict on each, a chat opened under one and the session switched to it, the ledger's tasks, a run followed live from its recorded stream with halt, cancel, resume and Run again, a refusal's alert and the New task sheet -- and their nine presets ([DEVELOPER.md](../assistant/design/DEVELOPER.md#suites-and-tasks)); every place is ported. So has 1q: the gallery, the canvas's Build and Foundations pages and rows inside the built file on `?gallery` or ⌥⌘G -- every screen board the app at its preset and still, App live, every preset a frame -- with the color, type, components and logo pages generated from the tokens and the modules' own specimens, and it replaces the claude.ai canvas as the review surface ([DEVELOPER.md](../assistant/design/DEVELOPER.md#the-gallery)). So has 1r: the contract, layout and processes boards as pages in the gallery's Build row -- a contract row one data edit, the stat cards counted, the gaps the monitor and the Models place found added as G25-G32, every size the layout page shows read from the tokens and every key from the key map, the native controls under the real floor, `SWIFTUI · MACOS 27`, and every color a token ([DEVELOPER.md](../assistant/design/DEVELOPER.md#the-build-pages)). So has 1s: the parity proof, every preset 1c kept and every rebuilt board shot beside the built file and each of the 4,606 differences classed as the CLI's data or a fix a shipped item records, none open; after its report was presented you wrote "Go ahead and continue" (2026-11-21) ([DEVELOPER.md](../assistant/design/DEVELOPER.md#the-parity-proof)). So has 1t: the old one-file prototype and its boards deleted after `npm run parity` ran green (kept in git history, 1c's baseline re-making their pictures), `tokens.json` moved beside the built file, the canvas closed with a last note, [the design's guide](../assistant/design/CLAUDE.md) the one guide, and every Swift comment, doc line and pending Apple-apps item re-pointed at the design app. All twenty-one are in [Milestone A](../assistant/design/MILESTONES.md#milestone-a--the-design-prototype-in-react); **track 1 is complete in development.**
+### The build order
 
-Nothing is left to build.
+Every item planned for this release, across every product, in the order the work has to happen. **Step** 1 waits on nothing still pending, so it can start now; an item in step 2 waits on something in step 1, and so on. Items in the same step can be built side by side. Within a step the rows run CLI, Apple apps, mod, design (the apps are the CLI's clients), each in its own index's build order.
 
-### The mod ([queue](mod/README.md#index))
+| Step | Product | # | Item | Status | Waits on |
+|---|---|---|---|---|---|
 
-**Track 1, the mod is born:** the Claude plugin, driving the same `apogee` binary through its MCP server and JSON documents. The scaffold, 1a, has shipped ([Milestone A](../assistant/mod/MILESTONES.md#milestone-a--the-mod-is-born)): the plugin at `lib/src/mod/` with its four layers under the layering check, binary discovery and the not-installed guard, and `changed.sh mod`. So have its working surfaces, 1b: Apogee's served tools and `apogee_complete` for Claude, the `/apogee` set with promote and rollback confirmed, and the status line. So has its pane, 1c: backends and models, training and the version ledger beside the chat, read back after every confirmed command, polled only while shown, with promote and rollback as confirmed buttons. So has its pipeline, 1d: its own workflow, `mod.yml`, gated by `changed.sh mod`, with `tsc` on every runner, validate where the `claude` CLI installs headlessly (the skip said otherwise), `claude plugin test` a dev-host gate, and the plugin zipped as the artifact `apogee-mod`. All four are in [Milestone A](../assistant/mod/MILESTONES.md#milestone-a--the-mod-is-born); **track 1 is complete in development.** Your live look (`claude --plugin-dir lib/src/mod`, on Claude Code 2.1.326 or newer) is still to come.
+Nothing of v0.2.2 is left to build in any product: the mod's 2b, the last, shipped 2026-11-28 ([Milestone B](../assistant/mod/MILESTONES.md#2026-11-28--mod-graphs-and-knowledge-backlog-item-2b-the-desktop-mod-shows-graphs-and-knowledge-records)).
 
-Nothing is left to build.
-
-### The Apple apps ([queue](darwin/README.md#index))
-
-**macOS.** Nothing is left to build. Apogee in Xcode (track 5), the second bug sweep's app findings (track 6) and the app's logo (track 11) have shipped ([Milestone F](../assistant/darwin/MILESTONES.md#milestone-f--apogee-in-xcode-the-apps-side), [Milestone G](../assistant/darwin/MILESTONES.md#milestone-g--the-second-sweeps-gui-findings), [Milestone H](../assistant/darwin/MILESTONES.md#milestone-h--the-apps-logo)).
+Maintenance items are outside this order: they belong to no release (see [Any time: maintenance](#any-time-maintenance)).
 
 ### The CLI ([queue](cli/README.md#index))
 
-Nothing is left to build. This release's three CLI tracks have shipped:
-- the mod's CLI siblings, `apogee mcp serve` (track 54, [Milestone W](../assistant/cli/MILESTONES.md#milestone-w--the-mcp-client));
-- Apogee in Xcode (track 56, [Milestone AS](../assistant/cli/MILESTONES.md#milestone-as--apogee-in-xcode));
-- the second bug sweep's CLI findings (track 57, [Milestone AT](../assistant/cli/MILESTONES.md#milestone-at--the-second-sweeps-cli-findings)).
+**Track 58, Claude aware of Apogee:** `apogee mcp serve` answers with 28 read-only tools since 58b added the graph and knowledge reads ([shipped 2026-11-28](../assistant/cli/MILESTONES.md#2026-11-28--mcp-serve-graphs-and-knowledge-backlog-item-58b-the-server-serves-graphs-and-knowledge-records)) and says what it is and what your setup holds since 58a ([shipped 2026-11-28](../assistant/cli/MILESTONES.md#2026-11-28--mcp-serve-introduces-itself-backlog-item-58a-the-server-introduces-itself)), so a host such as Claude Code knows when to use it. A coding host registers `mcp serve --profile knowledge` since 58c ([shipped 2026-11-28](../assistant/cli/MILESTONES.md#2026-11-28--mcp-serve-coding-host-profile-backlog-item-58c-a-lighter-tool-set-for-coding-hosts)): the same server without the file and git tools it has, 20 tools. Since 58d ([shipped 2026-11-28](../assistant/cli/MILESTONES.md#2026-11-28--mcp-serve-opt-in-refresh-backlog-item-58d-the-server-refreshes-what-the-person-lists)) a host refreshes what you list: `graph_update` re-parses a code graph listing `update`, with no model, and `collection_refresh` re-ingests the files a collection listing `ingest` records, through its local embedder -- neither ever reading a new path. The track is complete.
 
-**One step is yours.** After the release's build, you turn on the merge ruleset so CI gates merges into `stable` (57m, [the ROADMAP line](../assistant/cli/ROADMAP.md#v021--the-mods-cli-siblings-track-54-apogee-in-xcode-track-56-and-the-second-bug-sweep-track-57)). Run it against the release pull request after its first green run (`required-checks.py --pr <N> --apply`), so the mod's two new jobs, `what changed (mod)` and `build mod` (mod 1d), are required beside the CLI's and the app's.
+**Track 64, self-update:** `apogee update` is the third install path beside the two installers since 64a ([shipped 2026-11-28](../assistant/cli/MILESTONES.md#2026-11-28--apogee-update-backlog-item-64a-the-installed-binary-brought-to-the-latest-release)): this platform's archive from the latest release, checked against the sha256 GitHub publishes, put in place of the binary, then the new binary's `check --fix` and `bootstrap`; `update --check` says whether one is out; and a once-a-day notice at a terminal, on by default (your call, 2026-11-26), off with `config set update.check false` or `APOGEE_NO_UPDATE_CHECK=1`. The track is complete. With it the CLI's v0.2.2 table is retired (the pre-merge docs pass, 2026-11-28): tracks 58 and 64 are recorded in [Milestone W](../assistant/cli/MILESTONES.md#milestone-w--the-mcp-client) and [Milestone K](../assistant/cli/MILESTONES.md#milestone-k--the-install-contract).
+
+### The mod ([queue](mod/README.md#index))
+
+**Track 2, Claude aware of Apogee:** the server reaches Claude through both hosts. In Claude Code since 2a ([shipped 2026-11-28](../assistant/mod/MILESTONES.md#2026-11-28--claude-code-plugin-backlog-item-2a-apogee-as-a-claude-code-plugin-from-this-repositorys-marketplace)): `/plugin marketplace add QuantumCompiler/Apogee`, then `/plugin install apogee@apogee`, installs Apogee's plugin, which registers `apogee mcp serve --profile knowledge` and a skill saying when to use it. Your first live install, on `apogee-dev` through the plugin's dev variant, is still to come. In the desktop app since 2b ([shipped 2026-11-28](../assistant/mod/MILESTONES.md#2026-11-28--mod-graphs-and-knowledge-backlog-item-2b-the-desktop-mod-shows-graphs-and-knowledge-records)): `/apogee graphs` lists every graph with its kind and size, `/apogee knowledge <question>` shows the five records that best answer it with their branch and date, and the pane's Knowledge section shows the graphs and the five newest records, each over the CLI's own documents and saying, on a binary without 58b, that it is too old and how to update it. Your live look in the desktop app is still to come. The track is complete, and nothing is left to build in the mod's table. With 2b the track is complete and the mod's v0.2.2 table is retired (the pre-merge docs pass, 2026-11-28); its record is [Milestone B](../assistant/mod/MILESTONES.md#milestone-b--claude-aware-of-apogee).
+
+**One step is yours, still open from v0.2.1.** The merge ruleset that makes CI gate merges into `stable` is not in force yet (`required-checks.py --verify`, 2026-11-26 and again 2026-11-28 at v0.2.2's pre-merge docs pass: "there is no 'Stable: CI must pass' ruleset"). `lib/scripts/required-checks.py --pr 12 --apply` creates it from v0.2.1's pull request, the mod's two jobs, `what changed (mod)` and `build mod`, among its required checks ([the ROADMAP line](../assistant/cli/ROADMAP.md#v021--the-mods-cli-siblings-track-54-apogee-in-xcode-track-56-and-the-second-bug-sweep-track-57-released-2026-11-26--release-notes)).
 
 ### Ties to later releases
 
-None now: [mod 2b](mod/v0.2.2/mod-graphs-and-knowledge.md)'s gate on mod 1c was satisfied when 1c shipped (2026-11-21); it waits on CLI 58b alone, in v0.2.2.
+None now.
 
 ## Any time: maintenance
 
 Maintenance items aren't tied to a release; any one can be picked up by name.
 
-| Product | # | Item | Waits on |
-|---|---|---|---|
-| CLI | M36 | [Grant and deny flags offer what they take](cli/maintenance/grant-and-deny-flags-offer-what-they-take.md) | — |
-| CLI | M37 | [PowerShell completes the word at the cursor](cli/maintenance/powershell-completes-the-word-at-the-cursor.md) | — |
-| CLI | M38 | [A refused run starts no MCP server](cli/maintenance/a-refused-run-starts-no-mcp-server.md) | — |
-| CLI | M39 | [Deny takes every host a yes takes, and says when a tool's name became a website](cli/maintenance/deny-takes-every-host-a-yes-takes.md) | — |
-| CLI | M40 | [Delete-allowed-host removes what the list holds](cli/maintenance/delete-allowed-host-removes-what-the-list-holds.md) | — |
-| CLI | M41 | [macOS's bash 3.2 completes every word](cli/maintenance/bash-3-2-completes-every-word.md) | — |
-| CLI | M42 | [The completion stubs read the words as the shell does](cli/maintenance/stubs-read-the-words-as-the-shell-does.md) | M37, M41 |
-| CLI | M43 | [The gate's config edits land, or say they did not](cli/maintenance/gate-edits-land-or-say-they-did-not.md) | M40 |
-| CLI | M44 | [The YAML editor refuses, by name, the layouts it does not write](cli/maintenance/yaml-editor-refuses-the-layouts-it-does-not-write.md) | M43 |
-| CLI | M45 | [A collection is named, not pathed, at every reader](cli/maintenance/a-collection-is-named-not-pathed-at-every-reader.md) | — |
-| CLI | M46 | [A collection the config can't hold is refused before it is written](cli/maintenance/a-collection-the-config-cannot-hold-is-refused-before-it-is-written.md) | M45 |
-| CLI | M47 | [Config migrate carries every line the loader reads, or names the one it can't](cli/maintenance/config-migrate-carries-every-line-or-names-it.md) | — |
-| CLI | M48 | [A suggested command runs as printed, whatever the name or path in it](cli/maintenance/a-suggested-command-runs-as-printed.md) | — |
-| CLI | M49 | [A printed command names the binary and root that printed it](cli/maintenance/a-printed-command-names-the-binary-that-printed-it.md) | M48 |
-| CLI | M50 | [A backend name the editors refuse gets the rename door that reaches it](cli/maintenance/a-refused-backend-name-gets-the-rename-that-reaches-it.md) | M48 |
-| CLI | M51 | [The TUI's row actions reach a row whose name starts with a dash](cli/maintenance/the-tuis-row-actions-reach-a-dash-led-row.md) | — |
-| CLI | M52 | [A refused agent or MCP scaffold writes nothing](cli/maintenance/a-refused-scaffold-writes-nothing.md) | — |
-| CLI | M53 | [A symphony the CLI writes is one it can delete](cli/maintenance/a-symphony-the-cli-writes-is-one-it-can-delete.md) | — |
-| CLI | M54 | [Rename and HTTP GET find a config entry by its case-folded name](cli/maintenance/rename-and-get-find-an-entry-by-its-folded-name.md) | — |
-| CLI | M55 | [A dataset is named, not pathed, at every reader](cli/maintenance/a-dataset-is-named-not-pathed-at-every-reader.md) | — |
-| CLI | M56 | [A new dataset name is one every verb reads as a name](cli/maintenance/a-new-dataset-name-is-one-every-verb-reads.md) | M55 |
-| CLI | M57 | [A saved chat names only its own files](cli/maintenance/a-saved-chat-names-only-its-own-files.md) | — |
-| CLI | M58 | [A run's notes are said once, on stderr, as `apogee <verb>: …`](cli/maintenance/a-runs-notes-are-said-once-on-stderr.md) | the Apple apps' M22 |
-| CLI | M59 | [The HTTP graph jobs say what the CLI says, and build a mixed graph's code as the CLI does](cli/maintenance/the-http-graph-jobs-say-what-the-cli-says.md) | — |
-| CLI | M60 | [The models verbs say their notes in the house voice on stderr, and as notices on an open stream](cli/maintenance/the-models-verbs-say-their-notes-on-stderr.md) | M58 |
-| Apple apps | M21 | [A listed name reaches the verb as listed](darwin/macos/maintenance/a-listed-name-reaches-the-verb-as-listed.md) | — |
-| Apple apps | M22 | [A job's notes reach the person](darwin/macos/maintenance/a-jobs-notes-reach-the-person.md) | — |
-| Apple apps | M23 | [Every name the app passes is read as a name](darwin/macos/maintenance/every-name-the-app-passes-is-read-as-a-name.md) | M21 |
+| Product | # | Item | Status | Waits on |
+|---|---|---|---|---|
+| CLI | M65 | [A Windows scaffold fits its paths before any file](cli/maintenance/a-windows-scaffold-fits-its-paths-before-any-file.md) | 🟢 | — |
+| CLI | M66 | [`graph build` finds a listed tree however it is spelled](cli/maintenance/graph-build-finds-a-listed-tree-however-it-is-spelled.md) | 🟢 | — |
 
 ## Later releases
 
@@ -86,7 +60,6 @@ One row per release, with each track linked. Follow a link to see the items and 
 
 | Release | CLI | Apple apps | Mod |
 |---|---|---|---|
-| v0.2.2 | [Track 58, Claude aware of Apogee](cli/README.md#v022) (58a–58d) | — | [Track 2, Claude aware of Apogee](mod/README.md#v022) (2a–2b) |
 | v0.2.3 | [Track 59, the harness server](cli/README.md#v023) (59a–59h) | — | — |
 | v0.2.4 | [Track 60, one tool definition and device tools](cli/README.md#v024) (60a–60e); [track 62, the server console](cli/README.md#v024) (62a–62h); [track 63, people and access](cli/README.md#v024) (63a–63e) | [Track 7, the Mac as a client](darwin/README.md#v024) (7a–7e); [track 10, the server window and its People place](darwin/README.md#v024) (10a–10c, macOS) | — |
 | v0.2.5 | — | [Track 8, iPad](darwin/README.md#v025) (8a–8c); [track 9, iPhone, the foldable and the three platforms whole](darwin/README.md#v025) (9a–9c) | — |
@@ -94,7 +67,7 @@ One row per release, with each track linked. Follow a link to see the items and 
 
 On 2026-11-18 (the user's call), v0.2.4 took in v0.2.6 and v0.2.7, v0.2.5 took in v0.3.0, and v0.3.1 became v0.2.6. The items kept their ids.
 
-The design has nothing planned after v0.2.1 yet.
+The design has nothing planned in a later release yet.
 
 ## The queues
 
@@ -113,11 +86,15 @@ There is no Android queue yet.
 ## Keeping this page true
 
 A skill or session that changes a product's index changes this page in the same pass:
-- **An item is added:** its row goes into its release's section here, or into Later releases as a track line.
-- **An item ships:** its row leaves, and the counts and "can start today" are updated.
+- **An item is taken:** its row's Status turns 🚧 here and it joins **Being built now**, named with its product and id and linked to its document, in the same pass as its index row and its ticket's header. **Being built now** lists every 🚧 row in every queue, maintenance included, or says "nothing".
+- **An item is put back** (the build stopped without shipping): its Status returns to 🟢 or 🔒, and it leaves **Being built now**.
+- **An item is added:** its row goes into its release's section here, or into Later releases as a track line, with its Status. An item of the release in progress also joins **The build order** at its step.
+- **An item ships:** its row leaves, here and in **The build order**, whose steps are worked out again (an item that waited only on it moves up), and the counts and "can start today" are updated.
 - **An item moves:** its row moves.
 - **An item is split:** its sub-items replace its row.
-- **A gate changes:** the row's "Waits on" changes.
-- **A release ships:** the next release becomes "in progress".
+- **A gate changes:** the row's "Waits on" changes, and its Status with it (🔒 to 🟢 when its last gate ships); **The build order**'s steps are worked out again.
+- **A release ships:** the next release becomes "in progress", and its items make up **The build order**.
 
-The docs check catches a stale link here, but not a missing row. So the backlog skills' validation step also compares this page with the product indexes.
+Each row's Status here is its index row's Status emoji, and the index stays the authority. This page can only show what the indexes say: an item someone builds without marking it 🚧 looks idle here, so taking an item always marks it.
+
+The docs check (the project-construction validator) catches a stale link, a stale Status, a stale **Being built now**, and a build order that is missing an item of the release in progress or puts one at the wrong step: an item waiting on no other item of the release is step 1, and any other is one step after the latest step it waits on. What it cannot judge — the counts, "can start today", a missing row in a product's section or in Later releases — the backlog skills' validation step compares with the product indexes.

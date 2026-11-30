@@ -14,8 +14,10 @@
 #include <system_error>
 #include <utility>
 
+#include "contracts/backend_door.h"
 #include "contracts/config_edit.h"
 #include "contracts/sha256.h"
+#include "contracts/suggested_command.h"
 #include "modelstore/sidecar.h"
 
 namespace apogee::backends {
@@ -134,9 +136,24 @@ private:
     bool changed_ = false;
 };
 
-/// The command that writes an entry's adapters.
-[[nodiscard]] std::string retake(const AdapterCheck& check) {
-    return "apogee config set-backend " + check.backend + " --adapters";
+/// The command that writes an entry's adapters, `set` its one value -- or,
+/// as a `placeholder`, what the person fills in -- by the one renderer
+/// (CLI-M48); on a name the editors refuse, after the rename that reaches
+/// it (CLI-M50), each sentence below saying the two its own way.
+[[nodiscard]] std::vector<harness::SuggestedCommand> retake(const AdapterCheck& check,
+                                                            const std::string& set,
+                                                            bool placeholder = false) {
+    return harness::set_backend_door(check.backend,
+                                     {placeholder ? harness::option_placeholder("--adapters", set)
+                                                  : harness::option("--adapters", set)});
+}
+
+/// `door` said after `purpose`, where a sentence names it with no quotes of
+/// its own: `<purpose> with <command>`, or `to <purpose>, rename it first:
+/// <rename>, then <command>`.
+[[nodiscard]] std::string retake_with(std::string_view purpose,
+                                      const std::vector<harness::SuggestedCommand>& door) {
+    return harness::backend_door_with(purpose, door, "");
 }
 
 /// Why `adapter` is not the kind of file its runtime reads, or empty: its
@@ -145,19 +162,26 @@ private:
                                        const AdapterCheck& check) {
     switch (adapter_files(adapter, check)) {
         case AdapterFiles::Missing:
-            return "the adapter " + adapter.path +
-                   " is not there -- restore it, or take the adapters off with " + retake(check) +
-                   " \"\"";
-        case AdapterFiles::WrongKind:
+            return "the adapter " + adapter.path + " is not there -- restore it, or " +
+                   retake_with("take the adapters off", retake(check, ""));
+        case AdapterFiles::WrongKind: {
             if (check.directories) {
+                const std::vector<harness::SuggestedCommand> door =
+                    retake(check, "<directory>", true);
                 return "the adapter " + adapter.path + " is not an mlx-lm adapter directory (" +
-                       adapter_kind_gap(adapter, check) +
-                       ") -- name the directory its training wrote, with " + retake(check) +
-                       " <directory>";
+                       adapter_kind_gap(adapter, check) + ") -- " +
+                       (harness::renames_first(door)
+                            ? retake_with("name the directory its training wrote", door)
+                            : "name the directory its training wrote, with " +
+                                  harness::backend_door_said(door));
             }
+            const std::vector<harness::SuggestedCommand> door = retake(check, "<file.gguf>", true);
             return "the adapter " + adapter.path +
-                   " is not a file -- a llamacpp entry applies a GGUF LoRA file, named with " +
-                   retake(check) + " <file.gguf>";
+                   " is not a file -- a llamacpp entry applies a GGUF LoRA file" +
+                   (harness::renames_first(door)
+                        ? "; " + retake_with("name one", door)
+                        : ", named with " + harness::backend_door_said(door));
+        }
         case AdapterFiles::Pinned:
         case AdapterFiles::Unpinned:
             break;
@@ -256,7 +280,7 @@ std::string adapter_kind_gap(const harness::AdapterConfig& adapter, const Adapte
     return {};
 }
 
-std::string spell_adapters(const std::vector<harness::AdapterConfig>& adapters) {
+std::string join_adapters(const std::vector<harness::AdapterConfig>& adapters) {
     std::string out;
     for (const harness::AdapterConfig& adapter : adapters) {
         std::string item = adapter.path;
@@ -267,10 +291,11 @@ std::string spell_adapters(const std::vector<harness::AdapterConfig>& adapters) 
         }
         out += (out.empty() ? "" : ",") + item;
     }
-    if (out.empty()) {
-        return "\"\"";
-    }
-    return out.find_first_of(" '\"\\") == std::string::npos ? out : "\"" + out + "\"";
+    return out;
+}
+
+std::string spell_adapters(const std::vector<harness::AdapterConfig>& adapters) {
+    return harness::shell_word(join_adapters(adapters));
 }
 
 std::string weights_sha256(const fs::path& weights, const WeightHashing& hashing) {
@@ -313,8 +338,12 @@ std::string adapter_refusal(const std::vector<harness::AdapterConfig>& adapters,
             return refused;
         }
         if (adapter.base_sha256.empty()) {
-            return "the adapter " + adapter.path + " is pinned to no base -- " + retake(check) +
-                   " " + spell_adapters(adapters) + " records the base each applies over";
+            const std::vector<harness::SuggestedCommand> door =
+                retake(check, join_adapters(adapters));
+            return "the adapter " + adapter.path + " is pinned to no base -- " +
+                   (harness::renames_first(door)
+                        ? retake_with("record the base each applies over", door)
+                        : harness::backend_door_said(door) + " records the base each applies over");
         }
     }
     const std::string base = weights_sha256(check.base, check.hashing);
@@ -329,9 +358,8 @@ std::string adapter_refusal(const std::vector<harness::AdapterConfig>& adapters,
                    short_hash(adapter.base_sha256) + ") than " + check.base.string() +
                    " holds now (" + short_hash(base) +
                    ") -- an adapter applies only over the weights it was trained on: point "
-                   "model_path back at them, or, if these are the ones it was made for, pin it "
-                   "again with " +
-                   retake(check) + " " + spell_adapters(adapters);
+                   "model_path back at them, or, if these are the ones it was made for, " +
+                   retake_with("pin it again", retake(check, join_adapters(adapters)));
         }
     }
     return {};

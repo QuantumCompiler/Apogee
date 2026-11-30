@@ -13,10 +13,12 @@
 
 #include "backends/adapters.h"
 #include "backends/mlx_local.h"
+#include "contracts/backend_door.h"
 #include "contracts/config.h"
 #include "contracts/config_edit.h"
 #include "contracts/layout.h"
 #include "contracts/mcp_serve.h"
+#include "contracts/suggested_command.h"
 #include "modelstore/mlx_info.h"
 #include "modelstore/store.h"
 #include "operations/renames.h"
@@ -44,20 +46,22 @@ namespace {
         for (const BackendFieldEdit& edit : edits) {
             trial = harness::set_backend_field(trial, name, edit.field, edit.value);
         }
-        const harness::Config edited = harness::parse_config(trial, "<edited config>");
-        const harness::BackendConfig* entry = edited.find_backend(name);
-        if (entry == nullptr) {
+        const harness::Config edited = harness::parse_edited_config(trial);
+        const auto found = edited.backends.find(std::string{name});
+        if (found == edited.backends.end()) {
             return "no backend named '" + std::string{name} + "'";
         }
-        if (entry->model_path.empty()) {
+        const harness::BackendConfig& entry = found->second;
+        if (entry.model_path.empty()) {
             return "adapters apply over the entry's model_path, and it names none -- set it "
                    "with --model-path";
         }
-        pinned = entry->adapters;
-        const std::filesystem::path base{harness::expand_env_and_home(entry->model_path)};
-        const backends::AdapterCheck check{.backend = std::string{name},
+        pinned = entry.adapters;
+        const std::filesystem::path base{harness::expand_env_and_home(entry.model_path)};
+        // The key as stored names the entry in a refusal's door (CLI-M50).
+        const backends::AdapterCheck check{.backend = found->first,
                                            .base = base,
-                                           .directories = entry->type == harness::BackendType::Mlx,
+                                           .directories = entry.type == harness::BackendType::Mlx,
                                            .hashing = {.memo = harness::weight_hash_cache_path()}};
         if (std::string refused = backends::pin_adapters(pinned, check); !refused.empty()) {
             return refused;
@@ -69,12 +73,23 @@ namespace {
     }
 }
 
-/// `text` as one word of a command a person copies: double-quoted when a
-/// shell would split it or read a backslash as an escape (a Windows path), as
-/// `spell_adapters` quotes a set.
-[[nodiscard]] std::string shell_word(const std::string& text) {
-    return text.empty() || text.find_first_of(" '\"\\") != std::string::npos ? "\"" + text + "\""
-                                                                             : text;
+/// `apogee config set-backend <name>` on configured backend `name` (the key
+/// as stored) with `edits` as flags, then `--adapters <set>`, each value one
+/// word -- the parts the one renderer orders (CLI-M48), so a door that adds
+/// a flag adds a part, never text after a rendered `-- <name>` -- as a
+/// sentence says it: on a name the editors refuse, after the rename that
+/// reaches it (CLI-M50).
+[[nodiscard]] std::string with_adapters(std::string_view name,
+                                        const std::vector<BackendFieldEdit>& edits,
+                                        const std::string& set) {
+    std::vector<harness::CommandPart> options;
+    for (const BackendFieldEdit& edit : edits) {
+        std::string flag = edit.field;
+        std::ranges::replace(flag, '_', '-');
+        options.push_back(harness::option("--" + flag, edit.value));
+    }
+    options.push_back(harness::option("--adapters", set));
+    return harness::backend_door_said(harness::set_backend_door(name, options));
 }
 
 /// The adapters an entry keeps checked against the base `edits` move it
@@ -98,13 +113,15 @@ namespace {
         for (const BackendFieldEdit& edit : edits) {
             trial = harness::set_backend_field(trial, name, edit.field, edit.value);
         }
-        const std::string command = set_backend_command(name, edits);
-        const harness::Config edited = harness::parse_config(trial, "<edited config>");
-        const harness::BackendConfig* entry = edited.find_backend(name);
-        if (entry == nullptr || entry->adapters.empty()) {
+        const harness::Config edited = harness::parse_edited_config(trial);
+        const auto found = edited.backends.find(std::string{name});
+        if (found == edited.backends.end() || found->second.adapters.empty()) {
             return {};
         }
-        const std::string take_off = adapters_take_off(name, edits);
+        // The key as stored names the entry in the doors (CLI-M50).
+        const std::string& key = found->first;
+        const harness::BackendConfig* entry = &found->second;
+        const std::string take_off = adapters_take_off(key, edits);
         if (entry->model_path.empty()) {
             return "'" + std::string{name} +
                    "' applies adapters over its model_path, and this edit leaves it none -- "
@@ -113,7 +130,7 @@ namespace {
         }
         const std::filesystem::path base{harness::expand_env_and_home(entry->model_path)};
         std::vector<harness::AdapterConfig> repinned = entry->adapters;
-        const backends::AdapterCheck check{.backend = std::string{name},
+        const backends::AdapterCheck check{.backend = key,
                                            .base = base,
                                            .directories = entry->type == harness::BackendType::Mlx,
                                            .hashing = {.memo = harness::weight_hash_cache_path()}};
@@ -137,7 +154,7 @@ namespace {
                    " -- an adapter applies only over the weights it was trained on, so nothing "
                    "was edited; if these are the weights they were made for, re-pin them in the "
                    "same edit: " +
-                   command + " --adapters " + backends::spell_adapters(entry->adapters) +
+                   with_adapters(key, edits, backends::join_adapters(entry->adapters)) +
                    ", or take them off: " + take_off;
         }
         said = base.string() + " (sha256 " + now + ")";
@@ -161,8 +178,9 @@ namespace {
         }
         if (!target.format.empty() && target.format != models::kMlxFormat) {
             refusal = "'" + value + "' is " + target.format +
-                      " weights, and a drafter is an MLX directory -- 'apogee models convert "
-                      "<a draft head> --mlx' makes one";
+                      " weights, and a drafter is an MLX directory -- '" +
+                      harness::printed_program() +
+                      " models convert <a draft head> --mlx' makes one";
             return {};
         }
         // A model: its one drafter.
@@ -176,11 +194,11 @@ namespace {
         if (drafters.size() == 1) {
             return models::resolve_store_target(roots, drafters.front()).path.string();
         }
-        refusal = drafters.empty() ? "'" + value +
-                                         "' stores no MLX drafter -- 'apogee models convert "
-                                         "<its draft head> --mlx' makes one"
-                                   : "'" + value + "' stores " + std::to_string(drafters.size()) +
-                                         " drafters -- name one:";
+        refusal = drafters.empty()
+                      ? "'" + value + "' stores no MLX drafter -- '" + harness::printed_program() +
+                            " models convert <its draft head> --mlx' makes one"
+                      : "'" + value + "' stores " + std::to_string(drafters.size()) +
+                            " drafters -- name one:";
         for (const std::string& handle : drafters) {
             refusal += " " + handle;
         }
@@ -219,7 +237,7 @@ namespace {
         for (const BackendFieldEdit& edit : edits) {
             trial = harness::set_backend_field(trial, name, edit.field, edit.value);
         }
-        const harness::Config edited = harness::parse_config(trial, "<edited config>");
+        const harness::Config edited = harness::parse_edited_config(trial);
         const harness::BackendConfig* entry = edited.find_backend(name);
         if (entry == nullptr || entry->draft.empty()) {
             return {};
@@ -258,7 +276,7 @@ namespace {
                 trial = harness::set_backend_field(trial, name, edit.field, edit.value);
             }
         }
-        const harness::Config edited = harness::parse_config(trial, "<edited config>");
+        const harness::Config edited = harness::parse_edited_config(trial);
         const harness::BackendConfig* entry = edited.find_backend(name);
         return entry == nullptr ? std::string{} : kind_refusal(name, *entry);
     } catch (const std::exception&) {
@@ -276,19 +294,13 @@ namespace {
 /// refuses throws its refusal, as the write's own re-parse would.
 [[nodiscard]] std::string serve_refusal(std::string_view text, std::string_view name,
                                         const MeteredProbe& metered) {
-    const harness::Config edited = harness::parse_config(text, "<edited config>");
+    const harness::Config edited = harness::parse_edited_config(text);
     const harness::BackendConfig* entry = edited.find_backend(name);
-    if (entry == nullptr || entry->mcp_serve.empty()) {
+    if (entry == nullptr) {
         return {};
     }
-    const MeteredAnswer answer =
-        metered ? metered(edited, name)
-                : MeteredAnswer{.metered = true, .unknown = "nothing here can build its provider"};
-    if (!answer.metered && answer.unknown.empty()) {
-        return {};
-    }
-    return harness::mcp_serve_ineligible(name, entry->mcp_serve, answer.metered, answer.unknown) +
-           " (nothing was edited)";
+    const std::string refused = backend_serve_refusal(edited, name, entry->mcp_serve, metered);
+    return refused.empty() ? refused : refused + " (nothing was edited)";
 }
 
 /// Each `models:` role pointer (`models_role_fields()`, in its order) and
@@ -305,18 +317,32 @@ constexpr std::array<std::pair<std::string_view, std::string harness::ModelsConf
 
 }  // namespace
 
-std::string set_backend_command(std::string_view name, const std::vector<BackendFieldEdit>& edits) {
-    std::string command = "apogee config set-backend " + std::string{name};
-    for (const BackendFieldEdit& edit : edits) {
-        std::string flag = edit.field;
-        std::ranges::replace(flag, '_', '-');
-        command += " --" + flag + " " + shell_word(edit.value);
+std::string backend_serve_refusal(const harness::Config& config, std::string_view name,
+                                  const std::vector<std::string>& tools,
+                                  const MeteredProbe& metered) {
+    if (tools.empty()) {
+        return {};
     }
-    return command;
+    const MeteredAnswer answer =
+        metered ? metered(config, name)
+                : MeteredAnswer{.metered = true, .unknown = "nothing here can build its provider"};
+    if (!answer.metered && answer.unknown.empty()) {
+        return {};
+    }
+    return harness::mcp_serve_ineligible(name, tools, answer.metered, answer.unknown);
+}
+
+harness::Config backend_as_edited(std::string_view text, std::string_view name,
+                                  const std::vector<BackendFieldEdit>& edits) {
+    std::string edited{text};
+    for (const BackendFieldEdit& edit : edits) {
+        edited = harness::set_backend_field(edited, name, edit.field, edit.value);
+    }
+    return harness::parse_edited_config(edited);
 }
 
 std::string adapters_take_off(std::string_view name, const std::vector<BackendFieldEdit>& edits) {
-    return set_backend_command(name, edits) + " --adapters \"\"";
+    return with_adapters(name, edits, "");
 }
 
 std::string base_replaced_under_adapters(std::string_view name, const harness::BackendConfig& entry,
@@ -370,14 +396,17 @@ std::string role_refusal(std::string_view name, const harness::BackendConfig& ba
     // role it can take.
     if (embedding_role) {
         return reason +
-               " -- this mlx backend chats and embeds nothing; point the chat role at it "
-               "('apogee config set-default " +
-               std::string{name} + "') and the embedding role at a backend that embeds";
+               " -- this mlx backend chats and embeds nothing; point the chat role at it ('" +
+               harness::render(
+                   {.verbs = {"config", "set-default"}, .parts = {harness::operand(name)}}) +
+               "') and the embedding role at a backend that embeds";
     }
     return reason +
            " -- this mlx backend embeds through mlx-embeddings and answers no chat or "
-           "completion; point the embedding role at it ('apogee config set-default-embedding " +
-           std::string{name} + "') and models." + std::string{field} + " at a backend that chats";
+           "completion; point the embedding role at it ('" +
+           harness::render(
+               {.verbs = {"config", "set-default-embedding"}, .parts = {harness::operand(name)}}) +
+           "') and models." + std::string{field} + " at a backend that chats";
 }
 
 AddedBackend add_backend_text(std::string_view content, std::string_view name,
@@ -428,7 +457,8 @@ BackendFieldsOutcome set_backend_fields(const std::filesystem::path& path, std::
     // Each edit as it will be written: a drafter's resolved below (53i).
     std::vector<BackendFieldEdit> edits = requested;
     if (edits.empty()) {
-        out.refusal = "name a field to set -- 'apogee config set-backend --help' lists them";
+        out.refusal = "name a field to set -- '" + harness::printed_program() +
+                      " config set-backend --help' lists them";
         return out;
     }
     harness::Config config;

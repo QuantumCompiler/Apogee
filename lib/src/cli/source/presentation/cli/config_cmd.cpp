@@ -28,9 +28,9 @@
 #include "contracts/host.h"
 #include "contracts/jsonc.h"
 #include "contracts/layout.h"
-#include "contracts/mcp_serve.h"
 #include "contracts/paths.h"
 #include "contracts/server_tools.h"
+#include "contracts/suggested_command.h"
 #include "graph/code_languages.h"
 #include "modelstore/mlx_info.h"
 #include "modelstore/store.h"
@@ -96,8 +96,8 @@ void require_backend_exists(const std::filesystem::path& path, const std::string
                 known += candidate;
             }
             fail("no backend named '" + name + "' in this config" +
-                 (known.empty() ? " (it has no backends yet -- add one with 'apogee config "
-                                  "add-backend')"
+                 (known.empty() ? " (it has no backends yet -- add one with '" +
+                                      harness::printed_program() + " config add-backend')"
                                 : " (known backends: " + known + ")"));
         }
         // A role names an entry that runs what it names (55d), of the kind
@@ -133,6 +133,24 @@ std::string render_secret(const std::string& value, bool reveal) {
 /// A boolean as `config get` prints it.
 std::string flag_word(bool value) {
     return value ? "true" : "false";
+}
+
+/// `delete-allowed-host`'s line (CLI-M40): the host, or the entry as written
+/// and that it allowed nothing -- never `*canonical_host`, which a malformed
+/// entry has none of -- and how many entries went when there were several.
+/// Every entry `argument` names is that host, or that very spelling
+/// (`allowed_host_matches`), so the argument says what they were.
+std::string removed_hosts_line(const std::string& argument, std::size_t removed) {
+    const std::optional<std::string> host = harness::canonical_host(argument);
+    std::string line = "removed " + (host.has_value() ? *host : "'" + argument + "'") +
+                       " from tools.allowed_hosts";
+    if (removed > 1) {
+        line += " (" + std::to_string(removed) + " entries)";
+    }
+    if (!host.has_value()) {
+        line += " -- it was not a host name, so it allowed nothing";
+    }
+    return line;
 }
 
 /// A list as `config get` prints it: one item per line.
@@ -183,6 +201,7 @@ const std::vector<FixedRead>& fixed_reads() {
          [](const Config& c) { return one_per_line(c.tools.allowed_hosts); }},
         // What `config set` moves (52e), each read back as it is written.
         {"memory.recall", [](const Config& c) { return flag_word(c.memory.recall); }},
+        {"update.check", [](const Config& c) { return flag_word(c.update.check); }},
         {"knowledge.auto_capture",
          [](const Config& c) { return flag_word(c.knowledge.auto_capture); }},
         {"ui.markdown", [](const Config& c) { return flag_word(c.ui.markdown); }},
@@ -379,6 +398,9 @@ std::optional<std::string> lookup(const Config& config, std::string_view key, bo
             if (!collection->rerank.empty()) {
                 out += "rerank: " + collection->rerank + "\n";
             }
+            if (!collection->mcp_serve.empty()) {
+                out += "mcp_serve: " + one_per_line(collection->mcp_serve) + "\n";
+            }
             if (!out.empty()) {
                 out.pop_back();
             }
@@ -396,6 +418,10 @@ std::optional<std::string> lookup(const Config& config, std::string_view key, bo
         }
         if (field == "description") {
             return render(collection->description);
+        }
+        if (field == "mcp_serve") {
+            // The refresh a host may run on it (58d), one per line.
+            return one_per_line(collection->mcp_serve);
         }
         if (field == "backend") {
             return render(collection->backend);
@@ -651,16 +677,16 @@ struct StoreScanRow {
                 continue;
             }
             if (config->backends.contains(row.name)) {
-                row.skip =
-                    "its default name belongs to a backend on another model -- 'apogee "
-                    "config add-backend' registers it by hand under another";
+                row.skip = "its default name belongs to a backend on another model -- '" +
+                           harness::printed_program() +
+                           " config add-backend' registers it by hand under another";
                 continue;
             }
         }
         if (row.skip.empty() && names[row.name] > 1) {
             row.skip = std::to_string(names[row.name]) +
-                       " stored models share this default name -- 'apogee config add-backend' "
-                       "registers each by hand";
+                       " stored models share this default name -- '" + harness::printed_program() +
+                       " config add-backend' registers each by hand";
         }
     }
     return rows;
@@ -705,7 +731,8 @@ void render_store_scan(const std::vector<StoreScanRow>& rows, std::size_t snapsh
                   << names << "\n";
     }
     if (rows.empty() && snapshots == 0 && draft_heads.empty()) {
-        std::cout << "the model store is empty -- 'apogee models pull' fills it\n";
+        std::cout << "the model store is empty -- '" + harness::printed_program() +
+                         " models pull' fills it\n";
     }
 }
 
@@ -755,10 +782,11 @@ void bind_scan(CLI::App& parent, const RootContext& context) {
 
         if (!config.has_value()) {
             if (*register_flag) {
-                fail("no config file at " + path.string() +
-                     " -- run 'apogee config init' first, then register");
+                fail("no config file at " + path.string() + " -- run '" +
+                     harness::printed_program() + " config init' first, then register");
             }
-            std::cout << "\nno config file yet -- 'apogee config init' writes one\n";
+            std::cout << "\nno config file yet -- '" + harness::printed_program() +
+                             " config init' writes one\n";
             return;
         }
         std::size_t registerable = 0;
@@ -767,8 +795,8 @@ void bind_scan(CLI::App& parent, const RootContext& context) {
         }
         if (!*register_flag) {
             if (registerable > 0) {
-                std::cout << "\nregister the unregistered ones as backends: apogee config scan "
-                             "--register\n";
+                std::cout << "\nregister the unregistered ones as backends: " +
+                                 harness::printed_program() + " config scan --register\n";
             }
             return;
         }
@@ -799,10 +827,12 @@ void bind_scan(CLI::App& parent, const RootContext& context) {
                 return std::move(added.text);
             });
             std::cout << "added backend '" << row.name << "'"
-                      << (row.embeds ? " -- an embedding model, which answers no chat: 'apogee "
-                                       "config set-default-embedding " +
-                                           row.name + "' points the embedding role at it"
-                                     : std::string{})
+                      << (row.embeds
+                              ? " -- an embedding model, which answers no chat: '" +
+                                    harness::render({.verbs = {"config", "set-default-embedding"},
+                                                     .parts = {harness::operand(row.name)}}) +
+                                    "' points the embedding role at it"
+                              : std::string{})
                       << "\n";
             if (default_set) {
                 std::cout << default_set_words(row.name) << "\n";
@@ -822,9 +852,8 @@ void bind_init(CLI::App& parent, const RootContext& context) {
         // beside it would be a second answer, and --force would write JSON
         // into the YAML file's name. Either way, migrate is the move.
         if (context.config_path.empty() && harness::is_legacy_config_path(path)) {
-            fail(path.string() +
-                 " is this install's config, in the older YAML format -- 'apogee config migrate' "
-                 "converts it to " +
+            fail(path.string() + " is this install's config, in the older YAML format -- '" +
+                 harness::printed_program() + " config migrate' converts it to " +
                  std::string{harness::kConfigFileName} +
                  "; init writes a starter config only where there is none");
         }
@@ -841,13 +870,14 @@ void bind_migrate(CLI::App& parent, const RootContext& context) {
     CLI::App* cmd = parent.add_subcommand(
         "migrate",
         "Convert a YAML config to JSON (JSONC): every key, value and comment carried over, the "
-        "original kept beside it as <file>.bak");
+        "original kept beside it as <file>.bak -- or nothing written, and the line it cannot carry "
+        "named");
     cmd->callback([&context]() {
         const std::filesystem::path path = config_path_for(context);
         std::error_code code;
         if (!std::filesystem::exists(path, code)) {
-            fail("no config file at " + path.string() +
-                 " -- nothing to migrate; 'apogee config init' writes a new one");
+            fail("no config file at " + path.string() + " -- nothing to migrate; '" +
+                 harness::printed_program() + " config init' writes a new one");
         }
         try {
             if (harness::jsonc::looks_like_jsonc(harness::read_config_file(path))) {
@@ -875,9 +905,9 @@ void bind_upgrade(CLI::App& parent, const RootContext& context) {
         "comments that explain it; nothing already there changes");
     cmd->callback([&context]() {
         const std::filesystem::path path = config_path_for(context);
-        const std::string yaml = path.string() +
-                                 " is in the older YAML format -- 'apogee config migrate' converts "
-                                 "it to JSON first; upgrade adds options to a JSON config";
+        const std::string yaml =
+            path.string() + " is in the older YAML format -- '" + harness::printed_program() +
+            " config migrate' converts it to JSON first; upgrade adds options to a JSON config";
         const std::string current =
             path.string() +
             " is current -- it has every option this release's starter config has\n";
@@ -1084,6 +1114,16 @@ void bind_delete_backend(CLI::App& parent, const RootContext& context) {
     });
 }
 
+}  // namespace
+
+std::string set_backend_flag(std::string_view field) {
+    std::string spelling = "--" + std::string{field};
+    std::ranges::replace(spelling, '_', '-');
+    return spelling;
+}
+
+namespace {
+
 /// One `set-backend` flag (46b): a field, how it is typed for completion,
 /// and what it says.
 struct FieldFlag {
@@ -1123,9 +1163,6 @@ void bind_set_backend(CLI::App& parent, const RootContext& context) {
     // A comma-separated list of the vendors' server-side tools (47a): the
     // loader refuses a name the entry's vendor does not run.
     static const std::string kServerToolsType = word_list_value(harness::server_tool_names());
-    // The model calls `apogee mcp serve` may make on the entry (54b): the
-    // editor asks the entry's provider whether it may serve one.
-    static const std::string kMcpServeType = word_list_value(harness::mcp_serve_tool_names());
     // One flag per editable field, spelled as `add-backend` spells it.
     const std::vector<FieldFlag> flags{
         {"type", "", "Backend type", types},
@@ -1157,7 +1194,10 @@ void bind_set_backend(CLI::App& parent, const RootContext& context) {
          "The vendor's own server-side tools this entry may run, comma-separated: "
          "web_search, code_execution -- consent for that vendor to search or run code "
          "under your key, where the host gate cannot see"},
-        {"mcp_serve", kMcpServeType,
+        // The model calls `apogee mcp serve` may make on the entry (54b): the
+        // editor asks the entry's provider whether it may serve one, and Tab
+        // asks it the same of the entry the line leaves (CLI-M64).
+        {"mcp_serve", kServedBackendCallValue,
          "The model calls 'apogee mcp serve' may make on this entry for another MCP host, "
          "comma-separated: complete -- consent for a host to run this model, given only where "
          "its provider says it is local and unmetered"},
@@ -1174,10 +1214,8 @@ void bind_set_backend(CLI::App& parent, const RootContext& context) {
         {"draft_block_size", "INT",
          "Tokens a drafting round proposes, plus one (2-16; unset: the drafter's own)"}};
     for (const FieldFlag& flag : flags) {
-        std::string spelling = "--" + std::string{flag.field};
-        std::ranges::replace(spelling, '_', '-');
         CLI::Option* option = cmd->add_option_function<std::string>(
-            spelling,
+            set_backend_flag(flag.field),
             [values, field = std::string{flag.field}](const std::string& value) {
                 (*values)[field] = value;
             },
@@ -1380,7 +1418,10 @@ void bind_add_graph(CLI::App& parent, const RootContext& context) {
             return harness::append_graph(content, flags->name, graph, flags->force);
         });
         std::cout << "added graph '" << flags->name << "' to " << path.string()
-                  << " -- build it with: apogee graph build " << flags->name << "\n";
+                  << " -- build it with: "
+                  << harness::render(
+                         {.verbs = {"graph", "build"}, .parts = {harness::operand(flags->name)}})
+                  << "\n";
     });
 }
 
@@ -1395,7 +1436,9 @@ void bind_delete_graph(CLI::App& parent, const RootContext& context) {
             return harness::delete_graph(content, *name);
         });
         std::cout << "removed graph '" << *name << "' from " << path.string()
-                  << " (its database, if built, stays: `apogee graph delete " << *name
+                  << " (its database, if built, stays: `"
+                  << harness::render(
+                         {.verbs = {"graph", "delete"}, .parts = {harness::operand(*name)}})
                   << "` removes it while the entry exists)\n";
     });
 }
@@ -1444,15 +1487,30 @@ void bind_delete_allowed_host(CLI::App& parent, const RootContext& context) {
     auto host = std::make_shared<std::string>();
     CLI::App* cmd = parent.add_subcommand("delete-allowed-host",
                                           "Make fetch_url ask again before reaching a website");
-    cmd->add_option("host", *host, "A host in tools.allowed_hosts")
+    cmd->add_option("host", *host, "A host in tools.allowed_hosts, or an entry as written there")
         ->type_name(kAllowedHostValue)
         ->required();
     cmd->callback([&context, host]() {
         const std::filesystem::path path = config_path_for(context);
-        apply_edit(path, [host](std::string_view content) {
-            return harness::remove_allowed_host(content, *host);
+        // What went, read from the text the edit was handed (57f) by the
+        // transform's own predicate -- an entry as written, or every
+        // spelling of a host (CLI-M40).
+        std::size_t removed = 0;
+        apply_edit(path, [host, &path, &removed](std::string_view content) {
+            std::string edited = harness::remove_allowed_host(content, *host);
+            const auto named = [&](std::string_view text) {
+                return harness::allowed_host_matches(
+                           harness::parse_config(text, path.string()).tools.allowed_hosts, *host)
+                    .size();
+            };
+            // What went, as the loader reads it before and after: an entry
+            // the line editor does not see (CLI-M43) is never counted.
+            const std::size_t before = named(content);
+            const std::size_t after = named(edited);
+            removed = before > after ? before - after : 0;
+            return edited;
         });
-        std::cout << "removed " << *harness::canonical_host(*host) << " from tools.allowed_hosts\n";
+        std::cout << removed_hosts_line(*host, removed) << "\n";
     });
 }
 
@@ -1614,7 +1672,8 @@ std::vector<std::string> config_keys(const harness::Config& config) {
     }
     for (const std::string& name : config.embedding_names()) {
         entry("embeddings", name,
-              {"chunk_size", "chunk_overlap", "description", "backend", "retriever", "rerank"});
+              {"chunk_size", "chunk_overlap", "description", "backend", "retriever", "rerank",
+               "mcp_serve"});
     }
     append_suite_keys(config, keys);
     return keys;

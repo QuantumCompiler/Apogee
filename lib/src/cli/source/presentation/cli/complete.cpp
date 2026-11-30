@@ -3,6 +3,7 @@
 #include <CLI/CLI.hpp>
 
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -26,6 +27,7 @@
 #include "contracts/config.h"
 #include "contracts/errors.h"
 #include "contracts/paths.h"
+#include "contracts/suggested_command.h"
 #include "harness/harness.h"
 #include "harness/roles.h"
 #include "logger/operational.h"
@@ -97,17 +99,23 @@ struct CompleteFlags {
 
 /// The run's answers, given at invocation (26o), checked against the tools
 /// that ask. A name that is neither a gated tool nor a website fails the run:
-/// a typo must not quietly grant nothing.
-std::shared_ptr<SessionApprovals> seeded_approvals(const CompleteFlags& flags,
-                                                   const agent::ToolRegistry& registry) {
+/// a typo must not quietly grant nothing. A host the config lists is a
+/// website whatever its shape, and a deny taken as a website named like a
+/// toolset or a tool is said through `say` (CLI-M39).
+std::shared_ptr<SessionApprovals> seeded_approvals(
+    const CompleteFlags& flags, const harness::Config& config, const agent::ToolRegistry& registry,
+    const std::function<void(const std::string&)>& say) {
     auto approvals = std::make_shared<SessionApprovals>();
-    if (const std::string refused = seed_approvals(
-            *approvals,
-            PermissionPresets{
-                .allow = flags.allow, .deny = flags.deny, .allow_hosts = flags.allow_hosts},
-            gated_tools(registry));
-        !refused.empty()) {
-        fail_user(refused);
+    const SeededPresets seeded = seed_approvals(
+        *approvals,
+        PermissionPresets{
+            .allow = flags.allow, .deny = flags.deny, .allow_hosts = flags.allow_hosts},
+        gated_tools(registry), listed_hosts(config));
+    if (!seeded.refused.empty()) {
+        fail_user(seeded.refused);
+    }
+    for (const std::string& note : seeded.notes) {
+        say(note);
     }
     return approvals;
 }
@@ -258,12 +266,44 @@ harness::ChatResponse run_one(const harness::Harness& harness, const harness::Co
                                                     : harness::effort_from_string(flags.effort)});
     const bool attaching = !flags.attach.empty() || !flags.images.empty();
     const std::optional<std::int64_t> max_tokens = shot.options.max_tokens;
-    if (!flags.tools &&
-        !PermissionPresets{
-            .allow = flags.allow, .deny = flags.deny, .allow_hosts = flags.allow_hosts}
-             .empty()) {
+    const PermissionPresets presets{
+        .allow = flags.allow, .deny = flags.deny, .allow_hosts = flags.allow_hosts};
+    if (!flags.tools && !presets.empty()) {
         fail_user("--allow, --deny and --allow-host need --tools: without tools, nothing is asked");
     }
+    // The run's tools before any server (CLI-M38): built without dialling,
+    // and the flags judged over them as the run's pin leaves them -- before
+    // the attachments, the retrieval and the session event, so a run refused
+    // for a name that is no MCP tool's starts no program of the person's.
+    // A fixed pin that leaves out `mcp` dials nothing at all: its tools would
+    // be pinned away unoffered. `seeded_approvals`, after the dial, judges
+    // the `mcp__` names.
+    agent::ToolRegistry native_tools;
+    const bool dials_mcp = flags.tools && pin_keeps_mcp(config, model);
+    if (flags.tools) {
+        native_tools =
+            make_native_tools(BuiltInToolOptions{.config = &config, .harness = &harness});
+        if (!presets.empty()) {
+            if (const std::string refused = preflight_presets(
+                    presets, gated_tools(pin_toolset(native_tools, config, model)),
+                    dials_mcp ? mcp_servers_dialled(BuiltInToolOptions{.config = &config})
+                              : std::vector<std::string>{},
+                    listed_hosts(config));
+                !refused.empty()) {
+                fail_user(refused);
+            }
+        }
+    }
+    // The second phase on the registry the first built: the servers dialled
+    // (unless the pin leaves them out), then the pin.
+    const auto with_servers = [&config, &model, &native_tools,
+                               dials_mcp](const BuiltInToolOptions& options) {
+        agent::ToolRegistry built = std::move(native_tools);
+        if (dials_mcp) {
+            connect_mcp_tools(built, options);
+        }
+        return pin_toolset(built, config, model);
+    };
 
     // Machine mode: the SAME loop, a different Reporter. Nothing below this
     // point knows which one is in use, which is the Reporter seam's whole
@@ -317,13 +357,11 @@ harness::ChatResponse run_one(const harness::Harness& harness, const harness::Co
         if (flags.tools) {
             // stdout is the protocol: connection notes go to stderr.
             // The toolset the active suite pins on this backend, if any (27d).
-            machine_registry = pin_toolset(
-                make_built_in_tools(BuiltInToolOptions{
-                    .config = &config,
-                    .harness = &harness,
-                    .mcp = machine_mcp,
-                    .mcp_status = [](std::string_view line) { std::cerr << line << "\n"; }}),
-                config, model);
+            machine_registry = with_servers(BuiltInToolOptions{
+                .config = &config,
+                .harness = &harness,
+                .mcp = machine_mcp,
+                .mcp_status = [](std::string_view line) { std::cerr << line << "\n"; }});
             // The consult tool when the suite designates members (27f), after
             // the pin: `consultable:` is the suite's own switch.
             for (const std::string& note :
@@ -339,8 +377,10 @@ harness::ChatResponse run_one(const harness::Harness& harness, const harness::Co
             // The config's levels and the run's own answers (26o): a one-shot
             // driver cannot be asked, so anything else that asks is a deny,
             // exactly as on a pipe.
-            machine_options.permission =
-                make_permission_checker(config, seeded_approvals(flags, machine_registry));
+            machine_options.permission = make_permission_checker(
+                config, seeded_approvals(
+                            flags, config, machine_registry,
+                            [&reporter](const std::string& note) { reporter.on_notice(note); }));
             // No AskFn: a one-shot driver has no way to answer a question
             // mid-turn. The loop's rule then applies unchanged -- ask_user is
             // never advertised, rather than advertised and unanswerable.
@@ -465,8 +505,9 @@ harness::ChatResponse run_one(const harness::Harness& harness, const harness::Co
             retrieve_for_collection(harness, config, rag_choice.collection, prompt, flags.rag_limit,
                                     flags.retriever, flags.rerank, {}, model, budget, share_used);
         // Explicitly asked for and impossible -- an `--retriever vector` with
-        // no vectors -- is the user's request failing, not a fallback.
-        if (!rag.error.empty() && !flags.retriever.empty()) {
+        // no vectors -- is the user's request failing, not a fallback; and so
+        // is a name the read rule refused (CLI-M45).
+        if (!rag.error.empty() && (rag.refused || !flags.retriever.empty())) {
             fail_user(rag.error);
         }
         // Otherwise a missing collection is reported, not fatal: answering
@@ -497,17 +538,15 @@ harness::ChatResponse run_one(const harness::Harness& harness, const harness::Co
     loop_options.member_calls = consults.get();
     if (flags.tools) {
         // The toolset the active suite pins on this backend, if any (27d).
-        registry = pin_toolset(
-            make_built_in_tools(BuiltInToolOptions{
-                .config = &config,
-                .harness = &harness,
-                .mcp = mcp_registry,
-                .mcp_status = mcp_status_line(reporter.status()),
-                .mcp_server_log = flags.verbose ? mcp::StderrTail::Sink{[](std::string_view bytes) {
-                    std::cerr << bytes << std::flush;
-                }}
-                                                : mcp::StderrTail::Sink{}}),
-            config, model);
+        registry = with_servers(BuiltInToolOptions{
+            .config = &config,
+            .harness = &harness,
+            .mcp = mcp_registry,
+            .mcp_status = mcp_status_line(reporter.status()),
+            .mcp_server_log = flags.verbose ? mcp::StderrTail::Sink{[](std::string_view bytes) {
+                std::cerr << bytes << std::flush;
+            }}
+                                            : mcp::StderrTail::Sink{}});
         // The consult tool when the suite designates members (27f), after
         // the pin: `consultable:` is the suite's own switch.
         for (const std::string& note :
@@ -530,7 +569,11 @@ harness::ChatResponse run_one(const harness::Harness& harness, const harness::Co
         // means the tool never appears in the request at all -- and a null
         // ConfirmFn, on a pipe, means a destructive tool's `ask` is a deny.
         loop_options.ask = terminal_ask_fn(reporter.status(), reporter_options.style);
-        const std::shared_ptr<SessionApprovals> approvals = seeded_approvals(flags, registry);
+        const std::shared_ptr<SessionApprovals> approvals =
+            seeded_approvals(flags, config, registry, [&](const std::string& note) {
+                reporter.status().print_line(reporter_options.style.tag(ansi::Role::Warning) + " " +
+                                             note);
+            });
         loop_options.permission = make_permission_checker(config, approvals);
         loop_options.confirm =
             terminal_confirm_fn(reporter.status(), reporter_options.style, config_path, approvals);
@@ -587,6 +630,12 @@ OneShot one_shot(const harness::Config& config, const std::string& model, const 
         shot.options.summary_model = named_utility(config);
     }
     return shot;
+}
+
+std::string one_shot_backend(const harness::Config& config, std::string_view model) {
+    const SessionModel named = resolve_session_model(config, model);
+    return harness::resolve_chat_backend(
+        config, named.pinned.empty() ? model : std::string_view{named.backend});
 }
 
 std::string_view CompleteCommand::name() const noexcept {
@@ -678,7 +727,7 @@ void CompleteCommand::bind(CLI::App& root, const RootContext& context) {
         ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
     cmd->add_option("--deny", flags->deny,
                     "Refuse a tool or website for this run without asking (repeatable)")
-        ->type_name(kOfferedToolValue)
+        ->type_name(kToolOrWebsiteValue)
         ->expected(1)
         ->allow_extra_args(false)
         ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
@@ -718,6 +767,14 @@ void CompleteCommand::bind(CLI::App& root, const RootContext& context) {
         } catch (const harness::ConfigError& e) {
             fail_user(e.what());
         }
+        // A collection is named, never pathed (CLI-M45): `--rag`, else the
+        // config's auto_rag -- this run's one turn -- refused before anything
+        // is built, opened or asked.
+        if (const std::string refused = rag_choice_refusal(
+                choose_rag_collection(flags->rag_option->count() > 0, flags->rag, config.auto_rag));
+            !refused.empty()) {
+            fail_user(refused);
+        }
 
         // A model that is neither a backend key nor an entry's `model:` may be a
         // vendor roster's (M13), resolved as chat's `-m` and `/model` resolve it
@@ -756,7 +813,8 @@ void CompleteCommand::bind(CLI::App& root, const RootContext& context) {
             if (!built.skipped_summary().empty()) {
                 message += " -- " + built.skipped_summary();
             } else {
-                message += " (add one with 'apogee config add-backend')";
+                message +=
+                    " (add one with '" + harness::printed_program() + " config add-backend')";
             }
             fail_user(message);
         }
@@ -777,7 +835,7 @@ void CompleteCommand::bind(CLI::App& root, const RootContext& context) {
         check_images(*flags);
 
         if (!flags->all_backends) {
-            const std::string model = harness::resolve_chat_backend(config, flags->model);
+            const std::string model = one_shot_backend(config, flags->model);
             (void)run_one(harness, config, config_path, *flags, model, prompt, decorate);
             return;
         }

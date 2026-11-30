@@ -6,9 +6,9 @@ How we work: features get discussed in chat, written up here, given their own do
 
 ---
 
-## In progress
+## Shipped releases
 
-### v0.2.1 — Track 1, the design prototype in React
+### v0.2.1 — Track 1, the design prototype in React *(released 2026-11-26 · [release notes](https://github.com/QuantumCompiler/Apogee/releases/tag/v0.2.1))*
 
 Opened 2026-11-14 (the user's idea): the design rebuilt in React and TypeScript with the production GUIs' layers and screen modules, its data the CLI's own recordings, built into one `lib/design/main.html` that opens by double-click. The claude.ai canvas is retired once the new app covers every board.
 
@@ -33,3 +33,14 @@ Opened 2026-11-14 (the user's idea): the design rebuilt in React and TypeScript 
 - [x] **The build boards as pages in the React design app** *(1r, shipped 2026-11-21 — [Milestone A](MILESTONES.md#milestone-a--the-design-prototype-in-react), [DEVELOPER.md](DEVELOPER.md#the-build-pages))* — The contract, layout and processes boards become pages of the React design app, so a contract row is a data edit, the stat cards are counted, the layout's numbers come from the tokens, and the macOS header shows the real floor, macOS 27.
 - [x] **The parity proof: the React app against the old prototype, preset by preset** *(1s, shipped 2026-11-21 — [Milestone A](MILESTONES.md#milestone-a--the-design-prototype-in-react), [DEVELOPER.md](DEVELOPER.md#the-parity-proof))* — Prove the React app draws everything the old prototype drew, preset by preset, judged on regions, states, controls and wording, with every defect fixed and the report seen by the user before anything is retired. `npm run parity` passes on 123 pairs; after its report was presented, the user wrote "Go ahead and continue" (2026-11-21).
 - [x] **Retire the old prototype and rewrite the law** *(1t, shipped 2026-11-21 — [Milestone A](MILESTONES.md#milestone-a--the-design-prototype-in-react), [the design's guide](CLAUDE.md))* — Once the parity proof is green, the old one-file prototype and its boards are deleted (kept in git history), the canvas gets a last note pointing to lib/design/main.html, and every guide, comment and pending item that cited the old files points to the React design app instead. Track 1 is complete in development.
+
+---
+
+## In progress
+
+*(Nothing planned for the design in v0.2.2 yet.)*
+
+## Unspecced ideas
+
+- **Names after `--` in the prototype's own lines** — the Apple apps' M21 and M23 ([their MILESTONES](../darwin/MILESTONES.md#2026-11-27--every-name-the-app-passes-is-read-as-a-name-maintenance-item-m23-every-name-the-app-passes-is-read-as-a-name)) build every line a name, path or id reaches as its command, then its options, then `--` and every positional (`Argv.line`), so a listed `-x` is read as a name. The prototype's mirrors still build them the old way: Collections' lines (`CollectionsViewModel.ts`), the Graph place's, and `ClipForm.ts` with its test. Each Mac record leaves them a design follow-up (noted at v0.2.2's pre-merge docs pass, 2026-11-28).
+- **Knowledge's ingest and capture sheets** — the Apple apps' M22 ([their MILESTONES](../darwin/MILESTONES.md#2026-11-26--jobs-notes-reach-the-person-maintenance-item-m22-a-jobs-notes-reach-the-person)) ported Collections' ingest and Records' capture runs to supervised runs over the stand-in (`runIngest`, `runCapture`), drawn by the presets `knowledge:ingested-with-a-note` and `knowledge:captured-with-a-note`; the header's Ingest… and Capture… still say the old sheet toasts, since the old prototype drew no sheet. Drawing the Mac's two sheets would make the runs reachable by click.

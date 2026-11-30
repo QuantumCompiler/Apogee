@@ -1,15 +1,29 @@
 // The pane's words (1c's layout, decided at build): its heading and Read
-// again, the confirmed commands running, then three sections -- backends and
-// their models, training, the version ledger -- each from its documents, every
-// value from them and nothing invented. A document not read yet, one that
-// failed, a field it lacked, and an empty one are each said in plain words.
+// again, the confirmed commands running, then its sections -- backends and
+// their models, training, the version ledger, and since 2b the knowledge
+// (graphs, the newest records) -- each from its documents, every value from
+// them and nothing invented. A document not read yet, one that failed, one the
+// binary is too old for, a field it lacked, and an empty one are each said in
+// plain words.
 // Pure: Presentation draws these lines (pane.tsx), Business decides what each
 // offers.
-import type { ApogeeModelsList, ApogeeModelsStatus, ApogeePaneRead, ApogeePaneState, ApogeeRunSummary, ApogeeTrainStatus, ApogeeTrainVersions, ApogeeVersionEntry } from '../../../types'
+import type {
+  ApogeeGraphList,
+  ApogeeKnowledgeList,
+  ApogeeModelsList,
+  ApogeeModelsStatus,
+  ApogeePaneRead,
+  ApogeePaneState,
+  ApogeeRunSummary,
+  ApogeeTrainStatus,
+  ApogeeTrainVersions,
+  ApogeeVersionEntry,
+} from '../../../types'
 import type { FoundBinary } from '../../business/client/client'
-import { canRollBack, isConfigured, isPromotable, promoteTargets } from '../../business/pane/pane'
+import { canRollBack, isConfigured, isPromotable, newestRecords, promoteTargets } from '../../business/pane/pane'
 import type { PaneShown } from '../../business/pane/pane'
-import { count, trainingLines } from '../commands/render'
+import { GRAPHS_OLDER, RECORDS_OLDER, count, graphText, olderBinaryText, recordText, trainingLines } from '../commands/render'
+import type { OlderRead } from '../commands/render'
 import { ageText } from '../status/line'
 
 /** What a button of the pane does when pressed. */
@@ -42,8 +56,18 @@ export function paneLines(binary: FoundBinary, { state, actions, at }: PaneShown
   lines.push(...documentLines(state.training, 'train status', at, training => trainLines(training, state)))
   lines.push({ text: 'Version ledger', tone: 'heading' })
   lines.push(...documentLines(state.ledger, 'train versions', at, ledgerLines))
+  lines.push({ text: 'Knowledge', tone: 'heading' })
+  lines.push({ text: 'Graphs', tone: 'subheading' })
+  lines.push(...documentLines(olderSaid(state.graphs, binary, GRAPHS_OLDER), 'graph list', at, graphLines))
+  lines.push({ text: 'Newest records', tone: 'subheading' })
+  lines.push(...documentLines(olderSaid(state.knowledge, binary, RECORDS_OLDER), 'knowledge list', at, recordLines))
 
   return lines
+}
+
+/** A read whose latest attempt the binary was too old for, its failure said as that and how to update it. */
+function olderSaid<T>(read: ApogeePaneRead<T> | undefined, binary: FoundBinary, older: OlderRead): ApogeePaneRead<T> | undefined {
+  return read?.isOlderBinary === true ? { ...read, failure: olderBinaryText(binary, older) } : read
 }
 
 /** The pane as a widget (the desktop app's small form): what runs and each active version, at a glance. */
@@ -180,6 +204,32 @@ function pickLines(run: string, models: ApogeePaneRead<ApogeeModelsList> | undef
         : { text: `Promote ${run} as:`, indent: 2, buttons: [...targets.map((backend): PaneButton => ({ key: `promote-as:${backend}`, label: backend, act: { kind: 'promote', run, backend } })), cancel] }
 
   return [pick, { text: `Or into a backend not listed: /apogee promote ${run} --as <backend>`, tone: 'dim', indent: 2 }]
+}
+
+/** Every graph `graph list` names, a line each: its kind and size, as `/apogee graphs` says it; no button, since refreshing a graph is the CLI's. */
+function graphLines(list: ApogeeGraphList): PaneLine[] {
+  if (list.graphs.length === 0) {
+    return [{ text: 'No graph yet: none is configured, and no collection holds one.' }]
+  }
+
+  return list.graphs.map(graph => ({ text: graphText(graph), indent: 1 }))
+}
+
+/** The newest records, each with its branch and date and the why under it, then how many more `knowledge list` lists. */
+function recordLines(list: ApogeeKnowledgeList): PaneLine[] {
+  if (list.records.length === 0) {
+    return [{ text: 'No knowledge records yet.' }]
+  }
+  const { records, more } = newestRecords(list)
+  const lines: PaneLine[] = records.flatMap((record): PaneLine[] => [
+    { text: recordText(record), indent: 1 },
+    { text: record.intent, tone: 'dim', indent: 2 },
+  ])
+  if (more > 0) {
+    lines.push({ text: `${count(more, 'more record')} in ${list.db}: /apogee knowledge <question> finds the ones that answer it.`, tone: 'dim', indent: 1 })
+  }
+
+  return lines
 }
 
 function ledgerLines(versions: ApogeeTrainVersions): PaneLine[] {

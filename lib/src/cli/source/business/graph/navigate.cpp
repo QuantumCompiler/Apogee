@@ -8,7 +8,9 @@
 #include <utility>
 
 #include "agentloop/graph_context.h"
+#include "contracts/collection_name.h"
 #include "contracts/layout.h"
+#include "contracts/suggested_command.h"
 #include "embedstore/graph_communities.h"
 #include "graph/extract.h"
 
@@ -70,9 +72,10 @@ using Kind = NavigationError::Kind;
     return std::filesystem::exists(path, code);
 }
 
+/// The collections' read rule (CLI-M45), for a graph's name as for a
+/// collection's: any name under the folder, never a path.
 [[nodiscard]] bool plain_name(std::string_view name) {
-    return !name.empty() && name.find("..") == std::string_view::npos &&
-           name.find('/') == std::string_view::npos && name.find('\\') == std::string_view::npos;
+    return !harness::name_leaves_folder(name);
 }
 
 [[nodiscard]] std::filesystem::path collection_db(std::string_view name) {
@@ -561,7 +564,10 @@ namespace {
     }
     GraphTarget target;
     target.name = name;
-    target.build_hint = "run: apogee graph build " + name;
+    // The one remedy every surface carries (CLI-M48): the CLI's error, the
+    // admin plane's body and the graph tools' result.
+    target.build_hint =
+        "run: " + harness::render({.verbs = {"graph", "build"}, .parts = {harness::operand(name)}});
     if (const harness::NamedGraphConfig* named = config.find_graph(name); named != nullptr) {
         target.store_path = agentloop::graph_db_path(name);
         if (!file_exists(target.store_path)) {
@@ -570,6 +576,11 @@ namespace {
                 "graph '" + name + "' has not been built yet -- " + target.build_hint);
         }
         for (const std::string& collection : named->collections) {
+            // A member hand-written as a path is refused, never opened.
+            if (!plain_name(collection)) {
+                throw NavigationError(Kind::InvalidArgument,
+                                      "'" + collection + "' is not a plain collection name");
+            }
             target.databases[collection] = collection_db(collection);
         }
         target.hops = named->hops;
@@ -652,10 +663,11 @@ GraphTarget resolve_graph_target(const harness::Config& config, const GraphSelec
     }
     const std::vector<std::string> built = built_graph_names(config);
     if (built.empty()) {
-        throw NavigationError(
-            Kind::NotBuilt,
-            "no graph is built yet -- build one with 'apogee graph build "
-            "<collection>' or 'apogee graph build --source <dir> --graph <name>'");
+        throw NavigationError(Kind::NotBuilt, "no graph is built yet -- build one with '" +
+                                                  harness::printed_program() +
+                                                  " graph build <collection>' or '" +
+                                                  harness::printed_program() +
+                                                  " graph build --source <dir> --graph <name>'");
     }
     if (built.size() > 1) {
         throw NavigationError(

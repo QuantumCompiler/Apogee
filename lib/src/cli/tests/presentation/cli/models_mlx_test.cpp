@@ -26,6 +26,7 @@
 #include "contracts/errors.h"
 #include "contracts/layout.h"
 #include "contracts/sha256.h"
+#include "contracts/suggested_command.h"
 #include "models/source_hf.h"
 #include "modelstore/mlx_info.h"
 #include "modelstore/snapshot.h"
@@ -221,9 +222,18 @@ struct Pull {
 
     /// `pull_mlx`, its output captured; the exit code it failed with, or 0.
     int run(std::string* out, const apogee::harness::CancellationToken& cancellation = {}) const {
+        return run(out, out, cancellation);
+    }
+
+    /// The same, stdout in `out` and stderr in `err` -- apart unless they are
+    /// one string, then as one pipe shows them.
+    int run(std::string* out, std::string* err,
+            const apogee::harness::CancellationToken& cancellation = {}) const {
         const std::ostringstream captured;
+        const std::ostringstream captured_err;
         std::streambuf* old_out = std::cout.rdbuf(captured.rdbuf());
-        std::streambuf* old_err = std::cerr.rdbuf(captured.rdbuf());
+        std::streambuf* old_err =
+            std::cerr.rdbuf(out == err ? captured.rdbuf() : captured_err.rdbuf());
         int code = 0;
         try {
             (void)apogee::commands::pull_mlx("mlx-community/M-4bit", roots, *client, cancellation);
@@ -233,6 +243,9 @@ struct Pull {
         std::cout.rdbuf(old_out);
         std::cerr.rdbuf(old_err);
         *out = captured.str();
+        if (out != err) {
+            *err = captured_err.str();
+        }
         return code;
     }
 
@@ -287,8 +300,9 @@ TEST_CASE("a pull of an MLX repository lands under mlx/ by its weights' hash, ve
           std::string::npos);
     CHECK(out.find("mlx model: llama, 4-bit (affine, group 64), 32768-token window (the default; "
                    "trained for 131072), ") != std::string::npos);
-    CHECK(out.find("apogee config add-backend M-4bit --type mlx --model-path " + dir.string()) !=
-          std::string::npos);
+    // The path one word by the rule (CLI-M48), so the pin holds on Windows.
+    CHECK(out.find("apogee config add-backend M-4bit --type mlx --model-path " +
+                   apogee::harness::shell_word(dir.string())) != std::string::npos);
     pull.check_no_staging();
 
     // Its record: the repository, and every file as it landed.
@@ -353,6 +367,26 @@ TEST_CASE("a source that publishes no digests is checked by size, and says so",
     // The id waits for the bytes: the same rule, over what landed.
     CHECK(std::filesystem::is_directory(pull.roots.models / "mlx-community--M-4bit" / "mlx" /
                                         shard_id(pull.repo, {.shards = 2})));
+    pull.check_no_staging();
+}
+
+TEST_CASE("a pulled set with no mlx-lm marks says so on stderr, in the house voice",
+          "[commands][models][mlx][pull][M60]") {
+    // CLI-M60: the note was a stdout line among the pull's result lines.
+    const Pull pull{{}, {.bits = 0, .shards = 2, .format = "pt"}};
+    std::string out;
+    std::string err;
+    REQUIRE(pull.run(&out, &err) == 0);
+    INFO(out);
+    INFO(err);
+    CHECK(err ==
+          "apogee models: note: its files carry no mlx-lm marks (no quantization, shards not "
+          "saved by mlx-lm) -- mlx-lm reads such weights all the same\n");
+    CHECK(out.find("mlx-lm marks") == std::string::npos);
+    // The result stays where it was: the stored set and what puts it to use.
+    CHECK(out.find("mlx model: llama, ") != std::string::npos);
+    CHECK(out.find("\nUse it by adding a backend:\n  apogee config add-backend M-4bit-bf16 --type "
+                   "mlx --model-path ") != std::string::npos);
     pull.check_no_staging();
 }
 
@@ -463,7 +497,7 @@ TEST_CASE("convert --mlx lands a runnable MLX model in the store, recorded and r
     CHECK(out.find("hashing it (") != std::string::npos);
     CHECK(out.find("mlx model: llama, 4-bit (affine, group 64)") != std::string::npos);
     CHECK(out.find("apogee config add-backend m-4bit --type mlx --model-path " +
-                   stored.front().dir.string()) != std::string::npos);
+                   apogee::harness::shell_word(stored.front().dir.string())) != std::string::npos);
     const std::optional<apogee::models::Snapshot> record =
         apogee::models::load_snapshot(stored.front().dir);
     REQUIRE(record.has_value());
@@ -1247,8 +1281,12 @@ TEST_CASE("convert --mlx --register-with converts once a precision, each its own
     CHECK(chain(convert, {"4bit", "8bit"}, true, "Gem", eight_fails, &out) != 0);
     INFO(out);
     CHECK(out.find("registered Gem-4bit") != std::string::npos);
+    // PowerShell, the Windows build's shell, reads a bare `,` as its array
+    // operator, so the list is quoted there.
     CHECK(out.find("apogee models convert org--m/safetensors/aaaaaaaaaaaa --mlx "
-                   "--register-with 4bit,8bit --base-name Gem") != std::string::npos);
+                   "--register-with " +
+                   apogee::harness::shell_word("4bit,8bit") + " --base-name Gem") !=
+          std::string::npos);
     CHECK(apogee::models::list_store_mlx(convert.roots, "org--m").size() == 1);
     CHECK(apogee::harness::load_config(convert.home.config_path()).backends.contains("Gem-4bit"));
     CHECK(apogee::models::find_abandoned_staging(convert.roots).empty());
@@ -1885,7 +1923,8 @@ TEST_CASE("a pull of an MLX embedding, voice or video set lands it whole and say
         const std::string name = apogee::models::stored_mlx_name(stored);
         CHECK(out.find("\nUse it as the embedding role by adding a backend:\n  apogee config "
                        "add-backend " +
-                       name + " --type mlx --model-path " + stored.dir.string() +
+                       name + " --type mlx --model-path " +
+                       apogee::harness::shell_word(stored.dir.string()) +
                        "\n  apogee config set-default-embedding " + name + "\n") !=
               std::string::npos);
     }
@@ -2906,7 +2945,7 @@ TEST_CASE(
                    "alone -- an mlx entry over its base names it as its "
                    "draft -- apogee config set-backend <its base's mlx "
                    "backend> --draft " +
-                   drafter.string()) != std::string::npos);
+                   apogee::harness::shell_word(drafter.string())) != std::string::npos);
     // ...and an entry over it, written into the file by hand, cannot run,
     // saying what it is.
     {
@@ -3107,18 +3146,20 @@ TEST_CASE("a pulled draft head's closing hint names only commands the binary tak
 }
 
 TEST_CASE("an MLX embedding chain ends on the embedding door, its note said with one prefix",
-          "[commands][models][mlx][convert][chain][embedding]") {
+          "[commands][models][mlx][convert][chain][embedding][M60]") {
     // The audit's findings (55d): the chain's last line told the person to
     // chat with an entry that embeds, and its note came out `note: note:`.
     // mlx-embeddings' build played in process, so it runs on every host.
+    // Since CLI-M60 the note is said on stderr in the house voice.
     CliHome home{"backends:\n  m:\n    type: mock\n"};
     fake_mlx_runtime(home.home());
     (void)fake_mlx_embeddings(home.home());
     const std::string handle = "Gemma-Embedding-300M/safetensors/b6845e67fafb";
     embedding_snapshot(home.models() / handle);
     const std::ostringstream captured;
+    const std::ostringstream captured_err;
     std::streambuf* old_out = std::cout.rdbuf(captured.rdbuf());
-    std::streambuf* old_err = std::cerr.rdbuf(captured.rdbuf());
+    std::streambuf* old_err = std::cerr.rdbuf(captured_err.rdbuf());
     int code = 0;
     try {
         apogee::commands::run_mlx_register_chain(
@@ -3142,17 +3183,21 @@ TEST_CASE("an MLX embedding chain ends on the embedding door, its note said with
     std::cout.rdbuf(old_out);
     std::cerr.rdbuf(old_err);
     const std::string out = captured.str();
+    const std::string err = captured_err.str();
     INFO(out);
+    INFO(err);
     REQUIRE(code == 0);
     const std::string door =
         "point the embedding role at it:  apogee config set-default-embedding "
         "Gemma-Embedding-300M-4bit";
     CHECK(out.ends_with("\n" + door + "\n"));
     CHECK(out.find("chat with one") == std::string::npos);
-    CHECK(out.find("note: note:") == std::string::npos);
-    CHECK(out.find("\nnote: an embedding model -- the backend embeds and answers no chat; point "
-                   "the embedding role at it: apogee config set-default-embedding "
-                   "Gemma-Embedding-300M-4bit\n") != std::string::npos);
+    CHECK(out.find("note:") == std::string::npos);
+    CHECK(err.find("note: note:") == std::string::npos);
+    CHECK(err ==
+          "apogee models: note: an embedding model -- the backend embeds and answers no chat; "
+          "point the embedding role at it: apogee config set-default-embedding "
+          "Gemma-Embedding-300M-4bit\n");
     // An entry that answers no chat is never made the default (M33).
     CHECK(out.find("models.default") == std::string::npos);
     CHECK(apogee::harness::load_config(home.config_path()).models.default_backend.empty());
@@ -3325,4 +3370,45 @@ TEST_CASE(
     CHECK(out.find("an embedding model, which answers no chat") != std::string::npos);
     CHECK(out.find("models.default") == std::string::npos);
     CHECK(apogee::harness::load_config(scanned.config_path()).models.default_backend.empty());
+}
+
+TEST_CASE("models info's drafter door renames the entry as the config stores it",
+          "[commands][models][mlx][drafter][M50]") {
+    // CLI-M50: an entry stored `-x`, asked for as `-X` (the config's lookup
+    // folds case), whose draft cannot run beside it: the take-off door leads
+    // with the rename -- of `-x`, the key `rename-backend` matches exactly.
+    if (apogee::platform::host_target() != "macos-arm64" ||
+        apogee::platform::find_on_path("python3").empty()) {
+        SKIP("the mlx runtime is Apple silicon's, and the driver needs a python3");
+    }
+    CliHome home{"backends:\n  m:\n    type: mock\n"};
+    REQUIRE(apogee::harness::seed_data_directory(home.home()).ok());
+    fake_mlx_runtime(home.home());
+    (void)fake_mlx_vlm(home.home());
+    store_assistants(home);
+    const StoreRoots roots = StoreRoots::at(home.models());
+    std::string out;
+    // The E4B's drafter, and the 12B's base it was never made for.
+    REQUIRE(
+        home.run({"models", "convert", "Gemma4-E4B-Assistant/safetensors/aaaaaaaaaaaa", "--mlx"},
+                 &out) == 0);
+    const std::filesystem::path drafter =
+        mlx_made_by(roots, "Gemma4-E4B-Assistant", "mlx_vlm.convert bf16");
+    REQUIRE_FALSE(drafter.empty());
+    REQUIRE(home.run({"models", "convert", "Gemma4-12B-Instruct", "--mlx", "--register",
+                      "--base-name", "g12b"},
+                     &out) == 0);
+    const apogee::harness::Config config = apogee::harness::load_config(home.config_path());
+    REQUIRE(config.backends.contains("g12b-4bit"));
+    {
+        std::ofstream file{home.config_path(), std::ios::binary | std::ios::trunc};
+        file << "backends:\n  m:\n    type: mock\n  '-x':\n    type: mlx\n    model_path: "
+             << config.backends.at("g12b-4bit").model_path << "\n    draft: " << drafter.string()
+             << "\n";
+    }
+    REQUIRE(home.run({"models", "info", "-q", "--", "-X"}, &out) == 0);
+    CHECK(out.find("runtime:      cannot run -- its draft cannot run beside it: ") !=
+          std::string::npos);
+    CHECK(out.find(" -- apogee config rename-backend -- -x <new name> && apogee config set-backend "
+                   "<new name> --draft \"\"\n") != std::string::npos);
 }

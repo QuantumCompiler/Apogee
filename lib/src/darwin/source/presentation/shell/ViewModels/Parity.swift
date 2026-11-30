@@ -84,6 +84,7 @@ public enum ParityTable {
         CommandPlace("acp", .carvedOut(reason: "speaks the Agent Client Protocol to the agent host that starts it over its own stdio, such as Xcode, and the app never starts it -- the fields Xcode's Add an Agent takes are in Settings › Xcode, and print at a prompt (apogee acp registration)"), "the agent an ACP host such as Xcode runs over its own stdio (GUI 5a): its registration, acp registration, read for Settings › Xcode (PresentationSettings) and refused here with it"),
         CommandPlace("reset", .carvedOut(reason: "deletes the data directory the running app stands on -- run it at a prompt, with the app closed"), "resets the data directory to a fresh install"),
         CommandPlace("uninstall", .carvedOut(reason: "removes Apogee and the data directory the app drives -- the app never uninstalls the binary it runs; run it at a prompt, with the app closed"), "removes Apogee and its data directory"),
+        CommandPlace("update", .carvedOut(reason: "replaces the binary the app runs and repairs the install it stands on -- the app never updates the binary it runs; run it at a prompt, with the app closed"), "brings the installed binary to the latest release (the CLI's 64a)"),
         // --- plumbing: protocols, not pages -------------------------------------
         CommandPlace("__complete", .plumbing, "the completion protocol the console's Tab asks"),
         CommandPlace("__mcp-tools", .plumbing, "the MCP stdio server a client spawns"),

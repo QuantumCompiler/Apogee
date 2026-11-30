@@ -6,7 +6,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { apogee, callTool, served } from '../../support/apogee'
 import { BIN, RELEASE_VERSION, START, machine } from '../../support/machine'
-import { SERVED_LIST } from '../../support/recorded'
+import { GRAPH_LIST, SERVED_LIST, SERVED_LIST_0_2_2, SERVED_LIST_GRAPHS } from '../../support/recorded'
 
 const FOUND = { [`${BIN}/apogee`]: { stdout: RELEASE_VERSION } }
 
@@ -82,4 +82,34 @@ test('the served complete is never registered under its own name: apogee_complet
   await $.session.start(START)
 
   expect(made.tools.some(tool => tool.name === 'complete')).toBe(false)
+})
+
+test("a binary with the CLI's 58b: its six graph and knowledge reads are registered by their own names, through 1b's registration unchanged", async ($, on) => {
+  const listed = (JSON.parse(SERVED_LIST_0_2_2.split('\n')[1] ?? '{}') as { result: { tools: { name: string; description: string; inputSchema: Record<string, unknown> }[] } }).result.tools
+  const made = machine(on, FOUND, undefined, { script: served({}, SERVED_LIST_0_2_2) })
+
+  await $.session.start(START)
+
+  const registered = made.tools.filter(tool => tool.name !== 'apogee_job' && tool.name !== 'apogee_complete')
+  expect(registered).toEqual(listed.map(tool => ({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema })))
+  expect(registered.length).toBe(28)
+  expect(registered.slice(-6).map(tool => tool.name)).toEqual(['list_graphs', 'graph_stats', 'graph_report', 'knowledge_list', 'knowledge_info', 'knowledge_query'])
+  expect((await apogee($)).text).toContain("Apogee's served tools: 28 registered")
+})
+
+test('a call of list_graphs is one mcp serve exchange, answered with graph list\'s document byte for byte', async ($, on) => {
+  const made = machine(on, FOUND, undefined, {
+    script: (args, init) => {
+      if (args.join(' ') !== 'mcp serve') return undefined
+      const stdin = init?.stdin ?? ''
+      if (stdin.includes('"method":"tools/list"')) return { stdout: SERVED_LIST_0_2_2 }
+
+      return stdin.includes('"name":"list_graphs"') ? { stdout: SERVED_LIST_GRAPHS } : undefined
+    },
+  })
+  await $.session.start(START)
+  const before = made.runs.length
+
+  expect(await callTool($, 'list_graphs')).toEqual({ result: GRAPH_LIST.trimEnd() })
+  expect(made.runs.slice(before).map(run => run.argv.slice(1).join(' '))).toEqual(['mcp serve'])
 })

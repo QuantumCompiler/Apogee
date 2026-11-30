@@ -25,6 +25,15 @@ public final class GraphViewModel {
 
         public var id: String { rawValue }
 
+        /// The verb that exports it: `graph export <format>`.
+        public var command: [String] {
+            switch self {
+            case .html: ["graph", "export", "html"]
+            case .graphml: ["graph", "export", "graphml"]
+            case .mermaid: ["graph", "export", "mermaid"]
+            }
+        }
+
         /// The extension the CLI's own default file takes (`<graph>.html`,
         /// `.graphml`, `.mmd`).
         public var fileExtension: String {
@@ -62,6 +71,30 @@ public final class GraphViewModel {
         case failed(String)
     }
 
+    /// What the CLI said of a finished build, update, communities or merge on
+    /// stderr, in its house voice, word for word -- a collection it could
+    /// not register, `graph.enabled` it could not set, a source tree gone --
+    /// kept for the graph the run named, and shown while that graph is the
+    /// one chosen, until Dismiss, the next run, another graph chosen, or a
+    /// read that no longer lists its graph; never on a node's selection (GUI
+    /// M22). Its toasts -- the run's last line, and a dropped node's -- stay
+    /// apart.
+    public struct DoneNotes: Equatable, Sendable {
+        /// The graph the run named.
+        public let graph: String
+        /// The card's title: which run said them.
+        public let title: String
+        /// What the run said, as `JobNotes` kept it.
+        public let notes: JobNotes
+
+        /// The notes `notes` of a run on `graph`, under `title`.
+        public init(graph: String, title: String, notes: JobNotes) {
+            self.graph = graph
+            self.title = title
+            self.notes = notes
+        }
+    }
+
     /// The graphs this machine has built, as the binary names them.
     public private(set) var graphs: [String] = []
     public private(set) var graph: String?
@@ -77,6 +110,8 @@ public final class GraphViewModel {
     public private(set) var failure: String?
     /// A rebuild or a first build running now.
     public private(set) var building: JobProgress?
+    /// The last run's notes, for its graph (GUI M22).
+    public private(set) var doneNotes: DoneNotes?
     /// The dedupe shown: its dry run, then its merge.
     public private(set) var dedupe: Dedupe?
     /// The graph whose delete waits on the person's word.
@@ -120,7 +155,9 @@ public final class GraphViewModel {
     }
 
     /// The graphs (the binary's own completion of a graph's name -- no read
-    /// lists them), the chosen one's counts, and the question asked again;
+    /// lists them -- asked after `--`, so every name it completes is kept
+    /// as written, a dash-led one too: GUI M21), the chosen one's counts,
+    /// and the question asked again;
     /// a node explained before that the graph no longer explains -- one a
     /// Rebuild removed -- dropped, the CLI's line said once (GUI 6h).
     public func refresh() async {
@@ -141,19 +178,24 @@ public final class GraphViewModel {
             failure = "Apogee isn't installed, so there is no graph to read."
             return nil
         }
-        if case .done(let names) = await runner.command(binary: binary, ["__complete", "graph", "stats", ""]) {
-            // One candidate a line; a description, where one follows, after a tab.
+        if case .done(let names) = await runner.command(binary: binary, ["__complete", "graph", "stats", Argv.endOfOptions, ""]) {
+            // One candidate a line, byte for byte -- ` sp` is a graph of its
+            // own, never `sp`; a description, where one follows, after a tab.
             graphs = names.split(whereSeparator: \.isNewline)
-                .map { String($0.split(separator: "\t").first ?? "").trimmingCharacters(in: .whitespaces) }
-                .filter { !$0.isEmpty && !$0.hasPrefix("-") }
+                .map { String($0.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false).first ?? "") }
+                .filter { !$0.isEmpty }
         }
         if graph == nil || !graphs.contains(graph!) { graph = graphs.first }
+        // The notes go with their graph: when it is gone from the list. A
+        // graph chosen while the run went keeps them for theirs, which the
+        // card shows once that graph is chosen again (GUI M22).
+        if let notes = doneNotes, !graphs.contains(notes.graph) { doneNotes = nil }
         guard let graph else {
             stats = nil
             result = nil
             return nil
         }
-        let outcome = await runner.read(binary: binary, ["graph", "stats", graph])
+        let outcome = await runner.read(binary: binary, Argv.line(["graph", "stats"], names: [graph]))
         if let document = outcome.document {
             stats = GraphStats(document: document)
             failure = nil
@@ -161,7 +203,8 @@ public final class GraphViewModel {
             failure = outcome.failure
         }
         if let stats, stats.isProse, stats.built {
-            report = await runner.read(binary: binary, ["graph", "report", "--graph", graph]).document.flatMap(GraphReport.init)
+            report = await runner.read(binary: binary, Argv.line(["graph", "report"], options: [.value("--graph", graph)])).document
+                .flatMap(GraphReport.init)
         } else {
             report = nil
         }
@@ -173,6 +216,7 @@ public final class GraphViewModel {
     }
 
     public func choose(_ graph: String) async {
+        if doneNotes?.graph != graph { doneNotes = nil }
         self.graph = graph
         result = nil
         selected = nil
@@ -189,7 +233,7 @@ public final class GraphViewModel {
     public func search() async {
         let question = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let binary, let graph, !question.isEmpty else { return }
-        let outcome = await runner.read(binary: binary, ["graph", "query", "--graph", graph] + Argv.text(question))
+        let outcome = await runner.read(binary: binary, Argv.line(["graph", "query"], options: [.value("--graph", graph)], names: [question]))
         guard let document = outcome.document else {
             failure = outcome.failure
             return
@@ -219,7 +263,7 @@ public final class GraphViewModel {
     /// another node was chosen meanwhile.
     private func explain(_ name: String) async -> String? {
         guard let binary, let graph else { return nil }
-        let outcome = await runner.read(binary: binary, ["graph", "explain", "--graph", graph] + Argv.text(name))
+        let outcome = await runner.read(binary: binary, Argv.line(["graph", "explain"], options: [.value("--graph", graph)], names: [name]))
         guard selected == name else { return nil }
         if let document = outcome.document, let explained = GraphExplain(document: document) {
             explain = explained
@@ -249,32 +293,46 @@ public final class GraphViewModel {
 
     // MARK: - Building
 
-    /// Re-parses the graph's sources where files changed (`graph update`), or
-    /// builds it again (`graph build`) when it has none -- supervised, then
-    /// read again.
+    /// Re-parses the graph's sources where files changed (`graph update --
+    /// <graph>`), or builds it again (`graph build -- <graph>`) when it has
+    /// none -- supervised, then read again. The graph after `--` (GUI M21).
     public func rebuild() {
         guard let graph else { return }
         let sourced = !(stats?.sources.isEmpty ?? true)
-        run(sourced ? ["graph", "update", graph] : ["graph", "build", graph])
+        run(Argv.line(sourced ? ["graph", "update"] : ["graph", "build"], names: [graph]), saying: "What the rebuild said")
     }
 
     /// A collection graph's communities, detected and summarised by the
-    /// utility model (`graph communities <graph>`), supervised.
+    /// utility model (`graph communities -- <graph>`), supervised.
     public func findCommunities() {
         guard let graph, stats?.isProse == true else { return }
-        run(["graph", "communities", graph])
+        run(Argv.line(["graph", "communities"], names: [graph]), saying: "What finding communities said")
     }
 
-    /// A new graph of a folder's code: `graph build <name> --source <folder>`.
+    /// A new graph of a folder's code: `graph build --source <folder> --graph
+    /// <name>`. The name goes as `--graph`'s value, "the same as NAME":
+    /// `--source` is repeatable and would take a `--` after it as its own
+    /// end (`Argv.endOfOptionsEaters`, GUI M21). A typed name, trimmed.
     public func build(name: String, folder: URL) {
         let name = name.trimmingCharacters(in: .whitespaces)
         guard !name.isEmpty else { return }
         graph = name
-        run(["graph", "build", name, "--source", folder.path])
+        run(Self.buildArguments(name: name, folder: folder), saying: "What the build said")
     }
 
-    private func run(_ arguments: [String], finished: (@MainActor (JobProgress?) -> Void)? = nil) {
-        guard let binary, job == nil else { return }
+    /// `graph build --source <folder> --graph <name>`: New graph's line, and
+    /// what its sheet shows as typed (GUI M21).
+    public static func buildArguments(name: String, folder: URL) -> [String] {
+        Argv.line(["graph", "build"], options: [.value("--source", folder.path), .value("--graph", name)])
+    }
+
+    /// Runs `arguments` supervised, then reads again. What a run that
+    /// succeeded said on stderr is kept under `title` for the graph it named
+    /// -- before the read-back, which drops it should the read fall to
+    /// another graph -- and starting drops the last run's (GUI M22).
+    private func run(_ arguments: [String], saying title: String, finished: (@MainActor (JobProgress?) -> Void)? = nil) {
+        guard let binary, let named = graph, job == nil else { return }
+        doneNotes = nil
         building = JobProgress()
         let job = starter.startJob(binary: binary, arguments: arguments, streaming: false)
         self.job = job
@@ -283,6 +341,9 @@ public final class GraphViewModel {
             self.job = nil
             let progress = building
             building = nil
+            if let progress, progress.status == .done, !progress.notes.isEmpty {
+                doneNotes = DoneNotes(graph: named, title: title, notes: progress.notes)
+            }
             let dropped = await reread()
             if let finished {
                 finished(progress)
@@ -301,17 +362,18 @@ public final class GraphViewModel {
 
     /// `graph export <format> --graph <graph> -o <file>`: the file the person
     /// picked in a save panel -- the CLI writes it, never to a default
-    /// place -- its own sentence said.
+    /// place -- its own sentence said. The format is the verb's subcommand.
     public func export(_ format: ExportFormat, to file: URL) async {
         guard let graph else { return }
-        await change(["graph", "export", format.rawValue, "--graph", graph, "-o", file.path], doing: "Exporting")
+        await change(
+            Argv.line(format.command, options: [.value("--graph", graph), .value("-o", file.path)]), doing: "Exporting")
     }
 
     /// `graph report --graph <graph> --out <file>`: the Markdown summary the
     /// CLI assembles from the store, written where the person picked.
     public func saveReport(to file: URL) async {
         guard let graph else { return }
-        await change(["graph", "report", "--graph", graph, "--out", file.path], doing: "Saving the report")
+        await change(Argv.line(["graph", "report"], options: [.value("--graph", graph), .value("--out", file.path)]), doing: "Saving the report")
     }
 
     /// The name a save panel offers for `format`: the CLI's own default file
@@ -323,7 +385,7 @@ public final class GraphViewModel {
     /// The name a save panel offers for the report.
     public var reportName: String { "\(graph ?? "graph")-report.md" }
 
-    /// A dedupe's dry run -- `graph dedupe <graph> --dry-run`, which changes
+    /// A dedupe's dry run -- `graph dedupe --dry-run -- <graph>`, which changes
     /// nothing -- shown before anything merges: its document's plan on a
     /// binary that has one (the CLI's M31, the admin route's body byte for
     /// byte; GUI M15), else the text it prints, and the text too where the
@@ -333,7 +395,7 @@ public final class GraphViewModel {
         guard let binary, let graph, job == nil else { return }
         dedupe = .planning
         let asks = ProseReads.asksDocuments(vocabulary: vocabulary())
-        switch await runner.documentOrText(binary: binary, ["graph", "dedupe", graph, "--dry-run"], asksDocument: asks, DedupePlan.init(document:)) {
+        switch await runner.documentOrText(binary: binary, Self.dedupeArguments(graph, dryRun: true), asksDocument: asks, DedupePlan.init(document:)) {
         case .document(let plan): dedupe = .found(plan)
         case .text(let text): dedupe = .planned(text.trimmingCharacters(in: .newlines))
         case .failed(let why): dedupe = .failed(why)
@@ -352,12 +414,12 @@ public final class GraphViewModel {
         }
     }
 
-    /// The merge the dry run showed, on the person's word: `graph dedupe
+    /// The merge the dry run showed, on the person's word: `graph dedupe --
     /// <graph>`, supervised, then read again, its lines kept on the sheet.
     public func confirmDedupe() {
         guard let graph, dedupeMerges else { return }
         dedupe = .merging
-        run(["graph", "dedupe", graph]) { [weak self] progress in
+        run(Self.dedupeArguments(graph, dryRun: false), saying: "What the merge said") { [weak self] progress in
             guard let self else { return }
             switch progress?.status {
             case .done: dedupe = .merged(progress?.notices.joined(separator: "\n") ?? "")
@@ -365,6 +427,12 @@ public final class GraphViewModel {
             default: dedupe = .failed("the merge was stopped")
             }
         }
+    }
+
+    /// `graph dedupe [--dry-run] -- <graph>`: the dry run's line or the
+    /// merge's, and what the dedupe sheet shows as typed (GUI M21).
+    public static func dedupeArguments(_ graph: String, dryRun: Bool) -> [String] {
+        Argv.line(["graph", "dedupe"], options: dryRun ? [.flag("--dry-run")] : [], names: [graph])
     }
 
     public func dismissDedupe() {
@@ -377,7 +445,7 @@ public final class GraphViewModel {
         pendingDelete = graph
     }
 
-    /// `graph delete <graph>` once the person said yes to `name`, the graph
+    /// `graph delete -- <graph>` once the person said yes to `name`, the graph
     /// the dialog showed -- a named graph's database removed, its config entry
     /// kept; a collection's graph cleared, its chunks kept -- read back, the
     /// CLI's own sentence said. The dialog's closing clears `pendingDelete`
@@ -389,7 +457,13 @@ public final class GraphViewModel {
         selected = nil
         explain = nil
         layout = GraphLayout(nodes: [], edges: [])
-        await change(["graph", "delete", name], doing: "Deleting")
+        await change(Self.deleteArguments(name), doing: "Deleting")
+    }
+
+    /// `graph delete -- <graph>`: the line a confirmed delete runs, and its
+    /// dialog shows as typed (GUI M21).
+    public static func deleteArguments(_ graph: String) -> [String] {
+        Argv.line(["graph", "delete"], names: [graph])
     }
 
     /// Runs a command, reads again, and says the CLI's first line -- or its
@@ -423,6 +497,11 @@ public final class GraphViewModel {
     }
 
     public var isBuilding: Bool { building != nil }
+
+    /// The notes' card dismissed.
+    public func dismissNotes() {
+        doneNotes = nil
+    }
 
     /// The edges to draw, between nodes the layout placed.
     public var edges: [GraphEdge] { result?.edges ?? [] }
