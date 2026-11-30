@@ -304,7 +304,9 @@ then rounds, each an ordinary chat turn checked against the acceptance the task
 was given — and streams it: each turn's ordinary events, from `answer_start` to
 its `result`, with the task's own lifecycle around them. A front-end that wants a
 progress panel for a long-running goal spawns the task this way; its events
-arrive on the stdout of the `task run` it invoked, never from anywhere else.
+arrive on the stdout of the `task run` it invoked -- and, *since 59e
+(2026-11-30)*, from the task's event log too: see [A task's event log and
+`task attach`](#a-tasks-event-log-and-task-attach).
 
 ```jsonl
 {"type":"session","protocol_version":1,"model":"local","chat_id":"20261004-120000-c4f2"}
@@ -372,6 +374,49 @@ plan` -- or `before round <n>`, the round it would have run next -- or
 `halted by 'apogee task halt' before ...`. A run refused before it starts (a
 grant, a backend) keeps nothing of the stop: no `request` file and, for a new
 task, no task.
+
+### A task's event log and `task attach`
+
+*Added 2026-11-30 (59e).* **Every task keeps its stream.** The run writes each
+line of the stream above -- `session` first, every turn's events, every
+`task_*` event -- to `tasks/<id>/events.jsonl` beside its ledger, one line per
+line, byte for byte what stdout carried: the log equals the stream, line for
+line, and stdout is unchanged (it never carries `seq`). A run at a terminal
+(`task run` without `--output-format`) keeps the same stream in its log, the
+one `--output-format stream-json` would have printed, beside the person's
+rendering. A line's number in the log is its **`seq`**, from 1; a resumed run
+appends after the earlier runs' lines, so one cursor runs across every run of
+the task. Only the process holding the task lock writes it; a line torn by a
+`kill -9` is never served and is cut off by the next run. The log keeps
+exactly what the stream carries: a declared answer is in no event, so in no
+line.
+
+**`apogee task attach [<id>] [--after N] [--output-format stream-json]`**
+follows it -- the default task is the running one, else the newest. It writes
+`task_attached` first, then each logged line after `N` (default 0, every line)
+with `"seq":N` added last to the line's own bytes, then -- while a process runs
+the task -- each new line as it is written, ending at `task_finished`, or once
+the task no longer runs and its last line was sent. A finished task's attach
+ends after its replay. It reads a file: no server, no network, no account.
+
+```jsonl
+{"type":"task_attached","task_id":"task-20261130-120000","after":4,"status":"running","live":true,"logged":true,"last_seq":9,"task":{…}}
+{"type":"task_plan","task_id":"task-20261130-120000","transition":{…},"round":{…},"plan":"1. Write it.","seq":5}
+…
+{"type":"task_finished","task_id":"task-20261130-120000","transition":{…},"status":"done","reason":"…","task":{…},"seq":31}
+```
+
+| Event | Meaning |
+|---|---|
+| `task_attached` | `task attach`'s first line, and only its: the task (`task_id`), the cursor (`after`), its `status`, whether a process runs it now (`live`), whether it has a log (`logged`), the log's last `seq` now (`last_seq`) and its whole view (`task`, the `task status --output-format json` document). A task run before the log existed (`"logged":false`) also carries its ledger's transitions (`history`) and nothing is replayed. |
+
+A cursor past the log's end is refused, exit 1, naming the last `seq`
+(`--after 999 is past the end of task <id>'s event log: its last seq is 31`).
+A driver that applies the replayed `task_*` events to the view the first
+`task_started` gave it holds, at `task_finished`, exactly the final view, as it
+does reading the run's own stdout. `task_attached` is declared apart in the
+schema and announced in no session's `capabilities`. A paired device follows
+the same lines over the network with `net_attach` ([below](#following-a-task-net_attach)).
 
 **A task names its backend or is refused** (M29). A task whose backend cannot
 answer is refused at launch, as [a session's is](#a-launch-refused): `-m`
@@ -1204,6 +1249,7 @@ and carry no `seq`; `net_answered` is the session's.
 | Line | Direction | Meaning |
 |---|---|---|
 | `net_connect` | in | Start (`new`), attach to (a live id) or resume (a saved chat's id) a session, from a cursor (`after`). |
+| `net_attach` | in | Follow a task's event log from a cursor (`task_id`, `after`), as `task attach` does (59e). |
 | `net_leave` | in | Detach this connection; the session runs on. |
 | `net_end` | in | End the session: its child's stdin is closed. |
 | `net_connected` | out | Attached: the replay is sent, and live events follow. |
@@ -1211,6 +1257,30 @@ and carry no `seq`; `net_answered` is the session's.
 | `net_answered` | out | A question was answered from a device; close its card. |
 | `net_refused` | out | A line or the connection was refused, and why. |
 | `queued` | out | A served session's model call waits its turn on the server, or runs now (59c). |
+
+### Following a task: `net_attach`
+
+*Added 2026-11-30 (59e).* A task a paired device starts -- `task run` or
+`task resume` sent to `serve`'s command door ([http-api.md](http-api.md#the-command-door))
+-- runs **on the server**, in `serve`'s own process, whether or not the device
+stays connected: the server is its driver, its stream its event log. A device,
+the one that started it or any other of the person's, follows it on the
+machine connection:
+
+```jsonl
+{"type":"net_attach","task_id":"task-20261130-120000","after":12}
+```
+
+The answer is exactly what `task attach --after 12` prints -- `task_attached`,
+the lines after the cursor with their log `seq`, then the live ones -- and the
+connection is closed once the task's stream ends (`the task's stream ended`),
+as a session's end closes its connections. A `net_leave`, a new `net_connect`
+or `net_attach`, or the device leaving stops the follow and touches nothing of
+the task. A task nobody can find, or a cursor past the end, is a `net_refused`
+in the verb's words, the connection kept. A device halts, cancels and resumes
+the task through the command door (`task halt`, `task cancel`, `task resume`),
+in the CLI's words. Nothing is asked of a device mid-run, even while one is
+attached: a task's authority is decided when it starts.
 
 ## Everything else is a CLI command
 
@@ -2240,7 +2310,8 @@ No document carries a key or a token. A command that has no JSON face refuses
   over the network too: a waiting question is listed, never pushed to a
   device that is not attached (59b) —
   and a task's events only on the stdout of the `task run` or `task resume`
-  that runs it: a `chat` child never narrates a task it did not start.
+  that runs it, or from its event log when asked (`task attach`,
+  `net_attach`, 59e): a `chat` child never narrates a task it did not start.
 - **It does not represent slash commands.** `/model`, `/compact` and the rest are
   terminal-REPL affordances; a driver uses the CLI commands and its own UI. The
   one exception is an `execute` session's `/play`, which is a turn rather than a

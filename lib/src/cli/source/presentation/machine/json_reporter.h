@@ -214,6 +214,17 @@ public:
     /// the tool, its target and `by: grant`.
     void emit_task_grant(const tasks::Task& task, int round, const tasks::Permit& permit);
 
+    /// `task_attached` (59e): the first line `task attach` writes, before
+    /// the log's lines it replays -- the task (`task_id`), the cursor it
+    /// replays after (`after`), its `status`, whether a process runs it now
+    /// (`live`), whether it has a log (`logged`; a task run before 59e has
+    /// none) and the log's last `seq` (`last_seq`), and its whole view
+    /// (`task`). A task with no log also carries its ledger's transitions
+    /// (`history`), the one account of it there is. A view, never the
+    /// ledger: a declared answer is in no field.
+    void emit_task_attached(const tasks::Task& task, std::int64_t after, bool logged,
+                            std::int64_t last_seq, const std::optional<tasks::LockHolder>& holder);
+
     // --- a long job's stream (52b) ------------------------------------------
     //
     // `models pull`, `video generate`, `video compose` and `voice say` under

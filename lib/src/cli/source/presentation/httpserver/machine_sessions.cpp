@@ -828,8 +828,76 @@ void MachineSessions::connect(MachineLink& link, const nlohmann::json& line,
     }
 }
 
+namespace {
+
+/// A task's log followed for one connection (59e), on a thread of its own so
+/// the connection is still read -- a `net_leave`, a new `net_connect`, the
+/// close -- while it waits for the task's next line.
+class TaskFollow {
+public:
+    TaskFollow() = default;
+
+    ~TaskFollow() {
+        stop();
+    }
+
+    TaskFollow(const TaskFollow&) = delete;
+    TaskFollow& operator=(const TaskFollow&) = delete;
+    TaskFollow(TaskFollow&&) = delete;
+    TaskFollow& operator=(TaskFollow&&) = delete;
+
+    void start(MachineLink& link, const MachineSessionsOptions& options, std::string task_id,
+               std::int64_t after, const std::atomic<bool>& stopping) {
+        stop();
+        halted_ = std::make_shared<std::atomic<bool>>(false);
+        std::shared_ptr<std::atomic<bool>> halted = halted_;
+        if (options.on_log) {
+            options.on_log("device " + link.device() + " attached to task " + task_id);
+        }
+        thread_ = std::thread{
+            [&link, &options, &stopping, halted, task_id = std::move(task_id), after]() {
+                const std::string refusal = options.task_attach(
+                    task_id, after,
+                    [&link](std::string_view line) {
+                        if (!link.admitted()) {
+                            (void)link.send(refused_line("device revoked"));
+                            link.close("device revoked");
+                            return false;
+                        }
+                        return link.send(line);
+                    },
+                    [&stopping, halted]() { return halted->load() || stopping.load(); });
+                if (halted->load()) {
+                    return;  // the connection moved on: nothing more is said
+                }
+                if (!refusal.empty()) {
+                    (void)link.send(refused_line(refusal));
+                    return;
+                }
+                link.close("the task's stream ended");
+            }};
+    }
+
+    void stop() {
+        if (halted_ != nullptr) {
+            halted_->store(true);
+        }
+        if (thread_.joinable()) {
+            thread_.join();
+        }
+        halted_.reset();
+    }
+
+private:
+    std::shared_ptr<std::atomic<bool>> halted_;
+    std::thread thread_;
+};
+
+}  // namespace
+
 void MachineSessions::serve(MachineLink& link) {
     std::shared_ptr<NetworkSession> attached;
+    TaskFollow follow;
     std::string text;
     while (!stopping_.load()) {
         const LinkRead read = link.receive(text, kLinkSlice);
@@ -863,6 +931,7 @@ void MachineSessions::serve(MachineLink& link) {
         }
         const std::string type = line["type"].get<std::string>();
         if (type == "net_connect") {
+            follow.stop();
             if (attached != nullptr) {
                 attached->detach(link);
                 attached.reset();
@@ -870,7 +939,35 @@ void MachineSessions::serve(MachineLink& link) {
             connect(link, nlohmann::json::parse(dump(line)), attached);
             continue;
         }
+        if (type == "net_attach") {
+            follow.stop();
+            if (attached != nullptr) {
+                attached->detach(link);
+                attached.reset();
+            }
+            const auto task = line.find("task_id");
+            if (task == line.end() || !task->is_string() || task->get<std::string>().empty()) {
+                (void)link.send(refused_line("net_attach needs a task_id", line_id));
+                continue;
+            }
+            std::int64_t after = 0;
+            if (const auto found = line.find("after"); found != line.end()) {
+                if (!found->is_number_integer() || found->get<std::int64_t>() < 0) {
+                    (void)link.send(
+                        refused_line("net_attach: 'after' must be a seq, 0 or more", line_id));
+                    continue;
+                }
+                after = found->get<std::int64_t>();
+            }
+            if (!options_.task_attach) {
+                (void)link.send(refused_line("this server follows no task's log", line_id));
+                continue;
+            }
+            follow.start(link, options_, task->get<std::string>(), after, stopping_);
+            continue;
+        }
         if (type == "net_leave") {
+            follow.stop();
             if (attached != nullptr) {
                 attached->detach(link);
                 attached.reset();
@@ -896,6 +993,7 @@ void MachineSessions::serve(MachineLink& link) {
         }
         attached->take(link, line, line_id);
     }
+    follow.stop();
     if (attached != nullptr) {
         attached->detach(link);
     }

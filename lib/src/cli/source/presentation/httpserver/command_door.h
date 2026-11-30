@@ -19,6 +19,7 @@
 #include "httpserver/http_types.h"
 #include "httpserver/jobs.h"
 #include "httpserver/machine_sessions.h"
+#include "httpserver/served_tasks.h"
 #include "platform/child_process.h"
 #include "secrets/devices.h"
 
@@ -160,6 +161,11 @@ struct CommandDoorOptions {
     /// Polled by every run: true stops it as a deadline would. Unset,
     /// `shutdown_requested()`.
     std::function<bool()> stopping{};
+    /// The served task (59e): a `Task` row's words -- `task run`, `task
+    /// resume` -- started on the server (`ServedTasks::start`), answered
+    /// `202 harness.task` with its id once it has begun, or as `run` answers
+    /// a command when it was refused. Unset, a `Task` row is refused.
+    std::function<ServedTaskStart(const ServedTaskRequest&)> task{};
 };
 
 class DoorJob;
@@ -207,6 +213,8 @@ private:
     [[nodiscard]] std::optional<HttpResponse> refuse(const std::vector<std::string>& argv,
                                                      DoorVerdict& verdict, bool job) const;
     [[nodiscard]] std::shared_ptr<DoorJob> find(const std::string& id) const;
+    [[nodiscard]] HttpResponse start_task(const nlohmann::json& body, std::vector<std::string> argv,
+                                          const secrets::DeviceView& device);
     void log(const std::string& line) const;
 
     CommandDoorOptions options_;

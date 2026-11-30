@@ -296,6 +296,7 @@ add_library(apogee_tests_business OBJECT
     business/training/cycle_test.cpp
     business/tasks/task_test.cpp
     business/tasks/ledger_test.cpp
+    business/tasks/event_log_test.cpp
     business/tasks/policy_test.cpp
     business/tasks/unattended_test.cpp
     business/tasks/runner_test.cpp
@@ -425,6 +426,7 @@ add_library(apogee_tests_presentation OBJECT
     presentation/httpserver/admin_devices_test.cpp
     presentation/httpserver/device_auth_test.cpp
     presentation/httpserver/command_door_test.cpp
+    presentation/httpserver/served_tasks_test.cpp
     presentation/httpserver/command_jobs_test.cpp
     presentation/httpserver/machine_sessions_test.cpp
     presentation/httpserver/model_channel_test.cpp
@@ -456,6 +458,7 @@ add_library(apogee_tests_presentation OBJECT
     presentation/cli/train_test.cpp
     presentation/cli/train_stream_test.cpp
     presentation/cli/task_test.cpp
+    presentation/cli/served_task_test.cpp
     presentation/cli/symphonies_test.cpp
     presentation/httpserver/admin_datasets_test.cpp
     presentation/httpserver/admin_training_test.cpp

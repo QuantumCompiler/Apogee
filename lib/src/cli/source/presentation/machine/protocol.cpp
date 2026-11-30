@@ -532,6 +532,43 @@ constexpr std::array<FieldSpec, 2> kNetRefused{{
     {"line_id", "string", false, "The refused line's line_id, when it carried one.", {}, {}},
 }};
 
+constexpr std::array<FieldSpec, 8> kTaskAttached{{
+    {"task_id", "string", true, "The task.", {}, {}},
+    {"after", "integer", true, "The cursor: the log's lines after this seq follow.", {}, {}},
+    {"status", "string", true, "The task's status now.", {}, {}},
+    {"live",
+     "boolean",
+     true,
+     "Whether a process runs the task now: its lines follow live.",
+     {},
+     {}},
+    {"logged",
+     "boolean",
+     true,
+     "Whether the task has an event log; a task run before the log existed has none.",
+     {},
+     {}},
+    {"last_seq", "integer", true, "The seq of the log's last line now, or 0.", {}, {}},
+    {"task", "object", true, "The task's whole view.", {}, {}},
+    {"history",
+     "array",
+     false,
+     "A task with no log: every transition its ledger holds.",
+     {},
+     "object"},
+}};
+
+constexpr std::array<FieldSpec, 2> kNetAttachLine{{
+    {"task_id", "string", true, "The task to follow.", {}, {}},
+    {"after",
+     "integer",
+     false,
+     "The last seq this device holds of the task's log: the lines after it are sent, then the "
+     "live ones. Absent sends every line.",
+     {},
+     {}},
+}};
+
 constexpr std::array<FieldSpec, 3> kQueued{{
     {"backend", "string", true, "The backend the model call waits for.", {}, {}},
     {"position",
@@ -626,9 +663,18 @@ constexpr std::array<LineSpec, 1> kChannelOutbound{{
              kQueued},
 }};
 
-constexpr std::array<LineSpec, 3> kNetworkInbound{{
+constexpr std::array<LineSpec, 1> kAttachOutbound{{
+    LineSpec{"task_attached",
+             "task attach's first line: the task, its view and the cursor its log's lines "
+             "follow from. Only task attach writes it.",
+             kTaskAttached},
+}};
+
+constexpr std::array<LineSpec, 4> kNetworkInbound{{
     LineSpec{"net_connect", "Start, attach to or resume a session, from a cursor.",
              kNetConnectLine},
+    LineSpec{"net_attach", "Follow a task's event log from a cursor, as task attach does.",
+             kNetAttachLine},
     LineSpec{"net_leave", "Detach this connection; the session runs on.", {}},
     LineSpec{"net_end", "End the session: its child's stdin is closed.", {}},
 }};
@@ -658,7 +704,8 @@ constexpr FieldSpec kSeq{"seq",
                          "integer",
                          false,
                          "On the network transport (59b): the event's number in its session, "
-                         "from 1. A cursor is the last seq a device holds.",
+                         "from 1. A cursor is the last seq a device holds. On task attach's "
+                         "lines (59e): the line's number in its task's event log, from 1.",
                          {},
                          {}};
 
@@ -795,6 +842,10 @@ std::span<const LineSpec> machine_channel_events() noexcept {
     return kChannelOutbound;
 }
 
+std::span<const LineSpec> machine_attach_events() noexcept {
+    return kAttachOutbound;
+}
+
 std::span<const LineSpec> machine_network_inbound() noexcept {
     return kNetworkInbound;
 }
@@ -821,8 +872,8 @@ nlohmann::json machine_schema() {
     schema["x-apogee"] = nlohmann::json{{"protocol_version", kMachineProtocolVersion},
                                         {"schema", std::string{kMachineSchemaVersion}}};
     nlohmann::json defs = nlohmann::json::object();
-    defs["outbound"] = direction({kOutbound, kChannelOutbound, kNetworkOutbound}, "event_",
-                                 "A line Apogee writes.");
+    defs["outbound"] = direction({kOutbound, kChannelOutbound, kAttachOutbound, kNetworkOutbound},
+                                 "event_", "A line Apogee writes.");
     defs["inbound"] = direction({kInbound, kNetworkInbound}, "line_", "A line a driver writes.");
     for (const LineSpec& line : kOutbound) {
         defs["event_" + std::string{line.type}] = line_schema(line, true);
@@ -831,6 +882,9 @@ nlohmann::json machine_schema() {
         defs["event_" + std::string{line.type}] = line_schema(line, true);
     }
     for (const LineSpec& line : kChannelOutbound) {
+        defs["event_" + std::string{line.type}] = line_schema(line, true);
+    }
+    for (const LineSpec& line : kAttachOutbound) {
         defs["event_" + std::string{line.type}] = line_schema(line, true);
     }
     for (const LineSpec& line : kInbound) {

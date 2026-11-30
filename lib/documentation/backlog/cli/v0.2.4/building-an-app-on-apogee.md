@@ -150,7 +150,7 @@ Guardrails:
 | The structured-output flag, field and refusal | `(consumed decision)` | [59h](../v0.2.3/structured-output-on-every-door.md)'s |
 | An app's tools on each door, and the dated revision of [http-api.md](../../../reference/cli/http-api.md):143 and :1626-1627 | `(consumed decision)` | [60c](app-tools-on-every-door.md)'s |
 | ApogeeKit's location, its products, how it is tagged and versioned, and where its example target lives | `(consumed decision)` | [darwin 7d](../../darwin/v0.2.4/apogeekit-swift-package.md)'s |
-| A remote task's grants and its attach | `(consumed decision)` | [59e](../v0.2.3/tasks-outlive-the-connection.md)'s |
+| A remote task's grants and its attach | `(consumed decision)` | [59e](../../../assistant/cli/MILESTONES.md#2026-11-30--tasks-outlive-the-connection-backlog-item-59e-a-task-runs-on-the-server-whatever-becomes-of-the-connection)'s |
 
 ## Decision log
 
@@ -180,7 +180,7 @@ Guardrails:
 ## Links
 
 - **Blocked by:** [59g](../v0.2.3/capability-discovery.md), [60c](app-tools-on-every-door.md), [darwin 7d](../../darwin/v0.2.4/apogeekit-swift-package.md) · **Blocks:** [60e](maintaining-the-app-integration.md)
-- **Built before it in table order:** [59h](../v0.2.3/structured-output-on-every-door.md) and [59e](../v0.2.3/tasks-outlive-the-connection.md) (v0.2.3, whose table precedes this one); the item waits if either is still pending.
+- **Built before it in table order:** [59h](../v0.2.3/structured-output-on-every-door.md) and [59e](../../../assistant/cli/MILESTONES.md#2026-11-30--tasks-outlive-the-connection-backlog-item-59e-a-task-runs-on-the-server-whatever-becomes-of-the-connection) (v0.2.3, whose table precedes this one); the item waits if either is still pending.
 - **Follow-on:** [60e](maintaining-the-app-integration.md), the integration's ADR 0013 and contributor rules, which records this guide's promise and names its conformance check.
 - **Relates to (siblings):**
   - [59f](../v0.2.3/paired-apps-with-scopes.md), paired apps with scopes.
@@ -192,7 +192,7 @@ Guardrails:
   - [59b](../../../assistant/cli/MILESTONES.md#2026-11-29--machine-mode-over-the-network-backlog-item-59b-one-protocol-two-transports), the machine mode over the network.
   - [59c](../../../assistant/cli/MILESTONES.md#2026-11-29--many-sessions-at-once-backlog-item-59c-the-server-runs-many-sessions-at-once), many sessions at once.
   - [59d](../../../assistant/cli/MILESTONES.md#2026-11-30--reads-and-commands-over-the-network-backlog-item-59d-a-paired-device-runs-the-servers-own-commands), reads and commands.
-  - [59e](../v0.2.3/tasks-outlive-the-connection.md), tasks that outlive the connection.
+  - [59e](../../../assistant/cli/MILESTONES.md#2026-11-30--tasks-outlive-the-connection-backlog-item-59e-a-task-runs-on-the-server-whatever-becomes-of-the-connection), tasks that outlive the connection.
   - [60a](one-tool-definition.md), one tool definition.
   - [60b](device-tools.md), device tools.
   - [darwin 7a](../../darwin/v0.2.4/app-connection-local-or-server.md), the app's connection seam, which ApogeeKit carries.

@@ -287,6 +287,8 @@ apogee_add_module(tasks
     tasks/task.cpp
     tasks/ledger.h
     tasks/ledger.cpp
+    tasks/event_log.h
+    tasks/event_log.cpp
     tasks/policy.h
     tasks/policy.cpp
     tasks/unattended.h

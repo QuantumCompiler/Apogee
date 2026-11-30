@@ -604,8 +604,10 @@ std::optional<HttpResponse> CommandDoor::refuse(const std::vector<std::string>& 
                                 .words = {},
                                 .reason = "this server classifies no command for the door",
                                 .streams = false};
+    // A task's door (59e) is the served task, when this server serves one.
+    const bool served_task = verdict.kind == DoorKind::Task && options_.task;
     if (verdict.kind == DoorKind::Refused || verdict.kind == DoorKind::Session ||
-        verdict.kind == DoorKind::Task) {
+        (verdict.kind == DoorKind::Task && !served_task)) {
         HttpError error;
         error.status = 403;
         error.type = std::string{kRefusedRemotely};
@@ -630,6 +632,38 @@ std::optional<HttpResponse> CommandDoor::refuse(const std::vector<std::string>& 
     return std::nullopt;
 }
 
+HttpResponse CommandDoor::start_task(const nlohmann::json& body, std::vector<std::string> argv,
+                                     const secrets::DeviceView& device) {
+    std::filesystem::path cwd;
+    if (const std::string refusal = cwd_refusal(body, options_.workspaces, cwd); !refusal.empty()) {
+        return error_response(403, refusal, kRefusedRemotely);
+    }
+    // A new task with no folder named works in the first workspace, as a
+    // network session does (59b); a resume, where the task was started.
+    if (cwd.empty() && argv.size() > 1 && argv[1] == "run" && !options_.workspaces.empty()) {
+        cwd = options_.workspaces.front();
+    }
+    const ServedTaskStart started = options_.task(
+        ServedTaskRequest{.argv = std::move(argv), .cwd = cwd, .device = device.name});
+    if (started.task_id.empty()) {
+        // Refused before it began: the command's exit and words, as `run`
+        // answers any command.
+        return json_response(
+            200, nlohmann::json{{"object", "harness.run"},
+                                {"exit", started.exit},
+                                {"stdout", ""},
+                                {"stdout_truncated", false},
+                                {"stderr_tail", harness::valid_utf8(started.stderr_tail)},
+                                {"timed_out", false},
+                                {"restart_required", false}});
+    }
+    return json_response(
+        202, nlohmann::json{
+                 {"object", "harness.task"},
+                 {"task_id", started.task_id},
+                 {"attach", {{"type", "net_attach"}, {"task_id", started.task_id}, {"after", 0}}}});
+}
+
 HttpResponse CommandDoor::run(const HttpRequest& request, const secrets::DeviceView& device) {
     nlohmann::json body;
     try {
@@ -650,6 +684,9 @@ HttpResponse CommandDoor::run(const HttpRequest& request, const secrets::DeviceV
     if (std::optional<HttpResponse> refused = refuse(run.argv, verdict, false)) {
         log("device " + device.name + " was refused " + logged_words(verdict));
         return *refused;
+    }
+    if (verdict.kind == DoorKind::Task) {
+        return start_task(body, std::move(run.argv), device);
     }
     if (const auto found = body.find("stdin"); found != body.end() && !found->is_null()) {
         if (!found->is_string()) {
@@ -737,6 +774,9 @@ HttpResponse CommandDoor::start_job(const HttpRequest& request, const secrets::D
     if (std::optional<HttpResponse> refused = refuse(argv, verdict, true)) {
         log("device " + device.name + " was refused " + logged_words(verdict));
         return *refused;
+    }
+    if (verdict.kind == DoorKind::Task) {
+        return start_task(body, std::move(argv), device);
     }
     if (verdict.kind == DoorKind::Command) {
         // A command run as a job relays its text, as a long text verb does.

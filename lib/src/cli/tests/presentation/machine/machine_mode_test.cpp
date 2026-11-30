@@ -2255,6 +2255,7 @@ TEST_CASE("the schema is generated from the declaration and keeps the promise",
     CHECK(defs.at("outbound").at("allOf").size() ==
           apogee::commands::machine_events().size() +
               apogee::commands::machine_channel_events().size() +
+              apogee::commands::machine_attach_events().size() +
               apogee::commands::machine_network_events().size());
     CHECK(defs.at("outbound").at("properties").at("type").at("type") == "string");
     // A value that may grow is a string, never a closed enum.
@@ -2279,7 +2280,7 @@ TEST_CASE("the network transport's lines are declared beside the stdio vocabular
         network_in.insert(std::string{line.type});
         CHECK(defs.contains("line_" + std::string{line.type}));
     }
-    CHECK(network_in == std::set<std::string>{"net_connect", "net_leave", "net_end"});
+    CHECK(network_in == std::set<std::string>{"net_connect", "net_attach", "net_leave", "net_end"});
     // seq on every event, line_id on every inbound line -- optional, so a
     // stdio stream without them validates as before.
     for (const apogee::commands::LineSpec& line : apogee::commands::machine_events()) {
@@ -2301,6 +2302,7 @@ TEST_CASE("the network transport's lines are declared beside the stdio vocabular
     CHECK(defs.at("outbound").at("allOf").size() ==
           apogee::commands::machine_events().size() +
               apogee::commands::machine_channel_events().size() +
+              apogee::commands::machine_attach_events().size() +
               apogee::commands::machine_network_events().size());
     CHECK(defs.at("inbound").at("allOf").size() ==
           apogee::commands::machine_inbound().size() +

@@ -18,8 +18,8 @@ using enum httpserver::DoorKind;
 constexpr std::string_view kSession =
     "a session: open it over the machine mode on the network, /v1/harness/machine (59b)";
 constexpr std::string_view kTask =
-    "a task runs as the served task (59e), which has not shipped -- run it at the server's own "
-    "prompt meanwhile";
+    "a served task (59e): it runs on the server whether or not the device stays, and a device "
+    "follows it with net_attach on /v1/harness/machine";
 constexpr std::string_view kEditor =
     "opens your $EDITOR, which needs a terminal at the server -- run it there";
 constexpr std::string_view kProtocol =
@@ -77,6 +77,9 @@ constexpr std::array kRows{
     RemoteRow{"complete", Session, kSession},
     RemoteRow{"task run", Task, kTask},
     RemoteRow{"task resume", Task, kTask},
+    RemoteRow{"task attach", Session,
+              "a task's events: follow its log over the machine mode on the network, "
+              "/v1/harness/machine, with net_attach (59e)"},
     // --- jobs: the verbs that run for minutes --------------------------------
     RemoteRow{"models pull", Job, "a download, then its conversions", true},
     RemoteRow{"datasets pull", Job, "a download", true},
@@ -207,8 +210,8 @@ constexpr std::array kRows{
     RemoteRow{"chats list", Command},
     RemoteRow{"chats info", Command},
     RemoteRow{"chats show", Command},
-    RemoteRow{"task halt", Command, "the request file works across processes (59e)"},
-    RemoteRow{"task cancel", Command, "the request file works across processes (59e)"},
+    RemoteRow{"task halt", Command, "the request file reaches a served task too (59e)"},
+    RemoteRow{"task cancel", Command, "the request file reaches a served task too (59e)"},
     RemoteRow{"task status", Command},
     RemoteRow{"task list", Command},
     RemoteRow{"task recipes", Command},

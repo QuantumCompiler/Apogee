@@ -25,6 +25,7 @@
 #include "cli/permissions.h"
 #include "cli/remote_parity.h"
 #include "cli/suite_residency.h"
+#include "cli/task_cmd.h"
 #include "cli/tool_vectors.h"
 #include "cli/tui_child.h"
 #include "contracts/config.h"
@@ -47,6 +48,7 @@
 #include "httpserver/model_channel.h"
 #include "httpserver/mux.h"
 #include "httpserver/serve.h"
+#include "httpserver/served_tasks.h"
 #include "logger/operational.h"
 #include "mcp/registry.h"
 #include "mcp/types.h"
@@ -635,6 +637,13 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
                 std::cerr << "apogee serve: " << line << "\n";
             };
         }
+        // A task's log followed from a cursor over the network (59e): the
+        // local verb's own core, each line as `task attach` prints it.
+        machine_options.task_attach = [](const std::string& task_id, std::int64_t after,
+                                         const std::function<bool(std::string_view)>& emit,
+                                         const std::function<bool()>& stop) {
+            return attach_task_stream(task_id, after, emit, stop);
+        };
         httpserver::MachineSessions machine{std::move(machine_options)};
         if (machine_served) {
             mux.mount_machine(machine);
@@ -663,6 +672,27 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
                 std::cerr << "apogee serve: " << line << "\n";
             };
         }
+        // The served task (59e): `task run` and `task resume` from a paired
+        // device run here, in this process, through the verb's own open
+        // function -- on this server's config, Harness and providers, its
+        // model calls one more caller on the lanes -- and outlive the
+        // device's connection: the server is the driver, the log the stream.
+        const ServedTaskServer task_server{
+            .config = &config, .config_path = config_path, .harness = &harness, .built = &built};
+        httpserver::ServedTasksOptions task_options;
+        task_options.run = [&context, &task_server](const httpserver::ServedTaskRequest& asked,
+                                                    const httpserver::ServedTaskHooks& hooks) {
+            return run_served_task(context, machine_budget, task_server, asked, hooks);
+        };
+        if (flags->verbose) {
+            task_options.on_log = [](const std::string& line) {
+                std::cerr << "apogee serve: " << line << "\n";
+            };
+        }
+        httpserver::ServedTasks served_tasks{std::move(task_options)};
+        door_options.task = [&served_tasks](const httpserver::ServedTaskRequest& asked) {
+            return served_tasks.start(asked);
+        };
         httpserver::CommandDoor door{std::move(door_options)};
         if (machine_served) {
             mux.mount_door(door);
@@ -797,6 +827,7 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         try {
             httpserver::run_server(mux, handler, serve_options);
         } catch (const std::runtime_error& e) {
+            served_tasks.stop_all();
             door.stop_all();
             machine.end_all();
             logger::log(logger::Level::Error, "serve", e.what());
@@ -804,6 +835,10 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         }
         // Every network session ends as a closed stdin ends it: a waiting
         // question's turn rolled back, the saved chat resumable.
+        // A running task is cancelled through the loop's own cancellation,
+        // as SIGTERM cancels one at a terminal: the ledger says so, and any
+        // device resumes it once the server is back (59e).
+        served_tasks.stop_all();
         door.stop_all();
         machine.end_all();
         logger::log(logger::Level::Info, "serve", "stopped");

@@ -28,6 +28,7 @@
 #include "platform/child_process.h"
 #include "support/cli_home.h"
 #include "support/env_guard.h"
+#include "tasks/event_log.h"
 #include "tasks/ledger.h"
 #include "tasks/policy.h"
 #include "tasks/recipe.h"
@@ -1916,4 +1917,183 @@ TEST_CASE("task narration and task status draw a target as a line; the ledger ke
     CHECK(has(out, "allowed:\n  round 1: run_command on " + drawn + " -- this task's grant\n"));
     CHECK_FALSE(has(out, "\x1b"));
     CHECK_FALSE(has(out, "\r"));
+}
+
+// --- the event log and task attach (59e) ------------------------------------
+
+namespace {
+
+/// A plan, then done.
+constexpr const char* kCycle = R"({"text": "1. Think."}, {"text": "It is 42.\nTASK STATUS: DONE"})";
+
+/// The log on disk, a line each.
+std::vector<std::string> log_lines(const fs::path& root, const std::string& id) {
+    std::vector<std::string> lines;
+    for (const t::LoggedLine& line : t::read_after(root, id, 0).lines) {
+        lines.push_back(line.line);
+    }
+    return lines;
+}
+
+std::vector<std::string> text_lines(const std::string& text) {
+    std::vector<std::string> lines;
+    std::istringstream in{text};
+    for (std::string line; std::getline(in, line);) {
+        lines.push_back(line);
+    }
+    return lines;
+}
+
+}  // namespace
+
+TEST_CASE("a task's event log equals its stream, line for line, and stdout is unchanged",
+          "[commands][task][event_log][59e]") {
+    const Home home{kSurfaces};
+    std::string out;
+    std::string err;
+    REQUIRE(home.run({"task", "run", "Write the report", "--tools", "--allow", "write_file",
+                      "--on-question", "answer:" + std::string{kSurfaceAnswer}, "--require", "42",
+                      "--output-format", "stream-json"},
+                     &out, &err) == 0);
+    const t::Task task = home.task();
+    const std::vector<std::string> logged = log_lines(home.tasks(), task.id);
+    CHECK(logged == text_lines(out));
+    // stdout carries no seq: the stream is byte for byte what it was.
+    CHECK_FALSE(has(out, "\"seq\""));
+    // The declared answer is in no event, so in no line of the log.
+    std::ifstream file{t::event_log_path(home.tasks(), task.id)};
+    const std::string bytes{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
+    CHECK_FALSE(has(bytes, std::string{kSurfaceAnswer}));
+}
+
+TEST_CASE("a task run at a terminal keeps the same stream in its log",
+          "[commands][task][event_log][59e]") {
+    const Home home{kCycle};
+    std::string out;
+    REQUIRE(home.run({"task", "run", "Find the answer", "--require", "42"}, &out) == 0);
+    const t::Task task = home.task();
+    const std::vector<std::string> logged = log_lines(home.tasks(), task.id);
+    REQUIRE_FALSE(logged.empty());
+    CHECK(nlohmann::json::parse(logged.front())["type"] == "session");
+    CHECK(t::is_task_finished(logged.back()));
+    // The person's rendering is unchanged: no event reached stdout.
+    CHECK_FALSE(has(out, "\"type\""));
+}
+
+TEST_CASE(
+    "task attach replays after a cursor with seq, ends for a finished task, refuses past the end",
+    "[commands][task][attach][59e]") {
+    const Home home{kSurfaces};
+    std::string out;
+    std::string err;
+    REQUIRE(home.run({"task", "run", "Write the report", "--tools", "--allow", "write_file",
+                      "--on-question", "answer:" + std::string{kSurfaceAnswer}, "--require", "42",
+                      "--output-format", "stream-json"},
+                     &out, &err) == 0);
+    const t::Task task = home.task();
+    const std::vector<std::string> logged = log_lines(home.tasks(), task.id);
+
+    std::string attached;
+    REQUIRE(home.run({"task", "attach", task.id, "--after", "4"}, &attached, &err) == 0);
+    const std::vector<nlohmann::json> lines = json_lines(attached);
+    REQUIRE(lines.size() == logged.size() - 4 + 1);
+    const nlohmann::json& first = lines.front();
+    CHECK(first["type"] == "task_attached");
+    CHECK(first["task_id"] == task.id);
+    CHECK(first["after"] == 4);
+    CHECK(first["status"] == "done");
+    CHECK(first["live"] == false);
+    CHECK(first["logged"] == true);
+    CHECK(first["last_seq"] == static_cast<std::int64_t>(logged.size()));
+    CHECK_FALSE(first.contains("history"));
+    for (std::size_t i = 1; i < lines.size(); ++i) {
+        nlohmann::json line = lines[i];
+        CHECK(line["seq"] == static_cast<std::int64_t>(i + 4));
+        line.erase("seq");
+        CHECK(line == nlohmann::json::parse(logged[i + 3]));
+    }
+    // From 0 the whole stream: its reconstruction is the final view.
+    REQUIRE(home.run({"task", "attach", task.id}, &attached, &err) == 0);
+    std::vector<nlohmann::json> whole = json_lines(attached);
+    whole.erase(whole.begin());
+    for (nlohmann::json& line : whole) {
+        line.erase("seq");
+    }
+    std::string status;
+    REQUIRE(home.run({"task", "status", task.id, "--output-format", "json"}, &status, &err) == 0);
+    CHECK(reconstruct(whole) == nlohmann::json::parse(status));
+    CHECK_FALSE(has(attached, std::string{kSurfaceAnswer}));
+
+    // A cursor past the end names the last seq.
+    CHECK(home.run({"task", "attach", task.id, "--after", "999"}, &attached, &err) == 1);
+    CHECK(has(err, "--after 999 is past the end of task " + task.id +
+                       "'s event log: its last seq is " + std::to_string(logged.size())));
+    // Its output is the stream: no other format.
+    CHECK(home.run({"task", "attach", task.id, "--output-format", "text"}, &attached, &err) != 0);
+}
+
+TEST_CASE("a task run before the log existed attaches from its ledger and replays nothing",
+          "[commands][task][attach][59e]") {
+    const Home home{kCycle};
+    std::string out;
+    REQUIRE(home.run({"task", "run", "Find the answer", "--require", "42"}, &out) == 0);
+    const t::Task task = home.task();
+    fs::remove(t::event_log_path(home.tasks(), task.id));
+    std::string err;
+    REQUIRE(home.run({"task", "attach", task.id}, &out, &err) == 0);
+    const std::vector<nlohmann::json> lines = json_lines(out);
+    REQUIRE(lines.size() == 1);
+    CHECK(lines.front()["type"] == "task_attached");
+    CHECK(lines.front()["logged"] == false);
+    CHECK(lines.front()["last_seq"] == 0);
+    CHECK(lines.front()["history"] == t::task_to_json(task)["transitions"]);
+}
+
+TEST_CASE("a served task's words are read by the verb's own flag tables",
+          "[commands][task][served][59e]") {
+    apogee::commands::TaskRunRequest request;
+    REQUIRE(apogee::commands::parse_task_request({"task",
+                                                  "run",
+                                                  "Write it",
+                                                  "--tools",
+                                                  "--allow",
+                                                  "write_file",
+                                                  "--require",
+                                                  "42",
+                                                  "--require-file",
+                                                  "out.txt",
+                                                  "--rounds",
+                                                  "3",
+                                                  "-m",
+                                                  "m",
+                                                  "--on-question",
+                                                  "answer:blue",
+                                                  "--agent",
+                                                  "coder",
+                                                  "--no-recall",
+                                                  "--output-format",
+                                                  "stream-json"},
+                                                 request)
+                .empty());
+    CHECK(request.goal == "Write it");
+    CHECK(request.tools);
+    CHECK(request.allow == std::vector<std::string>{"write_file"});
+    CHECK(request.require == std::vector<std::string>{"42"});
+    CHECK(request.require_files == std::vector<std::string>{"out.txt"});
+    CHECK(request.rounds == 3);
+    CHECK(request.rounds_given);
+    CHECK(request.model == "m");
+    CHECK(request.on_question == "answer:blue");
+    CHECK(request.agent == "coder");
+    CHECK(request.no_recall);
+    CHECK_FALSE(request.resuming);
+
+    REQUIRE(apogee::commands::parse_task_request({"task", "run", "goal"}, request).empty());
+    CHECK_FALSE(request.tools);  // only with --tools, as at the terminal
+    REQUIRE(apogee::commands::parse_task_request({"task", "resume", "task-1"}, request).empty());
+    CHECK(request.resuming);
+    CHECK(request.resume == "task-1");
+    CHECK_FALSE(
+        apogee::commands::parse_task_request({"task", "run", "--rounds", "0"}, request).empty());
+    CHECK_FALSE(apogee::commands::parse_task_request({"task", "status"}, request).empty());
 }

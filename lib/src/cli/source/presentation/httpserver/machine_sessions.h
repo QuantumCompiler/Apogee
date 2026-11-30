@@ -90,6 +90,15 @@ struct MachineSessionsOptions {
     /// One line per device attached, left or refused -- the device by its
     /// name, never its token; nothing of a private chat. Unset, nothing.
     std::function<void(std::string_view)> on_log{};
+    /// A task's event log followed from a cursor (59e, `net_attach`):
+    /// `cli/task_cmd`'s `attach_task_stream`, handed in by `serve` -- each
+    /// line sent through `emit`, until the task's stream ends or `stop`
+    /// says so. Returns why it is refused, or empty. Unset, `net_attach` is
+    /// refused.
+    std::function<std::string(const std::string& task_id, std::int64_t after,
+                              const std::function<bool(std::string_view)>& emit,
+                              const std::function<bool()>& stop)>
+        task_attach{};
 };
 
 class NetworkSession;
@@ -107,7 +116,10 @@ public:
 
     /// Serves one device's connection until it closes, the device is
     /// revoked, or `stop` is called: its `net_connect`, `net_leave` and
-    /// `net_end`, and the session lines it sends once attached.
+    /// `net_end`, and the session lines it sends once attached -- or its
+    /// `net_attach` (59e): a task's log followed on a thread of its own
+    /// while the connection is read, the connection closed once the task's
+    /// stream ends (`the task's stream ended`), a refusal a `net_refused`.
     void serve(MachineLink& link);
 
     /// `GET /v1/harness/machine/sessions`: every live network session -- its

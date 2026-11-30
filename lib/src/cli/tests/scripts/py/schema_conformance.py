@@ -22,6 +22,9 @@ too: every command it names as printing a JSON document is described.
 Since 59c `kChannelOutbound` too: the events only a served session's emitter
 writes, held to the emitter beside kOutbound and to the schema.
 
+Since 59e `kAttachOutbound` too: `task_attached`, the line only `task attach`
+writes, held to the emitter and to the schema like the channel's.
+
 Since 59b the network transport's own lines too: `kNetworkOutbound` and
 `kNetworkInbound`, held to what serve's relay (`httpserver/machine_sessions.cpp`)
 writes and reads, to the document, and to the schema.
@@ -84,6 +87,10 @@ def main():
     # The events only a served session writes (59c): written by the same
     # emitter, declared apart so a standalone session announces none of them.
     declared_channel = declared("kChannelOutbound")
+    # The line only `task attach` writes (59e): declared apart, so no
+    # session announces it.
+    declared_attach = declared("kAttachOutbound")
+    declared_channel = declared_channel | declared_attach
 
     # The network transport's own lines (59b): declared beside the stdio
     # vocabulary, written and read by serve's relay, never by the child.

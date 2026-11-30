@@ -546,6 +546,27 @@ void JsonReporter::emit_task_grant(const tasks::Task& task, int round,
     write(object);
 }
 
+void JsonReporter::emit_task_attached(const tasks::Task& task, std::int64_t after, bool logged,
+                                      std::int64_t last_seq,
+                                      const std::optional<tasks::LockHolder>& holder) {
+    nlohmann::json object = event("task_attached");
+    object["task_id"] = task.id;
+    object["after"] = after;
+    object["status"] = task.status;
+    object["live"] = holder.has_value() && holder->running && holder->task_id == task.id;
+    object["logged"] = logged;
+    object["last_seq"] = last_seq;
+    object["task"] = tasks::to_json(tasks::make_task_view(task, holder));
+    if (!logged) {
+        nlohmann::json history = nlohmann::json::array();
+        for (const tasks::Transition& transition : task.transitions) {
+            history.push_back(tasks::transition_to_json(transition));
+        }
+        object["history"] = std::move(history);
+    }
+    write(object);
+}
+
 bool JsonReporter::wrote_answer() const noexcept {
     return wrote_answer_;
 }

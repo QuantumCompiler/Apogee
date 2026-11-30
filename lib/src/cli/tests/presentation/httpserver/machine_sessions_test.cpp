@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -964,4 +965,88 @@ TEST_CASE("many network sessions at once, each child on the server's model chann
     REQUIRE(callers.size() == 2);
     CHECK(callers[0] != callers[1]);
     CHECK(callers[0].starts_with("net:"));
+}
+
+TEST_CASE("net_attach follows a task's log over the connection and closes it at the stream's end",
+          "[httpserver][machine_network][59e]") {
+    std::mutex mutex;
+    std::vector<std::pair<std::string, std::int64_t>> asked;
+    MachineSessionsOptions options;
+    options.task_attach = [&mutex, &asked](const std::string& id, std::int64_t after,
+                                           const std::function<bool(std::string_view)>& emit,
+                                           const std::function<bool()>&) -> std::string {
+        {
+            const std::lock_guard lock{mutex};
+            asked.emplace_back(id, after);
+        }
+        if (id == "task-missing") {
+            return "no task named task-missing";
+        }
+        (void)emit(R"({"type":"task_attached","task_id":"task-1","after":3})");
+        (void)emit(R"({"type":"task_round","task_id":"task-1","seq":4})");
+        (void)emit(R"({"type":"task_finished","task_id":"task-1","seq":5})");
+        return {};
+    };
+    MachineSessions sessions{std::move(options)};
+    const Served served{sessions, "phone"};
+
+    // A refusal is said, and the connection stays for the next line.
+    served->push(json{{"type", "net_attach"}, {"task_id", "task-missing"}, {"line_id", "a"}});
+    const std::optional<json> refused = served->wait_type("net_refused");
+    REQUIRE(refused.has_value());
+    CHECK((*refused)["reason"] == "no task named task-missing");
+    served->push(json{{"type", "net_attach"}, {"task_id", "task-1"}, {"after", -1}});
+    const std::optional<json> bad = served->wait_for([](const json& e) {
+        return e.value("type", "") == "net_refused" &&
+               e.value("reason", "").find("'after'") != std::string::npos;
+    });
+    CHECK(bad.has_value());
+
+    // The log's lines, exactly as the core wrote them, then the close.
+    served->push(json{{"type", "net_attach"}, {"task_id", "task-1"}, {"after", 3}});
+    const std::optional<json> finished = served->wait_type("task_finished");
+    REQUIRE(finished.has_value());
+    CHECK((*finished)["seq"] == 5);
+    REQUIRE(served->wait_closed());
+    CHECK(served->close_reason() == "the task's stream ended");
+    const std::lock_guard lock{mutex};
+    REQUIRE(asked.size() == 2);
+    CHECK(asked[1] == std::pair<std::string, std::int64_t>{"task-1", 3});
+}
+
+TEST_CASE("a net_leave stops a task's follow and keeps the connection; no core, no follow",
+          "[httpserver][machine_network][59e]") {
+    std::atomic<bool> stopped{false};
+    MachineSessionsOptions options;
+    options.task_attach = [&stopped](const std::string&, std::int64_t,
+                                     const std::function<bool(std::string_view)>& emit,
+                                     const std::function<bool()>& stop) -> std::string {
+        (void)emit(R"({"type":"task_attached","task_id":"task-1"})");
+        while (!stop()) {
+            std::this_thread::sleep_for(5ms);  // a live task with nothing new
+        }
+        stopped = true;
+        return {};
+    };
+    MachineSessions sessions{std::move(options)};
+    {
+        const Served served{sessions, "phone"};
+        served->push(json{{"type", "net_attach"}, {"task_id", "task-1"}});
+        REQUIRE(served->wait_type("task_attached").has_value());
+        served->push(json{{"type", "net_leave"}});
+        const auto deadline = std::chrono::steady_clock::now() + kWait;
+        while (!stopped && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(5ms);
+        }
+        CHECK(stopped.load());
+        CHECK(served->close_reason().empty());  // left, never closed by the follow
+    }
+
+    // A server with no follow refuses the line by name.
+    MachineSessions bare{MachineSessionsOptions{}};
+    const Served served{bare, "phone"};
+    served->push(json{{"type", "net_attach"}, {"task_id", "task-1"}});
+    const std::optional<json> refused = served->wait_type("net_refused");
+    REQUIRE(refused.has_value());
+    CHECK((*refused)["reason"] == "this server follows no task's log");
 }

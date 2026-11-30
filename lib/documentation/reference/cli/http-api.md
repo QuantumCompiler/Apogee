@@ -292,8 +292,9 @@ does not know reaches nothing.
 **The classification.** Every leaf command has a door (`cli/remote_parity`,
 held to the live command tree by a test): a **command**, run by `run`; a
 **job**, run by `jobs`; a **session**, refused here naming
-`/v1/harness/machine`; a **task**, `task run` and `task resume`, refused
-naming 59e's served task until it ships; or **refused**, with its reason --
+`/v1/harness/machine` (`task attach` among them, followed there with
+`net_attach`); a **task**, `task run` and `task resume`, started on the server
+as [the served task](#the-served-task) (59e); or **refused**, with its reason --
 the ground under the server (`serve`, `reset`, `uninstall`, `update`, `config
 init`), another program's stdio protocol (`mcp serve`, `__mcp-tools`,
 `__quantize`, `acp` and its `registration`), a terminal (`tui`, `agents
@@ -319,6 +320,43 @@ call, 2026-11-29): `train` (`setup`, `run`, `eval`, `promote`, `rollback`,
 `video generate|compose`, `voice say`, `symphonies play`, `review mr|sweep`,
 `review targets add|delete` and `config set-default-video`. The admin
 plane's carve-outs are unchanged: no REST route runs any of them.
+
+#### The served task
+
+*(59e, 2026-11-30.)* `task
+run …` or `task resume …` sent to `POST /v1/harness/run` (or `/jobs`) runs
+**on the server, in `serve`'s own process** -- not as a door child -- through
+`task run`'s own open function, the one the shell's Task view runs, so it is
+exactly the task the same words would make at the server's prompt: its
+grants, `--on-question`, checks, budget, agent and recipe read by the verb's
+own flag tables, held to **the server's** `permissions:` and agent policy (no
+blanket grant exists), and nothing asked of anyone mid-run. It runs on the
+server's config, models and lanes (one more caller, `task`), with the
+server's tools acting in its folder: a request's `cwd` under a `--workspace`,
+else the first workspace for a new task and the task's own folder for a
+resume. A `--suite` other than the one `serve` runs, and a vendor-CLI backend,
+are refused by name. One task runs at a time, under the task lock, as at the
+terminal -- `serve`'s process holds it while its task runs.
+
+The answer waits until the run has begun or been refused. Begun, it is `202`
+with the task's id and the line that follows it:
+
+```json
+{"object":"harness.task","task_id":"task-20261130-120000","attach":{"type":"net_attach","task_id":"task-20261130-120000","after":0}}
+```
+
+Refused before it began -- the lock, a grant past the ceiling, a backend --
+it is `200` `harness.run` with the command's `exit` and its words in
+`stderr_tail`, as any command's run. **The run outlives the request and the
+device**: the server is its driver and its stream is the task's event log
+beside its ledger, which any of the person's devices follows from a cursor
+over [`/v1/harness/machine`](#get-v1harnessmachine) with `net_attach`
+([machine-mode.md](machine-mode.md#following-a-task-net_attach)). `task halt`,
+`task cancel`, `task status` and `task list` run as commands and reach the
+served task through its ledger and request file. **A stopping `serve`
+cancels its running task** through the loop's own cancellation, as SIGTERM
+cancels one at a terminal; the ledger says `cancelled`, and any device
+resumes it once the server is back.
 
 ### `POST /v1/harness/run`
 
@@ -1867,11 +1905,13 @@ ledger says it is planning or running with no process left to run it, `false`
 on every other row. A ledger that cannot be read is left out. The body is byte
 for byte what `apogee task list --output-format json` prints.
 
-**Task control is CLI-only** -- the training track's split. `apogee task run`,
-`resume`, `halt` and `cancel` have no route: a task is an unattended run of the
-host's own session and tools under its lock, not a control surface a remote
-client should hold. Each is a documented parity carve-out; what a remote client
-may do is read.
+**Task control is CLI-only on this plane** -- the training track's split.
+`apogee task run`, `resume`, `halt`, `cancel` and `attach` have no admin
+route: the admin bearer plane stays read-only for tasks. Each is a documented
+parity carve-out. *Retired for paired devices 2026-11-30 (59e):* a paired
+device starts, resumes, halts, cancels and follows a task through the
+harness plane -- [the served task](#the-served-task) and `net_attach` -- in
+the CLI's own words.
 
 ### `GET /v1/admin/tasks/{id}`
 
@@ -2105,5 +2145,9 @@ after a successful ingest, the twin of `apogee embed ingest --graph`.
   [the command door](#the-command-door), a child of `serve`'s own binary --
   the training precedent's verbs among them, as jobs, through that door
   alone; the admin plane still has no route that runs one.
+- **It does not tie a task to a connection.** *Since 59e (2026-11-30)* a
+  task a paired device starts runs in `serve`'s own process until it ends,
+  the device there or not, and is followed from its log with `net_attach`;
+  there are no push notifications.
 - **It does not run tools the client defines.** The loop is the server's; a
   request with `tools` is refused rather than silently ignored.

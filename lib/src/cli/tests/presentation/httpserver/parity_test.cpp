@@ -209,14 +209,23 @@ const std::map<std::string, Classification>& table() {
          carve_out("the hidden alias of mcp serve, kept for hosts registered with it: this "
                    "process's own stdio, spawned by another MCP host")},
         {"task run",
-         carve_out("an unattended run of the host's own session and tools, under its lock; task "
-                   "control is CLI-only -- the reads are served under /v1/admin/tasks*")},
+         carve_out("an unattended run of the host's own session and tools, under its lock; the "
+                   "admin plane stays read-only for tasks (/v1/admin/tasks*) -- a paired device "
+                   "starts one as the served task, through the command door (59e)")},
         {"task resume",
-         carve_out("continues a task on the host, in the folder it was started in; task control "
-                   "is CLI-only")},
-        {"task halt", carve_out("steers the task running on the host; task control is CLI-only")},
+         carve_out("continues a task on the host, in the folder it was started in; the admin "
+                   "plane stays read-only for tasks -- a paired device resumes one through the "
+                   "command door (59e)")},
+        {"task halt",
+         carve_out("steers the task running on the host; the admin plane stays read-only for "
+                   "tasks -- a paired device halts one through the command door (59e)")},
         {"task cancel",
-         carve_out("ends the turn of the task running on the host; task control is CLI-only")},
+         carve_out("ends the turn of the task running on the host; the admin plane stays "
+                   "read-only for tasks -- a paired device cancels one through the command door "
+                   "(59e)")},
+        {"task attach",
+         carve_out("follows a task's event log; a paired device follows it with net_attach on "
+                   "/v1/harness/machine (59e), and the admin plane serves the reads")},
         {"review sweep",
          carve_out("the scheduler-invoked pass over the host's own watermarks and lock, posting "
                    "through the host's own gh or glab login; review control is CLI-only, the "
@@ -492,7 +501,7 @@ TEST_CASE(
             verbs.push_back(name.substr(5));
         }
     }
-    CHECK(verbs == std::vector<std::string>{"cancel", "halt", "resume", "run"});
+    CHECK(verbs == std::vector<std::string>{"attach", "cancel", "halt", "resume", "run"});
     for (const char* method : {"POST", "PUT", "PATCH", "DELETE"}) {
         std::vector<std::string> paths{"/v1/admin/tasks", "/v1/admin/tasks/task-1"};
         for (const std::string& verb : verbs) {

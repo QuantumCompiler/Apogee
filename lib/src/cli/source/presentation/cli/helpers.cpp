@@ -333,6 +333,14 @@ agent::ToolRegistry make_native_tools(const BuiltInToolOptions& options) {
         toolsets.fs_root = harness::expand_env(options.config->tools.fs_root);
         toolsets.disabled = options.config->tools.disabled;
     }
+    if (!options.working_directory.empty()) {
+        // A run in a folder of its own (59e): the shell and git work there,
+        // and the file tools reach it unless `tools.fs_root` says otherwise.
+        toolsets.working_directory = options.working_directory;
+        if (toolsets.fs_root.empty()) {
+            toolsets.fs_root = options.working_directory;
+        }
+    }
     tools::register_native_toolsets(registry, toolsets);
     return apply_tool_policy(registry, options.policy);
 }

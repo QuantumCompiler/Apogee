@@ -1,18 +1,24 @@
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <iosfwd>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "agent/tool.h"
+#include "backends/factory.h"
 #include "cli/command.h"
 #include "cli/permissions.h"
 #include "cli/suite_residency.h"
+#include "contracts/cancellation.h"
 #include "contracts/config.h"
+#include "harness/harness.h"
+#include "httpserver/served_tasks.h"
 #include "logger/session.h"
 #include "platform/child_process.h"
 #include "tasks/ledger.h"
@@ -73,22 +79,99 @@ struct RecipeConsent {
     const tasks::Recipe& recipe, const std::vector<std::string>& typed,
     const RecipeConsent& consent);
 
-/// What a run from the shell asks for (37e): a new task's goal, or the task
-/// to resume.
+/// What `serve` lends a task it runs (59e): its config, its Harness -- so
+/// the task's model calls are one more caller on the server's lanes, and a
+/// large local model is loaded once -- and the providers it built.
+struct ServedTaskServer {
+    const harness::Config* config = nullptr;
+    std::filesystem::path config_path{};
+    harness::Harness* harness = nullptr;
+    const backends::BuildResult* built = nullptr;
+};
+
+/// What a run asks for: a new task -- its goal and its whole policy, as
+/// `task run`'s flags give them -- or the task to resume (37e, widened by
+/// 59e so a served door opens exactly what `task run` would).
 struct TaskRunRequest {
     std::string goal{};
     std::string resume{};
+    /// Set when the request named `resume` (an empty id is the newest).
+    bool resuming = false;
+    std::vector<std::string> require{};
+    std::vector<std::string> require_files{};
+    int rounds = tasks::kDefaultRounds;
+    /// `--rounds` was typed: it wins over a recipe's own budget.
+    bool rounds_given = false;
+    std::string model{};
+    std::string suite{};
+    /// The shell's run has tools (37e); a request parsed from words has
+    /// them only when `--tools` is among them.
+    bool tools = true;
+    std::vector<std::string> allow{};
+    std::string on_question{};
+    std::string agent{};
+    std::string recipe{};
+    std::optional<std::string> input{};
+    bool no_recall = false;
+    bool force = false;
+    /// The folder the task works in; empty, the working folder.
+    std::filesystem::path folder{};
+
+    // --- a served task (59e) ------------------------------------------------
+    /// Set, the task runs on the server's config, Harness and providers,
+    /// in `folder`, its tools acting there.
+    const ServedTaskServer* server = nullptr;
+    /// Set, the run's cancellation in place of Ctrl-C's: `serve` stopping.
+    std::optional<harness::CancellationToken> stop{};
+    /// Told the task's id once the run has begun -- every refusal behind
+    /// it, the ledger written.
+    std::function<void(const std::string& id)> on_started{};
+    /// Where the run's diagnostics go -- its refusals, its `[task]` lines --
+    /// in place of stderr.
+    std::ostream* diagnostics = nullptr;
 };
+
+/// `task run …` or `task resume …` -- the words after `apogee`, as a paired
+/// device sends them (59e) -- read by the verbs' own flag tables into
+/// `request`. Returns why the words are refused, in the parser's words, or
+/// empty. A recipe's suggested grants are never consented: nobody is there.
+[[nodiscard]] std::string parse_task_request(const std::vector<std::string>& argv,
+                                             TaskRunRequest& request);
 
 /// A task run as machine mode runs it (37e): `apogee task run "<goal>"
 /// --tools --output-format stream-json`, or `task resume <id>` -- the
 /// config's permissions and nothing granted besides, nobody asked anything
 /// (a tool that asks is denied, a question with no declared answer ends the
 /// task, exactly as on any pipe), its events written to `events` one line
-/// each, the `[task]` lines and refusals on stderr. The ledger is the
-/// command's own. Returns the command's exit code.
+/// each, the `[task]` lines and refusals on stderr (or `diagnostics`). The
+/// ledger is the command's own, and so is the event log beside it (59e).
+/// Returns the command's exit code.
 [[nodiscard]] int run_task_events(const RootContext& context, const MachineBudgetSource& machine,
                                   const TaskRunRequest& request, std::ostream& events);
+
+/// A served task (59e), as `serve` runs one for a paired device: `asked`'s
+/// words read by `parse_task_request`, then `run_task_events` on `server`'s
+/// config, Harness and providers, in `asked.cwd`, as the lanes' caller
+/// `task` -- the stream going to the task's log alone, the run stopped by
+/// `hooks.stop`, its start told through `hooks.started` and its words
+/// written to `hooks.diagnostics`. Returns the command's exit code.
+[[nodiscard]] int run_served_task(const RootContext& context, const MachineBudgetSource& machine,
+                                  const ServedTaskServer& server,
+                                  const httpserver::ServedTaskRequest& asked,
+                                  const httpserver::ServedTaskHooks& hooks);
+
+/// `task attach`'s core (59e), the local verb's and a paired device's
+/// (`net_attach`): task `id` (empty: the running task, else the newest) --
+/// `task_attached` first, then each logged line after `after` with its
+/// `seq`, then, while a process runs it, each new line as it is written,
+/// ending at `task_finished`, or once the task no longer runs and its last
+/// line was sent, or when `stop` says so or `emit` refuses a line. A task
+/// run before the log existed gets `task_attached` alone, its ledger's
+/// history in it. Returns why it is refused -- no such task, a cursor past
+/// the log's end naming its last `seq` -- or empty once it ran.
+[[nodiscard]] std::string attach_task_stream(const std::string& id, std::int64_t after,
+                                             const std::function<bool(std::string_view)>& emit,
+                                             const std::function<bool()>& stop = {});
 
 /// `task status <id>` as the command prints it (37e): the Task view's card.
 /// Throws std::runtime_error in the command's words for a task not found.

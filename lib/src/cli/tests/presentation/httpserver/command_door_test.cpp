@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <filesystem>
@@ -301,4 +302,74 @@ TEST_CASE("every door path is 401 for an unpaired request, and the classificatio
     const HttpResponse unmounted = bare.dispatch(request);
     CHECK(unmounted.status == 404);
     CHECK(parsed(unmounted)["error"]["message"] == "the command door is not served here");
+}
+
+TEST_CASE("a task's words start the served task: its id once begun, a refusal as run answers",
+          "[httpserver][door][59e]") {
+    auto asked = std::make_shared<std::vector<apogee::httpserver::ServedTaskRequest>>();
+    CommandDoorOptions options;
+    options.task = [asked](const apogee::httpserver::ServedTaskRequest& request) {
+        asked->push_back(request);
+        if (std::ranges::find(request.argv, "refuse-me") != request.argv.end()) {
+            return apogee::httpserver::ServedTaskStart{
+                .task_id = {},
+                .exit = 1,
+                .stderr_tail = "apogee task: --allow write_file: the config denies it\n"};
+        }
+        return apogee::httpserver::ServedTaskStart{
+            .task_id = "task-20261130-120000", .exit = 0, .stderr_tail = {}};
+    };
+    Fixture fixture{std::move(options)};
+
+    const HttpResponse started =
+        fixture.run({{"argv", {"task", "run", "Write the report", "--tools"}}});
+    REQUIRE(started.status == 202);
+    const nlohmann::json body = parsed(started);
+    CHECK(body["object"] == "harness.task");
+    CHECK(body["task_id"] == "task-20261130-120000");
+    CHECK(body["attach"] == nlohmann::json{{"type", "net_attach"},
+                                           {"task_id", "task-20261130-120000"},
+                                           {"after", 0}});
+    REQUIRE(asked->size() == 1);
+    CHECK(asked->at(0).argv ==
+          std::vector<std::string>{"task", "run", "Write the report", "--tools"});
+    CHECK(asked->at(0).device == "phone");
+    // A new task with no folder named works in the first workspace.
+    CHECK(asked->at(0).cwd == fixture.workspace);
+    // The jobs route starts one the same way; a resume names no folder.
+    const HttpResponse resumed =
+        fixture.send("POST", "/v1/harness/jobs",
+                     nlohmann::json{{"argv", {"task", "resume", "task-20261130-120000"}}}.dump());
+    REQUIRE(resumed.status == 202);
+    REQUIRE(asked->size() == 2);
+    CHECK(asked->at(1).cwd.empty());
+    // A folder named sits under a workspace, or the start is refused.
+    const HttpResponse outside = fixture.run(
+        {{"argv", {"task", "run", "goal"}}, {"cwd", (fixture.home.path() / "elsewhere").string()}});
+    CHECK(outside.status == 403);
+    CHECK(asked->size() == 2);
+
+    // Refused before it began: the command's exit and words, as a run's.
+    const HttpResponse refused =
+        fixture.run({{"argv", {"task", "run", "refuse-me", "--tools", "--allow", "write_file"}}});
+    REQUIRE(refused.status == 200);
+    const nlohmann::json run = parsed(refused);
+    CHECK(run["object"] == "harness.run");
+    CHECK(run["exit"] == 1);
+    CHECK(run["stderr_tail"] == "apogee task: --allow write_file: the config denies it\n");
+    // No child ran for any of it.
+    CHECK(fixture.recorder->calls.empty());
+
+    // A task's events are followed over the machine route, never the door.
+    const HttpResponse attach = fixture.run({{"argv", {"task", "attach", "task-1"}}});
+    CHECK(attach.status == 403);
+    CHECK(parsed(attach)["error"]["message"].get<std::string>().find("/v1/harness/machine") !=
+          std::string::npos);
+}
+
+TEST_CASE("a server that serves no task refuses a task's words", "[httpserver][door][59e]") {
+    Fixture fixture;
+    const HttpResponse refused = fixture.run({{"argv", {"task", "run", "goal"}}});
+    CHECK(refused.status == 403);
+    CHECK(fixture.recorder->calls.empty());
 }

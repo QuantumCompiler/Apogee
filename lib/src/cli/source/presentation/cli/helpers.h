@@ -127,6 +127,10 @@ struct BuiltInToolOptions {
     /// The bound on each server's connect and handshake; unset, the
     /// registry's own (20 s).
     std::optional<std::chrono::milliseconds> mcp_connect_timeout{};
+    /// The folder the tools act in: where the shell runs, the git walk
+    /// starts and, unless `tools.fs_root` is set, the file tools' root.
+    /// Empty, the process's working folder -- a served task's (59e) is its own.
+    std::filesystem::path working_directory{};
 };
 
 /// The servers a session connects (56b): `configured` -- the config's

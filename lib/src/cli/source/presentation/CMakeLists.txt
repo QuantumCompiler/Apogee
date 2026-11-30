@@ -174,6 +174,8 @@ apogee_add_module(httpserver
     httpserver/machine_link.cpp
     httpserver/command_door.h
     httpserver/command_door.cpp
+    httpserver/served_tasks.h
+    httpserver/served_tasks.cpp
     httpserver/machine_sessions.h
     httpserver/machine_sessions.cpp
     httpserver/model_channel.h
