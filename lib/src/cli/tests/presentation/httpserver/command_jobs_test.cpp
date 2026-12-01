@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <filesystem>
@@ -160,6 +161,24 @@ struct Spawner {
         REQUIRE(spawned.wait_for(lock, kWait, [&] { return children.size() > n; }));
         return children.at(n);
     }
+
+    /// The child whose command line holds `word`: jobs started together
+    /// spawn on their own threads, in no set order.
+    std::shared_ptr<ChildState> child_of(const std::string& word) {
+        std::unique_lock lock{mutex};
+        std::shared_ptr<ChildState> found;
+        REQUIRE(spawned.wait_for(lock, kWait, [&] {
+            for (const std::shared_ptr<ChildState>& state : children) {
+                if (std::ranges::find(state->command.arguments, word) !=
+                    state->command.arguments.end()) {
+                    found = state;
+                    return true;
+                }
+            }
+            return false;
+        }));
+        return found;
+    }
 };
 
 struct Fixture {
@@ -201,11 +220,16 @@ struct Fixture {
         const HttpResponse response = door->job_events(request, id);
         REQUIRE(response.status == 200);
         REQUIRE(response.content_type == "text/event-stream");
+        // A run that never ends fails here rather than hanging the suite.
         std::string out;
-        response.stream([&out](std::string_view bytes) {
+        const auto deadline = std::chrono::steady_clock::now() + kWait;
+        bool late = false;
+        response.stream([&](std::string_view bytes) {
             out += bytes;
-            return true;
+            late = std::chrono::steady_clock::now() >= deadline;
+            return !late;
         });
+        REQUIRE_FALSE(late);
         return out;
     }
 
@@ -406,7 +430,7 @@ TEST_CASE("two jobs run at once, a third is refused busy naming them", "[httpser
     CHECK(said.find(second) != std::string::npos);
     CHECK(said.find("models pull") != std::string::npos);
     // One ends; the next starts.
-    fixture.spawner->child(0)->exit(0);
+    fixture.spawner->child_of("org/a")->exit(0);
     (void)fixture.events(first);
     CHECK(fixture.door->start_job(request, fixture.device).status == 202);
 
@@ -417,14 +441,14 @@ TEST_CASE("two jobs run at once, a third is refused busy naming them", "[httpser
     // is refused.
     request.body = R"({"argv":["reset"]})";
     CHECK(fixture.door->start_job(request, fixture.device).status == 403);
-    fixture.spawner->child(1)->exit(0);
+    fixture.spawner->child_of("x")->exit(0);
     request.body = R"({"argv":["models","pull","x","--output-format","json"]})";
     CHECK(fixture.door->start_job(request, fixture.device).status == 400);
     {
         const std::lock_guard lock{fixture.spawner->mutex};
         CHECK(fixture.spawner->children.size() == 3);
     }
-    fixture.spawner->child(2)->exit(0);
+    fixture.spawner->child_of("org/d")->exit(0);
 }
 
 TEST_CASE("serve's stop interrupts every job, recorded cancelled", "[httpserver][door][jobs]") {
