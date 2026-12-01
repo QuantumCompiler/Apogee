@@ -444,11 +444,14 @@ TEST_CASE("two jobs run at once, a third is refused busy naming them", "[httpser
     fixture.spawner->child_of("x")->exit(0);
     request.body = R"({"argv":["models","pull","x","--output-format","json"]})";
     CHECK(fixture.door->start_job(request, fixture.device).status == 400);
+    // The third job's child starts on its own thread: waited for before
+    // counting, so the count says only that no refused verb started one.
+    const std::shared_ptr<ChildState> third = fixture.spawner->child_of("org/d");
     {
         const std::lock_guard lock{fixture.spawner->mutex};
         CHECK(fixture.spawner->children.size() == 3);
     }
-    fixture.spawner->child_of("org/d")->exit(0);
+    third->exit(0);
 }
 
 TEST_CASE("serve's stop interrupts every job, recorded cancelled", "[httpserver][door][jobs]") {
