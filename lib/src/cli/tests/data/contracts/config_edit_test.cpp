@@ -2917,6 +2917,7 @@ TEST_CASE("concurrent config edits all land, each under the lock beside the file
             editor.join();
         }
         for (const std::string& failure : failures) {
+            INFO(failure);  // the editor's own words, said when it failed
             CHECK(failure.empty());
         }
         const apogee::harness::Config config =

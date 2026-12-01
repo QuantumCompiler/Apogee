@@ -6,6 +6,7 @@
 #include <array>
 #include <cctype>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -16,6 +17,7 @@
 #include <span>
 #include <sstream>
 #include <system_error>
+#include <thread>
 #include <type_traits>
 #include <utility>
 
@@ -4511,6 +4513,17 @@ void write_file_atomically(const std::filesystem::path& path, std::string_view c
     }
 
     fs::rename(temp_path, path, ec);
+#if defined(_WIN32)
+    // Windows refuses a rename over a file another handle holds open without
+    // FILE_SHARE_DELETE -- a virus scanner or indexer opening the new file, or
+    // a runtime's own attribute read -- for a moment only. Retried for up to 2
+    // seconds, then said as before (v0.2.3's pull-request run).
+    for (int attempt = 0; ec == std::errc::permission_denied && attempt < 200; ++attempt) {
+        std::this_thread::sleep_for(std::chrono::milliseconds{10});
+        ec.clear();
+        fs::rename(temp_path, path, ec);
+    }
+#endif
     if (ec) {
         std::error_code cleanup;
         fs::remove(temp_path, cleanup);

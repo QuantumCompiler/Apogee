@@ -28,7 +28,7 @@ struct Fixture {
     apogee::secrets::DeviceRegistry registry{apogee::secrets::devices_path(config)};
 };
 
-apogee::httpserver::HttpRequest revoke(const nlohmann::json& body) {
+apogee::httpserver::HttpRequest revoke_request(const nlohmann::json& body) {
     apogee::httpserver::HttpRequest out;
     out.method = "POST";
     out.path = "/v1/admin/devices/revoke";
@@ -59,11 +59,13 @@ TEST_CASE("the listing carries views: name, kind and times, no token or hash",
 TEST_CASE("revoke takes the name from the body, ignoring case", "[httpserver][admin][devices]") {
     Fixture fixture;
     (void)fixture.registry.add("phone", "", kToken);
-    CHECK(apogee::httpserver::admin_revoke_device(fixture.registry, revoke({{"name", "nope"}}))
+    CHECK(apogee::httpserver::admin_revoke_device(fixture.registry,
+                                                  revoke_request({{"name", "nope"}}))
               .status == 404);
-    CHECK(apogee::httpserver::admin_revoke_device(fixture.registry, revoke({})).status == 400);
-    const auto revoked =
-        apogee::httpserver::admin_revoke_device(fixture.registry, revoke({{"name", "PHONE"}}));
+    CHECK(apogee::httpserver::admin_revoke_device(fixture.registry, revoke_request({})).status ==
+          400);
+    const auto revoked = apogee::httpserver::admin_revoke_device(
+        fixture.registry, revoke_request({{"name", "PHONE"}}));
     CHECK(revoked.status == 200);
     CHECK(fixture.registry.list().empty());
     CHECK_FALSE(fixture.registry.authenticate(kToken).has_value());
@@ -175,8 +177,8 @@ TEST_CASE("an app is revoked by its name; a device's revoke names the apps it to
     CHECK(apogee::httpserver::admin_revoke_app(fixture.registry,
                                                post("/v1/admin/apps/revoke", {{"name", "notes"}}))
               .status == 200);
-    const auto device =
-        apogee::httpserver::admin_revoke_device(fixture.registry, revoke({{"name", "phone"}}));
+    const auto device = apogee::httpserver::admin_revoke_device(
+        fixture.registry, revoke_request({{"name", "phone"}}));
     REQUIRE(device.status == 200);
     CHECK(nlohmann::json::parse(device.body)["apps"] == nlohmann::json::array({"portfolio"}));
     CHECK(fixture.registry.list().empty());
