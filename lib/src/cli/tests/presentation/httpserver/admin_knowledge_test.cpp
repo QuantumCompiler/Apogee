@@ -455,6 +455,58 @@ TEST_CASE("the knowledge routes sit behind the gate and dispatch through the mux
     CHECK(mux.dispatch(request).status == 200);
 }
 
+namespace {
+
+/// `knowledge list` run in process against the fixture's config: stdout.
+std::string cli_listing(const Fixture& fixture, const std::vector<std::string>& args) {
+    std::ostringstream out;
+    std::ostringstream err;
+    std::streambuf* old_out = std::cout.rdbuf(out.rdbuf());
+    std::streambuf* old_err = std::cerr.rdbuf(err.rdbuf());
+    apogee::commands::RootCommand root{apogee::commands::default_registry()};
+    std::vector<std::string> full{"--config", fixture.config_path.string(), "knowledge", "list"};
+    full.insert(full.end(), args.begin(), args.end());
+    std::vector<const char*> argv{"apogee"};
+    for (const std::string& arg : full) {
+        argv.push_back(arg.c_str());
+    }
+    const int code = root.run(static_cast<int>(argv.size()), argv.data());
+    std::cout.rdbuf(old_out);
+    std::cerr.rdbuf(old_err);
+    INFO(err.str());
+    REQUIRE(code == 0);
+    return out.str();
+}
+
+}  // namespace
+
+TEST_CASE(
+    "the knowledge listing route's body is knowledge list --output-format json's, byte for byte, "
+    "db included, on a fresh home and a populated one",
+    "[httpserver][admin][knowledge][list][65a]") {
+    const Fixture fixture;
+    HttpResponse response = fixture.list({});
+    REQUIRE(response.status == 200);
+    CHECK(response.body == R"({"data":[],"db":"knowledge","object":"list"})");
+    CHECK(response.body + "\n" == cli_listing(fixture, {"--output-format", "json"}));
+    response = fixture.list({{"db", "typo"}});
+    CHECK(response.body + "\n" ==
+          cli_listing(fixture, {"--db", "typo", "--output-format", "json"}));
+    CHECK_FALSE(fixture.footprint().collection);
+
+    REQUIRE(fixture.capture({{"raw", "Ada: drop it? Bob: yes"}}).status == 201);
+    REQUIRE(fixture.capture({{"raw", "second thoughts"}, {"status", "rejected"}}).status == 201);
+    response = fixture.list({});
+    REQUIRE(response.status == 200);
+    CHECK(response.body + "\n" == cli_listing(fixture, {"--output-format", "json"}));
+    CHECK(parsed(response)["db"] == "knowledge");
+    CHECK(parsed(response)["data"].size() == 2);
+    response = fixture.list({{"status", "shipped"}});
+    CHECK(response.body + "\n" ==
+          cli_listing(fixture, {"--status", "shipped", "--output-format", "json"}));
+    CHECK(parsed(response)["data"].size() == 1);
+}
+
 TEST_CASE(
     "GET /v1/admin/knowledge lists and queries: a missing collection is an empty list "
     "that creates nothing, filters apply, and an explicit vector ask with no embedder "

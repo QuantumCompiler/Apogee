@@ -2500,11 +2500,22 @@ TEST_CASE(
     CHECK(err.find("expected 'text' or 'json'") != std::string::npos);
     CHECK(out.empty());
 
-    // The cycle: no history is no document, as the route's 404.
-    CHECK(fixture.run({"train", "cycle", "status", "--output-format", "json"}, &out, &err) == 1);
-    CHECK(out.empty());
-    CHECK(err == "apogee train: no cycle history yet ('apogee train cycle run' writes it)\n");
-    CHECK(apogee::httpserver::admin_training_cycle(plane.context).status == 404);
+    // The cycle: no history is the empty history, recorded false (65a),
+    // byte for byte the route's 200.
+    REQUIRE(fixture.run({"train", "cycle", "status", "--output-format", "json"}, &out, &err) == 0);
+    CHECK(err.empty());
+    const apogee::httpserver::HttpResponse fresh =
+        apogee::httpserver::admin_training_cycle(plane.context);
+    CHECK(fresh.status == 200);
+    CHECK(out == fresh.body + "\n");
+    {
+        const nlohmann::json empty = nlohmann::json::parse(out);
+        CHECK(empty.at("recorded") == false);
+        CHECK(empty.at("runs").empty());
+        CHECK(empty.at("total_runs") == 0);
+        CHECK(empty.at("halted") == false);
+        CHECK(empty.at("active") == false);
+    }
     REQUIRE(fixture.run({"train", "cycle", "run"}, &out, &err) == 0);
     write_file(fixture.home / "queue" / "day1.jsonl",
                read_file(fixture.training / "datasets" / "starter.jsonl"));
@@ -2517,6 +2528,7 @@ TEST_CASE(
     CHECK(cycle.at("anchor_version") == 1);
     CHECK(cycle.at("active") == false);
     CHECK(cycle.at("runs").size() == 2);
+    CHECK(cycle.at("recorded") == true);
     // An unreadable history is refused in its words, the route's 500.
     write_file(fixture.training / "cycle" / "history.json", "not json");
     CHECK(fixture.run({"train", "cycle", "status", "--output-format", "json"}, &out, &err) == 1);

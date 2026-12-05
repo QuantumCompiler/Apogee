@@ -122,7 +122,7 @@ No **[user]** call blocks this item.
 
 | Date | Decision | Whose call |
 |---|---|---|
-| 2026-12-05 | The spike's question and the user's calls (the mod's browser UI, its own `127.0.0.1` server driving `apogee` over pipes; [CLI SPEC](../../../assistant/cli/SPEC.md) → Principles, "Revised 2026-12-05"), as in [65a](empty-stores-are-documents.md)'s Decision log. | the user |
+| 2026-12-05 | The spike's question and the user's calls (the mod's browser UI, its own `127.0.0.1` server driving `apogee` over pipes; [CLI SPEC](../../../assistant/cli/SPEC.md) → Principles, "Revised 2026-12-05"), as in [65a](../../../assistant/cli/MILESTONES.md#2026-12-05--empty-stores-are-documents-backlog-item-65a-an-empty-store-is-a-document)'s Decision log. | the user |
 | 2026-12-05 | Placement: CLI 65b, v0.2.4, track 65, a sibling of mod 3b that gates nothing. | the user |
 | 2026-12-05 | `roles` beside `fields`, from the admin plane's existing `role_view`, rather than a new shape: one word list for a rung across both doors. | the spike |
 
@@ -138,5 +138,5 @@ No **[user]** call blocks this item.
 - **Blocked by:** — · **Blocks:** —
 - **Sibling:** mod [3b](../../mod/v0.2.4/web-ui-at-parity.md), the browser UI at parity, which draws the roles.
 - **Relates to:**
-  - [65a](empty-stores-are-documents.md), [65c](pipeline-events-file.md), [65d](promote-and-rollback-answer-in-json.md): the track's other CLI siblings.
+  - [65a](../../../assistant/cli/MILESTONES.md#2026-12-05--empty-stores-are-documents-backlog-item-65a-an-empty-store-is-a-document), [65c](pipeline-events-file.md), [65d](promote-and-rollback-answer-in-json.md): the track's other CLI siblings.
   - design [2a](../../design/v0.2.4/browser-ui-screens.md): the models page drawn over this document.

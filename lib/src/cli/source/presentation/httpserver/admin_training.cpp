@@ -6,7 +6,6 @@
 #include <string>
 #include <utility>
 
-#include "contracts/suggested_command.h"
 #include "operations/training_reads.h"
 #include "training/manifest.h"
 
@@ -48,18 +47,16 @@ HttpResponse admin_get_training_run(const AdminConfigContext& context, std::stri
     return json_response(200, std::move(*document));
 }
 
-HttpResponse admin_training_cycle(const AdminConfigContext& /*context*/) {
+HttpResponse admin_training_cycle(const AdminConfigContext& context) {
     // `train cycle status --output-format json`, byte for byte (55h).
     std::string error;
-    std::optional<nlohmann::json> document = operations::training_cycle_document(error);
+    nlohmann::json document = operations::training_cycle_document(
+        operations::config_for_reads(context.config_path), error);
     if (!error.empty()) {
         return error_response(500, "the cycle history is unreadable: " + error);
     }
-    if (!document.has_value()) {
-        return error_response(404, "no cycle history yet ('" + harness::printed_program() +
-                                       " train cycle run' writes it)");
-    }
-    return json_response(200, std::move(*document));
+    // Before the first pass: the empty history, recorded false (65a).
+    return json_response(200, std::move(document));
 }
 
 HttpResponse admin_list_training_versions(const AdminConfigContext& /*context*/,

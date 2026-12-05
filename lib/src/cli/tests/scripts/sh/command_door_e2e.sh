@@ -6,7 +6,8 @@
 # What only a process can show: that a door command prints byte for byte
 # what the local command prints over the same home (`models list`, `chats
 # list`, `task list`, `check`), answers a refusal with the local command's
-# exit and stderr (`knowledge list` with no collection), and edits the config
+# exit and stderr (`knowledge info` with no collection; since 65a `knowledge
+# list` there is the empty document, byte for byte), and edits the config
 # exactly as the local command does (`config add-backend`); that the
 # classification refuses the ground under the server with the data directory
 # untouched; that a `video generate` job over the seeded driver, a stub
@@ -191,11 +192,20 @@ for read in "models list --output-format json" "chats list --output-format json"
 done
 
 # --- a refusal: the local command's exit and its stderr ------------------------
-LOCAL="$(local_run knowledge knowledge list --output-format json)"
-REMOTE="$(device run "$WORK_DIR/knowledge.door" '["knowledge","list","--output-format","json"]')"
-[ "$LOCAL" = "1" ] && [ "$REMOTE" = "1" ] || fail "knowledge list with no collection exited $REMOTE (local $LOCAL)"
+LOCAL="$(local_run knowledge knowledge info kr-x)"
+REMOTE="$(device run "$WORK_DIR/knowledge.door" '["knowledge","info","kr-x"]')"
+[ "$LOCAL" = "1" ] && [ "$REMOTE" = "1" ] || fail "knowledge info with no collection exited $REMOTE (local $LOCAL)"
 cmp -s "$WORK_DIR/knowledge.local.err" "$WORK_DIR/knowledge.door.err" \
-    || fail "knowledge list's stderr differs: $(diff "$WORK_DIR/knowledge.local.err" "$WORK_DIR/knowledge.door.err")"
+    || fail "knowledge info's stderr differs: $(diff "$WORK_DIR/knowledge.local.err" "$WORK_DIR/knowledge.door.err")"
+[ -s "$WORK_DIR/knowledge.door.err" ] || fail "knowledge info's refusal said nothing"
+# An empty store is a document (65a): the same empty list through the door.
+LOCAL="$(local_run knowledge-list knowledge list --output-format json)"
+REMOTE="$(device run "$WORK_DIR/knowledge-list.door" '["knowledge","list","--output-format","json"]')"
+[ "$LOCAL" = "0" ] && [ "$REMOTE" = "0" ] || fail "knowledge list with no collection exited $REMOTE (local $LOCAL)"
+cmp -s "$WORK_DIR/knowledge-list.local.out" "$WORK_DIR/knowledge-list.door.out" \
+    || fail "knowledge list differs through the door: $(diff "$WORK_DIR/knowledge-list.local.out" "$WORK_DIR/knowledge-list.door.out")"
+[ "$(cat "$WORK_DIR/knowledge-list.door.out")" = '{"data":[],"db":"knowledge","object":"list"}' ] \
+    || fail "knowledge list through the door is not the empty document: $(cat "$WORK_DIR/knowledge-list.door.out")"
 
 # --- an edit: the config byte-identical to the local command's ------------------
 CONFIG="$APOGEE_HOME/config/config.json"

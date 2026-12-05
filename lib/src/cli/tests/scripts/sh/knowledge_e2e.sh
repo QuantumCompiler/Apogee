@@ -50,6 +50,20 @@ JSON
 CONFIG="$APOGEE_HOME/config/config.json"
 cp "$CONFIG" "$WORK_DIR/config.before"
 
+# --- a fresh home: an empty store is a document (65a) ------------------------
+# Nothing written yet: knowledge list and the cycle's history answer their
+# documents, empty, exit 0 -- and the home's file list is unchanged.
+find "$APOGEE_HOME" | LC_ALL=C sort >"$WORK_DIR/files.before"
+"$APOGEE_BIN" knowledge list --output-format json </dev/null >"$WORK_DIR/empty.json" 2>"$WORK_DIR/empty.err" || fail "an empty knowledge list was refused: $(cat "$WORK_DIR/empty.err")"
+[ "$(cat "$WORK_DIR/empty.json")" = '{"data":[],"db":"knowledge","object":"list"}' ] || fail "the empty list is not the document: $(cat "$WORK_DIR/empty.json")"
+[ ! -s "$WORK_DIR/empty.err" ] || fail "an empty knowledge list said something: $(cat "$WORK_DIR/empty.err")"
+"$APOGEE_BIN" train cycle status --output-format json </dev/null >"$WORK_DIR/cycle.json" 2>"$WORK_DIR/cycle.err" || fail "an empty cycle history was refused: $(cat "$WORK_DIR/cycle.err")"
+grep -q '"recorded":false' "$WORK_DIR/cycle.json" || fail "the empty history is not recorded false: $(cat "$WORK_DIR/cycle.json")"
+grep -q '"runs":\[\]' "$WORK_DIR/cycle.json" || fail "the empty history has runs: $(cat "$WORK_DIR/cycle.json")"
+grep -q '"total_runs":0' "$WORK_DIR/cycle.json" || fail "the empty history counts runs: $(cat "$WORK_DIR/cycle.json")"
+find "$APOGEE_HOME" | LC_ALL=C sort >"$WORK_DIR/files.after"
+cmp -s "$WORK_DIR/files.before" "$WORK_DIR/files.after" || fail "an empty read created files: $(diff "$WORK_DIR/files.before" "$WORK_DIR/files.after")"
+
 # --- --dry-run: the clerk runs, nothing is written ---------------------------
 "$APOGEE_BIN" knowledge capture --dry-run "we talked about the cancel button" </dev/null >"$WORK_DIR/dry.txt" 2>"$WORK_DIR/dry.err" || fail "dry-run: $(cat "$WORK_DIR/dry.err")"
 grep -q "^Draft (not stored)" "$WORK_DIR/dry.txt" || fail "no draft header: $(cat "$WORK_DIR/dry.txt")"

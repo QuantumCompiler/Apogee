@@ -25,6 +25,7 @@
 #include "knowledge/record.h"
 #include "knowledge/store.h"
 #include "logger/session.h"
+#include "operations/knowledge_core.h"
 #include "support/env_guard.h"
 
 /// `apogee knowledge capture` and chat's `/capture`, in process, on the
@@ -932,4 +933,58 @@ TEST_CASE(
     REQUIRE(fixture.run({"__complete", "knowledge", "query", "--output-format", ""}, &out, &err) ==
             0);
     CHECK(out == "text\njson\n");
+}
+
+TEST_CASE(
+    "knowledge list on a collection that does not exist is the empty list in every face, and "
+    "creates nothing",
+    "[commands][knowledge][list][65a]") {
+    const Fixture fixture;
+    const auto listing = [&fixture]() {
+        std::vector<std::string> paths;
+        std::error_code code;
+        for (const auto& entry :
+             std::filesystem::recursive_directory_iterator(fixture.home.path(), code)) {
+            paths.push_back(entry.path().string());
+        }
+        std::ranges::sort(paths);
+        return paths;
+    };
+    const std::vector<std::string> before = listing();
+    std::string out;
+    std::string err;
+
+    REQUIRE(fixture.run({"knowledge", "list", "--output-format", "json"}, &out, &err) == 0);
+    CHECK(err.empty());
+    CHECK(out == "{\"data\":[],\"db\":\"knowledge\",\"object\":\"list\"}\n");
+    REQUIRE(fixture.run({"knowledge", "list", "--json"}, &out, &err) == 0);
+    CHECK(err.empty());
+    CHECK(out == "[]\n");
+    REQUIRE(fixture.run({"knowledge", "list"}, &out, &err) == 0);
+    CHECK(err.empty());
+    CHECK(out == "No records in \"knowledge\".\n");
+    // An explicit --db that names nothing yet reads empty too, and names it.
+    REQUIRE(fixture.run({"knowledge", "list", "--db", "typo", "--output-format", "json"}, &out,
+                        &err) == 0);
+    CHECK(out == "{\"data\":[],\"db\":\"typo\",\"object\":\"list\"}\n");
+    // The document is the shared builder's, byte for byte.
+    CHECK(out == apogee::commands::knowledge_list_document("typo", {}).dump() + "\n");
+    CHECK(listing() == before);
+
+    // A path is still refused before anything is opened.
+    CHECK(fixture.run({"knowledge", "list", "--db", "../x", "--output-format", "json"}, &out,
+                      &err) == 1);
+    CHECK(out.empty());
+    CHECK(err.find("'../x' is not a plain collection name") != std::string::npos);
+    // Every other verb still refuses a collection that is not there.
+    CHECK(fixture.run({"knowledge", "info", "kr-20260913T120000Z-000000"}, &out, &err) == 1);
+    CHECK(err.find("no knowledge collection named 'knowledge'") != std::string::npos);
+    CHECK(listing() == before);
+
+    // Once a record exists, the same read answers it.
+    REQUIRE(fixture.run({"knowledge", "capture", "Ada: drop it? Bob: yes"}, &out, &err) == 0);
+    REQUIRE(fixture.run({"knowledge", "list", "--output-format", "json"}, &out, &err) == 0);
+    const nlohmann::json document = nlohmann::json::parse(out);
+    CHECK(document.at("db") == "knowledge");
+    CHECK(document.at("data").size() == 1);
 }

@@ -3959,10 +3959,10 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
                 // cycle status --output-format json` prints. A pass refused before
                 // it began sends none.
                 std::string unreadable;
-                if (const std::optional<nlohmann::json> document =
-                        operations::training_cycle_document(unreadable);
-                    document.has_value()) {
-                    job->events().emit_document(*document);
+                if (const nlohmann::json document =
+                        operations::training_cycle_document(config, unreadable);
+                    unreadable.empty() && !document.is_null()) {
+                    job->events().emit_document(document);
                 }
             }
             if (outcome.cancelled) {
@@ -4015,20 +4015,16 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
     add_read_format(cycle_status, cycle_status_format);
     cycle_status->callback([&context, cycle_status_format]() {
         if (*cycle_status_format == ReadFormat::Json) {
-            // The body `GET /v1/admin/training/cycle` serves (55h); none until
-            // the first pass writes the history, refused as the route answers
-            // 404.
+            // The body `GET /v1/admin/training/cycle` serves (55h): before the
+            // first pass, the empty history with `recorded` false (65a).
             std::string error;
-            const std::optional<nlohmann::json> document =
-                operations::training_cycle_document(error);
+            const nlohmann::json document = operations::training_cycle_document(
+                operations::config_for_reads(harness::resolve_config_path(context.config_path)),
+                error);
             if (!error.empty()) {
                 fail_user("the cycle history is unreadable: " + error);
             }
-            if (!document.has_value()) {
-                fail_user("no cycle history yet ('" + harness::printed_program() +
-                          " train cycle run' writes it)");
-            }
-            write_document(std::cout, *document);
+            write_document(std::cout, document);
             return;
         }
         const harness::Config config = load_config_or_default(context);

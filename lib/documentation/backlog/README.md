@@ -8,8 +8,8 @@ The branch is `v0.2.4`; the last published release is [v0.2.3](https://github.co
 
 **Being built now:** nothing. No item in any queue is marked in progress (🚧).
 
-**Still to build: 38 items.**
-- **The CLI:** 24. Track 60, one tool definition and device tools (60a–60e); track 62, the server console (62a–62h); track 63, people and access (63a–63g); and track 65, the browser UI's CLI siblings (65a–65d).
+**Still to build: 37 items.**
+- **The CLI:** 23. Track 60, one tool definition and device tools (60a–60e); track 62, the server console (62a–62h); track 63, people and access (63a–63g); and track 65, the browser UI's CLI siblings (65b–65d).
 - **The Apple apps:** 8. Track 7, the Mac as a client (7a–7e), and track 10, the server window and its People place (10a–10c, macOS).
 - **The mod:** 5. Track 3, Apogee in the browser (3a–3e).
 - **The design:** 1. Track 2, the browser UI's screens (2a).
@@ -18,7 +18,7 @@ Outside the release, no maintenance item is waiting in any queue.
 
 **No decision of yours blocks an item.**
 
-**Can start today** (nothing gates them): CLI 60a, 62a, 62c, 62f, 62g, 62h, 63a and 65a–65d; the Apple apps' 7a and 10a; the mod's 3a; and the design's 2a. The writer half of CLI [63g](cli/v0.2.4/private-at-every-writer.md) may start today too: its gate, CLI 63b, holds only its training half.
+**Can start today** (nothing gates them): CLI 60a, 62a, 62c, 62f, 62g, 62h, 63a and 65b–65d; the Apple apps' 7a and 10a; the mod's 3a; and the design's 2a. The writer half of CLI [63g](cli/v0.2.4/private-at-every-writer.md) may start today too: its gate, CLI 63b, holds only its training half.
 
 ### The build order
 
@@ -33,7 +33,6 @@ Every item planned for this release, across every product, in the order the work
 | 1 | CLI | 62g | [Administering is local, plus the devices you mark](cli/v0.2.4/administering-local-and-marked-devices.md) | 🟢 | — |
 | 1 | CLI | 62h | [What a local admin screen reads](cli/v0.2.4/local-admin-reads.md) | 🟢 | — |
 | 1 | CLI | 63a | [People on one server](cli/v0.2.4/people-on-one-server.md) | 🟢 | — |
-| 1 | CLI | 65a | [An empty store is a document](cli/v0.2.4/empty-stores-are-documents.md) | 🟢 | — |
 | 1 | CLI | 65b | [`models status` states its roles as data](cli/v0.2.4/models-status-roles-as-data.md) | 🟢 | — |
 | 1 | CLI | 65c | [A pipeline writes its events beside its manifest](cli/v0.2.4/pipeline-events-file.md) | 🟢 | — |
 | 1 | CLI | 65d | [Promote and rollback answer in JSON](cli/v0.2.4/promote-and-rollback-answer-in-json.md) | 🟢 | — |

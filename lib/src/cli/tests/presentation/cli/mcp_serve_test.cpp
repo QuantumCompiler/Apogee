@@ -1010,6 +1010,20 @@ TEST_CASE("the knowledge reads answer as knowledge list, info and query do",
     CHECK(found["records"][0]["record"]["id"] == "kr-20260913T120010Z-00000a");
 }
 
+TEST_CASE("knowledge_list on a home with no collection answers the empty document",
+          "[cli][mcp][serve][knowledge][65a]") {
+    // 65a: one reader for every door, and a store nothing wrote is empty.
+    const CliHome home{std::string{kConfig}};
+    const Served served = serve(home, {"mcp", "serve"}, {call(10, "knowledge_list")});
+    INFO(served.err);
+    REQUIRE(served.code == 0);
+    const Answer answer = answer_of(served, 10);
+    CHECK_FALSE(answer.is_error);
+    CHECK(answer.text == R"({"data":[],"db":"knowledge","object":"list"})");
+    CHECK(answer.text + "\n" == printed(home, {"knowledge", "list"}));
+    CHECK_FALSE(std::filesystem::exists(home.home() / "embeddings" / "knowledge.db"));
+}
+
 TEST_CASE("knowledge_query spends nothing on the lexical path and one embedding by vector",
           "[cli][mcp][serve][knowledge][spend][58b]") {
     // Nothing spends but a query's embedding (58b, the 2026-09-13 rule): a

@@ -46,7 +46,8 @@ tui::ListOptions knowledge_view_options(const RootContext& context) {
         try {
             read = read_knowledge_records(context);
         } catch (const KnowledgeRefusal& e) {
-            // No collection yet: said in the command's words, not an error.
+            // A collection that cannot be read: said in the command's words.
+            // One nothing has written yet is the empty list (65a).
             return std::pair{std::vector<std::string>{e.what()}, std::vector<tui::ListRow>{}};
         }
         const nlohmann::json document = knowledge_list_document(read);

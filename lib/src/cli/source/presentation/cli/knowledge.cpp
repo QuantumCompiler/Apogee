@@ -947,6 +947,18 @@ KnowledgeRecords read_knowledge_records(const RootContext& context, const std::s
     const harness::Config config = load_config_lenient(context, config_path);
     KnowledgeRecords read;
     read.db = knowledge_collection(config, db);
+    // The name first (CLI-M45): a path is refused before anything is looked
+    // at, wherever it came from.
+    if (const std::string refused = harness::collection_read_error(read.db); !refused.empty()) {
+        throw KnowledgeRefusal{refused, false};
+    }
+    // A collection nothing has written yet is the empty list (65a), as the
+    // HTTP twin answers -- never an error, and never a created file: SQLite
+    // is opened only on a file that is there.
+    std::error_code code;
+    if (!std::filesystem::exists(collection_path(read.db), code)) {
+        return read;
+    }
     const knowledge::Store store = open_collection(read.db);
     read.records = filtered(store.list(), status, discipline);
     return read;
@@ -968,7 +980,7 @@ std::string knowledge_list_text(const KnowledgeRecords& read) {
 }
 
 nlohmann::json knowledge_list_document(const KnowledgeRecords& read) {
-    return nlohmann::json{{"object", "list"}, {"db", read.db}, {"data", read.records}};
+    return knowledge_list_document(read.db, read.records);
 }
 
 nlohmann::json knowledge_info_document(const RootContext& context, const std::string& db,

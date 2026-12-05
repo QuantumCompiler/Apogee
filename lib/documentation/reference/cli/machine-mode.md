@@ -2255,7 +2255,13 @@ text, never a document here ([tools.md](tools.md#refreshing-what-you-list-graph_
 - **`knowledge list`** and **`knowledge info`** (since 37c): the records the
   human list counts, newest first and kept to `--status`/`--discipline` as it
   is, each record the object `--json` prints (which stays, a bare array for
-  `list`); `db` names the collection read. Since M31 `knowledge info --raw`
+  `list`); `db` names the collection read. *Since 65a (2026-12-05)* a
+  collection nothing has written yet is the empty list -- `{"data": [],
+  "db": "knowledge", "object": "list"}`, `[]` under `--json`, `No records in
+  "knowledge".` as text, exit `0`, and no file created -- as the route
+  answers; a `--db` that is not a plain name is still refused, and every
+  other knowledge verb still refuses a collection that is not there. Since
+  M31 `knowledge info --raw`
   carries `raw` beside the record, under `--output-format json` and `--json`
   alike: the archived conversation, or `null` where the archive cannot be
   read (the text's `Raw conversation: (unavailable)`); without `--raw` there
@@ -2347,15 +2353,22 @@ text, never a document here ([tools.md](tools.md#refreshing-what-you-list-graph_
   refused as `the pipeline run is unreadable: <path>: <reason>`. The cycle's is its history, `{backend, anchor_version, anchor_score,
   consecutive_fails, total_runs, halted, halt_reason, sessions_until, runs:
   [{run_at, source, dataset_rows, pipeline_id, gate, gate_reason, cycle_score,
-  prev_score, anchor_score, promoted_version[, note]}], active, stale_lock}`,
-  `active` whether a running pass holds the lock now, and since 57g
-  `stale_lock` the path of a lock a dead pass left (`null` otherwise) --
-  never read as a running pass. **Until the first pass has written the
-  history there is no document**: the read is refused (`no cycle history yet`,
-  exit `1`), as the route answers `404`, where the text view says `no cycle
-  runs yet` -- `train status`'s `cycle` is `null` until then, and since 57h
-  also when the history cannot be read, `cycle_error` then saying why. Whether
-  a cycle is configured at all is the config's to say.
+  prev_score, anchor_score, promoted_version[, note]}], active, stale_lock,
+  recorded}`, `active` whether a running pass holds the lock now, and since
+  57g `stale_lock` the path of a lock a dead pass left (`null` otherwise) --
+  never read as a running pass. *Revised 2026-12-05 (65a):* until the first
+  pass has written the history the read answers the same document, empty
+  (`backend` the config's `training.cycle.backend`, or `""`; every count `0`;
+  `runs` `[]`), with `recorded` `false`, exit `0`, as the route answers `200`
+  -- `recorded` is `true` once a history is written, so a reader tells
+  "never ran" from the field, never from the zeros. Before 65a the read was
+  refused (`no cycle history yet`, exit `1`) and the route answered `404`. A
+  history that is there and cannot be read is still refused (`the cycle
+  history is unreadable: …`, exit `1`, the route's `500`). The text view
+  still says `no cycle runs yet`, and `train status`'s `cycle` is still
+  `null` until then, and since 57h also when the history cannot be read,
+  `cycle_error` then saying why. Whether a cycle is configured at all is the
+  config's to say.
 - **`datasets list`**, **`datasets info`** and **`datasets kits`** (since
   37f): the control plane's bodies -- each dataset's `name`, `path`, `lines`,
   `bytes` and `shape`; each kit's `name`, `path`, `description`,

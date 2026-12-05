@@ -1,5 +1,7 @@
 #pragma once
 
+#include <nlohmann/json.hpp>
+
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -138,5 +140,13 @@ struct CaptureResult {
 /// The first `width` codepoints of `text` on one line, with an ellipsis
 /// when cut -- for the one-line "Captured ..." confirmation.
 [[nodiscard]] std::string preview_text(std::string_view text, std::size_t width);
+
+/// `knowledge list --output-format json`'s document (65a): `{"object":
+/// "list", "db", "data": [records]}`, each record as `--json` prints it --
+/// one builder for the command, `mcp serve`'s `knowledge_list`, the shell's
+/// Knowledge view and `GET /v1/admin/knowledge`'s listing, so the doors
+/// cannot differ by a byte.
+[[nodiscard]] nlohmann::json knowledge_list_document(std::string_view db,
+                                                     const std::vector<knowledge::Record>& records);
 
 }  // namespace apogee::commands

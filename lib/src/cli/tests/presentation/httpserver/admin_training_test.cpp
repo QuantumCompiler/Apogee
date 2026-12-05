@@ -277,7 +277,16 @@ TEST_CASE(
     CHECK(parsed(apogee::httpserver::admin_list_training_runs(fixture.context(), pipelines))["data"]
               .size() == 2);
 
-    CHECK(apogee::httpserver::admin_training_cycle(fixture.context()).status == 404);
+    // No history yet (65a): 200, the empty history, recorded false.
+    const HttpResponse fresh = apogee::httpserver::admin_training_cycle(fixture.context());
+    CHECK(fresh.status == 200);
+    CHECK(parsed(fresh)["recorded"] == false);
+    CHECK(parsed(fresh)["runs"].empty());
+    CHECK(parsed(fresh)["total_runs"] == 0);
+    CHECK(parsed(fresh)["halted"] == false);
+    CHECK(parsed(fresh)["active"] == false);
+    CHECK(parsed(fresh)["stale_lock"].is_null());
+    CHECK_FALSE(std::filesystem::exists(fixture.home.path() / "training" / "cycle"));
     apogee::training::CycleHistory history;
     history.backend = "nightly";
     history.anchor_version = 1;
@@ -297,6 +306,7 @@ TEST_CASE(
     CHECK(parsed(idle)["anchor_version"] == 1);
     CHECK(parsed(idle)["runs"][0]["gate"] == "pass");
     CHECK(parsed(idle)["halted"] == false);
+    CHECK(parsed(idle)["recorded"] == true);
     std::string lock_error;
     std::optional<apogee::training::CycleLock> lock =
         apogee::training::CycleLock::acquire(cycle_dir, lock_error);

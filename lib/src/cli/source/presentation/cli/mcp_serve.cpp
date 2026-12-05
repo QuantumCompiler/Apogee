@@ -1018,7 +1018,8 @@ ServerInventory read_server_inventory(const RootContext& context, ServedSetup se
         inventory.shipped_records = static_cast<std::size_t>(std::ranges::count(
             read.records, knowledge::kStatusShipped, &knowledge::Record::status));
     } catch (const std::exception&) {
-        // No records collection yet: none to name.
+        // A records collection that cannot be read: none to name (one not
+        // written yet reads as none, 65a).
     }
     return inventory;
 }

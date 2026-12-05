@@ -55,8 +55,10 @@ struct KnowledgeRecords {
 /// `knowledge list`'s read (37c): the collection `db` names (else the
 /// config's, else `knowledge`), newest first, kept to `status` and
 /// `discipline` when given -- what the command, its JSON document and the
-/// shell's Knowledge view draw. Throws KnowledgeRefusal for a collection that
-/// does not exist.
+/// shell's Knowledge view draw. A collection that does not exist yet reads
+/// as no records, and no file is created (65a); a name that is not a plain
+/// collection name throws KnowledgeRefusal, and a collection that is there
+/// and cannot be read throws as its store does.
 [[nodiscard]] KnowledgeRecords read_knowledge_records(const RootContext& context,
                                                       const std::string& db = {},
                                                       const std::string& status = {},

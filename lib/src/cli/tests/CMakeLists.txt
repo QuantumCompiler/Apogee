@@ -1183,7 +1183,9 @@ if(UNIX)
     # The knowledge layer on the real binary: capture on the scripted mock,
     # --dry-run's zero footprint, overrides, a supersede, the raw archive
     # present and the index text free of the attribution, the doctor's rows,
-    # a vendor CLI refused, and chat's /capture through the same core.
+    # a vendor CLI refused, and chat's /capture through the same core; and,
+    # first, a fresh home's empty knowledge list and cycle history answered
+    # as documents that create nothing (65a).
     add_test(NAME cli.knowledge_lifecycle
         COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sh/knowledge_e2e.sh"
             $<TARGET_FILE:apogee>

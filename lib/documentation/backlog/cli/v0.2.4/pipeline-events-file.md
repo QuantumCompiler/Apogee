@@ -127,7 +127,7 @@ No **[user]** call blocks this item.
 
 | Date | Decision | Whose call |
 |---|---|---|
-| 2026-12-05 | The spike's question and the user's calls (the mod's browser UI, its own `127.0.0.1` server driving `apogee` over pipes; [CLI SPEC](../../../assistant/cli/SPEC.md) → Principles, "Revised 2026-12-05"), as in [65a](empty-stores-are-documents.md)'s Decision log. Scope (a default the user did not veto): the browser watches training, promotes and rolls back; starting runs from it is a later item. | the user |
+| 2026-12-05 | The spike's question and the user's calls (the mod's browser UI, its own `127.0.0.1` server driving `apogee` over pipes; [CLI SPEC](../../../assistant/cli/SPEC.md) → Principles, "Revised 2026-12-05"), as in [65a](../../../assistant/cli/MILESTONES.md#2026-12-05--empty-stores-are-documents-backlog-item-65a-an-empty-store-is-a-document)'s Decision log. Scope (a default the user did not veto): the browser watches training, promotes and rolls back; starting runs from it is a later item. | the user |
 | 2026-12-05 | Placement: CLI 65c, v0.2.4, track 65, a sibling of mod 3c that gates nothing; the UI polls `train status` until it ships. | the user |
 | 2026-12-05 | Shaped on 59e's task log rather than a new mechanism: one writer under the existing lock, `seq` as the line's place, a reader verb that replays then follows. | the spike |
 
@@ -144,7 +144,7 @@ No **[user]** call blocks this item.
 - **Blocked by:** — · **Blocks:** —
 - **Sibling:** mod [3c](../../mod/v0.2.4/web-actions-and-live-training.md), actions and live training, which follows runs it did not start through this item.
 - **Relates to:**
-  - [65a](empty-stores-are-documents.md), [65b](models-status-roles-as-data.md), [65d](promote-and-rollback-answer-in-json.md): the track's other CLI siblings.
+  - [65a](../../../assistant/cli/MILESTONES.md#2026-12-05--empty-stores-are-documents-backlog-item-65a-an-empty-store-is-a-document), [65b](models-status-roles-as-data.md), [65d](promote-and-rollback-answer-in-json.md): the track's other CLI siblings.
   - mod [3e](../../mod/v0.2.4/web-richer-views.md): the loss chart drawn from `iteration` events.
   - design [2a](../../design/v0.2.4/browser-ui-screens.md): the training page with its live chart.
   - [59e's record](../../../assistant/cli/MILESTONES.md): the task log and `task attach` this item copies.

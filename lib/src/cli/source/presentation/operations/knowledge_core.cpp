@@ -278,4 +278,9 @@ std::string preview_text(std::string_view text, std::size_t width) {
     return out;
 }
 
+nlohmann::json knowledge_list_document(std::string_view db,
+                                       const std::vector<knowledge::Record>& records) {
+    return nlohmann::json{{"object", "list"}, {"db", std::string{db}}, {"data", records}};
+}
+
 }  // namespace apogee::commands

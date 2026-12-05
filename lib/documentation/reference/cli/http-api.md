@@ -1292,7 +1292,10 @@ question), `retriever` (`lexical` | `vector` | `hybrid` | `auto`), `rerank`
 (a backend, `on` for the utility model, or `off`), and `limit` (default 20).
 
 A missing collection is `200` with an empty list -- never an error, and never
-a created file. Without `q`: `{"object": "list", "data": [record…]}`. With
+a created file. Without `q`: `{"object": "list", "db": "<collection>", "data":
+[record…]}` -- since 65a (2026-12-05) `apogee knowledge list --output-format
+json`'s document byte for byte, `db` added, from the same builder, a missing
+collection's included. With
 `q`, through the one retriever resolver every surface shares, the filters
 applied **before** the cut so an off-branch top hit never starves the
 result, and the judge under its never-fail contract:
@@ -2043,10 +2046,14 @@ sessions_until, runs: [{run_at, source, dataset_rows, pipeline_id, gate:
 anchor_score, promoted_version[, note]}], active: bool, stale_lock: <path> |
 null}` -- `active` true only while a running process holds the lock, and
 since 57g `stale_lock` the path of a lock a dead pass left (`null`
-otherwise), which `cycle run` refuses until it is removed; `404` until the
-first `train cycle run` has written it. Since 55h `apogee train cycle status
---output-format json` prints this body byte for byte, and refuses where this
-answers `404`. `cycle run`, `halt` and `resume` have no route.
+otherwise), which `cycle run` refuses until it is removed, and `recorded`
+whether a history has been written. *Revised 2026-12-05 (65a):* before the
+first `train cycle run` it is `200` with the same body, empty -- `backend` the
+config's `training.cycle.backend` (or `""`), every count `0`, `runs` `[]`,
+`recorded: false` -- where it answered `404`; `500` still says a history
+that is there and cannot be read. Since 55h `apogee train cycle status
+--output-format json` prints this body byte for byte. `cycle run`, `halt` and
+`resume` have no route.
 
 ### `GET /v1/admin/tasks`
 

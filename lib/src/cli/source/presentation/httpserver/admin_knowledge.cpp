@@ -369,9 +369,13 @@ HttpResponse admin_list_knowledge(const AdminConfigContext& context, Handler& pl
     }
 
     // A missing collection is an empty list, not an error -- and a read
-    // never creates an empty database file.
+    // never creates an empty database file. The listing is `knowledge list
+    // --output-format json`'s document, byte for byte (65a).
     std::optional<knowledge::Store> store = open_existing(db);
     if (!store.has_value()) {
+        if (question.empty()) {
+            return json_response(200, commands::knowledge_list_document(db, {}));
+        }
         return json_response(200,
                              nlohmann::json{{"object", "list"}, {"data", nlohmann::json::array()}});
     }
@@ -387,10 +391,9 @@ HttpResponse admin_list_knowledge(const AdminConfigContext& context, Handler& pl
             }
             records.push_back(std::move(record));
         }
-        return json_response(
-            200,
-            nlohmann::json{{"object", "list"},
-                           {"data", knowledge::export_records(std::move(records), anonymize)}});
+        return json_response(200,
+                             commands::knowledge_list_document(
+                                 db, knowledge::export_records(std::move(records), anonymize)));
     }
 
     // An explicit vector ask with nothing to run it: the honest 501, with
