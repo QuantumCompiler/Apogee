@@ -846,7 +846,12 @@ when `models.default_suite` names a suite whose member answers, …), and
 `restart_required`. The roles are `default`, `default_embedding`,
 `default_extraction`, and the helpers `default_vision`,
 `default_transcription` and `default_utility`; with no conversation to fall
-back to here, an unset helper resolves as `models.default` does.
+back to here, an unset helper resolves as `models.default` does. Each role
+is `{"backend", "from"}`, `backend` `""` when nothing resolves. Since 65b
+(2026-12-05) one builder (`operations::role_view`) makes both these entries
+and `models status --output-format json`'s `roles`, so each carries the same
+`backend` (there `null` where this says `""`) and `from` as its CLI twin;
+this route's keys are unchanged.
 
 ### `POST /v1/admin/backends`
 

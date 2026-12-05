@@ -51,36 +51,6 @@ std::string join_names(const std::vector<std::string>& names) {
     return out;
 }
 
-nlohmann::json role_view(const harness::Config& config, harness::ModelRole role) {
-    const harness::Resolution resolution =
-        harness::resolve_backend(config, harness::RoleRequest{.role = role});
-    std::string_view from;
-    switch (resolution.from) {
-        case harness::ResolvedFrom::Nothing:
-            from = "nothing";
-            break;
-        case harness::ResolvedFrom::Override:
-            from = "override";
-            break;
-        case harness::ResolvedFrom::EntryBackend:
-            from = "entry";
-            break;
-        case harness::ResolvedFrom::Suite:
-            from = "suite";
-            break;
-        case harness::ResolvedFrom::RolePointer:
-            from = "role_pointer";
-            break;
-        case harness::ResolvedFrom::Conversation:
-            from = "conversation";
-            break;
-        case harness::ResolvedFrom::Default:
-            from = "default";
-            break;
-    }
-    return nlohmann::json{{"backend", resolution.key}, {"from", std::string{from}}};
-}
-
 bool drifted(const AdminConfigContext& context, const harness::Config& now) {
     return context.startup != nullptr && config_drifted(*context.startup, now);
 }
@@ -224,13 +194,16 @@ HttpResponse admin_list_backends(const AdminConfigContext& context) {
             {"object", "list"},
             {"data", std::move(data)},
             {"roles",
-             {{"default", role_view(*loaded.config, harness::ModelRole::Chat)},
-              {"default_embedding", role_view(*loaded.config, harness::ModelRole::Embedding)},
-              {"default_extraction", role_view(*loaded.config, harness::ModelRole::Extraction)},
-              {"default_vision", role_view(*loaded.config, harness::ModelRole::Vision)},
+             {{"default", operations::role_view(*loaded.config, harness::ModelRole::Chat)},
+              {"default_embedding",
+               operations::role_view(*loaded.config, harness::ModelRole::Embedding)},
+              {"default_extraction",
+               operations::role_view(*loaded.config, harness::ModelRole::Extraction)},
+              {"default_vision", operations::role_view(*loaded.config, harness::ModelRole::Vision)},
               {"default_transcription",
-               role_view(*loaded.config, harness::ModelRole::Transcription)},
-              {"default_utility", role_view(*loaded.config, harness::ModelRole::Utility)}}},
+               operations::role_view(*loaded.config, harness::ModelRole::Transcription)},
+              {"default_utility",
+               operations::role_view(*loaded.config, harness::ModelRole::Utility)}}},
             {"restart_required", drifted(context, *loaded.config)}});
 }
 

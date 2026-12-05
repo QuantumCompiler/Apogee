@@ -125,5 +125,5 @@ No **[user]** call blocks this item.
 - **Blocked by:** — · **Blocks:** —
 - **Sibling:** mod [3c](../../mod/v0.2.4/web-actions-and-live-training.md), actions and live training, which runs both verbs behind its confirmation dialog.
 - **Relates to:**
-  - [65a](../../../assistant/cli/MILESTONES.md#2026-12-05--empty-stores-are-documents-backlog-item-65a-an-empty-store-is-a-document), [65b](models-status-roles-as-data.md), [65c](pipeline-events-file.md): the track's other CLI siblings.
+  - [65a](../../../assistant/cli/MILESTONES.md#2026-12-05--empty-stores-are-documents-backlog-item-65a-an-empty-store-is-a-document), [65b](../../../assistant/cli/MILESTONES.md#2026-12-05--models-status-roles-as-data-backlog-item-65b-models-status-states-its-roles-as-data), [65c](pipeline-events-file.md): the track's other CLI siblings.
   - design [2a](../../design/v0.2.4/browser-ui-screens.md): the confirmation dialog and the ledger timeline.

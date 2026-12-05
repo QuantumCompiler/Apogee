@@ -11,6 +11,7 @@
 #include <regex>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <tuple>
 #include <vector>
@@ -1306,10 +1307,12 @@ TEST_CASE("status's document under a suite carries its footprint typed, its fiel
     const auto budget = [] {
         return apogee::models::MachineBudget{.bytes = std::int64_t{1} << 36};
     };
-    // No suite: the record as it was, nothing beside it.
+    // No suite: the record as it was, no footprint beside it (65b's roles
+    // are beside it, held below).
     const nlohmann::json plain = apogee::commands::role_status_document(config, {}, budget);
-    CHECK(plain ==
-          apogee::commands::render_record_document(render_role_status(config, {}, budget)));
+    CHECK(plain.at("fields") ==
+          apogee::commands::render_record_document(render_role_status(config, {}, budget))
+              .at("fields"));
     CHECK_FALSE(plain.contains("footprint"));
 
     config.models.default_suite = "research";
@@ -1690,4 +1693,113 @@ TEST_CASE("info and the listing draw a GGUF's own strings as lines; the document
     CHECK(row_for(rows, "fakeg").architecture == architecture);  // the row as the file says
     CHECK(render_model_table(rows).find('\x1b') == std::string::npos);
     CHECK(render_model_jsonl(rows).find(R"(llama\u001b[8m)") != std::string::npos);
+}
+
+namespace {
+
+/// The spike's two homes (65b, Evidence 1): a fresh one, and `clerk` as
+/// `models.default`.
+Config spike_home(bool clerk) {
+    return apogee::harness::parse_config(
+        clerk ? "models:\n  default: clerk\nbackends:\n  clerk:\n    type: mock\n" : "", "<test>");
+}
+
+nlohmann::json role(std::string_view name, const nlohmann::json& backend, std::string_view from,
+                    bool configured) {
+    nlohmann::json entry{{"role", std::string{name}},
+                         {"backend", backend},
+                         {"from", std::string{from}},
+                         {"configured", configured}};
+    if (name == "vision" || name == "transcription" || name == "utility") {
+        entry["helper"] = true;
+    }
+    return entry;
+}
+
+}  // namespace
+
+TEST_CASE("status's document names each role as data beside its fields, which stay as they were",
+          "[commands][models][roles][json][65b]") {
+    // Fresh home: the fields are the spike's document byte for byte.
+    const nlohmann::json fresh = apogee::commands::role_status_document(spike_home(false));
+    CHECK(nlohmann::json{{"fields", fresh.at("fields")}}.dump() ==
+          R"j({"fields":[{"field":"chat","value":"(unset -- no models.default configured)"},)j"
+          R"j({"field":"embedding","value":"(unset -- no models.default configured)"},)j"
+          R"j({"field":"extraction","value":"(unset -- no models.default configured)"},)j"
+          R"j({"field":"vision","value":"(unset -- the chat's own backend)"},)j"
+          R"j({"field":"transcription","value":"(unset -- the chat's own backend)"},)j"
+          R"j({"field":"utility","value":"(unset -- the chat's own backend)"}]})j");
+    // Every role resolved to nothing, said as the resolver says it.
+    CHECK(fresh.at("roles") ==
+          nlohmann::json::array({role("chat", nullptr, "nothing", false),
+                                 role("embedding", nullptr, "nothing", false),
+                                 role("extraction", nullptr, "nothing", false),
+                                 role("vision", nullptr, "nothing", false),
+                                 role("transcription", nullptr, "nothing", false),
+                                 role("utility", nullptr, "nothing", false)}));
+    CHECK_FALSE(fresh.contains("suite"));
+    CHECK_FALSE(fresh.contains("footprint"));
+
+    // clerk as models.default: the fields as the spike read them.
+    const nlohmann::json clerk = apogee::commands::role_status_document(spike_home(true));
+    CHECK(clerk.at("fields") == nlohmann::json::parse(R"j([
+        {"field": "chat", "value": "clerk"},
+        {"field": "embedding", "value": "clerk   (via models.default)"},
+        {"field": "extraction", "value": "clerk   (via models.default)"},
+        {"field": "vision", "value": "(unset -- the chat's own backend)"},
+        {"field": "transcription", "value": "(unset -- the chat's own backend)"},
+        {"field": "utility", "value": "(unset -- the chat's own backend)"}])j"));
+    // A helper with no pointer: what the resolver answers with no
+    // conversation -- models.default -- marked a helper, which runs on the
+    // chat's own backend.
+    CHECK(clerk.at("roles") ==
+          nlohmann::json::array({role("chat", "clerk", "default", true),
+                                 role("embedding", "clerk", "default", true),
+                                 role("extraction", "clerk", "default", true),
+                                 role("vision", "clerk", "default", true),
+                                 role("transcription", "clerk", "default", true),
+                                 role("utility", "clerk", "default", true)}));
+    // The text is unchanged.
+    CHECK(render_role_status(spike_home(true)) ==
+          "chat: clerk\n"
+          "embedding: clerk   (via models.default)\n"
+          "extraction: clerk   (via models.default)\n"
+          "vision: (unset -- the chat's own backend)\n"
+          "transcription: (unset -- the chat's own backend)\n"
+          "utility: (unset -- the chat's own backend)\n");
+}
+
+TEST_CASE("a role pointer at a missing backend is named and not configured",
+          "[commands][models][roles][json][65b]") {
+    Config config = spike_home(true);
+    config.models.default_extraction = "ghost";
+    config.models.default_vision = "clerk";
+    const nlohmann::json document = apogee::commands::role_status_document(config);
+    const nlohmann::json& roles = document.at("roles");
+    REQUIRE(roles.size() == 6);
+    CHECK(roles.at(2) == role("extraction", "ghost", "role_pointer", false));
+    CHECK(roles.at(3) == role("vision", "clerk", "role_pointer", true));
+    CHECK(document.at("fields").at(2).at("value") == "ghost   [not configured]");
+}
+
+TEST_CASE("under a suite, a member's role says suite and the document names the suite",
+          "[commands][models][roles][suites][json][65b]") {
+    Config config = status_config();
+    config.models.default_suite = "research";
+    const auto budget = [] {
+        return apogee::models::MachineBudget{.bytes = std::int64_t{1} << 36};
+    };
+    const nlohmann::json document = apogee::commands::role_status_document(config, {}, budget);
+    CHECK(document.at("suite") == "research");
+    CHECK(document.at("roles") ==
+          nlohmann::json::array(
+              {role("chat", "root", "suite", true), role("embedding", "embedder", "suite", true),
+               role("extraction", "root", "default", true), role("vision", "root", "default", true),
+               role("transcription", "root", "default", true),
+               role("utility", "helper", "suite", true)}));
+    // The footprint and the fields are the record's, as before.
+    CHECK(document.at("footprint").at("suite") == "research");
+    CHECK(document.at("fields") ==
+          apogee::commands::render_record_document(render_role_status(config, {}, budget))
+              .at("fields"));
 }

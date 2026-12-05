@@ -401,7 +401,7 @@ The same spike's second half: an owner and members on one server, for a househol
 From the mod's browser-UI spike, 2026-12-05: four gaps in the documents the mod's new browser UI reads. None gates the mod; the UI works around each until it ships.
 
 - [x] **An empty store is a document** *(65a, shipped 2026-12-05 — [Milestone AV](MILESTONES.md#2026-12-05--empty-stores-are-documents-backlog-item-65a-an-empty-store-is-a-document))* — `knowledge list` and `train cycle status` answer a fresh install with an empty document, `mcp serve`, the shell and the routes alike; the cycle's document says `recorded`.
-- [ ] **`models status` states its roles as data** *(65b — [backlog](../../backlog/cli/v0.2.4/models-status-roles-as-data.md))*.
+- [x] **`models status` states its roles as data** *(65b, shipped 2026-12-05 — [Milestone AV](MILESTONES.md#2026-12-05--models-status-roles-as-data-backlog-item-65b-models-status-states-its-roles-as-data))* — `models status --output-format json` gains `roles` (each role's backend, its rung's word, configured, helper) and `suite` beside the unchanged `fields`; one builder with `GET /v1/admin/backends`' `roles`.
 - [ ] **A pipeline writes its events beside its manifest** *(65c — [backlog](../../backlog/cli/v0.2.4/pipeline-events-file.md))* — so a run started elsewhere can be watched live.
 - [ ] **Promote and rollback answer in JSON** *(65d — [backlog](../../backlog/cli/v0.2.4/promote-and-rollback-answer-in-json.md))*.
 

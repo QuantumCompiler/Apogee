@@ -1873,7 +1873,7 @@ Since 28h the listings a host UI renders are reads of the same kind:
 ```bash
 apogee models list --output-format json     # {"object":"list","data":[…],"folded":N}; --all for the folded ones too
 apogee models info <backend> --output-format json    # {"name":…,"fields":[{"field":"backend","value":…},…]}
-apogee models status --output-format json            # {"fields":[{"field":"chat","value":…},…]}
+apogee models status --output-format json            # {"fields":[{"field":"chat","value":…},…],"roles":[{"role":"chat","backend":…,"from":…,"configured":…},…]}
 apogee chats list --output-format json      # {"object":"list","data":[{"id","updated","turns","name","backend","model","origin"},…]}
 apogee chats info <id|name> --output-format json     # {"object":"chat.info","id",…,"messages","compactions",…,"cwd"}
 apogee chats recall --output-format json    # {"object":"list","data":[{"chat","name","updated","summary"},…],"index","pending"}
@@ -2096,6 +2096,23 @@ text, never a document here ([tools.md](tools.md#refreshing-what-you-list-graph_
   known`, `does not fit`, `budget not known here` and `no member holds
   memory`. The bytes are exact, where the text rounds each part to MiB. With
   no suite active there is no `footprint`.
+  Since 65b (2026-12-05) `models status` also states each role as data,
+  beside the unchanged `fields`: **`roles`**, the six roles in the text's
+  order (`chat`, `embedding`, `extraction`, `vision`, `transcription`,
+  `utility`), each `role`; `backend`, the key the role resolver answers, or
+  `null` when nothing resolves; `from`, the rung that answered, in the words
+  `GET /v1/admin/backends`' `roles` serves (`nothing`, `override`, `entry`,
+  `suite`, `role_pointer`, `conversation`, `default` -- a new rung adds a
+  word, never renames one); `configured`, whether `backend` names a backend
+  entry in the config; and `helper: true` on vision, transcription and
+  utility, which run on the chat's own backend when nothing names theirs.
+  With no conversation to fall back to, an unnamed helper reports what the
+  resolver answers there -- `models.default` as `default`, or `nothing` --
+  while its `fields` value still says `(unset -- the chat's own backend)`.
+  With a suite active the document also names it as **`suite`**. Nothing is
+  probed for `roles`: the MLX verdicts, the memory figures and the suite's
+  pins stay in `fields`' text (and `footprint`). `mcp serve`'s
+  `models_status` answers the same document, byte for byte.
 - **`chats list`**: newest first, each conversation's `id`, `updated`, `turns`
   and `name`, and since 52a the `backend` it runs on and the roster `model` it
   pinned there with `-m` or `/model` — empty when it runs on the backend's own

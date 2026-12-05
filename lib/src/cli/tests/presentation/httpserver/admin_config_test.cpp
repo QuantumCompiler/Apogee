@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "cli/helpers.h"
+#include "cli/models.h"
 #include "cli/registry.h"
 #include "cli/root.h"
 #include "contracts/assets.h"
@@ -414,6 +415,44 @@ TEST_CASE("the config slice refuses what the CLI refuses, in the error envelope"
     CHECK(listed["data"].size() == 1);
     CHECK(listed["roles"]["default"].contains("backend"));
     CHECK(listed["roles"]["default"].contains("from"));
+}
+
+TEST_CASE("the listing's roles say each role's backend and rung as models status does",
+          "[httpserver][admin][roles][parity][65b]") {
+    // One builder for a role's view (65b): over the same config, each of the
+    // route's roles carries the backend and the rung the CLI's `roles` names
+    // -- the route's empty key where the CLI says null -- and its keys stay.
+    const Fixture fixture;
+    const std::vector<std::string> homes{
+        "",
+        "models:\n  default: clerk\nbackends:\n  clerk:\n    type: mock\n",
+        "models:\n  default: clerk\n  default_extraction: ghost\n  default_utility: clerk\n"
+        "backends:\n  clerk:\n    type: mock\n",
+        "models:\n  default: clerk\n  default_suite: s\nbackends:\n  clerk:\n    type: mock\n"
+        "  helper:\n    type: mock\nsuites:\n  s:\n    members:\n      chat: helper\n"
+        "      utility: helper\n",
+    };
+    const std::vector<std::string> keys{
+        "default",        "default_embedding",     "default_extraction",
+        "default_vision", "default_transcription", "default_utility"};
+    for (const std::string& home : homes) {
+        INFO(home);
+        std::ofstream{fixture.http_config, std::ios::binary | std::ios::trunc} << home;
+        const nlohmann::json listed = parsed(admin_list_backends(fixture.context()));
+        const nlohmann::json document = apogee::commands::role_status_document(
+            apogee::harness::load_config(fixture.http_config));
+        const nlohmann::json& roles = document.at("roles");
+        REQUIRE(roles.size() == keys.size());
+        REQUIRE(listed.at("roles").size() == keys.size());
+        for (std::size_t i = 0; i < keys.size(); ++i) {
+            const nlohmann::json& served = listed.at("roles").at(keys[i]);
+            INFO(keys[i]);
+            CHECK(served.size() == 2);
+            CHECK(served.at("from") == roles.at(i).at("from"));
+            const nlohmann::json& backend = roles.at(i).at("backend");
+            CHECK(served.at("backend") == (backend.is_null() ? nlohmann::json("") : backend));
+        }
+    }
 }
 
 TEST_CASE("restart_required says when the file no longer matches what the server started with",

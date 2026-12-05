@@ -310,6 +310,8 @@ TEST_CASE("each status read answers with its command's own document, byte for by
     CHECK_THAT(answer_of(served, 10).text, ContainsSubstring("\"local\""));
     CHECK(nlohmann::json::parse(answer_of(served, 16).text)["active_version"] == 2);
     CHECK(nlohmann::json::parse(answer_of(served, 17).text).contains("rows"));
+    // 65b: the roles as data ride the same document, byte for byte above.
+    CHECK(nlohmann::json::parse(answer_of(served, 12).text)["roles"].size() == 6);
     CHECK(nlohmann::json::parse(answer_of(served, 14).text).contains("versions"));
 }
 

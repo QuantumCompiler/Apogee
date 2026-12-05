@@ -415,6 +415,7 @@ add_library(apogee_tests_presentation OBJECT
     presentation/operations/mcp_presets_test.cpp
     presentation/operations/training_reads_test.cpp
     presentation/operations/capabilities_test.cpp
+    presentation/operations/read_views_test.cpp
     presentation/cli/chat_completer_test.cpp
     presentation/cli/chat_roster_test.cpp
     presentation/cli/chat_session_test.cpp

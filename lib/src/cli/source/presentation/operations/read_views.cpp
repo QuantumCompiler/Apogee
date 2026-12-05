@@ -3,6 +3,7 @@
 #include <nlohmann/json.hpp>
 
 #include <string>
+#include <string_view>
 
 namespace apogee::operations {
 
@@ -46,6 +47,49 @@ nlohmann::json mcp_servers_document(const harness::Config& config) {
         data.push_back(mcp_server_view(name, server));
     }
     return nlohmann::json{{"object", "list"}, {"data", std::move(data)}};
+}
+
+std::string_view resolved_from_word(harness::ResolvedFrom from) noexcept {
+    switch (from) {
+        case harness::ResolvedFrom::Nothing:
+            return "nothing";
+        case harness::ResolvedFrom::Override:
+            return "override";
+        case harness::ResolvedFrom::EntryBackend:
+            return "entry";
+        case harness::ResolvedFrom::Suite:
+            return "suite";
+        case harness::ResolvedFrom::RolePointer:
+            return "role_pointer";
+        case harness::ResolvedFrom::Conversation:
+            return "conversation";
+        case harness::ResolvedFrom::Default:
+            break;
+    }
+    return "default";
+}
+
+nlohmann::json role_view(const harness::Resolution& resolution) {
+    return nlohmann::json{{"backend", resolution.key},
+                          {"from", std::string{resolved_from_word(resolution.from)}}};
+}
+
+nlohmann::json role_view(const harness::Config& config, harness::ModelRole role) {
+    return role_view(harness::resolve_backend(config, harness::RoleRequest{.role = role}));
+}
+
+nlohmann::json role_entry(const harness::Config& config, harness::ModelRole role,
+                          const harness::Resolution& resolution) {
+    const nlohmann::json view = role_view(resolution);
+    nlohmann::json entry{
+        {"role", std::string{harness::suite_role(role)}},
+        {"backend", resolution.key.empty() ? nlohmann::json(nullptr) : view.at("backend")},
+        {"from", view.at("from")},
+        {"configured", !resolution.key.empty() && config.backends.contains(resolution.key)}};
+    if (harness::is_helper(role)) {
+        entry["helper"] = true;
+    }
+    return entry;
 }
 
 }  // namespace apogee::operations
