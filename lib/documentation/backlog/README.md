@@ -102,6 +102,7 @@ One row per release, with each track linked. Follow a link to see the items and 
 | Release | CLI | Apple apps | Mod |
 |---|---|---|---|
 | v0.2.5 | — | [Track 8, iPad](darwin/README.md#v025) (8a–8c); [track 9, iPhone, the foldable and the three platforms whole](darwin/README.md#v025) (9a–9c) | — |
+| v0.2.7 | [Track 66, one executable](cli/README.md#v027) (66a–66g) | — | — |
 | v0.2.6 | [Track 61, Apogee-tuned training](cli/README.md#v026) (61a–61b) | — | — |
 
 On 2026-11-18 (the user's call), v0.2.4 took in v0.2.6 and v0.2.7, v0.2.5 took in v0.3.0, and v0.3.1 became v0.2.6. The items kept their ids.

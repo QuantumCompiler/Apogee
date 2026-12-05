@@ -497,6 +497,18 @@ After v0.2.5 (the user's call): Apogee's own sessions, opt-in, train a local mod
 
 *Nothing is queued past v0.2.6 yet.*
 
+### v0.2.7 — One executable (track 66)
+
+From the 2026-12-05 spike (the user's request): every dependency bundled into the one executable. The core already ships alone; the user's calls take every feature in, relicense Apogee to GPLv3 for the GPL links, and link curl statically on Linux. The vendor CLIs, the person's own forge logins, Xcode, the shell and the person's MCP servers stay outside.
+
+- [ ] **Apogee relicensed to GPLv3** *(66a — [backlog](../../backlog/cli/v0.2.7/relicense-to-gplv3.md))* — the licence, a notices file built in and printed by `apogee licenses`, the source offer in every release.
+- [ ] **Linux ships alone too** *(66b — [backlog](../../backlog/cli/v0.2.7/linux-ships-alone.md))* — curl over the built-in mbedTLS, the C++ runtime static.
+- [ ] **ffmpeg linked in** *(66c — [backlog](../../backlog/cli/v0.2.7/ffmpeg-in-process.md), gated on 66a, split first)* — media decoded and encoded in-process, no Homebrew step.
+- [ ] **PDFs read in-process** *(66d — [backlog](../../backlog/cli/v0.2.7/pdfs-in-process.md), gated on 66a)*.
+- [ ] **git in-process** *(66e — [backlog](../../backlog/cli/v0.2.7/git-in-process.md), split first)* — libgit2, every hardening kept.
+- [ ] **The Python runtime comes with Apogee** *(66f — [backlog](../../backlog/cli/v0.2.7/bundled-python-runtime.md))* — no system python3.
+- [ ] **The Python packages come with Apogee** *(66g — [backlog](../../backlog/cli/v0.2.7/bundled-python-packages.md), gated on 66f, split first)* — never pip from the internet; one open question for the user: how they ship.
+
 ## Unspecced ideas
 
 - **GUI sibling applications** *(committed direction 2026-08-24; one app per platform under `lib/src/darwin|linux|windows`, the macOS one, `lib/src/darwin`, begun 2026-10-20)* — graphical front-ends shipped alongside the harness, powering the CLI directly over stdin/stdout via the structured JSONL machine mode (never a localhost port; mutations shell out to the same CLI commands). Its contract exists — see the [machine-mode protocol](../../reference/cli/machine-mode.md) (shipped 2026-09-06) — and since 2026-10-20 the GUI is planned in its own docs: the spec every GUI app shares in [`assistant/gui/`](../gui/SPEC.md), the Apple apps' roadmap and milestones (A–H so far) in [`assistant/darwin/`](../darwin/ROADMAP.md), and their backlog in [`backlog/darwin/`](../../backlog/darwin/README.md). *(The "No TUI, ever" that used to close this line was revised 2026-10-04, the user's call: an in-binary full-screen TUI is now specced — v0.1.6, 32b–32d — standing beside the GUI direction, not replacing it.)*
