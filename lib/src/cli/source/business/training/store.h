@@ -101,6 +101,9 @@ struct VersionLedger {
     [[nodiscard]] int kept() const noexcept;
 };
 
+/// One version's row, as the ledger file and `train versions` write it --
+/// and as `train promote` and `train rollback` say it (65d).
+[[nodiscard]] nlohmann::json version_entry_to_json(const VersionEntry& entry);
 [[nodiscard]] nlohmann::json ledger_to_json(const VersionLedger& ledger);
 /// Throws std::runtime_error on a wrong shape.
 [[nodiscard]] VersionLedger ledger_from_json(const nlohmann::json& json);

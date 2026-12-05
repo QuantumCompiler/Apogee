@@ -8,7 +8,8 @@
 # list`, `task list`, `check`), answers a refusal with the local command's
 # exit and stderr (`knowledge info` with no collection; since 65a `knowledge
 # list` there is the empty document, byte for byte), and edits the config
-# exactly as the local command does (`config add-backend`); that the
+# exactly as the local command does (`config add-backend`); that a `train
+# rollback --output-format json` job relays its one document (65d); that the
 # classification refuses the ground under the server with the data directory
 # untouched; that a `video generate` job over the seeded driver, a stub
 # runtime and a fake ffmpeg (video_e2e.sh's) relays the local stream-json
@@ -230,6 +231,40 @@ device status POST /v1/harness/run '{"argv":["chat"]}' | grep -q "/v1/harness/ma
     || fail "chat's refusal does not name /v1/harness/machine"
 snapshot >"$WORK_DIR/home.after"
 cmp -s "$WORK_DIR/home.before" "$WORK_DIR/home.after" || fail "a refused command touched the data directory"
+
+# --- a train rollback job in JSON (65d): its one notice is the document ----------
+# A ledger at v2 over two stand-in GGUFs, the entry pointing at v2: the job's
+# relayed stdout is the rollback's document, its entry the row `train versions`
+# prints locally afterwards.
+mkdir -p "$WORK_DIR/weights" "$APOGEE_HOME/training/versions"
+printf 'GGUF one' >"$WORK_DIR/weights/v1.gguf"
+printf 'GGUF two' >"$WORK_DIR/weights/v2.gguf"
+"$APOGEE_BIN" config add-backend spikemodel --type llamacpp --model-path "$WORK_DIR/weights/v2.gguf" \
+    </dev/null >/dev/null 2>&1 || fail "add-backend spikemodel"
+cat >"$APOGEE_HOME/training/versions/spikemodel.json" <<EOF
+{"backend_name":"spikemodel","active_version":2,"versions":[
+ {"version":1,"run_id":"r1","gguf_path":"$WORK_DIR/weights/v1.gguf","promoted_at":"2026-12-05T12:00:00Z"},
+ {"version":2,"run_id":"r2","gguf_path":"$WORK_DIR/weights/v2.gguf","promoted_at":"2026-12-05T13:00:00Z"}]}
+EOF
+JOB="$(device job '["train","rollback","spikemodel","--output-format","json"]')" || fail "the rollback job did not start"
+device events "$JOB" 0 >"$WORK_DIR/rollback.jsonl"
+[ "$(local_run versions train versions spikemodel --output-format json)" = "0" ] || fail "train versions failed"
+python3 - "$WORK_DIR/rollback.jsonl" "$WORK_DIR/versions.local.out" "$WORK_DIR/weights/v1.gguf" <<'PY' \
+    || fail "the rollback job's output: $(cat "$WORK_DIR/rollback.jsonl")"
+import json, sys
+events = [json.loads(l) for l in open(sys.argv[1])]
+assert events[-1]["type"] == "net_exit" and events[-1]["code"] == 0, events[-1]
+notices = [e["text"] for e in events if e["type"] == "notice"]
+assert len(notices) == 1, notices
+document = json.loads(notices[0])
+assert document["object"] == "train.rollback", document
+assert (document["version"], document["previous"]) == (1, 2), document
+assert document["gguf_path"] == sys.argv[3] and document["deleted"] is False, document
+ledger = json.load(open(sys.argv[2]))
+assert ledger["active_version"] == 1, ledger
+assert document["entry"] == ledger["versions"][0], (document["entry"], ledger)
+PY
+echo "command_door_e2e: a train rollback job's output is its document - OK"
 
 # --- a video generate job: the local stream's event types, seq, net_exit ----------
 GEN='"video","generate","a heron lands on a pier at dusk","--duration","1","--resolution","128x128","--steps","2","--fps","8"'

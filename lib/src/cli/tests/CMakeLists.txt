@@ -1092,7 +1092,8 @@ if(UNIX)
     # an edit's config byte-identical, the ground under the server refused with
     # the data directory untouched, a video generate job over the seeded driver
     # (its event types the local stream's, seq, net_exit, a reconnect after a
-    # cursor, a cancel ending on 130), no socket in a door child's tree, 401
+    # cursor, a cancel ending on 130), a train rollback job's relayed JSON
+    # document (65d), no socket in a door child's tree, 401
     # unpaired on every door path, no token in the log. Skips (77) without
     # python3.
     add_test(NAME cli.command_door_lifecycle

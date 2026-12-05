@@ -660,6 +660,9 @@ struct PromoteOutcome {
     std::string backend_key;
     /// An existing entry repointed rather than a new one appended.
     bool updated = false;
+    /// The ledger's active version before this one (65d): none for a
+    /// backend with no ledger yet.
+    std::optional<int> previous{};
     training::PruneResult pruned;
     /// An adapter version (53b): the base it applies over, untouched, and
     /// the sha256 it was pinned to.
@@ -869,6 +872,9 @@ struct PromotionHold {
     }
     const bool mlx = checks.target == training::PromoteTarget::Mlx;
     outcome.target = checks.target;
+    if (ledger.active_version > 0) {
+        outcome.previous = ledger.active_version;
+    }
     outcome.backend_key = ledger.backend;
     outcome.updated = !checks.existing_key.empty();
     // Built in a staging directory beside the base model's GGUFs -- or, for
@@ -1172,6 +1178,9 @@ struct PromotionHold {
     }
     const bool mlx = checks.target == training::PromoteTarget::Mlx;
     outcome.target = checks.target;
+    if (ledger.active_version > 0) {
+        outcome.previous = ledger.active_version;
+    }
     outcome.backend_key = ledger.backend;
     outcome.updated = true;
     outcome.version = plan.version;
@@ -1346,6 +1355,41 @@ private:
     };
 }
 
+/// What a version is, in a document's `target` (65d): `adapter` for an
+/// adapter version, else the target its weights were made for.
+[[nodiscard]] std::string version_target_word(bool adapter, training::PromoteTarget target) {
+    return adapter ? std::string{"adapter"} : std::string{training::to_string(target)};
+}
+
+/// `train promote --output-format json`'s document (65d): what the backend
+/// runs now, the version before it, and the new version's ledger row, read
+/// back from the ledger as `train versions` prints it. The adapter's
+/// fields are added by `run_adapter_promote`.
+[[nodiscard]] nlohmann::json promote_document(const PromoteOutcome& result, bool adapter,
+                                              const std::filesystem::path& config_path,
+                                              const training::TrainingStore& store) {
+    const std::string target = version_target_word(adapter, result.target);
+    nlohmann::json entry;  // null, should the ledger not read back
+    if (const std::optional<training::VersionLedger> ledger =
+            store.list_versions(result.backend_key);
+        ledger.has_value() && ledger->find(result.version) != nullptr) {
+        entry = training::version_entry_to_json(*ledger->find(result.version));
+    }
+    return nlohmann::json{
+        {"object", "train.promote"},
+        {"backend", result.backend_key},
+        {"version", result.version},
+        {"previous",
+         result.previous.has_value() ? nlohmann::json(*result.previous) : nlohmann::json()},
+        {"created", !result.updated},
+        {"target", target},
+        {"gguf_path", target == "gguf" ? nlohmann::json(result.weights_path) : nlohmann::json()},
+        {"weights", result.weights_path},
+        {"config", config_path.string()},
+        {"entry", std::move(entry)},
+        {"pruned", result.pruned.removed}};
+}
+
 /// `train promote --adapter` (53b), after the shared refusals: the converter
 /// composed here -- the GGUF target's alone; an MLX one converts nothing, so
 /// none need be installed -- and, onto a quantized base (53c), the gate's
@@ -1354,7 +1398,8 @@ private:
 void run_adapter_promote(const harness::Config& config, const std::filesystem::path& config_path,
                          const training::TrainingStore& store,
                          const training::RunManifest& manifest, const PromoteRequest& request,
-                         const PromoteChecks& checks, std::string_view trainer_name) {
+                         const PromoteChecks& checks, std::string_view trainer_name,
+                         ReadFormat format) {
     const bool mlx = checks.target == training::PromoteTarget::Mlx;
     const training::AdapterConverter convert =
         mlx ? training::AdapterConverter{} : make_adapter_converter(config, trainer_name);
@@ -1423,6 +1468,19 @@ void run_adapter_promote(const harness::Config& config, const std::filesystem::p
     if (!result.warning.empty()) {
         std::cerr << "apogee train: warning: " << result.warning << "\n";
     }
+    for (const std::string& failed : result.pruned.failed) {
+        std::cerr << "apogee train: warning: could not prune " << failed << "\n";
+    }
+    if (format == ReadFormat::Json) {
+        nlohmann::json document = promote_document(result, true, config_path, store);
+        document["base"] = result.base_path;
+        document["bytes"] = result.bytes;
+        if (result.scored.has_value()) {
+            document["scored_on"] = where;
+        }
+        write_document(std::cout, document);
+        return;
+    }
     std::cout << "updated backend " << result.backend_key << " -> v" << result.version
               << " (adapter)\n"
               << "  adapter: " << result.weights_path << " (" << human_size(result.bytes)
@@ -1441,9 +1499,6 @@ void run_adapter_promote(const harness::Config& config, const std::filesystem::p
     for (const std::string& removed : result.pruned.removed) {
         std::cout << "  pruned:  " << removed << " (retain_versions "
                   << config.training.retain_versions << ")\n";
-    }
-    for (const std::string& failed : result.pruned.failed) {
-        std::cerr << "apogee train: warning: could not prune " << failed << "\n";
     }
     std::cout << "\nChat with it:\n  " << chat_with(result.backend_key) << "\n";
     const std::optional<training::VersionLedger> ledger = store.list_versions(result.backend_key);
@@ -2827,6 +2882,7 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
     auto promote_adapter = std::make_shared<bool>(false);
     auto promote_suite = std::make_shared<std::string>();
     auto promote_judge = std::make_shared<std::string>();
+    auto promote_format = std::make_shared<ReadFormat>(ReadFormat::Text);
     CLI::App* promote = cmd->add_subcommand(
         "promote",
         "Fuse, verify, and register the run: a GGUF on a llamacpp backend, or with --target mlx "
@@ -2870,9 +2926,11 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
                      "judges items without `expected` (default: the run's recorded eval's, else "
                      "training.judge_backend; none skips them)")
         ->type_name(kBackendValue);
+    // One document at the end, the progress staying on stderr (65d).
+    add_read_format(promote, promote_format);
     promote->callback([&context, promote_id, promote_as, promote_force, promote_quantize,
                        promote_keep, promote_trainer, promote_target, promote_adapter,
-                       promote_suite, promote_judge]() {
+                       promote_suite, promote_judge, promote_format]() {
         std::filesystem::path config_path;
         const harness::Config config = load_config_strict(context, config_path);
         const training::TrainingStore store{harness::training_dir()};
@@ -2903,8 +2961,8 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
         const std::string trainer_name = choose_trainer(config, *promote_trainer, manifest.trainer);
         if (request.adapter) {
             // No fuse, so no trainer is built (53b).
-            run_adapter_promote(config, config_path, store, manifest, request, checks,
-                                trainer_name);
+            run_adapter_promote(config, config_path, store, manifest, request, checks, trainer_name,
+                                *promote_format);
             return;
         }
         const std::unique_ptr<training::Trainer> trainer =
@@ -2934,13 +2992,8 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
             std::cerr << "apogee train: promote failed: " << result.error << "\n";
             throw CLI::RuntimeError(kBackendError);
         }
-        std::cout << (result.updated ? "updated backend " : "promoted to new backend ")
-                  << result.backend_key << " -> v" << result.version << "\n"
-                  << (mlx ? "  mlx:    " : "  gguf:   ") << result.weights_path << "\n"
-                  << "  config: " << config_path.string() << "\n";
-        if (mlx) {
-            std::cout << "  type:   mlx -- the fused model as it is; no GGUF conversion ran\n";
-            // Registered either way; said when this machine cannot run it.
+        // Registered either way; said when this machine cannot run it.
+        const auto mlx_note = [&] {
             if (const harness::Config after = load_config_strict(context, config_path);
                 const harness::BackendConfig* entry = after.find_backend(result.backend_key)) {
                 const backends::MlxReadiness readiness = backends::probe_mlx_backend(
@@ -2950,6 +3003,27 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
                               << " cannot run here yet: " << readiness.message() << "\n";
                 }
             }
+        };
+        const auto prune_warnings = [&result] {
+            for (const std::string& failed : result.pruned.failed) {
+                std::cerr << "apogee train: warning: could not prune " << failed << "\n";
+            }
+        };
+        if (*promote_format == ReadFormat::Json) {
+            if (mlx) {
+                mlx_note();
+            }
+            prune_warnings();
+            write_document(std::cout, promote_document(result, false, config_path, store));
+            return;
+        }
+        std::cout << (result.updated ? "updated backend " : "promoted to new backend ")
+                  << result.backend_key << " -> v" << result.version << "\n"
+                  << (mlx ? "  mlx:    " : "  gguf:   ") << result.weights_path << "\n"
+                  << "  config: " << config_path.string() << "\n";
+        if (mlx) {
+            std::cout << "  type:   mlx -- the fused model as it is; no GGUF conversion ran\n";
+            mlx_note();
         }
         if (manifest.eval.has_value()) {
             std::cout << "  eval:   " << percent(manifest.eval->score) << " ("
@@ -2959,9 +3033,7 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
             std::cout << "  pruned: " << removed << " (retain_versions "
                       << config.training.retain_versions << ")\n";
         }
-        for (const std::string& failed : result.pruned.failed) {
-            std::cerr << "apogee train: warning: could not prune " << failed << "\n";
-        }
+        prune_warnings();
         std::cout << "\nChat with it:\n  " << chat_with(result.backend_key) << "\n";
         const std::optional<training::VersionLedger> ledger =
             store.list_versions(result.backend_key);
@@ -2972,12 +3044,14 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
 
     // ---- rollback ----------------------------------------------------------
     auto rollback_backend = std::make_shared<std::string>();
+    auto rollback_format = std::make_shared<ReadFormat>(ReadFormat::Text);
     CLI::App* rollback =
         cmd->add_subcommand("rollback", "Repoint a backend at its previous promoted version");
     rollback->add_option("backend", *rollback_backend, "The backend name")
         ->type_name(kBackendValue)
         ->required();
-    rollback->callback([&context, rollback_backend]() {
+    add_read_format(rollback, rollback_format);
+    rollback->callback([&context, rollback_backend, rollback_format]() {
         std::filesystem::path config_path;
         const harness::Config config = load_config_strict(context, config_path);
         const training::TrainingStore store{harness::training_dir()};
@@ -3052,6 +3126,25 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
         if (const std::string failure = training::save_ledger(store.versions_dir(), *ledger);
             !failure.empty()) {
             fail_user("the config is repointed, but the ledger could not be saved: " + failure);
+        }
+        if (*rollback_format == ReadFormat::Json) {
+            // 65d: what the backend runs now, the version it ran, and the
+            // row `train versions` prints; nothing is deleted, as the text
+            // says.
+            const std::string runs_now =
+                version_target_word(target.entry->adapter(), training::target_of(*target.entry));
+            write_document(std::cout,
+                           nlohmann::json{{"object", "train.rollback"},
+                                          {"backend", key},
+                                          {"version", to},
+                                          {"previous", from},
+                                          {"target", runs_now},
+                                          {"gguf_path", runs_now == "gguf" ? nlohmann::json(weights)
+                                                                           : nlohmann::json()},
+                                          {"weights", weights},
+                                          {"entry", training::version_entry_to_json(*target.entry)},
+                                          {"deleted", false}});
+            return;
         }
         std::cout << "rolled back " << key << ": v" << from << " -> v" << to << "\n"
                   << (target.entry->adapter() ? "  adapter: "

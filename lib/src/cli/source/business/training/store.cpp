@@ -33,38 +33,42 @@ int VersionLedger::kept() const noexcept {
     return count;
 }
 
+nlohmann::json version_entry_to_json(const VersionEntry& entry) {
+    nlohmann::json row{{"version", entry.version}, {"run_id", entry.run_id}};
+    // One of three: an adapter version's adapter and the base weights it
+    // was pinned to (53b), a GGUF version's file, or an MLX version's
+    // directory (27c) -- so a GGUF ledger reads exactly as it always has.
+    if (entry.adapter()) {
+        row["adapter_path"] = entry.adapter_path;
+        row["base_sha256"] = entry.base_sha256;
+    } else if (entry.mlx()) {
+        row["mlx_path"] = entry.mlx_path;
+    } else {
+        row["gguf_path"] = entry.gguf_path;
+    }
+    row["promoted_at"] = entry.promoted_at;
+    if (entry.eval_score.has_value()) {
+        row["eval_score"] = *entry.eval_score;
+    }
+    if (entry.eval_passed.has_value()) {
+        row["eval_passed"] = *entry.eval_passed;
+    }
+    if (!entry.eval_scored_on.empty()) {
+        row["eval_scored_on"] = entry.eval_scored_on;
+    }
+    if (entry.pruned()) {
+        row["pruned_at"] = entry.pruned_at;
+    }
+    if (!entry.fused_path.empty()) {
+        row["fused_path"] = entry.fused_path;
+    }
+    return row;
+}
+
 nlohmann::json ledger_to_json(const VersionLedger& ledger) {
     nlohmann::json versions = nlohmann::json::array();
     for (const VersionEntry& entry : ledger.versions) {
-        nlohmann::json row{{"version", entry.version}, {"run_id", entry.run_id}};
-        // One of three: an adapter version's adapter and the base weights it
-        // was pinned to (53b), a GGUF version's file, or an MLX version's
-        // directory (27c) -- so a GGUF ledger reads exactly as it always has.
-        if (entry.adapter()) {
-            row["adapter_path"] = entry.adapter_path;
-            row["base_sha256"] = entry.base_sha256;
-        } else if (entry.mlx()) {
-            row["mlx_path"] = entry.mlx_path;
-        } else {
-            row["gguf_path"] = entry.gguf_path;
-        }
-        row["promoted_at"] = entry.promoted_at;
-        if (entry.eval_score.has_value()) {
-            row["eval_score"] = *entry.eval_score;
-        }
-        if (entry.eval_passed.has_value()) {
-            row["eval_passed"] = *entry.eval_passed;
-        }
-        if (!entry.eval_scored_on.empty()) {
-            row["eval_scored_on"] = entry.eval_scored_on;
-        }
-        if (entry.pruned()) {
-            row["pruned_at"] = entry.pruned_at;
-        }
-        if (!entry.fused_path.empty()) {
-            row["fused_path"] = entry.fused_path;
-        }
-        versions.push_back(std::move(row));
+        versions.push_back(version_entry_to_json(entry));
     }
     return nlohmann::json{{"backend_name", ledger.backend},
                           {"active_version", ledger.active_version},

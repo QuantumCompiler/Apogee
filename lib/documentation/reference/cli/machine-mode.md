@@ -1957,6 +1957,8 @@ apogee graph stats <name> --output-format json       # {"object":"graph.stats","
 apogee graph show <name> <entity> --output-format json   # {"object":"graph.show","match",…,"data":[entities]}
 apogee train status --output-format json    # byte for byte GET /v1/admin/training/status
 apogee train versions [backend] --output-format json   # byte for byte GET /v1/admin/training/versions
+apogee train promote <run> --as <backend> --output-format json   # {"object":"train.promote","backend","version","previous","created","target",…,"entry":{…}}
+apogee train rollback <backend> --output-format json   # {"object":"train.rollback","backend","version","previous","target",…,"entry":{…},"deleted":false}
 apogee train pipeline status [<id>] --output-format json   # byte for byte GET /v1/admin/training/runs?kind=pipeline, or …/runs/{id}
 apogee train cycle status --output-format json   # byte for byte GET /v1/admin/training/cycle
 apogee datasets list --output-format json   # byte for byte GET /v1/admin/datasets
@@ -2407,6 +2409,33 @@ text, never a document here ([tools.md](tools.md#refreshing-what-you-list-graph_
   scored on the quantized base the entry serves, `eval_scored_on` (`<base>
   (<precision>)`). A backend with no history is refused as the text refuses
   it.
+- **`train promote`** and **`train rollback`** (since 65d, 2026-12-05): not
+  reads but acts, each answering what it did as one document once it is done
+  -- the work's `[promote]` progress, its warnings and notes stay on stderr,
+  and without the flag the text is byte for byte what it was. Promote's is
+  `{"object": "train.promote", backend, version, previous, created, target,
+  gguf_path, weights, config, entry, pruned}`: `backend` the entry's key,
+  `version` the new one, `previous` the version the ledger had active
+  before it (`null` for a backend with no ledger yet), `created` whether
+  the entry was appended rather than repointed, `target` `gguf`, `mlx` or
+  `adapter`, `gguf_path` the stored GGUF (`null` unless `target` is
+  `gguf`), `weights` what the backend now runs whatever the target (the
+  GGUF, the MLX directory, the adapter), `config` the config file written,
+  `entry` the new version's row exactly as `train versions` prints it, and
+  `pruned` the paths `retain_versions` removed (`[]` when none). An adapter
+  promote adds `base` (the weights it applies over, untouched) and `bytes`
+  (the adapter's size), and `scored_on` (`<base> (<precision>)`) when the
+  gate scored the candidate on the quantized base the entry serves.
+  Rollback's is `{"object": "train.rollback", backend, version, previous,
+  target, gguf_path, weights, entry, deleted}`: `version` the version now
+  active, `previous` the one it was, `entry` its `train versions` row, and
+  `deleted` always `false` -- nothing is removed. Neither carries a command
+  to run next: a front end builds its own from the fields. A refusal (the
+  gate failed without `--force`, the oldest version, an unknown backend, a
+  backend of another type) prints no document: stderr carries the text's
+  words and the exit code is the text's. `stream-json` is refused, as for
+  any read. Through the network door each is a relayed job, its document
+  the job's one `notice` line.
 - **`train pipeline status`** and **`train cycle status`** (since 55h): the
   bodies the control plane serves, from the same builders. Without an id, every
   pipeline run -- a cycle pass's among them -- newest first, `{"object":

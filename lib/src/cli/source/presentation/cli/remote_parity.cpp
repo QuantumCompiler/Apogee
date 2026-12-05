@@ -105,6 +105,9 @@ constexpr std::array kRows{
     RemoteRow{"train setup", Job, "the training precedent: the host's Python environment"},
     RemoteRow{"train run", Job, "the training precedent: a GPU job"},
     RemoteRow{"train eval", Job, "the training precedent: adapter inference"},
+    // Relayed, not streamed: with `--output-format json` (65d) their one
+    // document is the job's one `notice` line, the `[promote]` progress the
+    // stderr tail's.
     RemoteRow{"train promote", Job, "the training precedent: what a served backend runs"},
     RemoteRow{"train rollback", Job, "the training precedent: what a served backend runs"},
     RemoteRow{"train pipeline run", Job, "the training precedent: a chain of GPU jobs", true},

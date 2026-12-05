@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -1077,6 +1078,261 @@ TEST_CASE(
     CHECK(err.find("its adapter is gone") != std::string::npos);
 }
 
+// ---------------------------------------------------------------------------
+// Promote and rollback answer in JSON (65d): one document on stdout, the
+// progress on stderr, the ledger row as `train versions` prints it.
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/// The row `train versions <backend> --output-format json` prints for
+/// `version`, as its text.
+std::string versions_row(const RunFixture& fixture, const std::string& backend, int version) {
+    std::string out;
+    std::string err;
+    REQUIRE(fixture.run({"train", "versions", backend, "--output-format", "json"}, &out, &err) ==
+            0);
+    const nlohmann::json document = nlohmann::json::parse(out);
+    for (const nlohmann::json& row : document.at("versions")) {
+        if (row.at("version") == version) {
+            return row.dump();
+        }
+    }
+    FAIL("no row for v" << version << " in " << out);
+    return {};
+}
+
+/// The one document a JSON face prints: one line, nothing after it.
+nlohmann::json one_document(const std::string& out) {
+    REQUIRE_FALSE(out.empty());
+    CHECK(out.back() == '\n');
+    CHECK(std::count(out.begin(), out.end(), '\n') == 1);
+    return nlohmann::json::parse(out);
+}
+
+}  // namespace
+
+TEST_CASE(
+    "train promote and rollback answer one document with --output-format json: the version, the "
+    "one before it and the ledger row train versions prints",
+    "[commands][train][promote][rollback][json][65d]") {
+    const RunFixture fixture;
+    const std::string config = fixture.base.config_path.string();
+    std::string out;
+    std::string err;
+
+    // A refusal says today's words on stderr, today's exit, and no document.
+    const std::string id = fixture.trained();
+    CHECK(fixture.run({"train", "promote", id, "--as", "spikemodel", "--output-format", "json"},
+                      &out, &err) == 1);
+    CHECK(out.empty());
+    CHECK(err.find("no eval results") != std::string::npos);
+    CHECK(fixture.run({"train", "rollback", "spikemodel", "--output-format", "json"}, &out, &err) ==
+          1);
+    CHECK(out.empty());
+    CHECK(err.find("no version history for backend 'spikemodel'") != std::string::npos);
+    (void)fixture.evaluated(id);
+    // A backend of another type.
+    CHECK(fixture.run({"train", "promote", id, "--as", "judge", "--output-format", "json"}, &out,
+                      &err) == 1);
+    CHECK(out.empty());
+    CHECK(err.find("is a mock backend") != std::string::npos);
+
+    // A new backend: no version before it.
+    REQUIRE(fixture.run({"train", "promote", id, "--as", "spikemodel", "--output-format", "json"},
+                        &out, &err) == 0);
+    INFO(out << err);
+    const std::string v1 = fixture.version_file("spikemodel", 1).string();
+    nlohmann::json first = one_document(out);
+    CHECK(err.find("[promote] ") != std::string::npos);
+    CHECK(first.at("object") == "train.promote");
+    CHECK(first.at("backend") == "spikemodel");
+    CHECK(first.at("version") == 1);
+    CHECK(first.at("previous").is_null());
+    CHECK(first.at("created") == true);
+    CHECK(first.at("target") == "gguf");
+    CHECK(first.at("gguf_path") == v1);
+    CHECK(first.at("weights") == v1);
+    CHECK(first.at("config") == config);
+    CHECK(first.at("pruned") == nlohmann::json::array());
+    CHECK(first.at("entry").dump() == versions_row(fixture, "spikemodel", 1));
+    CHECK(first.size() == 11);
+
+    // The same backend again: v2 over v1.
+    const std::string id2 = fixture.trained(3);
+    (void)fixture.evaluated(id2);
+    REQUIRE(fixture.run({"train", "promote", id2, "--as", "spikemodel", "--output-format", "json"},
+                        &out, &err) == 0);
+    const std::string v2 = fixture.version_file("spikemodel", 2).string();
+    const nlohmann::json second = one_document(out);
+    CHECK(second.at("version") == 2);
+    CHECK(second.at("previous") == 1);
+    CHECK(second.at("created") == false);
+    CHECK(second.at("gguf_path") == v2);
+    CHECK(second.at("entry").dump() == versions_row(fixture, "spikemodel", 2));
+
+    // Rollback: v1 over v2, nothing deleted.
+    REQUIRE(fixture.run({"train", "rollback", "spikemodel", "--output-format", "json"}, &out,
+                        &err) == 0);
+    const nlohmann::json back = one_document(out);
+    CHECK(back.at("object") == "train.rollback");
+    CHECK(back.at("backend") == "spikemodel");
+    CHECK(back.at("version") == 1);
+    CHECK(back.at("previous") == 2);
+    CHECK(back.at("target") == "gguf");
+    CHECK(back.at("gguf_path") == v1);
+    CHECK(back.at("weights") == v1);
+    CHECK(back.at("deleted") == false);
+    CHECK(back.at("entry").dump() == versions_row(fixture, "spikemodel", 1));
+    CHECK(back.size() == 9);
+    CHECK(std::filesystem::exists(v2));
+
+    // At the oldest version: today's words and exit, stdout empty.
+    CHECK(fixture.run({"train", "rollback", "spikemodel", "--output-format", "json"}, &out, &err) ==
+          1);
+    CHECK(out.empty());
+    CHECK(
+        err.find("v1 is the oldest version of 'spikemodel' -- nothing below it to roll back to") !=
+        std::string::npos);
+
+    // The gate failed without --force: refused, no document.
+    const RunFixture failing{"B"};
+    const std::string id3 = failing.trained();
+    (void)failing.evaluated(id3, {"--judge", "judge"});
+    CHECK(failing.run({"train", "promote", id3, "--as", "tuned", "--output-format", "json"}, &out,
+                      &err) == 1);
+    CHECK(out.empty());
+    CHECK(err.find("eval gate failed") != std::string::npos);
+    // A pruned version is named.
+    write_file(failing.base.config_path,
+               read_file(failing.base.config_path) + "training:\n  retain_versions: 1\n");
+    REQUIRE(failing.run({"train", "promote", id3, "--as", "tuned", "--force"}, &out, &err) == 0);
+    const std::string pruned_v1 = failing.version_file("tuned", 1).string();
+    const std::string id4 = failing.trained(3);
+    REQUIRE(failing.run(
+                {"train", "promote", id4, "--as", "tuned", "--force", "--output-format", "json"},
+                &out, &err) == 0);
+    const nlohmann::json pruned = one_document(out);
+    CHECK(pruned.at("previous") == 1);
+    CHECK(pruned.at("pruned") == nlohmann::json::array({pruned_v1}));
+}
+
+TEST_CASE("train promote and rollback without --output-format print today's text, byte for byte",
+          "[commands][train][promote][rollback][json][65d]") {
+    const RunFixture fixture;
+    const std::string config = fixture.base.config_path.string();
+    std::string out;
+    std::string err;
+    const std::string id = fixture.trained();
+    (void)fixture.evaluated(id);
+    REQUIRE(fixture.run({"train", "promote", id, "--as", "spikemodel"}, &out, &err) == 0);
+    const std::string v1 = fixture.version_file("spikemodel", 1).string();
+    CHECK(out ==
+          "promoted to new backend spikemodel -> v1\n"
+          "  gguf:   " +
+              v1 + "\n  config: " + config +
+              "\n  eval:   100% (2/2)\n\nChat with it:\n  apogee chat -m spikemodel\n");
+    const std::string id2 = fixture.trained(3);
+    (void)fixture.evaluated(id2);
+    REQUIRE(fixture.run({"train", "promote", id2, "--as", "spikemodel"}, &out, &err) == 0);
+    const std::string v2 = fixture.version_file("spikemodel", 2).string();
+    CHECK(out ==
+          "updated backend spikemodel -> v2\n"
+          "  gguf:   " +
+              v2 + "\n  config: " + config +
+              "\n  eval:   100% (2/2)\n\nChat with it:\n  apogee chat -m spikemodel\n"
+              "Roll back if needed:\n  apogee train rollback spikemodel\n");
+    REQUIRE(fixture.run({"train", "rollback", "spikemodel"}, &out, &err) == 0);
+    CHECK(out == "rolled back spikemodel: v2 -> v1\n  gguf: " + v1 +
+                     "\n  nothing was deleted; v2 stays on disk\n");
+    CHECK(fixture.run({"train", "rollback", "spikemodel"}, &out, &err) == 1);
+    CHECK(out.empty());
+    CHECK(err.find("v1 is the oldest version of 'spikemodel'") != std::string::npos);
+}
+
+TEST_CASE("an MLX promote and an adapter promote answer their own target in JSON, no gguf_path",
+          "[commands][train][promote][rollback][json][mlx][adapter][65d]") {
+    const RunFixture fixture;
+    const std::string id = fixture.trained();
+    (void)fixture.evaluated(id);
+    const std::string id2 = fixture.trained(3);
+    (void)fixture.evaluated(id2);
+    std::string out;
+    std::string err;
+
+    // MLX: the fused model directory is what the backend runs.
+    REQUIRE(fixture.run({"train", "promote", id, "--as", "fast", "--target", "mlx",
+                         "--output-format", "json"},
+                        &out, &err) == 0);
+    INFO(out << err);
+    const nlohmann::json mlx = one_document(out);
+    const std::string m1 = ledger_of(fixture, "fast").find(1)->mlx_path;
+    CHECK(mlx.at("target") == "mlx");
+    CHECK(mlx.at("gguf_path").is_null());
+    CHECK(mlx.at("weights") == m1);
+    CHECK(mlx.at("created") == true);
+    CHECK(mlx.at("entry").at("mlx_path") == m1);
+    CHECK(mlx.at("entry").dump() == versions_row(fixture, "fast", 1));
+    REQUIRE(fixture.run({"train", "promote", id2, "--as", "fast", "--output-format", "json"}, &out,
+                        &err) == 0);
+    CHECK(one_document(out).at("previous") == 1);
+    REQUIRE(fixture.run({"train", "rollback", "fast", "--output-format", "json"}, &out, &err) == 0);
+    const nlohmann::json mlx_back = one_document(out);
+    CHECK(mlx_back.at("target") == "mlx");
+    CHECK(mlx_back.at("gguf_path").is_null());
+    CHECK(mlx_back.at("weights") == m1);
+    CHECK(mlx_back.at("entry").dump() == versions_row(fixture, "fast", 1));
+
+    // An adapter: the adapter is what the version is; the base untouched.
+    const std::filesystem::path base = add_base_entry(fixture, "based");
+    const std::string pin = apogee::models::sha256_hex(read_file(base));
+    REQUIRE(fixture.run(
+                {"train", "promote", id, "--as", "based", "--adapter", "--output-format", "json"},
+                &out, &err) == 0);
+    const nlohmann::json adapter = one_document(out);
+    const std::string a1 = (fixture.training / "versions" / "based" / "v1.lora.gguf").string();
+    CHECK(err.find("[promote] ") != std::string::npos);
+    CHECK(adapter.at("object") == "train.promote");
+    CHECK(adapter.at("backend") == "based");
+    CHECK(adapter.at("version") == 1);
+    CHECK(adapter.at("previous").is_null());
+    CHECK(adapter.at("created") == false);
+    CHECK(adapter.at("target") == "adapter");
+    CHECK(adapter.at("gguf_path").is_null());
+    CHECK(adapter.at("weights") == a1);
+    CHECK(adapter.at("base") == base.string());
+    CHECK(adapter.at("bytes").get<std::int64_t>() > 0);
+    CHECK_FALSE(adapter.contains("scored_on"));
+    CHECK(adapter.at("entry").at("adapter_path") == a1);
+    CHECK(adapter.at("entry").at("base_sha256") == pin);
+    CHECK(adapter.at("entry").dump() == versions_row(fixture, "based", 1));
+    REQUIRE(fixture.run(
+                {"train", "promote", id2, "--as", "based", "--adapter", "--output-format", "json"},
+                &out, &err) == 0);
+    CHECK(one_document(out).at("previous") == 1);
+    REQUIRE(fixture.run({"train", "rollback", "based", "--output-format", "json"}, &out, &err) ==
+            0);
+    const nlohmann::json adapter_back = one_document(out);
+    CHECK(adapter_back.at("target") == "adapter");
+    CHECK(adapter_back.at("gguf_path").is_null());
+    CHECK(adapter_back.at("weights") == a1);
+    CHECK(adapter_back.at("version") == 1);
+    CHECK(adapter_back.at("previous") == 2);
+    CHECK(adapter_back.at("entry").dump() == versions_row(fixture, "based", 1));
+
+    // A backend of another type since: refused, no document.
+    REQUIRE(fixture.run({"train", "promote", id2, "--as", "fast"}, &out, &err) == 0);
+    std::string edited = read_file(fixture.base.config_path);
+    const std::string mlx_type = "  fast:\n    type: mlx\n";
+    REQUIRE(edited.find(mlx_type) != std::string::npos);
+    edited.replace(edited.find(mlx_type), mlx_type.size(), "  fast:\n    type: llamacpp\n");
+    write_file(fixture.base.config_path, edited);
+    CHECK(fixture.run({"train", "rollback", "fast", "--output-format", "json"}, &out, &err) == 1);
+    CHECK(out.empty());
+    CHECK(err.find("backend 'fast' is a llamacpp backend, and v2 runs on a mlx one") !=
+          std::string::npos);
+}
+
 TEST_CASE("train rollback checks an adapter version's pin against the weights the entry runs now",
           "[commands][train][rollback][adapter]") {
     // 55e: rollback wrote the ledger's recorded pin without comparing it to
@@ -1251,7 +1507,7 @@ std::string trained_on(const RunFixture& fixture, const std::string& dataset) {
 TEST_CASE(
     "train promote --adapter onto a quantized base scores the candidate there, once, says so, "
     "and a candidate under the floor never registers",
-    "[commands][train][promote][adapter][serving]") {
+    "[commands][train][promote][adapter][serving][65d]") {
     const RunFixture fixture;
     (void)add_q4_entry(fixture, "q4");
     (void)add_base_entry(fixture, "based");
@@ -1329,6 +1585,17 @@ TEST_CASE(
     REQUIRE(forced.find(2) != nullptr);
     CHECK_FALSE(forced.find(2)->eval_passed.has_value());
     CHECK(forced.find(2)->eval_scored_on.empty());
+
+    // In JSON (65d): where the gate scored it, beside the row that records it.
+    REQUIRE(fixture.run({"train", "promote", id, "--as", "q4", "--adapter", "--suite", suite,
+                         "--output-format", "json"},
+                        &out, &err) == 0);
+    const nlohmann::json document = nlohmann::json::parse(out);
+    CHECK(document.at("version") == 3);
+    CHECK(document.at("previous") == 2);
+    CHECK(document.at("scored_on") == "tiny-Q4_K_M.gguf (Q4_K_M)");
+    CHECK(document.at("entry").at("eval_scored_on") == "tiny-Q4_K_M.gguf (Q4_K_M)");
+    CHECK(err.find("[promote] scored on tiny-Q4_K_M.gguf (Q4_K_M)") != std::string::npos);
 }
 
 TEST_CASE(
@@ -1462,6 +1729,30 @@ TEST_CASE("train promote completes its --suite and --judge flags",
     }
     std::cout.rdbuf(old_out);
     CHECK(captured.str().find("local") != std::string::npos);
+}
+
+TEST_CASE("train promote and rollback complete --output-format and its two words",
+          "[commands][train][promote][rollback][completion][65d]") {
+    // ADR 0007: the flag, and its value set offered once, as every read's.
+    const Fixture fixture;
+    const auto complete = [](std::vector<const char*> argv) {
+        const std::ostringstream captured;
+        std::streambuf* old_out = std::cout.rdbuf(captured.rdbuf());
+        {
+            apogee::commands::RootCommand root{apogee::commands::default_registry()};
+            CHECK(root.run(static_cast<int>(argv.size()), argv.data()) == 0);
+        }
+        std::cout.rdbuf(old_out);
+        return captured.str();
+    };
+    CHECK(complete({"apogee", "__complete", "train", "promote", "r1", "--outp"}) ==
+          "--output-format\n");
+    CHECK(complete({"apogee", "__complete", "train", "rollback", "b", "--outp"}) ==
+          "--output-format\n");
+    CHECK(complete({"apogee", "__complete", "train", "promote", "r1", "--as", "b",
+                    "--output-format", ""}) == "text\njson\n");
+    CHECK(complete({"apogee", "__complete", "train", "rollback", "b", "--output-format", ""}) ==
+          "text\njson\n");
 }
 
 TEST_CASE(
