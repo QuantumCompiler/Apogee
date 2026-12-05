@@ -3,6 +3,8 @@
 #include <cstddef>
 #include <optional>
 
+#include "cli/job_stream.h"
+#include "cli/notes.h"
 #include "training/trainer.h"
 
 namespace apogee::commands {
@@ -45,6 +47,49 @@ void PipelineRelay::progress(const training::PipelineProgress& progress) {
     if (!progress.message.empty()) {
         events_.on_notice(progress.message);
     }
+}
+
+PipelineEventLog::PipelineEventLog(std::string_view verb) : job_{JobStream::current()} {
+    if (job_ != nullptr) {
+        return;
+    }
+    tee_ = std::make_unique<LogTeeBuf>(nullptr, nullptr);
+    out_ = std::make_unique<std::ostream>(tee_.get());
+    reporter_ = std::make_unique<JsonReporter>(*out_);
+    reporter_->begin_job(verb);
+}
+
+PipelineEventLog::~PipelineEventLog() {
+    close();
+}
+
+JsonReporter& PipelineEventLog::events() noexcept {
+    return job_ != nullptr ? job_->events() : *reporter_;
+}
+
+void PipelineEventLog::open(const std::filesystem::path& pipeline_dir) {
+    std::string error;
+    log_ = tasks::EventLogWriter::open(pipeline_dir, error);
+    tasks::EventLogWriter* const log = log_.has_value() ? &*log_ : nullptr;
+    if (job_ != nullptr) {
+        job_->log_to(log);
+    } else {
+        out_->flush();
+        tee_->log_to(log);
+    }
+    if (log == nullptr) {
+        say_note("train", "the pipeline's event log is not kept: " + error);
+    }
+}
+
+void PipelineEventLog::close() {
+    if (job_ != nullptr) {
+        job_->log_to(nullptr);
+    } else if (tee_ != nullptr) {
+        out_->flush();
+        tee_->log_to(nullptr);
+    }
+    log_.reset();
 }
 
 }  // namespace apogee::commands

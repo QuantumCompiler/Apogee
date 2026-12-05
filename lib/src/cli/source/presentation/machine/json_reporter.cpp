@@ -587,6 +587,20 @@ void JsonReporter::emit_task_attached(const tasks::Task& task, std::int64_t afte
     write(object);
 }
 
+void JsonReporter::emit_pipeline_attached(std::string_view pipeline_id, std::int64_t after,
+                                          std::string_view status, bool live, bool logged,
+                                          std::int64_t last_seq, const nlohmann::json& pipeline) {
+    nlohmann::json object = event("pipeline_attached");
+    object["pipeline_id"] = std::string{pipeline_id};
+    object["after"] = after;
+    object["status"] = std::string{status};
+    object["live"] = live;
+    object["logged"] = logged;
+    object["last_seq"] = last_seq;
+    object["pipeline"] = pipeline;
+    write(object);
+}
+
 bool JsonReporter::wrote_answer() const noexcept {
     return wrote_answer_;
 }

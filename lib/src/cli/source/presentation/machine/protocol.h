@@ -123,9 +123,10 @@ struct LineSpec {
 /// session, so a standalone one announces exactly what it did.
 [[nodiscard]] std::span<const LineSpec> machine_channel_events() noexcept;
 
-/// The line only `task attach` writes (59e): `task_attached`, before the
-/// task's logged lines. In the schema; announced in no session's
-/// `capabilities`, since no session writes it.
+/// The lines only an attach writes: `task_attached` (59e), before a task's
+/// logged lines, and `pipeline_attached` (65c), before a pipeline's. In the
+/// schema; announced in no session's `capabilities`, since no session writes
+/// them.
 [[nodiscard]] std::span<const LineSpec> machine_attach_events() noexcept;
 
 /// The network transport's own lines (59b): what a device sends the relay

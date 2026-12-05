@@ -27,6 +27,7 @@
 #include "cli/chat_history.h"
 #include "cli/chat_recall.h"
 #include "cli/chat_turn.h"
+#include "cli/event_log_tee.h"
 #include "cli/helpers.h"
 #include "cli/interrupt.h"
 #include "cli/permissions.h"
@@ -110,53 +111,6 @@ private:
     diag() << "apogee task: " << message << "\n";
     throw CLI::RuntimeError(kUserError);
 }
-
-/// The event log's writer as a stream (59e): every byte forwarded to
-/// `forward` (stdout, in machine mode; nothing, in text mode) as it comes,
-/// and each whole line appended to the log -- so the log equals the stream,
-/// line for line, and the stream is byte for byte what it was.
-class LogTeeBuf final : public std::streambuf {
-public:
-    LogTeeBuf(tasks::EventLogWriter& log, std::ostream* forward) : log_{log}, forward_{forward} {}
-
-protected:
-    int_type overflow(int_type c) override {
-        if (traits_type::eq_int_type(c, traits_type::eof())) {
-            return traits_type::not_eof(c);
-        }
-        const char byte = traits_type::to_char_type(c);
-        (void)xsputn(&byte, 1);
-        return c;
-    }
-
-    std::streamsize xsputn(const char* data, std::streamsize count) override {
-        if (forward_ != nullptr) {
-            forward_->write(data, count);
-        }
-        for (std::streamsize i = 0; i < count; ++i) {
-            const char byte = data[i];
-            if (byte == '\n') {
-                (void)log_.append(pending_);
-                pending_.clear();
-            } else {
-                pending_ += byte;
-            }
-        }
-        return count;
-    }
-
-    int sync() override {
-        if (forward_ != nullptr) {
-            forward_->flush();
-        }
-        return 0;
-    }
-
-private:
-    tasks::EventLogWriter& log_;
-    std::ostream* forward_;
-    std::string pending_;
-};
 
 /// One turn's events to two reporters (59e): the person's rendering and the
 /// event log's, in text mode, so a run at a terminal keeps the stream a
@@ -1216,7 +1170,7 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
     std::unique_ptr<LogTeeBuf> log_buf;
     std::unique_ptr<std::ostream> log_stream;
     if (event_log.has_value()) {
-        log_buf = std::make_unique<LogTeeBuf>(*event_log, machine_mode ? &events : nullptr);
+        log_buf = std::make_unique<LogTeeBuf>(&*event_log, machine_mode ? &events : nullptr);
         log_stream = std::make_unique<std::ostream>(log_buf.get());
     }
     std::ostream* const stream_out =

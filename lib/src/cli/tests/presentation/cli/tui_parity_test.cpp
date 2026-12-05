@@ -73,6 +73,9 @@ TEST_CASE("the table is today's truth: the views, no backfill left, the exec lin
         INFO(view);
         CHECK(kind(view) == ShellSurfaceKind::View);
     }
+    // A pipeline's attach (65c) runs on the Train view's exec line.
+    CHECK(apogee::commands::find_shell_surface("train")->detail.find("a pipeline's attach") !=
+          std::string_view::npos);
     // Track 37 drew every backfill (37g the last): none is left pending.
     for (const apogee::commands::ShellSurface& surface : apogee::commands::shell_surfaces()) {
         INFO(surface.command);

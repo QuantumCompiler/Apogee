@@ -36,7 +36,7 @@ The user's scope call (default, 2026-12-05) is parity plus watching; these views
 
 Measured, not guessed (2026-12-05, sandboxed probe, branch build `apogee 0.2.3 (417943c7, 2026-11-30)`, mock trainer and backends):
 
-1. **The loss chart's data.** `train pipeline run --output-format stream-json`'s `iteration` events carry `iteration`, `iterations`, `loss`, `lr`, `throughput` and `stage` (the mock 2-stage × 20-iteration run: 40 of its 65 lines); [3c](web-actions-and-live-training.md) decodes them and keeps the active pipeline's last 5,000 for a tab that joins late. Until [CLI 65c](../../cli/v0.2.4/pipeline-events-file.md)'s `events.jsonl`, a run started elsewhere yields no iteration events (W11), so the chart says so and shows the stages from the poll.
+1. **The loss chart's data.** `train pipeline run --output-format stream-json`'s `iteration` events carry `iteration`, `iterations`, `loss`, `lr`, `throughput` and `stage` (the mock 2-stage × 20-iteration run: 40 of its 65 lines); [3c](web-actions-and-live-training.md) decodes them and keeps the active pipeline's last 5,000 for a tab that joins late. Until [CLI 65c](../../../assistant/cli/MILESTONES.md#2026-12-05--pipeline-events-file-backlog-item-65c-a-pipeline-writes-its-events-beside-its-manifest)'s `events.jsonl`, a run started elsewhere yields no iteration events (W11), so the chart says so and shows the stages from the poll.
 2. **The ledger timeline's data.** `train versions --output-format json`: per backend `active_version`, `backend_name`, and `versions[]` each with `version`, `run_id`, `promoted_at` (ISO 8601 UTC), `eval_passed`, `eval_score`, `gguf_path`.
 3. **The embedded graph.** `graph export html --graph <g> -o -` prints a self-contained interactive page: 64,782 bytes, no external URLs, its data in one `<script type="application/json" id="graph-data">` and its code in one inline `<script>`. Inline script is what 3a's page policy (`script-src 'self'`) forbids, so it needs a route and a policy of its own.
 4. **The graph report and stats.** `graph report --graph <g> --output-format json` → `object:graph.report` (11,710 bytes on the spike's code graph: `communities`, `decisions`, `graph`, `hubs` with ranked nodes, their degrees and relations); `graph stats <g>` → `object:graph.stats`.
@@ -110,5 +110,5 @@ Hermetic: [3a](web-server.md)'s fake binary answers the four rows from recorded 
 ## Links
 
 - **Blocked by:** [3b](web-ui-at-parity.md)
-- **Relates to:** [3a](web-server.md) · [3c](web-actions-and-live-training.md) · [design 2a](../../design/v0.2.4/browser-ui-screens.md) · [CLI 65c](../../cli/v0.2.4/pipeline-events-file.md)
+- **Relates to:** [3a](web-server.md) · [3c](web-actions-and-live-training.md) · [design 2a](../../design/v0.2.4/browser-ui-screens.md) · [CLI 65c](../../../assistant/cli/MILESTONES.md#2026-12-05--pipeline-events-file-backlog-item-65c-a-pipeline-writes-its-events-beside-its-manifest)
 - **Follows from:** the browser-UI spike (2026-12-05)

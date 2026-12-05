@@ -235,3 +235,111 @@ TEST_CASE("one writer, under the lock: the lock's holder writes, the log continu
     REQUIRE(writer.has_value());
     CHECK(writer->append(line(2)) == 2);
 }
+
+// --- a log in a directory of its own (65c) ---------------------------------------------
+
+TEST_CASE(
+    "a log in its own directory numbers across two opens, and a torn last line is cut "
+    "and never read",
+    "[tasks][event_log][65c]") {
+    const Fixture fixture;
+    const std::filesystem::path dir = fixture.dir.path() / "pipelines" / "pipe-20261205-120000";
+    std::filesystem::create_directories(dir);
+    std::string error;
+    {
+        std::optional<t::EventLogWriter> writer = t::EventLogWriter::open(dir, error);
+        REQUIRE(writer.has_value());
+        CHECK(writer->append(line(1)) == 1);
+        CHECK(writer->append(line(2)) == 2);
+    }
+    CHECK(t::event_log_path(dir) == dir / "events.jsonl");
+    // A run killed mid-write: a torn line, never read.
+    {
+        std::ofstream torn{t::event_log_path(dir), std::ios::binary | std::ios::app};
+        torn << R"({"type":"iter)";
+    }
+    t::LogRead read = t::read_after(dir, 0);
+    CHECK(read.exists);
+    CHECK(read.last_seq == 2);
+    REQUIRE(read.lines.size() == 2);
+    CHECK(read.lines[1].line == line(2));
+    // The next writer (a resume) cuts it off and numbers on.
+    std::optional<t::EventLogWriter> next = t::EventLogWriter::open(dir, error);
+    REQUIRE(next.has_value());
+    CHECK(next->last_seq() == 2);
+    CHECK(next->append(line(3)) == 3);
+    CHECK(file_bytes(t::event_log_path(dir)) == line(1) + "\n" + line(2) + "\n" + line(3) + "\n");
+    read = t::read_after(dir, 1);
+    REQUIRE(read.lines.size() == 2);
+    CHECK(read.lines[0].seq == 2);
+    CHECK(read.lines[1].seq == 3);
+    // A directory with no log reads as none.
+    CHECK_FALSE(t::read_after(fixture.dir.path(), 0).exists);
+}
+
+TEST_CASE("a log that cannot be written is refused when it is opened", "[tasks][event_log][65c]") {
+    const Fixture fixture;
+    const std::filesystem::path dir = fixture.dir.path() / "pipelines" / "pipe-20261205-120001";
+    // Something not a file where the log goes.
+    std::filesystem::create_directories(dir / "events.jsonl");
+    std::string error;
+    CHECK_FALSE(t::EventLogWriter::open(dir, error).has_value());
+    CHECK(error.find("events.jsonl") != std::string::npos);
+}
+
+TEST_CASE(
+    "a follow over a log of its own ends on the caller's last line, or once its writer "
+    "is gone",
+    "[tasks][event_log][65c]") {
+    const Fixture fixture;
+    const std::filesystem::path dir = fixture.dir.path() / "pipelines" / "pipe-20261205-120002";
+    std::filesystem::create_directories(dir);
+    std::string error;
+    std::optional<t::EventLogWriter> writer = t::EventLogWriter::open(dir, error);
+    REQUIRE(writer.has_value());
+    (void)writer->append(line(1));
+    (void)writer->append(kFinished);  // not a pipeline's last line
+    (void)writer->append(line(3));
+    std::vector<std::int64_t> seen;
+    const t::FollowEnd end =
+        t::follow_log(t::FollowRequest{.root = {},
+                                       .id = {},
+                                       .path = t::event_log_path(dir),
+                                       .after = 0,
+                                       .emit =
+                                           [&seen](const t::LoggedLine& logged) {
+                                               seen.push_back(logged.seq);
+                                               return true;
+                                           },
+                                       .running = [] { return false; },
+                                       .finished = [](std::string_view) { return false; },
+                                       .stop = {},
+                                       .poll = std::chrono::milliseconds{5}});
+    CHECK(end == t::FollowEnd::NotRunning);
+    CHECK(seen == std::vector<std::int64_t>{1, 2, 3});
+    // A caller's own last line ends it there.
+    seen.clear();
+    CHECK(t::follow_log(
+              t::FollowRequest{.root = {},
+                               .id = {},
+                               .path = t::event_log_path(dir),
+                               .after = 0,
+                               .emit =
+                                   [&seen](const t::LoggedLine& logged) {
+                                       seen.push_back(logged.seq);
+                                       return true;
+                                   },
+                               .running = [] { return true; },
+                               .finished = [](std::string_view text) { return text == line(1); },
+                               .stop = {},
+                               .poll = std::chrono::milliseconds{5}}) == t::FollowEnd::Finished);
+    CHECK(seen == std::vector<std::int64_t>{1});
+}
+
+TEST_CASE("a line is served with its seq added last, its own bytes kept",
+          "[tasks][event_log][65c]") {
+    CHECK(t::with_seq(R"({"type":"notice","text":"a"})", 4) ==
+          R"({"type":"notice","text":"a","seq":4})");
+    CHECK(t::with_seq("{}", 1) == R"({"seq":1})");
+    CHECK(t::with_seq("not json", 2) == "not json");
+}

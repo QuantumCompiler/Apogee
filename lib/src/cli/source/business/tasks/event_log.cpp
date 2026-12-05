@@ -53,6 +53,46 @@ std::filesystem::path event_log_path(const std::filesystem::path& root, std::str
     return task_dir(root, id) / kEventLogFileName;
 }
 
+std::filesystem::path event_log_path(const std::filesystem::path& dir) {
+    return dir / kEventLogFileName;
+}
+
+namespace {
+
+/// Opens the log at `path` for appending (59e, 65c): a torn last line cut
+/// off, the lines kept counted -- and the file proven appendable, so a log
+/// that cannot be written is said when it is opened, never found at the
+/// first line.
+bool open_log(const std::filesystem::path& path, std::string& error, std::int64_t& last) {
+    std::error_code code;
+    last = 0;
+    if (std::filesystem::exists(path, code)) {
+        if (!std::filesystem::is_regular_file(path, code)) {
+            error = "could not open " + path.string() + ": not a file";
+            return false;
+        }
+        const std::string bytes = read_bytes(path);
+        const std::size_t whole = split_lines(bytes, 1, 0, nullptr, last);
+        if (whole != bytes.size()) {
+            // A torn last line, from a run killed mid-write: cut off, so the
+            // next line starts on a line of its own.
+            std::filesystem::resize_file(path, whole, code);
+            if (code) {
+                error = "could not repair " + path.string() + ": " + code.message();
+                return false;
+            }
+        }
+    }
+    const std::ofstream probe{path, std::ios::binary | std::ios::app};
+    if (!probe) {
+        error = "could not open " + path.string() + " for writing";
+        return false;
+    }
+    return true;
+}
+
+}  // namespace
+
 EventLogWriter::EventLogWriter(std::filesystem::path path, std::int64_t last_seq)
     : path_{std::move(path)}, last_seq_{last_seq} {}
 
@@ -65,25 +105,15 @@ std::optional<EventLogWriter> EventLogWriter::open(const std::filesystem::path& 
         error = "could not create " + path.parent_path().string() + ": " + code.message();
         return std::nullopt;
     }
+    return open(path.parent_path(), error);
+}
+
+std::optional<EventLogWriter> EventLogWriter::open(const std::filesystem::path& dir,
+                                                   std::string& error) {
+    const std::filesystem::path path = event_log_path(dir);
     std::int64_t last = 0;
-    if (std::filesystem::exists(path, code)) {
-        const std::string bytes = read_bytes(path);
-        const std::size_t whole = split_lines(bytes, 1, 0, nullptr, last);
-        if (whole != bytes.size()) {
-            // A torn last line, from a run killed mid-write: cut off, so the
-            // next line starts on a line of its own.
-            std::filesystem::resize_file(path, whole, code);
-            if (code) {
-                error = "could not repair " + path.string() + ": " + code.message();
-                return std::nullopt;
-            }
-        }
-    } else {
-        const std::ofstream create{path, std::ios::binary | std::ios::app};
-        if (!create) {
-            error = "could not create " + path.string();
-            return std::nullopt;
-        }
+    if (!open_log(path, error, last)) {
+        return std::nullopt;
     }
     return EventLogWriter{path, last};
 }
@@ -104,8 +134,12 @@ std::int64_t EventLogWriter::append(std::string_view line) {
 }
 
 LogRead read_after(const std::filesystem::path& root, std::string_view id, std::int64_t after) {
+    return read_after(task_dir(root, id), after);
+}
+
+LogRead read_after(const std::filesystem::path& dir, std::int64_t after) {
     LogRead read;
-    const std::filesystem::path path = event_log_path(root, id);
+    const std::filesystem::path path = event_log_path(dir);
     std::error_code code;
     if (!std::filesystem::exists(path, code)) {
         return read;
@@ -113,6 +147,22 @@ LogRead read_after(const std::filesystem::path& root, std::string_view id, std::
     read.exists = true;
     (void)split_lines(read_bytes(path), 1, after, &read.lines, read.last_seq);
     return read;
+}
+
+std::string with_seq(std::string_view line, std::int64_t seq) {
+    while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) {
+        line.remove_suffix(1);
+    }
+    if (line.empty() || line.back() != '}') {
+        return std::string{line};
+    }
+    std::string_view head = line.substr(0, line.size() - 1);
+    std::string_view inner = head;
+    while (!inner.empty() && (inner.back() == ' ' || inner.back() == '\t')) {
+        inner.remove_suffix(1);
+    }
+    const bool empty_object = !inner.empty() && inner.back() == '{';
+    return std::string{head} + (empty_object ? "" : ",") + "\"seq\":" + std::to_string(seq) + "}";
 }
 
 bool is_task_finished(std::string_view line) {
@@ -124,7 +174,11 @@ bool is_task_finished(std::string_view line) {
 }
 
 FollowEnd follow_log(const FollowRequest& request) {
-    const std::filesystem::path path = event_log_path(request.root, request.id);
+    const std::filesystem::path path =
+        request.path.empty() ? event_log_path(request.root, request.id) : request.path;
+    const auto finished = [&request](std::string_view line) {
+        return request.finished ? request.finished(line) : is_task_finished(line);
+    };
     const auto running = [&request]() {
         if (request.running) {
             return request.running();
@@ -145,7 +199,7 @@ FollowEnd follow_log(const FollowRequest& request) {
             if (!request.emit(line)) {
                 return FollowEnd::Stopped;
             }
-            if (is_task_finished(line.line)) {
+            if (finished(line.line)) {
                 return FollowEnd::Finished;
             }
         }

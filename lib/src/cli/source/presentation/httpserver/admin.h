@@ -169,6 +169,7 @@ public:
     [[nodiscard]] HttpResponse get_training_run(const HttpRequest& request, std::string_view id);
     [[nodiscard]] HttpResponse list_training_versions(const HttpRequest& request);
     [[nodiscard]] HttpResponse training_cycle(const HttpRequest& request);
+    [[nodiscard]] HttpResponse pipeline_events(const HttpRequest& request, std::string_view id);
 
     /// The tasks slice (27j) -- reads only; `task run|resume|halt|cancel` are
     /// parity carve-outs with no route. Off the ledgers alone: nothing of the

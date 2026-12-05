@@ -47,6 +47,7 @@
 #include "modelstore/snapshot.h"
 #include "modelstore/store.h"
 #include "operations/backend_fields.h"
+#include "operations/pipeline_events.h"
 #include "operations/training_reads.h"
 #include "platform/child_process.h"
 #include "platform/platform.h"
@@ -103,15 +104,25 @@ constexpr std::string_view kCycleStreamLast = "its 'train cycle status' document
 
 /// A training job's body, under `stream-json` with its stream open before
 /// anything can be refused (55h): every refusal is then the stream's
-/// `error`, and a failure nothing has said yet is said for it.
-void run_as_job(JobFormat format, std::string_view verb, const std::function<void()>& body) {
+/// `error`, and a failure nothing has said yet is said for it. A job that
+/// runs a pipeline holds its lines for the pipeline's event log (65c),
+/// which its run opens once it holds the pipeline's lock.
+void run_as_job(JobFormat format, std::string_view verb, const std::function<void()>& body,
+                bool logs_pipeline = false) {
     if (format != JobFormat::StreamJson) {
         body();
         return;
     }
     // Open while the body runs: what it tells, it tells this stream.
-    JobStream job{verb};
+    JobStream job{verb, logs_pipeline};
     run_job_body(body);
+}
+
+/// A job that runs a pipeline (65c): its stream's lines held for the
+/// pipeline's event log.
+void run_as_pipeline_job(JobFormat format, std::string_view verb,
+                         const std::function<void()>& body) {
+    run_as_job(format, verb, body, true);
 }
 
 [[nodiscard]] harness::Config load_config_or_default(const RootContext& context) {
@@ -1511,6 +1522,24 @@ private:
     int last_percent_ = -1;
 };
 
+/// A pipeline run's closing `document`: what `train pipeline status <id>
+/// --output-format json` prints once the run has written its manifest (55h).
+/// Said while the run still holds the pipeline's lock (65c), so the log's
+/// last lines are the holder's -- and with `holder` null, as the read says it
+/// the moment the run lets the lock go: the run is over.
+void events_document(JsonReporter& events, const std::string& id, const harness::Config& config) {
+    std::string unread;
+    std::optional<nlohmann::json> document =
+        operations::training_pipeline_document(id, config, unread);
+    if (!document.has_value()) {
+        return;
+    }
+    if (document->contains("holder")) {
+        (*document)["holder"] = nullptr;
+    }
+    events.emit_document(*document);
+}
+
 /// The command that resumes a run (57h): bare when a resume without
 /// `--pipeline` finds its spec, else with `--pipeline <spec>` and why not.
 struct ResumeCommand {
@@ -2162,6 +2191,46 @@ std::string render_iteration(const training::ProgressEvent& event) {
     out << " · lr " << std::scientific << std::setprecision(2) << event.lr;
     out << " · " << std::fixed << std::setprecision(1) << event.throughput << " it/s";
     return out.str();
+}
+
+std::optional<std::string> attach_line_text(std::string_view line) {
+    const nlohmann::json event = nlohmann::json::parse(line, nullptr, false);
+    if (!event.is_object()) {
+        return std::string{line};
+    }
+    const std::string type = event.value("type", std::string{});
+    const auto text_of = [&event](const char* key) { return event.value(key, std::string{}); };
+    if (type == "pipeline_attached") {
+        const std::int64_t last = event.value("last_seq", std::int64_t{0});
+        return "pipeline " + text_of("pipeline_id") + ": " + text_of("status") +
+               (event.value("live", false) ? ", running now" : "") + " -- " +
+               (event.value("logged", false)
+                    ? std::to_string(last) + " event(s) logged"
+                    : std::string{"no event log (run before its events were kept)"});
+    }
+    if (type == "notice" || type == "pass") {
+        return text_of("text");
+    }
+    if (type == "stage") {
+        return "-- stage " + std::to_string(event.value("index", 0)) + "/" +
+               std::to_string(event.value("count", 0)) + ": " + text_of("label") + " " +
+               text_of("state");
+    }
+    if (type == "iteration") {
+        training::ProgressEvent tick;
+        tick.kind = training::ProgressEvent::Kind::Iteration;
+        tick.iteration = event.value("iteration", 0);
+        tick.total_iters = event.value("iterations", 0);
+        tick.loss = event.value("loss", 0.0);
+        tick.lr = event.value("lr", 0.0);
+        tick.throughput = event.value("throughput", 0.0);
+        return "[train] " + render_iteration(tick);
+    }
+    if (type == "error") {
+        return "error: " + text_of("message");
+    }
+    // The `job` line and the closing `document` are a driver's.
+    return std::nullopt;
 }
 
 // --- setup (the datasets item) ------------------------------------------------------
@@ -3185,23 +3254,25 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
             }
         }
         // A stream's progress is the relay's (55h); a person's, the console's.
+        // The run's event log (65c) keeps the stream: the job's own, or the
+        // one a log-only reporter writes beside the console.
         JobStream* const job = JobStream::current();
-        std::optional<PipelineRelay> relay;
+        PipelineEventLog log{existing.has_value() ? "train pipeline resume" : "train pipeline run"};
+        PipelineRelay relay{log.events()};
         std::optional<PipelineConsole> console;
-        if (job != nullptr) {
-            relay.emplace(job->events());
-            request.on_progress = [&relay](const training::PipelineProgress& progress) {
-                relay->progress(progress);
-            };
-            request.on_manifest = [&relay](const training::PipelineRunManifest& manifest) {
-                relay->manifest(manifest);
-            };
-        } else {
+        if (job == nullptr) {
             console.emplace(spec.stages.size());
-            request.on_progress = [&console](const training::PipelineProgress& progress) {
-                (*console)(progress);
-            };
         }
+        request.on_progress = [&relay, &console](const training::PipelineProgress& progress) {
+            relay.progress(progress);
+            if (console.has_value()) {
+                (*console)(progress);
+            }
+        };
+        request.on_manifest = [&relay](const training::PipelineRunManifest& manifest) {
+            relay.manifest(manifest);
+        };
+        request.on_locked = [&log](const std::filesystem::path& dir) { log.open(dir); };
         const InterruptScope interrupt;
         request.cancellation = InterruptScope::token();
         // A resume says where it starts and what it leaves (57h): the point
@@ -3221,50 +3292,73 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
             header.push_back("[pipeline] " + kept);
         }
         for (const std::string& line : header) {
-            if (job != nullptr) {
-                job->events().on_notice(line);
-            } else {
+            log.events().on_notice(line);
+            if (job == nullptr) {
                 std::cerr << line << "\n";
             }
         }
+        // What a run that did not complete says (57h): a command that runs
+        // as printed, naming `--pipeline` when a bare resume would not find
+        // the spec. Empty for a complete run.
+        const auto failure_of = [&config](const training::PipelineOutcome& outcome) {
+            const ResumeCommand resume = resume_command(outcome.manifest, config);
+            if (outcome.cancelled) {
+                return "cancelled; recorded as " + outcome.manifest.status + " -- '" +
+                       resume.command + "' continues it";
+            }
+            if (!outcome.ok) {
+                return outcome.gate_failed
+                           ? outcome.error + ". Fix the data or the suite and '" + resume.command +
+                                 "', or pass --continue-on-fail to go on regardless"
+                           : outcome.error;
+            }
+            return std::string{};
+        };
+        // The run's own read, whatever became of it: what `train pipeline
+        // status <id> --output-format json` prints, once the run has written
+        // its manifest.
+        const auto say_document = [&config, &request](JsonReporter& events) {
+            events_document(events, request.pipeline_run_id, config);
+        };
+        // The stream's last lines, said while the run still holds its lock
+        // (65c), so the log's last line is the holder's: the document, then
+        // the failure.
+        bool closed = false;
+        request.on_finished = [&](const training::PipelineOutcome& outcome) {
+            say_document(log.events());
+            if (const std::string failure = failure_of(outcome); !failure.empty()) {
+                if (job != nullptr) {
+                    job->failed(failure);
+                    job->say_failure();
+                } else {
+                    log.events().emit_error(failure);
+                }
+            }
+            log.close();
+            closed = true;
+        };
         const training::PipelineOutcome outcome =
             existing.has_value() ? training::resume_pipeline(request, std::move(*existing))
                                  : training::run_pipeline(request);
-        if (job != nullptr) {
-            // The run's own read, whatever became of it: what `train pipeline
-            // status <id> --output-format json` prints, once the run has
-            // written its manifest.
-            std::string unread;
-            if (const std::optional<nlohmann::json> document =
-                    operations::training_pipeline_document(request.pipeline_run_id, config, unread);
-                document.has_value()) {
-                job->events().emit_document(*document);
-            }
-        } else {
+        if (job == nullptr) {
             console->finish();
             print_pipeline_summary(outcome.manifest, &config);
+        } else if (!closed) {
+            // A run refused under its lock says its read as before.
+            say_document(job->events());
         }
-        // The verb's own doors (57h): a command that runs as printed, naming
-        // `--pipeline` when a bare resume would not find the spec.
-        const ResumeCommand resume = resume_command(outcome.manifest, config);
+        const std::string failure = failure_of(outcome);
         if (outcome.cancelled) {
-            const std::string said = "cancelled; recorded as " + outcome.manifest.status + " -- '" +
-                                     resume.command + "' continues it";
-            std::cerr << "[pipeline] " << said << "\n";
+            std::cerr << "[pipeline] " << failure << "\n";
             if (job != nullptr) {
-                job->failed(said);
+                job->failed(failure);
             }
             throw CLI::RuntimeError(kCancelled);
         }
         if (!outcome.ok) {
-            const std::string error = outcome.gate_failed
-                                          ? outcome.error + ". Fix the data or the suite and '" +
-                                                resume.command +
-                                                "', or pass --continue-on-fail to go on regardless"
-                                          : outcome.error;
-            std::cerr << "apogee train: " << error << "\n";
+            std::cerr << "apogee train: " << failure << "\n";
             if (job != nullptr) {
-                job->failed(error);
+                job->failed(failure);
             }
             throw CLI::RuntimeError(kBackendError);
         }
@@ -3272,7 +3366,7 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
 
     pipe_run->callback([&context, drive_pipeline, pipe_spec, pipe_continue, pipe_judge,
                         pipe_trainer, pipe_format]() {
-        run_as_job(*pipe_format, "train pipeline run", [&]() {
+        run_as_pipeline_job(*pipe_format, "train pipeline run", [&]() {
             std::filesystem::path config_path;
             const harness::Config config = load_config_strict(context, config_path);
             std::string ref;
@@ -3284,7 +3378,7 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
 
     pipe_resume->callback([&context, drive_pipeline, resume_id, resume_spec, resume_continue,
                            resume_judge, resume_trainer, resume_format]() {
-        run_as_job(*resume_format, "train pipeline resume", [&]() {
+        run_as_pipeline_job(*resume_format, "train pipeline resume", [&]() {
             std::filesystem::path config_path;
             const harness::Config config = load_config_strict(context, config_path);
             const training::TrainingStore store{harness::training_dir()};
@@ -3334,6 +3428,65 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
             drive_pipeline(config, spec, ref, std::move(existing), *resume_continue, *resume_judge,
                            *resume_trainer);
         });
+    });
+
+    // ---- attach (65c) ---------------------------------------------------------------
+    auto attach_id = std::make_shared<std::string>();
+    auto attach_after = std::make_shared<std::int64_t>(0);
+    auto attach_stream = std::make_shared<bool>(false);
+    CLI::App* pipe_attach = pipeline->add_subcommand(
+        "attach",
+        "Follow a pipeline's events from its log: what came after --after, then the live ones "
+        "while it runs, ending when its run lets go of it (default: the running one, else the "
+        "newest)");
+    pipe_attach->add_option("id", *attach_id, "The pipeline run id")->type_name(kPipelineRunValue);
+    pipe_attach
+        ->add_option("--after", *attach_after,
+                     "The last seq you hold: the lines after it are sent (default 0, all)")
+        ->type_name("UINT")
+        ->check(CLI::NonNegativeNumber);
+    pipe_attach
+        ->add_option_function<std::string>(
+            "--output-format",
+            [attach_stream](const std::string& value) {
+                if (value != "text" && value != "stream-json") {
+                    throw CLI::ValidationError("--output-format",
+                                               "expected 'text' or 'stream-json'");
+                }
+                *attach_stream = value == "stream-json";
+            },
+            "Output format: text (default) -- each event as the run's console says it -- or "
+            "stream-json: pipeline_attached, then the pipeline's events, each with its seq")
+        ->type_name(words_value(std::vector<std::string>{"text", "stream-json"}));
+    pipe_attach->callback([&context, attach_id, attach_after, attach_stream]() {
+        const harness::Config config =
+            operations::config_for_reads(harness::resolve_config_path(context.config_path));
+        const InterruptScope interrupt;
+        const bool stream = *attach_stream;
+        const std::string refused = operations::attach_pipeline_stream(
+            operations::PipelineAttach{
+                .id = *attach_id,
+                .after = *attach_after,
+                .emit =
+                    [stream](std::string_view line) {
+                        if (stream) {
+                            std::cout << line << "\n";
+                        } else if (const std::optional<std::string> text = attach_line_text(line);
+                                   text.has_value()) {
+                            std::cout << *text << "\n";
+                        }
+                        std::cout.flush();
+                        return static_cast<bool>(std::cout);
+                    },
+                .stop = []() { return InterruptScope::token().stop_requested(); },
+                .poll = std::chrono::milliseconds{100}},
+            config);
+        if (!refused.empty()) {
+            fail_user(refused);
+        }
+        if (InterruptScope::token().stop_requested()) {
+            throw CLI::RuntimeError(InterruptScope::exit_code(kCancelled));
+        }
     });
 
     pipe_status->callback([&context, pipe_status_id, pipe_status_format]() {
@@ -3727,11 +3880,29 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
         }
         request.gate_mode = training::gate_mode_from_string(config.training.effective_gate_mode());
         PipelineConsole console{spec.kits.size()};
-        request.on_message = [&console](std::string_view text) {
+        // The regime's pipeline's event log (65c): the stream a log-only
+        // reporter writes beside the console, as a text pipeline run's is.
+        PipelineEventLog log{"train regime run"};
+        PipelineRelay relay{log.events()};
+        request.on_message = [&console, &log](std::string_view text) {
             console(training::PipelineProgress{.stage_index = -1, .message = std::string{text}});
+            log.events().on_notice(text);
         };
-        request.on_progress = [&console](const training::PipelineProgress& progress) {
+        request.on_progress = [&console, &relay](const training::PipelineProgress& progress) {
             console(progress);
+            relay.progress(progress);
+        };
+        request.on_manifest = [&relay](const training::PipelineRunManifest& manifest) {
+            relay.manifest(manifest);
+        };
+        request.on_locked = [&log](const std::filesystem::path& dir) { log.open(dir); };
+        request.on_finished = [&log, &config](const training::PipelineOutcome& outcome) {
+            events_document(log.events(), outcome.manifest.pipeline_run_id, config);
+            if (outcome.cancelled || !outcome.ok) {
+                log.events().emit_error(outcome.cancelled ? std::string{"cancelled"}
+                                                          : outcome.error);
+            }
+            log.close();
         };
         const InterruptScope interrupt;
         request.cancellation = InterruptScope::token();
@@ -3739,10 +3910,12 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
         for (const std::string& kit : spec.kits) {
             kits += (kits.empty() ? "" : " -> ") + kit;
         }
-        std::cerr << "[regime] " << spec.name << " as " << request.regime_run_id << ": teacher "
-                  << teacher.key << " -> student " << student.path.filename().string() << " ("
-                  << trainer_name << "); kits " << kits
-                  << (promoting ? "; promote as " + spec.promote_as : std::string{}) << "\n";
+        const std::string header =
+            "[regime] " + spec.name + " as " + request.regime_run_id + ": teacher " + teacher.key +
+            " -> student " + student.path.filename().string() + " (" + trainer_name + "); kits " +
+            kits + (promoting ? "; promote as " + spec.promote_as : std::string{});
+        std::cerr << header << "\n";
+        log.events().on_notice(header);
         const training::RegimeOutcome outcome = training::run_regime(request);
         console.finish();
         if (outcome.cancelled) {
@@ -3819,13 +3992,14 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
     auto cycle_format = std::make_shared<JobFormat>(JobFormat::Text);
     add_job_format(cycle_run, cycle_format, false, kCycleStreamLast);
     cycle_run->callback([&context, cycle_source, cycle_format]() {
-        run_as_job(*cycle_format, "train cycle run", [&]() {
+        run_as_pipeline_job(*cycle_format, "train cycle run", [&]() {
             std::filesystem::path config_path;
             const harness::Config config = load_config_strict(context, config_path);
             const harness::CycleConfig& settings = config.training.cycle;
             if (!settings.configured()) {
                 fail_user(
-                    "training.cycle is not configured: it needs 'pipeline' (a training.pipelines "
+                    "training.cycle is not configured: it needs 'pipeline' (a "
+                    "training.pipelines "
                     "entry or a spec file), 'backend' (where a passing cycle promotes) and at "
                     "least one entry under 'sources' -- see the training block in the starter "
                     "config (" +
@@ -3915,30 +4089,37 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
                 return promotion;
             };
             // A stream's narration is `pass` events and the relay's (55h); a
-            // person's, the console's.
-            std::optional<PipelineRelay> relay;
+            // person's, the console's. The pass's pipeline's event log (65c)
+            // keeps the stream -- the job's, or a log-only reporter's beside
+            // the console -- from its `job` line to its pipeline's end: the
+            // lines after it are the cycle's, said once the pipeline's lock
+            // is let go, and read with `train cycle status`.
+            PipelineEventLog log{"train cycle run"};
+            PipelineRelay relay{log.events()};
             std::optional<PipelineConsole> console;
-            if (job != nullptr) {
-                relay.emplace(job->events());
-                request.on_message = [job](std::string_view state, std::string_view text) {
-                    job->events().emit_pass(state, text);
-                };
-                request.on_progress = [&relay](const training::PipelineProgress& progress) {
-                    relay->progress(progress);
-                };
-                request.on_manifest = [&relay](const training::PipelineRunManifest& manifest) {
-                    relay->manifest(manifest);
-                };
-            } else {
+            if (job == nullptr) {
                 console.emplace(spec.stages.size());
-                request.on_message = [&console](std::string_view /*state*/, std::string_view text) {
+            }
+            request.on_message = [&log, &console](std::string_view state, std::string_view text) {
+                log.events().emit_pass(state, text);
+                if (console.has_value()) {
                     (*console)(training::PipelineProgress{.stage_index = -1,
                                                           .message = std::string{text}});
-                };
-                request.on_progress = [&console](const training::PipelineProgress& progress) {
+                }
+            };
+            request.on_progress = [&relay, &console](const training::PipelineProgress& progress) {
+                relay.progress(progress);
+                if (console.has_value()) {
                     (*console)(progress);
-                };
-            }
+                }
+            };
+            request.on_manifest = [&relay](const training::PipelineRunManifest& manifest) {
+                relay.manifest(manifest);
+            };
+            request.on_locked = [&log](const std::filesystem::path& dir) { log.open(dir); };
+            request.on_finished = [&log](const training::PipelineOutcome& /*outcome*/) {
+                log.close();
+            };
             const training::CycleOutcome outcome = training::run_cycle(request);
             if (console.has_value()) {
                 console->finish();

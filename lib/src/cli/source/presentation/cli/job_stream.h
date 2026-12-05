@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "cli/command.h"
+#include "cli/event_log_tee.h"
 #include "machine/json_reporter.h"
 #include "video/generation.h"
 #include "video/voice.h"
@@ -30,8 +31,11 @@ namespace apogee::commands {
 class JobStream {
 public:
     /// Opens the stream on stdout with its `job` event. One at a time: a
-    /// second while one is open is a programming error.
-    explicit JobStream(std::string_view verb);
+    /// second while one is open is a programming error. `hold_for_log`
+    /// (65c): every line the stream writes is also kept, from the `job` line
+    /// on, until `log_to` names the log they go to -- a pipeline's, opened
+    /// once its run holds the pipeline's lock.
+    explicit JobStream(std::string_view verb, bool hold_for_log = false);
     ~JobStream();
 
     JobStream(const JobStream&) = delete;
@@ -65,15 +69,30 @@ public:
         return failed_;
     }
 
+    /// Every byte the stream writes, teed into `log` as whole lines from now
+    /// on (65c), the lines held since the `job` line written to it first --
+    /// so the log equals the stream byte for byte. Null: nothing more is
+    /// logged, and nothing held.
+    void log_to(tasks::EventLogWriter* log);
+
+    /// Says the failure now, as the stream's last event, instead of as it
+    /// closes (65c): a pipeline's run ends its stream while it still holds
+    /// the pipeline's lock, so the log's last line is written by the lock's
+    /// holder. Nothing when nothing failed; the close then says nothing.
+    void say_failure();
+
 private:
     class LineRelay;
 
     std::streambuf* original_;
+    std::ostream out_;
+    LogTeeBuf tee_;
     std::ostream raw_;
     JsonReporter reporter_;
     std::unique_ptr<LineRelay> relay_;
     std::vector<std::string> handles_;
     bool failed_ = false;
+    bool failure_said_ = false;
     std::string failure_{};
 };
 

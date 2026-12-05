@@ -22,7 +22,8 @@
 # a pass halted while held on its lock, and a failed pass's stderr. And
 # (57g) one process owning a run: a held pass's pipeline not resumable under
 # it, SIGTERM unwinding a pass, two pipeline runs at once kept apart, and
-# two promotions into one backend keeping both versions.
+# two promotions into one backend keeping both versions. Last (65c), a long
+# text run followed live by a second process's `train pipeline attach`.
 #
 # POSIX only, like the other shell checks.
 set -eu
@@ -726,6 +727,54 @@ assert versions == [1, 2], versions
 assert ledger["active_version"] == 2, ledger
 assert all(os.path.isfile(v["gguf_path"]) for v in ledger["versions"]), ledger
 assert ledger["versions"][1]["gguf_path"] == sys.argv[2], (ledger, sys.argv[2])
+PY
+
+# --- 65c: a pipeline's events, followed from a second process ------------------
+# A run started in text in the background, long enough to be watched: a
+# second process's attach replays its log, follows it live -- iteration
+# lines before the run ends -- and ends on the run's document; every line it
+# sends is the log's, its seq added last.
+printf '{"mock": {"iters": 40000}}\n' > "$TRAINING/datasets/long.jsonl"
+cat > "$WORK_DIR/long.yaml" <<EOF2
+name: long
+student: tiny
+stages:
+  - name: a
+    dataset: long
+    eval_suite: hello
+EOF2
+"$APOGEE_BIN" train pipeline run --pipeline "$WORK_DIR/long.yaml" </dev/null >"$WORK_DIR/long.out" 2>"$WORK_DIR/long.err" &
+LONG=$!
+LONG_ID=""
+for _ in $(seq 1 200); do
+    LONG_ID=$(sed -n 's/^\[pipeline\] long as \(pipe-[0-9-]*\):.*/\1/p' "$WORK_DIR/long.err")
+    [ -n "$LONG_ID" ] && [ -s "$TRAINING/pipelines/$LONG_ID/events.jsonl" ] && break
+    sleep 0.05
+done
+[ -n "$LONG_ID" ] || fail "the long run named no id: $(cat "$WORK_DIR/long.err")"
+"$APOGEE_BIN" train pipeline attach "$LONG_ID" --output-format stream-json </dev/null >"$WORK_DIR/attach.jsonl" 2>"$WORK_DIR/attach.err" || fail "attach: $(cat "$WORK_DIR/attach.err")"
+wait "$LONG" || fail "the long run: $(cat "$WORK_DIR/long.err")"
+[ ! -s "$WORK_DIR/attach.err" ] || fail "attach wrote to stderr: $(cat "$WORK_DIR/attach.err")"
+python3 - "$WORK_DIR/attach.jsonl" "$TRAINING/pipelines/$LONG_ID/events.jsonl" "$LONG_ID" <<'PY' || fail "the attached stream is wrong"
+import json, sys
+served = open(sys.argv[1], encoding="utf-8").read().splitlines()
+logged = open(sys.argv[2], encoding="utf-8").read().splitlines()
+first = json.loads(served[0])
+assert first["type"] == "pipeline_attached" and first["pipeline_id"] == sys.argv[3], first
+assert first["live"] is True, f"the run had ended before attach began: {first}"
+# Every logged line, in order, each its seq added last: the replay and
+# then the live follow, to the run's last line.
+assert len(served) - 1 == len(logged), (len(served), len(logged))
+for seq, (line, log) in enumerate(zip(served[1:], logged), start=1):
+    assert line == log[:-1] + ',"seq":' + str(seq) + "}", (seq, line[:120], log[:120])
+events = [json.loads(line) for line in served[1:]]
+ticks = [e for e in events if e["type"] == "iteration"]
+assert ticks and ticks[-1]["iteration"] == 40000, len(ticks)
+# Some of them sent while the run was still going: past the replay's end.
+assert first["last_seq"] < len(logged), (first["last_seq"], len(logged))
+assert events[0]["type"] == "job" and events[0]["verb"] == "train pipeline run", events[0]
+assert events[-1]["type"] == "document", events[-1]
+assert events[-1]["document"]["pipeline"]["status"] == "complete", events[-1]
 PY
 
 echo "apogee train end-to-end: OK"

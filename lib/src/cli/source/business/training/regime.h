@@ -92,6 +92,11 @@ struct RegimeRequest {
     GateMode gate_mode = GateMode::Hard;
     std::function<void(std::string_view)> on_message;
     std::function<void(const PipelineProgress&)> on_progress;
+    /// The regime's pipeline's manifest writes, its lock taken and its
+    /// outcome under the lock, as `PipelineRequest` tells them (65c).
+    std::function<void(const PipelineRunManifest&)> on_manifest;
+    std::function<void(const std::filesystem::path& pipeline_dir)> on_locked;
+    std::function<void(const PipelineOutcome&)> on_finished;
     harness::CancellationToken cancellation;
 };
 

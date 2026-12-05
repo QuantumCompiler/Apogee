@@ -29,7 +29,7 @@ constexpr std::string_view kAdminPrefix = "/v1/admin";
 /// `documentation/reference/cli/http-api.md`, and each documented route to be
 /// here -- so the reference a client author trusts cannot drift from the
 /// routes that exist. Admin rows are only reachable through the gate.
-constexpr std::array<Route, 102> kRoutes{{
+constexpr std::array<Route, 103> kRoutes{{
     {"POST", "/v1/chat/completions", false,
      +[](Handler& h, AdminHandler*, const HttpRequest& r, const std::string&) {
          return h.chat_completions(r);
@@ -360,7 +360,8 @@ constexpr std::array<Route, 102> kRoutes{{
      }},
     // The training slice: reads only. `train run|eval|promote|rollback|setup`,
     // `pipeline run|resume`, `regime run` and `cycle run|halt|resume` have
-    // no route by the track's constraint -- control is CLI-only.
+    // no route by the track's constraint -- control is CLI-only. A
+    // pipeline's events (65c) are a read: its log's replay.
     {"GET", "/v1/admin/training/status", true,
      +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
          return a->training_status(r);
@@ -376,6 +377,10 @@ constexpr std::array<Route, 102> kRoutes{{
     {"GET", "/v1/admin/training/versions", true,
      +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
          return a->list_training_versions(r);
+     }},
+    {"GET", "/v1/admin/training/pipelines/{id}/events", true,
+     +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string& id) {
+         return a->pipeline_events(r, id);
      }},
     {"GET", "/v1/admin/training/cycle", true,
      +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {

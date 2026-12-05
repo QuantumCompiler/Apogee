@@ -15,6 +15,7 @@
 #include "contracts/suggested_command.h"
 #include "httpserver/scope_file.h"
 #include "scope/scope.h"
+#include "tasks/event_log.h"
 #include "tls/identity.h"
 
 namespace apogee::httpserver {
@@ -81,19 +82,7 @@ constexpr std::string_view kNewPrefix = "net-";
 }  // namespace
 
 std::string with_seq(std::string_view line, std::int64_t seq) {
-    while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) {
-        line.remove_suffix(1);
-    }
-    if (line.empty() || line.back() != '}') {
-        return std::string{line};
-    }
-    std::string_view head = line.substr(0, line.size() - 1);
-    std::string_view inner = head;
-    while (!inner.empty() && (inner.back() == ' ' || inner.back() == '\t')) {
-        inner.remove_suffix(1);
-    }
-    const bool empty_object = !inner.empty() && inner.back() == '{';
-    return std::string{head} + (empty_object ? "" : ",") + "\"seq\":" + std::to_string(seq) + "}";
+    return tasks::with_seq(line, seq);
 }
 
 bool under_workspace(const std::filesystem::path& cwd,

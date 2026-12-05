@@ -174,7 +174,7 @@ private:
 /// A child's line with `"seq":N` added last, its own bytes otherwise kept:
 /// never re-serialised, so the network reads exactly what stdio reads (59b;
 /// the command door's job lines too, 59d). A line that is no JSON object is
-/// returned as it is.
+/// returned as it is. `tasks::with_seq` (65c), which the logs' readers share.
 [[nodiscard]] std::string with_seq(std::string_view line, std::int64_t seq);
 
 /// Whether `cwd` sits under one of `workspaces` (each compared by its

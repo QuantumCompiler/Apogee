@@ -178,6 +178,9 @@ RegimeOutcome run_regime(const RegimeRequest& request) {
     run.judge = request.judge;
     run.gate_mode = request.gate_mode;
     run.on_progress = request.on_progress;
+    run.on_manifest = request.on_manifest;
+    run.on_locked = request.on_locked;
+    run.on_finished = request.on_finished;
     run.cancellation = request.cancellation;
     say("[regime] pipeline " + run.pipeline_run_id + ": " + std::to_string(pipeline.stages.size()) +
         " stage(s)");

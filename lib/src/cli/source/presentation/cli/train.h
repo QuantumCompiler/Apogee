@@ -167,4 +167,10 @@ struct SuiteResolution {
 /// T it/s`.
 [[nodiscard]] std::string render_iteration(const training::ProgressEvent& event);
 
+/// One line of `train pipeline attach`'s stream in its text face (65c): an
+/// event as the run's console says it -- a notice's or a pass's words, a
+/// stage's move, a tick as `[train] iter …`, a failure -- or nothing for the
+/// `job` line and the closing `document`, which are a driver's.
+[[nodiscard]] std::optional<std::string> attach_line_text(std::string_view line);
+
 }  // namespace apogee::commands

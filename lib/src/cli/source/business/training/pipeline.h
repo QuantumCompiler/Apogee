@@ -184,6 +184,8 @@ struct PipelineProgress {
     std::string message{};
 };
 
+struct PipelineOutcome;
+
 struct PipelineRequest {
     const harness::PipelineSpec* spec = nullptr;
     /// One per spec stage, in order.
@@ -209,6 +211,15 @@ struct PipelineRequest {
     /// run's transitions, for a surface that relays them. Nothing else is
     /// told it -- a write that failed is not a transition.
     std::function<void(const PipelineRunManifest&)> on_manifest;
+    /// Told the pipeline's directory once the run holds its lock, before
+    /// its first manifest write (65c): where the lock's holder opens what it
+    /// alone writes beside the manifest -- the pipeline's event log. A run
+    /// refused before then (the lock held, a resume refused under it) is
+    /// never told.
+    std::function<void(const std::filesystem::path& pipeline_dir)> on_locked;
+    /// Told the outcome of a run `on_locked` was told of, while it still
+    /// holds the lock (65c): the event log's last lines are the holder's.
+    std::function<void(const PipelineOutcome&)> on_finished;
     harness::CancellationToken cancellation;
 };
 

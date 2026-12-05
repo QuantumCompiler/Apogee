@@ -647,6 +647,8 @@ CycleOutcome run_cycle(const CycleRequest& request) {
     pipeline.continue_on_fail = false;
     pipeline.on_progress = request.on_progress;
     pipeline.on_manifest = request.on_manifest;
+    pipeline.on_locked = request.on_locked;
+    pipeline.on_finished = request.on_finished;
     pipeline.cancellation = request.cancellation;
     record.pipeline_id = pipeline.pipeline_run_id;
     say(kPassTraining, "[cycle] pipeline " + pipeline.pipeline_run_id + " (" + spec.name +

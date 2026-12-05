@@ -278,6 +278,9 @@ const std::map<std::string, Classification>& table() {
         // without an id, `GET /v1/admin/training/runs?kind=pipeline`'s.
         {"train pipeline status", served("/v1/admin/training/runs/{id}")},
         {"train cycle status", served("/v1/admin/training/cycle")},
+        // The replay alone, the very lines attach sends after its first
+        // (65c); the live follow is the network door's streamed job.
+        {"train pipeline attach", served("/v1/admin/training/pipelines/{id}/events")},
         // --- read-only / interactive ------------------------------------------
         {"chat", read_only()},
         // chat's session opened with a suite (27s); a session surface, as chat

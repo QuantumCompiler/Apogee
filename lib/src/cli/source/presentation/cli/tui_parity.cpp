@@ -41,12 +41,13 @@ constexpr std::array kSurfaces{
     ShellSurface{"task", View, "Tasks (a run narrated through the progress seam)",
                  ShellDoor{.view = "Tasks"}},
     // A pipeline run (p) and a cycle pass (c) are the view's keys, each the
-    // command run as the shell's child in its text face; their resume and
-    // their status -- the JSON faces among them (55h), which are a driver's
-    // -- run on the exec line.
+    // command run as the shell's child in its text face; their resume, their
+    // status and a pipeline's attach (65c) -- the JSON faces among them
+    // (55h), which are a driver's -- run on the exec line.
     ShellSurface{"train", View,
                  "Train (a run narrated through the progress seam: p a pipeline, c a cycle pass; "
-                 "their resume and status, and the named specs' list and show, on the exec line)",
+                 "their resume and status, a pipeline's attach, and the named specs' list and "
+                 "show, on the exec line)",
                  ShellDoor{.view = "Train"}},
     ShellSurface{"datasets", View, "Datasets", ShellDoor{.view = "Datasets"}},
     ShellSurface{"agents", View, "Agents (edit stays the $EDITOR's, refused below)",

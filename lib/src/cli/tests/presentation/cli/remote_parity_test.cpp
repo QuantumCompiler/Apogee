@@ -99,6 +99,9 @@ TEST_CASE("each job either takes stream-json or is relayed, and the law holds it
                              "'graph build' is a streamed job, and takes no "
                              "--output-format stream-json") == 1);
     CHECK(door({"video", "generate", "a heron"}).streams);
+    // A pipeline's log followed from a device (65c): a streamed job.
+    CHECK(door({"train", "pipeline", "attach", "pipe-x"}).kind == DoorKind::Job);
+    CHECK(door({"train", "pipeline", "attach", "pipe-x"}).streams);
     CHECK(door({"models", "pull", "org/m"}).streams);
     CHECK_FALSE(door({"graph", "build", "x"}).streams);
 }

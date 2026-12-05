@@ -109,6 +109,7 @@ constexpr std::array kRows{
     RemoteRow{"train rollback", Job, "the training precedent: what a served backend runs"},
     RemoteRow{"train pipeline run", Job, "the training precedent: a chain of GPU jobs", true},
     RemoteRow{"train pipeline resume", Job, "the training precedent: a chain of GPU jobs", true},
+    RemoteRow{"train pipeline attach", Job, "follows a pipeline's log (65c)", true},
     RemoteRow{"train regime run", Job, "the training precedent: teacher calls and GPU jobs"},
     RemoteRow{"train cycle run", Job, "the training precedent: the scheduler's pass", true},
     RemoteRow{"train cycle halt", Job, "the training precedent: the cycle's state"},

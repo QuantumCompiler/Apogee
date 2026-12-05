@@ -2,10 +2,14 @@
 
 #include <nlohmann/json.hpp>
 
+#include <charconv>
+#include <cstdint>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <utility>
 
+#include "operations/pipeline_events.h"
 #include "operations/training_reads.h"
 #include "training/manifest.h"
 
@@ -45,6 +49,27 @@ HttpResponse admin_get_training_run(const AdminConfigContext& context, std::stri
         return error_response(404, "no run or pipeline '" + std::string{id} + "'");
     }
     return json_response(200, std::move(*document));
+}
+
+HttpResponse admin_pipeline_events(const HttpRequest& request, std::string_view id) {
+    std::int64_t after = 0;
+    if (request.has_query("after")) {
+        const std::string text = request.query_value("after");
+        const char* const end = text.data() + text.size();
+        const auto [ptr, code] = std::from_chars(text.data(), end, after);
+        if (text.empty() || code != std::errc{} || ptr != end) {
+            return error_response(400, "after is a seq, 0 or more: '" + text + "'");
+        }
+    }
+    operations::PipelineEventsReplay replay = operations::pipeline_events_replay(id, after);
+    if (!replay.refusal.empty()) {
+        return error_response(replay.unknown ? 404 : 400, replay.refusal);
+    }
+    HttpResponse response;
+    response.status = 200;
+    response.content_type = "application/x-ndjson";
+    response.body = std::move(replay.body);
+    return response;
 }
 
 HttpResponse admin_training_cycle(const AdminConfigContext& context) {

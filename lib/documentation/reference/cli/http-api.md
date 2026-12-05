@@ -2060,6 +2060,20 @@ that is there and cannot be read. Since 55h `apogee train cycle status
 --output-format json` prints this body byte for byte. `cycle run`, `halt` and
 `resume` have no route.
 
+### `GET /v1/admin/training/pipelines/{id}/events`
+
+*Added 2026-12-05 (65c).* A pipeline's event log, replayed: the complete lines
+of `training/pipelines/<id>/events.jsonl` after `?after=N` (default `0`,
+every line), each with `"seq":N` added last to its own bytes, one a line, as
+`200` `application/x-ndjson` -- the very lines `apogee train pipeline attach
+<id> --after N --output-format stream-json` sends after its first
+([machine-mode.md](machine-mode.md#a-pipelines-event-log-and-train-pipeline-attach)).
+A pipeline run before its log was kept answers `200` with no lines. `404` names
+an unknown pipeline; `400` an id that is no plain run id, an `after` that is
+no seq, or one past the log's end, naming its last seq. The replay alone: a
+live follow is the network door's, where `train pipeline attach` runs as a
+streamed job. A read, so it fits the training slice's "reads only".
+
 ### `GET /v1/admin/tasks`
 
 The tasks under `tasks/`, newest first, as `apogee task list` shows them: `200

@@ -3797,3 +3797,287 @@ TEST_CASE("train setup --with mlx-video says the commit pip builds it from, and 
                                    "87db56a51758fefb748a359b90a5283bb8ba4837"});
     CHECK(said.find("sets: mlx-video") != std::string::npos);
 }
+
+// --- a pipeline's event log and train pipeline attach (65c) -------------------------------
+
+#include "tasks/event_log.h"
+
+namespace {
+
+/// A pipeline's `events.jsonl`, or empty when it has none.
+std::string pipeline_log(const PipelineFixture& fixture, const std::string& id) {
+    const std::filesystem::path path = fixture.training / "pipelines" / id / "events.jsonl";
+    if (!std::filesystem::exists(path)) {
+        return {};
+    }
+    return read_file(path);
+}
+
+/// A stream's events as a sequence a second home's run can match: each
+/// event's type and what it says, its ids, times and home normalized, a
+/// tick by its stage and number, a document by its pipeline's status.
+std::vector<std::string> event_sequence(const std::vector<nlohmann::json>& events,
+                                        const std::filesystem::path& home) {
+    std::vector<std::string> out;
+    for (const nlohmann::json& event : events) {
+        const std::string type = event.at("type").get<std::string>();
+        if (type == "job") {
+            out.push_back("job " + event.at("verb").get<std::string>());
+        } else if (type == "stage") {
+            out.push_back("stage " + event.at("label").get<std::string>() + " " +
+                          event.at("state").get<std::string>());
+        } else if (type == "iteration") {
+            out.push_back("iteration " + std::to_string(event.value("stage", 0)) + " " +
+                          std::to_string(event.at("iteration").get<int>()) + "/" +
+                          std::to_string(event.value("iterations", 0)));
+        } else if (type == "notice" || type == "pass") {
+            out.push_back(type + " " + normalized(event.at("text").get<std::string>(), home));
+        } else if (type == "error") {
+            out.push_back("error " + normalized(event.at("message").get<std::string>(), home));
+        } else if (type == "document") {
+            out.push_back("document " +
+                          event.at("document").at("pipeline").at("status").get<std::string>());
+        } else {
+            out.push_back(type);
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "a pipeline's stream is kept beside its manifest byte for byte, a resume appended "
+    "after it; a text run keeps the stream it would have printed",
+    "[commands][train][pipeline][stream][65c]") {
+    const PipelineFixture fixture;
+    std::string out;
+    std::string err;
+    const std::string spec = fixture.spec_file("regress");
+    REQUIRE(fixture.run({"train", "pipeline", "run", "--pipeline", spec, "--trainer", "mock",
+                         "--output-format", "stream-json"},
+                        &out, &err) == 2);
+    REQUIRE(fixture.pipelines().size() == 1);
+    const std::string id = fixture.pipelines().front().id;
+    // Exactly the lines stdout carried, in order: the job line, the stages,
+    // the ticks, the document, the error.
+    const std::string first_run = out;
+    CHECK(pipeline_log(fixture, id) == first_run);
+    const std::vector<nlohmann::json> streamed = stream_of(first_run);
+    CHECK(streamed.back().at("type") == "error");
+
+    // Resumed: its lines appended after the first run's, one seq across both.
+    write_file(fixture.training / "datasets" / "regress.jsonl",
+               read_file(fixture.training / "datasets" / "starter.jsonl"));
+    REQUIRE(fixture.run({"train", "pipeline", "resume", id, "--pipeline", spec, "--trainer", "mock",
+                         "--output-format", "stream-json"},
+                        &out, &err) == 0);
+    CHECK(pipeline_log(fixture, id) == first_run + out);
+    const apogee::tasks::LogRead read =
+        apogee::tasks::read_after(fixture.training / "pipelines" / id, 0);
+    CHECK(read.last_seq == static_cast<std::int64_t>(streamed.size() + stream_of(out).size()));
+    CHECK(read.lines.at(streamed.size()).line.find(R"("verb":"train pipeline resume")") !=
+          std::string::npos);
+
+    // The same run in text, in a home of its own: the terminal's output as
+    // ever, and the log the stream that run would have printed.
+    const PipelineFixture text;
+    std::string text_out;
+    std::string text_err;
+    REQUIRE(text.run({"train", "pipeline", "run", "--pipeline", text.spec_file("regress"),
+                      "--trainer", "mock"},
+                     &text_out, &text_err) == 2);
+    CHECK(text_out.find("pipeline aborted") != std::string::npos);
+    CHECK(text_out.find(R"("type")") == std::string::npos);
+    CHECK(text_err.find(R"("type")") == std::string::npos);
+    const std::string text_id = text.pipelines().front().id;
+    const std::vector<nlohmann::json> logged = stream_of(pipeline_log(text, text_id));
+    CHECK(event_sequence(logged, text.home) == event_sequence(streamed, fixture.home));
+    CHECK(logged.front().at("verb") == "train pipeline run");
+}
+
+TEST_CASE("a cycle pass and a regime each keep their pipeline's stream",
+          "[commands][train][cycle][regime][stream][65c]") {
+    const auto pass_states = [](const std::vector<nlohmann::json>& events) {
+        std::vector<std::string> states;
+        for (const nlohmann::json& pass : of_type(events, "pass")) {
+            states.push_back(pass.at("state").get<std::string>());
+        }
+        return states;
+    };
+    SECTION("a cycle pass, streamed: the stream to its pipeline's end, then the cycle's alone") {
+        const PipelineFixture fixture{std::string{kCycleBlock}};
+        std::string out;
+        std::string err;
+        write_file(fixture.home / "queue" / "day1.jsonl",
+                   read_file(fixture.training / "datasets" / "starter.jsonl"));
+        REQUIRE(fixture.run({"train", "cycle", "run", "--output-format", "stream-json"}, &out,
+                            &err) == 0);
+        REQUIRE(fixture.pipelines().size() == 1);
+        const std::string id = fixture.pipelines().front().id;
+        CHECK(id.starts_with("cycle-"));
+        const std::string log = pipeline_log(fixture, id);
+        REQUIRE_FALSE(log.empty());
+        // A prefix of the stream, line for line.
+        CHECK(out.starts_with(log));
+        const std::vector<nlohmann::json> events = stream_of(log);
+        CHECK(events.front().at("verb") == "train cycle run");
+        CHECK(pass_states(events) == std::vector<std::string>{"collecting", "merging", "training"});
+        CHECK(of_type(events, "stage").back().at("state") == "passed");
+        CHECK_FALSE(of_type(events, "iteration").empty());
+        CHECK(of_type(events, "document").empty());
+    }
+    SECTION("a cycle pass, in text: the same events") {
+        const PipelineFixture fixture{std::string{kCycleBlock}};
+        std::string out;
+        std::string err;
+        write_file(fixture.home / "queue" / "day1.jsonl",
+                   read_file(fixture.training / "datasets" / "starter.jsonl"));
+        REQUIRE(fixture.run({"train", "cycle", "run"}, &out, &err) == 0);
+        CHECK(out.find("cycle PASSED") != std::string::npos);
+        const std::string id = fixture.pipelines().front().id;
+        const std::vector<nlohmann::json> events = stream_of(pipeline_log(fixture, id));
+        CHECK(events.front().at("verb") == "train cycle run");
+        CHECK(pass_states(events) == std::vector<std::string>{"collecting", "merging", "training"});
+        CHECK(of_type(events, "stage").back().at("state") == "passed");
+    }
+    SECTION("a regime: its pipeline's stages, ticks and closing document") {
+        const PipelineFixture fixture;
+        std::string out;
+        std::string err;
+        REQUIRE(fixture.run(
+                    {"train", "regime", "run", "--teacher", "teacher", "--student", "tiny", "--kit",
+                     "beta", "--kit", "alpha", "--count", "2", "--trainer", "mock", "--no-promote"},
+                    &out, &err) == 0);
+        const std::string id = fixture.pipelines().front().id;
+        CHECK(id.ends_with("-pipe"));
+        const std::vector<nlohmann::json> events = stream_of(pipeline_log(fixture, id));
+        REQUIRE(events.size() > 3);
+        CHECK(events.front().at("verb") == "train regime run");
+        CHECK(texts(events, "notice", fixture.home).front().starts_with("[regime] regime as "));
+        std::vector<std::string> moves;
+        for (const nlohmann::json& stage : of_type(events, "stage")) {
+            moves.push_back(stage.at("label").get<std::string>() + " " +
+                            stage.at("state").get<std::string>());
+        }
+        CHECK(moves.back() == "alpha passed");
+        CHECK_FALSE(of_type(events, "iteration").empty());
+        CHECK(events.back().at("type") == "document");
+        CHECK(events.back().at("document").at("pipeline").at("status") == "complete");
+        // stdout and stderr hold no event.
+        CHECK(out.find(R"("type")") == std::string::npos);
+        CHECK(err.find(R"("type")") == std::string::npos);
+    }
+}
+
+TEST_CASE("a pipeline whose log cannot be opened runs on without it and says so once",
+          "[commands][train][pipeline][65c]") {
+    const PipelineFixture fixture;
+    std::string out;
+    std::string err;
+    const std::string spec = fixture.spec_file("regress");
+    REQUIRE(fixture.run({"train", "pipeline", "run", "--pipeline", spec, "--trainer", "mock"}, &out,
+                        &err) == 2);
+    const std::string id = fixture.pipelines().front().id;
+    // Something not a file where the log goes.
+    const std::filesystem::path log = fixture.training / "pipelines" / id / "events.jsonl";
+    std::filesystem::remove(log);
+    std::filesystem::create_directories(log);
+    write_file(fixture.training / "datasets" / "regress.jsonl",
+               read_file(fixture.training / "datasets" / "starter.jsonl"));
+    REQUIRE(
+        fixture.run({"train", "pipeline", "resume", id, "--pipeline", spec, "--trainer", "mock"},
+                    &out, &err) == 0);
+    CHECK(fixture.pipeline(id).status == "complete");
+    const std::vector<std::string> said = lines_where(err, fixture.home, [](const std::string& l) {
+        return l.find("event log") != std::string::npos;
+    });
+    REQUIRE(said.size() == 1);
+    CHECK(said.front().starts_with("apogee train: the pipeline's event log is not kept: "));
+    CHECK(std::filesystem::is_directory(log));
+}
+
+TEST_CASE(
+    "train pipeline attach replays a finished pipeline's log with each line's seq, from "
+    "a cursor, and in text as the console says it",
+    "[commands][train][pipeline][attach][65c]") {
+    const PipelineFixture fixture;
+    std::string out;
+    std::string err;
+    REQUIRE(fixture.run({"train", "pipeline", "run", "--pipeline", fixture.spec_file("regress"),
+                         "--trainer", "mock", "--output-format", "stream-json"},
+                        &out, &err) == 2);
+    const std::string streamed = out;
+    const std::string id = fixture.pipelines().front().id;
+    const std::vector<nlohmann::json> run_events = stream_of(streamed);
+
+    REQUIRE(fixture.run({"train", "pipeline", "attach", id, "--output-format", "stream-json"}, &out,
+                        &err) == 0);
+    CHECK(err.empty());
+    std::vector<nlohmann::json> events = stream_of(out);
+    REQUIRE(events.size() == run_events.size() + 1);
+    CHECK(events.front().at("type") == "pipeline_attached");
+    CHECK(events.front().at("pipeline_id") == id);
+    CHECK(events.front().at("logged") == true);
+    CHECK(events.front().at("live") == false);
+    CHECK(events.front().at("last_seq") == static_cast<std::int64_t>(run_events.size()));
+    std::string read;
+    REQUIRE(fixture.run({"train", "pipeline", "status", id, "--output-format", "json"}, &read,
+                        &err) == 0);
+    CHECK(events.front().at("pipeline") == nlohmann::json::parse(read));
+    // Every logged line, `seq` added last to its own bytes.
+    std::istringstream lines{out};
+    std::string first;
+    std::getline(lines, first);
+    std::istringstream run_lines{streamed};
+    std::int64_t seq = 0;
+    for (std::string logged; std::getline(run_lines, logged);) {
+        std::string served;
+        REQUIRE(std::getline(lines, served));
+        ++seq;
+        CHECK(served ==
+              logged.substr(0, logged.size() - 1) + ",\"seq\":" + std::to_string(seq) + "}");
+    }
+
+    // After a cursor.
+    REQUIRE(fixture.run({"train", "pipeline", "attach", id, "--after", "3", "--output-format",
+                         "stream-json"},
+                        &out, &err) == 0);
+    events = stream_of(out);
+    REQUIRE(events.size() == run_events.size() - 3 + 1);
+    CHECK(events.at(1).at("seq") == 4);
+
+    // Past the end: refused, naming the last seq.
+    CHECK(fixture.run({"train", "pipeline", "attach", id, "--after", "999", "--output-format",
+                       "stream-json"},
+                      &out, &err) == 1);
+    CHECK(out.empty());
+    CHECK(err == "apogee train: --after 999 is past the end of pipeline " + id +
+                     "'s event log: its last seq is " + std::to_string(run_events.size()) + "\n");
+
+    // The default is the newest, and the text face says each event as the
+    // console does.
+    REQUIRE(fixture.run({"train", "pipeline", "attach"}, &out, &err) == 0);
+    CHECK(out.starts_with("pipeline " + id + ": aborted -- " + std::to_string(run_events.size()) +
+                          " event(s) logged\n"));
+    CHECK(out.find("-- stage 1/2: a training\n") != std::string::npos);
+    CHECK(out.find("[train] iter 1/2") != std::string::npos);
+    CHECK(out.find("error: pipeline aborted") != std::string::npos);
+    CHECK(out.find(R"("type")") == std::string::npos);
+
+    // A pipeline run before the log was kept: not logged, nothing replayed.
+    std::filesystem::remove(fixture.training / "pipelines" / id / "events.jsonl");
+    REQUIRE(fixture.run({"train", "pipeline", "attach", id, "--output-format", "stream-json"}, &out,
+                        &err) == 0);
+    events = stream_of(out);
+    REQUIRE(events.size() == 1);
+    CHECK(events.front().at("logged") == false);
+    CHECK(events.front().at("pipeline") == nlohmann::json::parse(read));
+
+    // Named, never pathed; and only the formats it has.
+    CHECK(fixture.run({"train", "pipeline", "attach", "../x"}, &out, &err) == 1);
+    CHECK(err == "apogee train: '../x' is not a pipeline run id\n");
+    CHECK(fixture.run({"train", "pipeline", "attach", id, "--output-format", "json"}, &out, &err) !=
+          0);
+    CHECK(err.find("expected 'text' or 'stream-json'") != std::string::npos);
+}

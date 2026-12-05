@@ -117,6 +117,8 @@ apogee_add_module(operations
     operations/system_view.cpp
     operations/training_reads.h
     operations/training_reads.cpp
+    operations/pipeline_events.h
+    operations/pipeline_events.cpp
 )
 target_link_libraries(apogee_presentation_operations PUBLIC nlohmann_json::nlohmann_json)
 
@@ -246,6 +248,8 @@ apogee_add_module(cli
     cli/model_chain.cpp
     cli/job_stream.h
     cli/job_stream.cpp
+    cli/event_log_tee.h
+    cli/event_log_tee.cpp
     cli/notes.h
     cli/notes.cpp
     cli/models_pull.h

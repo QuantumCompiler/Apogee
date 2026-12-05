@@ -685,6 +685,68 @@ names the exit: the macOS app's Stop sends SIGINT, so a run it stops exits
 `130`, and the SIGTERM it sends after its 10-second grace reaches a run
 already cancelling and changes neither the exit nor the stream's `error`.
 
+### A pipeline's event log and `train pipeline attach`
+
+*Added 2026-12-05 (65c).* **Every pipeline keeps its stream**, however its run
+was started -- at a terminal, by a scheduled cycle pass, as a regime's
+pipeline, through the network door or by the Mac app. The run writes the
+stream above to `training/pipelines/<id>/events.jsonl` beside its manifest,
+one line per line: under `--output-format stream-json` exactly the lines stdout
+carries, from `job` to the closing `document` and `error`, stdout unchanged; in
+the text view the same stream the flag would have printed, written beside the
+terminal's output, which is unchanged. A `train regime run`'s pipeline
+(`<regime id>-pipe`) logs `job` with verb `train regime run`, the regime's
+lines as `notice`s, its stages and ticks, and its pipeline's `document`. A
+cycle pass's log is the cycle's stream -- its `pass` events included -- from
+its `job` line to its pipeline's end; the gate, the promotion and the cycle's
+document that follow are the cycle's, read with `train cycle status`. A line's
+number is its **`seq`**, from 1; a resume appends after the earlier runs'
+lines, so one cursor runs across every run of the pipeline. Only the process
+holding the pipeline's lock writes it -- its closing `document` and `error`
+are said before the lock is let go, the document's `holder` `null` as the read
+says it a moment later -- and a line torn by a `kill -9` is never served and is
+cut off by the next run. A log that cannot be opened is said once (`apogee
+train: the pipeline's event log is not kept: <why>`, or a `notice` on an open
+stream) and the run goes on without it. The log lives and dies with its
+pipeline's directory.
+
+**`apogee train pipeline attach [<id>] [--after N] [--output-format
+text|stream-json]`** follows it, as `task attach` follows a task's -- the
+default pipeline is the running one, else the newest. Under `stream-json` it
+writes `pipeline_attached` first, then each logged line after `N` (default 0,
+every line) with `"seq":N` added last to the line's own bytes, then -- while a
+process holds the pipeline's lock -- each new line as it is written, ending
+once the run no longer holds it and its last line was sent. A finished
+pipeline's attach ends after its replay, exit 0. The text view says each event
+as the run's console does (`-- stage 1/2: a training`, `[train] iter …`, a
+notice's words, `error: …`). It reads a file: no server, no network, no
+account.
+
+```jsonl
+{"type":"pipeline_attached","pipeline_id":"pipe-20261205-120000","after":0,"status":"running","live":true,"logged":true,"last_seq":12,"pipeline":{"kind":"pipeline","pipeline":{…},"holder":{"pid":4242},…}}
+{"type":"job","verb":"train pipeline run","protocol_version":1,"schema":"2026-11-30","seq":1}
+{"type":"notice","text":"[pipeline] skills as pipe-20261205-120000: 2 stage(s), mlx on aaaaaaaaaaaa; no judge: unmatched items skip","seq":2}
+…
+{"type":"iteration","iteration":20,"iterations":600,"loss":1.6021,"lr":0.0001,"throughput":2.4,"stage":1,"seq":14}
+…
+{"type":"document","document":{"kind":"pipeline","pipeline":{…},"holder":null,…},"seq":1287}
+```
+
+| Event | Meaning |
+|---|---|
+| `pipeline_attached` | `train pipeline attach`'s first line, and only its: the pipeline (`pipeline_id`), the cursor (`after`), its manifest's `status`, whether a process holds its lock now (`live`), whether it has a log (`logged`), the log's last `seq` now (`last_seq`) and `train pipeline status <id> --output-format json`'s document (`pipeline`). A pipeline run before the log existed (`"logged":false`) is its document alone, and nothing is replayed. |
+
+A cursor past the log's end is refused, exit 1, naming the last `seq`
+(`--after 999 is past the end of pipeline <id>'s event log: its last seq is
+65`); an id that is no plain run id, or names no pipeline, is refused as
+`train pipeline status` refuses it. `pipeline_attached` is declared apart in
+the schema, beside `task_attached`, and announced in no session's
+`capabilities`. A paired device follows the same lines through the network
+door, where `train pipeline attach --output-format stream-json` runs as a
+streamed job; the admin plane serves the replay alone, `GET
+/v1/admin/training/pipelines/{id}/events` ([http-api.md](http-api.md)).
+`mcp serve` has no read of it: `train_status` stays its view of training.
+
 ## Validating and generating: the schema
 
 The vocabulary above is also a machine-readable artifact: a JSON Schema (draft

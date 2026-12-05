@@ -314,6 +314,10 @@ struct CycleRequest {
     std::function<void(const PipelineProgress&)> on_progress;
     /// The pass's pipeline's manifest writes, as `PipelineRequest` tells them.
     std::function<void(const PipelineRunManifest&)> on_manifest;
+    /// The pass's pipeline's lock taken, and its outcome under the lock, as
+    /// `PipelineRequest` tells them (65c).
+    std::function<void(const std::filesystem::path& pipeline_dir)> on_locked;
+    std::function<void(const PipelineOutcome&)> on_finished;
     harness::CancellationToken cancellation;
 };
 

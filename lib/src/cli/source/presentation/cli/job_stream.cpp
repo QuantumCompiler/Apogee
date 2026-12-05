@@ -65,8 +65,15 @@ private:
     std::string line_;
 };
 
-JobStream::JobStream(std::string_view verb)
-    : original_{std::cout.rdbuf()}, raw_{original_}, reporter_{raw_} {
+JobStream::JobStream(std::string_view verb, bool hold_for_log)
+    : original_{std::cout.rdbuf()},
+      out_{original_},
+      tee_{nullptr, &out_},
+      raw_{&tee_},
+      reporter_{raw_} {
+    if (!hold_for_log) {
+        tee_.log_to(nullptr);
+    }
     reporter_.begin_job(verb);
     relay_ = std::make_unique<LineRelay>(reporter_);
     std::cout.flush();
@@ -79,10 +86,21 @@ JobStream::~JobStream() {
     std::cout.flush();
     std::cout.rdbuf(original_);
     relay_.reset();  // a last unterminated line, said
-    if (failed_) {
-        reporter_.emit_error(failure_);
-    }
+    say_failure();
     raw_.flush();
+}
+
+void JobStream::log_to(tasks::EventLogWriter* log) {
+    raw_.flush();
+    tee_.log_to(log);
+}
+
+void JobStream::say_failure() {
+    if (failed_ && !failure_said_) {
+        failure_said_ = true;
+        reporter_.emit_error(failure_);
+        raw_.flush();
+    }
 }
 
 JobStream* JobStream::current() noexcept {

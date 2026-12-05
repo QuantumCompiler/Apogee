@@ -597,6 +597,26 @@ constexpr std::array<FieldSpec, 8> kTaskAttached{{
      "object"},
 }};
 
+constexpr std::array<FieldSpec, 7> kPipelineAttached{{
+    {"pipeline_id", "string", true, "The pipeline run.", {}, {}},
+    {"after", "integer", true, "The cursor: the log's lines after this seq follow.", {}, {}},
+    {"status", "string", true, "The pipeline's status now, as its manifest says it.", {}, {}},
+    {"live",
+     "boolean",
+     true,
+     "Whether a process runs the pipeline now (holds its lock): its lines follow live.",
+     {},
+     {}},
+    {"logged",
+     "boolean",
+     true,
+     "Whether the pipeline has an event log; a pipeline run before the log existed has none.",
+     {},
+     {}},
+    {"last_seq", "integer", true, "The seq of the log's last line now, or 0.", {}, {}},
+    {"pipeline", "object", true, "train pipeline status <id>'s document.", {}, {}},
+}};
+
 constexpr std::array<FieldSpec, 2> kNetAttachLine{{
     {"task_id", "string", true, "The task to follow.", {}, {}},
     {"after",
@@ -844,11 +864,15 @@ constexpr std::array<LineSpec, 1> kChannelOutbound{{
              kQueued},
 }};
 
-constexpr std::array<LineSpec, 1> kAttachOutbound{{
+constexpr std::array<LineSpec, 2> kAttachOutbound{{
     LineSpec{"task_attached",
              "task attach's first line: the task, its view and the cursor its log's lines "
              "follow from. Only task attach writes it.",
              kTaskAttached},
+    LineSpec{"pipeline_attached",
+             "train pipeline attach's first line: the pipeline, its status document and the "
+             "cursor its log's lines follow from. Only train pipeline attach writes it.",
+             kPipelineAttached},
 }};
 
 constexpr std::array<LineSpec, 4> kNetworkInbound{{
@@ -886,7 +910,8 @@ constexpr FieldSpec kSeq{"seq",
                          false,
                          "On the network transport (59b): the event's number in its session, "
                          "from 1. A cursor is the last seq a device holds. On task attach's "
-                         "lines (59e): the line's number in its task's event log, from 1.",
+                         "lines (59e): the line's number in its task's event log, from 1; on "
+                         "train pipeline attach's (65c), in its pipeline's.",
                          {},
                          {}};
 

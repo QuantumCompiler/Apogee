@@ -234,6 +234,17 @@ public:
     void emit_task_attached(const tasks::Task& task, std::int64_t after, bool logged,
                             std::int64_t last_seq, const std::optional<tasks::LockHolder>& holder);
 
+    /// `pipeline_attached` (65c): the first line `train pipeline attach`
+    /// writes, before the pipeline's logged lines -- the pipeline
+    /// (`pipeline_id`), the cursor it replays after (`after`), its manifest's
+    /// `status`, whether a process runs it now (`live`), whether it has an
+    /// event log (`logged`; a pipeline run before 65c has none) and the log's
+    /// last `seq` (`last_seq`), and `train pipeline status <id>`'s document
+    /// (`pipeline`).
+    void emit_pipeline_attached(std::string_view pipeline_id, std::int64_t after,
+                                std::string_view status, bool live, bool logged,
+                                std::int64_t last_seq, const nlohmann::json& pipeline);
+
     // --- a long job's stream (52b) ------------------------------------------
     //
     // `models pull`, `video generate`, `video compose` and `voice say` under

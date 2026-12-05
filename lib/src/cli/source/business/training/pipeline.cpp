@@ -357,6 +357,20 @@ private:
     bool gate_failed_ = false;
 };
 
+/// Runs every stage under a lock the caller holds, with the hooks a
+/// holder's writer needs (65c): told once the lock is held, and told the
+/// outcome before it is let go.
+PipelineOutcome run_locked(const PipelineRequest& request, PipelineRunManifest manifest) {
+    if (request.on_locked) {
+        request.on_locked(request.training_dir / kPipelinesDirName / manifest.pipeline_run_id);
+    }
+    PipelineOutcome outcome = StageRunner{request, std::move(manifest)}.run();
+    if (request.on_finished) {
+        request.on_finished(outcome);
+    }
+    return outcome;
+}
+
 }  // namespace
 
 int PipelineRunManifest::last_passed() const noexcept {
@@ -625,7 +639,7 @@ PipelineOutcome run_pipeline(const PipelineRequest& request) {
         outcome.error = held;
         return outcome;
     }
-    return StageRunner{request, std::move(manifest)}.run();
+    return run_locked(request, std::move(manifest));
 }
 
 std::optional<platform::PidLock::Holder> pipeline_holder(
@@ -742,7 +756,7 @@ PipelineOutcome resume_pipeline(const PipelineRequest& request, PipelineRunManif
     if (!request.spec_ref.empty()) {
         existing.spec_ref = request.spec_ref;
     }
-    return StageRunner{request, std::move(existing)}.run();
+    return run_locked(request, std::move(existing));
 }
 
 std::vector<EvalItem> merge_suites(const std::vector<ResolvedStage>& stages, std::size_t through) {

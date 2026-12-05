@@ -345,6 +345,10 @@ HttpResponse AdminHandler::training_cycle(const HttpRequest& /*request*/) {
     return admin_training_cycle(config_context());
 }
 
+HttpResponse AdminHandler::pipeline_events(const HttpRequest& request, std::string_view id) {
+    return admin_pipeline_events(request, id);
+}
+
 HttpResponse AdminHandler::list_tasks(const HttpRequest& request) {
     return admin_list_tasks(request);
 }

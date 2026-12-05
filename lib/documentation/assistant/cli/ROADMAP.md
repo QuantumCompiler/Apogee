@@ -402,7 +402,7 @@ From the mod's browser-UI spike, 2026-12-05: four gaps in the documents the mod'
 
 - [x] **An empty store is a document** *(65a, shipped 2026-12-05 — [Milestone AV](MILESTONES.md#2026-12-05--empty-stores-are-documents-backlog-item-65a-an-empty-store-is-a-document))* — `knowledge list` and `train cycle status` answer a fresh install with an empty document, `mcp serve`, the shell and the routes alike; the cycle's document says `recorded`.
 - [x] **`models status` states its roles as data** *(65b, shipped 2026-12-05 — [Milestone AV](MILESTONES.md#2026-12-05--models-status-roles-as-data-backlog-item-65b-models-status-states-its-roles-as-data))* — `models status --output-format json` gains `roles` (each role's backend, its rung's word, configured, helper) and `suite` beside the unchanged `fields`; one builder with `GET /v1/admin/backends`' `roles`.
-- [ ] **A pipeline writes its events beside its manifest** *(65c — [backlog](../../backlog/cli/v0.2.4/pipeline-events-file.md))* — so a run started elsewhere can be watched live.
+- [x] **A pipeline writes its events beside its manifest** *(65c, shipped 2026-12-05 — [Milestone AV](MILESTONES.md#2026-12-05--pipeline-events-file-backlog-item-65c-a-pipeline-writes-its-events-beside-its-manifest))* — every pipeline run keeps its stream in `training/pipelines/<id>/events.jsonl`, and `train pipeline attach` (and `GET /v1/admin/training/pipelines/{id}/events`) replays it from a cursor and follows a live run, so a run started elsewhere can be watched.
 - [ ] **Promote and rollback answer in JSON** *(65d — [backlog](../../backlog/cli/v0.2.4/promote-and-rollback-answer-in-json.md))*.
 
 ---

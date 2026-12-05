@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -17,9 +18,11 @@
 #include "httpserver/handler.h"
 #include "httpserver/jobs.h"
 #include "httpserver/mux.h"
+#include "operations/pipeline_events.h"
 #include "platform/pid_lock.h"
 #include "platform/platform.h"
 #include "support/env_guard.h"
+#include "tasks/event_log.h"
 #include "training/cycle.h"
 #include "training/manifest.h"
 #include "training/pipeline.h"
@@ -454,4 +457,92 @@ TEST_CASE(
     HttpRequest halt_get = Fixture::get("/v1/admin/training/cycle/halt");
     halt_get.headers["authorization"] = "Bearer secret";
     CHECK(mux.dispatch(halt_get).status == 404);
+}
+
+TEST_CASE(
+    "a pipeline's events route answers its log's lines after a cursor as attach replays "
+    "them, behind the gate; 404 for an unknown pipeline, 400 for a path",
+    "[httpserver][admin][training][mux][65c]") {
+    Fixture fixture;
+    const std::string id = "pipe-20261205-100000";
+    fixture.pipeline(id, "complete", "2026-12-05T10:00:00Z");
+    {
+        std::string error;
+        std::optional<apogee::tasks::EventLogWriter> writer =
+            apogee::tasks::EventLogWriter::open(fixture.store.pipeline_dir(id), error);
+        REQUIRE(writer.has_value());
+        (void)writer->append(R"({"type":"job","verb":"train pipeline run"})");
+        (void)writer->append(R"({"type":"notice","text":"[pipeline] two"})");
+        (void)writer->append(
+            R"({"type":"stage","index":1,"count":1,"label":"a","state":"passed"})");
+    }
+    apogee::harness::Harness harness{fixture.config};
+    apogee::httpserver::Handler handler{harness, {}, nullptr};
+    apogee::events::Bus bus;
+    apogee::httpserver::JobRegistry jobs{bus};
+    apogee::httpserver::AdminOptions options;
+    options.config_path = fixture.config_path;
+    options.startup = fixture.config;
+    apogee::httpserver::AdminHandler admin{options, jobs, bus};
+    const apogee::httpserver::Mux mux{handler, admin, "secret"};
+
+    HttpRequest request = Fixture::get("/v1/admin/training/pipelines/" + id + "/events");
+    CHECK(mux.dispatch(request).status == 401);
+    request.headers["authorization"] = "Bearer secret";
+    HttpResponse all = mux.dispatch(request);
+    CHECK(all.status == 200);
+    CHECK(all.content_type == "application/x-ndjson");
+    CHECK(all.body == R"({"type":"job","verb":"train pipeline run","seq":1})"
+                      "\n"
+                      R"({"type":"notice","text":"[pipeline] two","seq":2})"
+                      "\n"
+                      R"({"type":"stage","index":1,"count":1,"label":"a","state":"passed","seq":3})"
+                      "\n");
+
+    // After a cursor: the same bytes attach replays after its first line.
+    request.query["after"] = "1";
+    const HttpResponse rest = mux.dispatch(request);
+    CHECK(rest.status == 200);
+    std::string replayed;
+    bool first = true;
+    REQUIRE(apogee::operations::attach_pipeline_stream(
+                apogee::operations::PipelineAttach{.id = id,
+                                                   .after = 1,
+                                                   .emit =
+                                                       [&](std::string_view line) {
+                                                           if (!first) {
+                                                               replayed += std::string{line} + "\n";
+                                                           }
+                                                           first = false;
+                                                           return true;
+                                                       },
+                                                   .stop = {},
+                                                   .poll = std::chrono::milliseconds{5}},
+                fixture.config)
+                .empty());
+    CHECK(rest.body == replayed);
+
+    request.query["after"] = "7";
+    HttpResponse past = mux.dispatch(request);
+    CHECK(past.status == 400);
+    CHECK(past.body.find("its last seq is 3") != std::string::npos);
+    request.query["after"] = "x";
+    CHECK(mux.dispatch(request).status == 400);
+    request.query.erase("after");
+
+    HttpRequest unknown = Fixture::get("/v1/admin/training/pipelines/pipe-20261205-000000/events");
+    unknown.headers["authorization"] = "Bearer secret";
+    CHECK(mux.dispatch(unknown).status == 404);
+    HttpRequest dotted = Fixture::get("/v1/admin/training/pipelines/../events");
+    dotted.headers["authorization"] = "Bearer secret";
+    CHECK(mux.dispatch(dotted).status != 200);
+    CHECK(apogee::httpserver::admin_pipeline_events(Fixture::get("/"), "..").status == 400);
+
+    // A pipeline run before its log was kept: no lines.
+    fixture.pipeline("pipe-20261205-100001", "aborted", "2026-12-05T10:00:01Z");
+    HttpRequest older = Fixture::get("/v1/admin/training/pipelines/pipe-20261205-100001/events");
+    older.headers["authorization"] = "Bearer secret";
+    const HttpResponse none = mux.dispatch(older);
+    CHECK(none.status == 200);
+    CHECK(none.body.empty());
 }
