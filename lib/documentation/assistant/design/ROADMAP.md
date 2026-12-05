@@ -38,13 +38,13 @@ Opened 2026-11-14 (the user's idea): the design rebuilt in React and TypeScript 
 
 ## In progress
 
-*(Nothing planned for the design in v0.2.3 yet.)*
-
-## Up next
-
 ### v0.2.4 — Track 2, the browser UI's screens
 
 - [ ] **The browser UI's screens** *(2a — [backlog](../../backlog/design/v0.2.4/browser-ui-screens.md))* — the mod's browser UI (its track 3, from the 2026-12-05 spike) drawn here first, the user's call: every page it builds, the confirmation dialog and the pane's new glance, over the CLI's recorded documents. The mod's 3b waits on it.
+
+## Up next
+
+*(Nothing queued yet.)*
 
 ## Unspecced ideas
 

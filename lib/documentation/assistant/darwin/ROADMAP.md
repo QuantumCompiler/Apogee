@@ -100,12 +100,6 @@ Opened 2026-11-14 (the user's call): `lib/design/assets/Logo.png` becomes the ma
 
 ## In progress
 
-*(Nothing for the Apple apps in v0.2.3: their next release is v0.2.4.)*
-
----
-
-## Up next
-
 ### v0.2.4 — Track 7, the Mac as a client, and track 10, the server window
 
 Merged 2026-11-18 (the user's call): v0.2.4 took in v0.2.6 and v0.2.7 (track 10), and v0.2.5 took in v0.3.0 (track 9). The items kept their ids; nothing had shipped under those versions.
@@ -125,6 +119,10 @@ Opened 2026-11-14 from the admin-mode and people spike (the CLI's tracks 62 and 
 - [ ] **Design the server window** *(10a — [backlog](../../backlog/darwin/macos/v0.2.4/design-the-server-window.md), its gates design 1e and 1r shipped)* — the window drawn in the design app first (a module, its presets and gallery entries, and its rows in the Build pages' data), per the design's law: the menu way in, shown only on the Mac that serves, and its places (Server, Devices with pairing and the QR, Apps with each scope beside what was asked, Activity, Audit, and People for 10c), each mapped to its CLI words, with every missing word added as a gap on the contract page.
 - [ ] **The server window** *(10b — [backlog](../../backlog/darwin/macos/v0.2.4/server-window.md), gated on 10a, CLI 62a, CLI 62c, CLI 62h)* — **split first**. Server (status, how clients connect, the background service), Devices and Apps (pairing with a QR, rename, revoke, scopes), and Activity and Audit when the binary has them; `serve` gets verb-level parity, and devices and apps become this window's screens.
 - [ ] **People in the server window** *(10c — [backlog](../../backlog/darwin/macos/v0.2.4/people-screens.md), gated on 10b, CLI 63a, CLI 63c)* — the owner and members with their access, devices, apps, usage against their limit and the household key, added, renamed and removed at the server Mac over pipes, never showing a member's chat contents.
+
+---
+
+## Up next
 
 ### v0.2.5 — Track 8, iPad, and track 9, iPhone, the foldable and the three platforms whole
 

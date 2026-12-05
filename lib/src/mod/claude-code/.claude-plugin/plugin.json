@@ -1,6 +1,6 @@
 {
   "name": "apogee",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Apogee in Claude Code: Apogee's MCP server on this machine, registered as apogee mcp serve --profile knowledge (the person's indexed documents, knowledge graphs, decision records and local models, without the file and git tools Claude Code has of its own), and a skill saying when to reach for it. Needs apogee on PATH.",
   "author": { "name": "QuantumCompiler" },
   "license": "MIT"
