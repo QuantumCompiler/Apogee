@@ -311,6 +311,8 @@ apogee_add_module(cli
     cli/capabilities_cmd.cpp
     cli/quantize_child_cmd.h
     cli/quantize_child_cmd.cpp
+    cli/device_tools_cmd.h
+    cli/device_tools_cmd.cpp
     cli/provider_offer.h
     cli/provider_offer.cpp
     cli/providers_cmd.h

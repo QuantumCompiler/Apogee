@@ -2264,7 +2264,8 @@ TEST_CASE("the schema is generated from the declaration and keeps the promise",
           apogee::commands::machine_events().size() +
               apogee::commands::machine_channel_events().size() +
               apogee::commands::machine_attach_events().size() +
-              apogee::commands::machine_network_events().size());
+              apogee::commands::machine_network_events().size() +
+              apogee::commands::machine_device_events().size());
     CHECK(defs.at("outbound").at("properties").at("type").at("type") == "string");
     // A value that may grow is a string, never a closed enum.
     CHECK_FALSE(defs.at("event_result").at("properties").at("finish_reason").contains("enum"));
@@ -2311,10 +2312,128 @@ TEST_CASE("the network transport's lines are declared beside the stdio vocabular
           apogee::commands::machine_events().size() +
               apogee::commands::machine_channel_events().size() +
               apogee::commands::machine_attach_events().size() +
-              apogee::commands::machine_network_events().size());
+              apogee::commands::machine_network_events().size() +
+              apogee::commands::machine_device_events().size());
     CHECK(defs.at("inbound").at("allOf").size() ==
           apogee::commands::machine_inbound().size() +
-              apogee::commands::machine_network_inbound().size());
+              apogee::commands::machine_network_inbound().size() +
+              apogee::commands::machine_device_inbound().size());
+}
+
+TEST_CASE(
+    "device tools' lines are declared, and announced only by a session that offers them (60b)",
+    "[commands][machine][schema][60b]") {
+    const nlohmann::json schema = apogee::commands::machine_schema();
+    std::set<std::string> out;
+    for (const apogee::commands::LineSpec& line : apogee::commands::machine_device_events()) {
+        out.insert(std::string{line.type});
+    }
+    CHECK(out == std::set<std::string>{"tool_request", "tool_cancel"});
+    std::set<std::string> in;
+    for (const apogee::commands::LineSpec& line : apogee::commands::machine_device_inbound()) {
+        in.insert(std::string{line.type});
+    }
+    CHECK(in == std::set<std::string>{"tools", "tool_progress", "tool_result"});
+    // The lines a session and a device's host write validate.
+    nlohmann::json request{{"type", "tool_request"},
+                           {"call_id", "dt-1"},
+                           {"device", "mac"},
+                           {"name", "read_file"},
+                           {"arguments", {{"path", "a.txt"}}},
+                           {"turn", 3}};
+    CHECK(apogee::testing::schema_violations(schema, "event_tool_request", request).empty());
+    request.erase("call_id");
+    CHECK_FALSE(apogee::testing::schema_violations(schema, "event_tool_request", request).empty());
+    const nlohmann::json result{
+        {"type", "tool_result"}, {"call_id", "dt-1"}, {"content", "hello"}, {"is_error", false}};
+    CHECK(apogee::testing::schema_violations(schema, "line_tool_result", result).empty());
+    apogee::agent::ToolDefinition read;
+    read.name = "read_file";
+    read.kind = "read";
+    const nlohmann::json tools{{"type", "tools"},
+                               {"grant", "/p"},
+                               {"tools", nlohmann::json::array({apogee::agent::to_json(read)})}};
+    CHECK(apogee::testing::schema_violations(schema, "line_tools", tools).empty());
+    // tool_call says where a call ran.
+    CHECK(schema.at("$defs").at("event_tool_call").at("properties").contains("device"));
+    std::ostringstream said;
+    JsonReporter calls{said};
+    calls.on_tool_call(apogee::agent::ToolCallReport{.id = "c",
+                                                     .name = "device__mac__read_file",
+                                                     .state = apogee::agent::ToolCallState::Done,
+                                                     .target = "a.txt",
+                                                     .device = "mac"});
+    calls.on_tool_call(apogee::agent::ToolCallReport{
+        .id = "d", .name = "read_file", .state = apogee::agent::ToolCallState::Done});
+    const std::vector<nlohmann::json> reported = events(said.str());
+    REQUIRE(reported.size() == 2);
+    CHECK(reported[0].at("device") == "mac");
+    CHECK_FALSE(reported[1].contains("device"));
+
+    // A stdio session announces none of it, byte for byte as before; a
+    // network session's child (`--device-tools`) announces all of it.
+    const auto announced = [](bool device_tools) {
+        std::ostringstream session;
+        JsonReporter reporter{session};
+        reporter.begin_session(
+            "m", apogee::commands::MachineCapabilities{
+                     .accepts = {"user"}, .tools = true, .device_tools = device_tools});
+        return events(session.str()).front().at("capabilities");
+    };
+    const nlohmann::json plain = announced(false);
+    CHECK_FALSE(plain.contains("device_tools"));
+    CHECK(plain.at("accepts") == nlohmann::json::array({"user"}));
+    CHECK(std::ranges::find(plain.at("events"), "tool_request") == plain.at("events").end());
+    const nlohmann::json offered = announced(true);
+    CHECK(offered.at("device_tools") == true);
+    CHECK(offered.at("accepts") ==
+          nlohmann::json::array({"user", "tools", "tool_progress", "tool_result"}));
+    CHECK(std::ranges::find(offered.at("events"), "tool_request") != offered.at("events").end());
+    CHECK(std::ranges::find(offered.at("events"), "tool_cancel") != offered.at("events").end());
+}
+
+TEST_CASE("a device's lines reach the session's sink at once; a host's request opens a turn (60b)",
+          "[commands][machine][60b]") {
+    {
+        std::istringstream in{
+            R"({"type":"tools","tools":[]})"
+            "\n"
+            R"({"type":"user","text":"hi"})"
+            "\n"
+            R"({"type":"tool_result","call_id":"dt-1","content":"x","is_error":false})"
+            "\n"};
+        std::mutex mutex;
+        std::vector<std::string> taken;
+        apogee::commands::DriverInput input{
+            in, apogee::commands::DriverInputOptions{.device_lines = [&](const std::string& text) {
+                const std::lock_guard lock{mutex};
+                taken.push_back(text);
+            }}};
+        const std::optional<apogee::commands::DriverLine> user = input.next_line();
+        REQUIRE(user.has_value());
+        CHECK(user->text == R"({"type":"user","text":"hi"})");
+        CHECK_FALSE(input.next_line().has_value());
+        const std::lock_guard lock{mutex};
+        REQUIRE(taken.size() == 2);
+        CHECK(taken[0].find("\"tools\"") != std::string::npos);
+        CHECK(taken[1].find("tool_result") != std::string::npos);
+    }
+    {
+        // A host: a request is a turn, and the server's cancel ends a
+        // question it waits on.
+        std::istringstream in{R"({"type":"tool_request","call_id":"dt-1","name":"x"})"
+                              "\n"
+                              R"({"type":"tool_cancel","call_id":"dt-1"})"
+                              "\n"};
+        apogee::commands::DriverInput input{
+            in, apogee::commands::DriverInputOptions{.device_host = true}};
+        const std::optional<apogee::commands::DriverLine> request = input.next_line();
+        REQUIRE(request.has_value());
+        CHECK(request->sequence == 1);
+        bool cancelled = false;
+        CHECK_FALSE(input.next_line_in_turn(cancelled).has_value());
+        CHECK(cancelled);
+    }
 }
 
 TEST_CASE("a served session says queued, and announces it; a standalone one announces nothing new",

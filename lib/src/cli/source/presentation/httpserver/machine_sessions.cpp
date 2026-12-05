@@ -240,6 +240,7 @@ public:
         if (question_.has_value() && question_->owner == &link) {
             question_->owner = nullptr;
         }
+        withdraw_if_gone(link.device());
         last_activity_ = std::chrono::steady_clock::now();
     }
 
@@ -259,6 +260,10 @@ public:
             }
         }
         const std::string type = line.value("type", "");
+        if (type == "tools" || type == "tool_result" || type == "tool_progress") {
+            take_device_line(link, line, type);
+            return;
+        }
         const std::string text = dump(line);
         if (type == "cancel") {
             write_child(text);
@@ -372,6 +377,71 @@ private:
         return open_turn_ ? "running" : "idle";
     }
 
+    /// Under `mutex_`: a device's own tools' line (60b) -- `tools`,
+    /// `tool_result`, `tool_progress` -- named for the device that sent it,
+    /// whatever it says, and written at once: a result answers a call the
+    /// turn waits on, so it is never held.
+    void take_device_line(MachineLink& link, Ordered line, const std::string& type) {
+        if (const std::optional<secrets::DeviceView> caller = link.credential();
+            caller.has_value() && caller->is_app()) {
+            (void)link.send(refused_line(
+                "a tools line is a paired device's own (60b): an app's tools are not offered "
+                "here"));
+            return;
+        }
+        line["device"] = link.device();
+        if (type == "tools") {
+            const auto tools = line.find("tools");
+            if (tools != line.end() && tools->is_array() && !tools->empty()) {
+                declared_.insert(link.device());
+            } else {
+                declared_.erase(link.device());
+            }
+            // Only the relay says a device's connection dropped.
+            line.erase("disconnected");
+        }
+        write_child(dump(line));
+    }
+
+    /// Under `mutex_`: a device that declared tools and has no connection
+    /// left here (60b) -- dropped, left or revoked -- has them withdrawn for
+    /// it, so its call in flight fails with its outcome unknown.
+    void withdraw_if_gone(const std::string& device) {
+        if (!declared_.contains(device)) {
+            return;
+        }
+        const bool still_here = std::ranges::any_of(
+            links_, [&device](MachineLink* link) { return link->device() == device; });
+        if (still_here) {
+            return;
+        }
+        declared_.erase(device);
+        Ordered withdrawn = Ordered::object();
+        withdrawn["type"] = "tools";
+        withdrawn["device"] = device;
+        withdrawn["tools"] = Ordered::array();
+        withdrawn["disconnected"] = true;
+        write_child(dump(withdrawn));
+    }
+
+    /// Under `mutex_`: a line the child addressed to one device (60b) --
+    /// `tool_request`, `tool_cancel` -- sent to that device's connections
+    /// alone, unnumbered and never logged: no other device sees it, and a
+    /// replay never runs a call twice.
+    void route_device_line(const nlohmann::json& event, const std::string& line) {
+        const std::string device = string_field(event, "device");
+        std::vector<MachineLink*> refused;
+        for (MachineLink* link : links_) {
+            if (link->device() == device && !deliver(*link, line)) {
+                refused.push_back(link);
+            }
+        }
+        for (MachineLink* link : refused) {
+            std::erase(links_, link);
+            withdraw_if_gone(link->device());
+        }
+    }
+
     /// Under `mutex_`.
     void write_child(const std::string& text) {
         if (!ending_) {
@@ -456,6 +526,7 @@ private:
         }
         for (MachineLink* link : refused) {
             std::erase(links_, link);
+            withdraw_if_gone(link->device());
         }
         return numbered;
     }
@@ -516,6 +587,10 @@ private:
                 turn = found->get<std::int64_t>();
                 current_turn_ = *turn;
             }
+        }
+        if (type == "tool_request" || type == "tool_cancel") {
+            route_device_line(event, line);
+            return;
         }
         if (type == "session" && !opened_) {
             const std::string chat_id = string_field(event, "chat_id");
@@ -649,6 +724,8 @@ private:
     bool taken_ = false;
     std::deque<std::string> held_;
     std::set<std::string, std::less<>> seen_ids_;
+    /// The devices that declared tools in this session (60b), by name.
+    std::set<std::string, std::less<>> declared_;
     std::deque<std::string> id_order_;
     std::chrono::steady_clock::time_point last_activity_;
 
@@ -848,8 +925,9 @@ void MachineSessions::connect(MachineLink& link, const nlohmann::json& line,
         child.arguments.push_back(scope_file->path().string());
     }
     child.arguments.push_back(command);
-    child.arguments.insert(child.arguments.end(), {"--input-format", "stream-json",
-                                                   "--output-format", "stream-json", "--tools"});
+    child.arguments.insert(child.arguments.end(),
+                           {"--input-format", "stream-json", "--output-format", "stream-json",
+                            "--tools", "--device-tools"});
     // Each option as `--flag=value`: a value can never be read as a flag.
     if (const std::string model = string_field(line, "model"); !model.empty()) {
         child.arguments.push_back("--model=" + model);

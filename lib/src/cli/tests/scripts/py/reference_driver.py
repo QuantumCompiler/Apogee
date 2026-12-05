@@ -164,11 +164,18 @@ def drive_network(apogee, env, work, prompts):
     return events
 
 
+# The device-tools lines (60b) a served session announces and a stdio one
+# started without --device-tools does not.
+DEVICE_EVENTS = {"tool_request", "tool_cancel"}
+DEVICE_ACCEPTS = {"tools", "tool_progress", "tool_result"}
+
+
 def stripped(events):
     """What a stream says with the network's numbering and ids taken off --
     and, since 59c, what only a served session says: its `queued` events
     and their announcement in `capabilities.events`, its model calls being
-    serve's own over the model channel."""
+    serve's own over the model channel -- and, since 60b, the device-tools
+    lines its child announces."""
     out = []
     for event in events:
         if event.get("type", "").startswith("net_") or event.get("type") == "queued":
@@ -178,6 +185,14 @@ def stripped(events):
         if isinstance(announced, list) and "queued" in announced:
             kept["capabilities"] = dict(kept["capabilities"],
                                         events=[e for e in announced if e != "queued"])
+        # Since 60b a served session offers a device's tools: its
+        # `device_tools` flag and those lines, announced by it alone.
+        capabilities = kept.get("capabilities")
+        if isinstance(capabilities, dict) and capabilities.get("device_tools"):
+            device_lines = DEVICE_EVENTS | DEVICE_ACCEPTS
+            kept["capabilities"] = {
+                k: ([e for e in v if e not in device_lines] if k in ("events", "accepts") else v)
+                for k, v in capabilities.items() if k != "device_tools"}
         out.append(kept)
     return out
 

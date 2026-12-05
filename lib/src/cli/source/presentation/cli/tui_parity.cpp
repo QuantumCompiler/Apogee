@@ -104,6 +104,9 @@ constexpr std::array kSurfaces{
     ShellSurface{"__capabilities", RunnerCovered,
                  "what a local caller may use, as JSON (59g) -- a protocol for an app driving "
                  "Apogee, not a page"},
+    ShellSurface{"__device-tools", RunnerCovered,
+                 "a device's own files, shell and git offered to a server session over its "
+                 "driver's pipes (60b) -- a protocol the Mac app speaks, not a page"},
     ShellSurface{"__quantize", RunnerCovered,
                  "one quantization run as a child of models quantize and the register chain "
                  "(57i), its progress a protocol the parent reads -- the Models view's command "

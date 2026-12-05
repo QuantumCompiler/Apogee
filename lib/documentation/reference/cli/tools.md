@@ -860,7 +860,7 @@ spells it; `$defs/tool_definition` in `apogee __machine-schema`):
 | permission class | `permission` | What the gate does: `read` (never asks), `edit` (accept-edits runs it), `write` (any other writer), `outbound` (asked per host), `listed` (a served call: allowed only where the config lists it, never prompted) |
 | ACP kind | `kind` | ACP's ToolKind word: `read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode` or `other` |
 | path target | `target_is_path` | The target it names is a path, drawn as the call's location |
-| where it runs | `runs` | `harness` -- the process whose loop calls it: the CLI itself when it runs alone, `serve`, `acp` -- or `device`, a connected desktop's (60b). Every tool today runs in the harness |
+| where it runs | `runs` | `harness` -- the process whose loop calls it: the CLI itself when it runs alone, `serve`, `acp` -- or `device`, a connected desktop's own, run there ([Tools a connected device offers](#tools-a-connected-device-offers)) |
 | origin | `origin.kind`, `origin.server` | `native`, `mcp` (with its server), `served`, `symphony` or `device` |
 
 A definition has no field for how to start a tool: an MCP server's command,
@@ -897,7 +897,40 @@ native definitions whose class is `edit` or `write`.
 | `mcp serve`'s `tools/list` | `name`, `description`, `inputSchema`, and `annotations`: `readOnlyHint`, `destructiveHint`, `openWorldHint` from the hints, `title` when one is set |
 | MCP import | the server's `title` and its four hints (`idempotentHint` kept on the import, never on the definition: no rule reads it); the kind `other` (MCP has no kind) |
 | `apogee acp`'s cards | `kind` and `target_is_path`; a name no definition holds -- an imported tool, a symphony, a replayed call to a tool no longer offered -- is `other` |
-| The machine schema | the whole definition, `$defs/tool_definition`; no event carries one yet -- a device's offer (60b) will be the first |
+| The machine schema | the whole definition, `$defs/tool_definition`; a device's `tools` line carries a list of them (60b) |
+
+## Tools a connected device offers
+
+*Since 60b (2026-12-05).* A session `serve` runs for a paired device's
+connection takes that device's **own** tools beside the server's: the files
+under a folder the device's person granted, its shell and its git, so a
+model on the server changes a project on the laptop it is driven from. The
+device runs `apogee __device-tools --grant <folder>` under its own home and
+offers its native toolsets there, less its `tools.disabled`:
+
+| The device's tool | In the server's session |
+|---|---|
+| `read_file`, `list_directory`, `grep_files`, … (the file tools, rooted at the grant) | `device__<device>__read_file`, … |
+| `write_file`, `edit_file`, `delete_file` | `device__<device>__write_file`, … |
+| `run_command` (run in the grant) | `device__<device>__run_command` |
+| the git tools (in the grant) | `device__<device>__git_status`, … |
+
+`<device>` is its paired name, each byte outside `[A-Za-z0-9-]` a `-` (an
+MCP server's rule). Notes, retrieval, the graph and the web stay the
+server's: a device never offers them. Each description is prefixed with the
+device and the folder, and the session tells the model those tools act on
+the device and not on the server.
+
+**The device's gate decides every call** -- its `permissions:`, its mode, its
+person -- and `always` is written to the device's config. The server asks
+nothing for a device's tool, and no mode of its (accept-edits, bypass)
+reaches one; it may only narrow, leaving a device's writer out as a
+read-only scope or a pinned toolset leaves out its own. A grant of the
+file-system root, the home folder, or a folder holding or inside the
+device's Apogee root -- where its `secrets/` are -- is refused. A call whose
+device drops fails with the outcome said unknown, and the device's tools
+leave the session until it reconnects. The lines are in
+[machine-mode.md → Device tools](machine-mode.md#device-tools-a-connected-device-offers-its-own-files-and-shell).
 
 ## Running code: the code-execution server
 

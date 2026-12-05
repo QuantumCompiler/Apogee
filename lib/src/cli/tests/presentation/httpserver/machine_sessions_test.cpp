@@ -453,9 +453,10 @@ TEST_CASE("a new chat relays the stdio stream, session first, each event with a 
         const std::lock_guard lock{fixture.spawner.mutex};
         const apogee::platform::ChildCommand& command = fixture.spawner.commands.at(0);
         CHECK(command.program == "/bin/apogee");
-        CHECK(command.arguments ==
-              std::vector<std::string>{"--config", "/cfg/config.json", "chat", "--input-format",
-                                       "stream-json", "--output-format", "stream-json", "--tools"});
+        CHECK(command.arguments == std::vector<std::string>{"--config", "/cfg/config.json", "chat",
+                                                            "--input-format", "stream-json",
+                                                            "--output-format", "stream-json",
+                                                            "--tools", "--device-tools"});
         CHECK(std::filesystem::equivalent(command.working_directory,
                                           fixture.work.path() / "project"));
     }
@@ -793,11 +794,11 @@ TEST_CASE("the launch is held to its allow-list", "[httpserver][machine_network]
                              {"allow_bypass", true}});
     const std::lock_guard lock{fixture.spawner.mutex};
     const apogee::platform::ChildCommand& command = fixture.spawner.commands.at(0);
-    CHECK(command.arguments == std::vector<std::string>{"--config", "/cfg/config.json", "execute",
-                                                        "--input-format", "stream-json",
-                                                        "--output-format", "stream-json", "--tools",
-                                                        "--model=mock", "--suite=duo",
-                                                        "--permission-mode=accept-edits"});
+    CHECK(command.arguments ==
+          std::vector<std::string>{"--config", "/cfg/config.json", "execute", "--input-format",
+                                   "stream-json", "--output-format", "stream-json", "--tools",
+                                   "--device-tools", "--model=mock", "--suite=duo",
+                                   "--permission-mode=accept-edits"});
     CHECK(std::filesystem::equivalent(command.working_directory,
                                       fixture.work.path() / "project" / "sub"));
 }
@@ -829,7 +830,7 @@ TEST_CASE("a saved chat with no live child is resumed as --resume",
     CHECK(fixture.spawner.commands.at(0).arguments ==
           std::vector<std::string>{"--config", "/cfg/config.json", "chat", "--input-format",
                                    "stream-json", "--output-format", "stream-json", "--tools",
-                                   "--resume=saved-1"});
+                                   "--device-tools", "--resume=saved-1"});
 }
 
 TEST_CASE("a launch the child refuses is net_refused with its words",
@@ -1184,4 +1185,144 @@ TEST_CASE("a user line's schema rides the network to the child as its author wro
             R"("schema":{"type":"object","properties":{"zeta":{"type":"string"},"alpha":{"type":"string"}}})") !=
         std::string::npos);
     CHECK(written->find("line_id") == std::string::npos);
+}
+
+// --- device tools (60b) ------------------------------------------------------
+
+namespace {
+
+json tools_line(json tools) {
+    return json{{"type", "tools"}, {"grant", "/work/project"}, {"tools", std::move(tools)}};
+}
+
+json one_tool() {
+    return json::array({json{{"name", "read_file"},
+                             {"description", "Read a file"},
+                             {"input_schema", json{{"type", "object"}}},
+                             {"permission", "read"},
+                             {"runs", "device"}}});
+}
+
+/// The first line written to the child at or after `from` that `match` takes.
+std::optional<json> child_line(ChildState& child, const std::function<bool(const json&)>& match,
+                               std::size_t from = 0) {
+    for (std::size_t n = from;; ++n) {
+        const std::optional<json> line = child.line(n);
+        if (!line) {
+            return std::nullopt;
+        }
+        if (match(*line)) {
+            return line;
+        }
+    }
+}
+
+}  // namespace
+
+TEST_CASE("a device's tools line is named for its connection and written at once, mid-turn",
+          "[httpserver][machine_network][60b]") {
+    Fixture fixture;
+    Served laptop{*fixture.sessions, "laptop"};
+    std::shared_ptr<ChildState> child = fixture.open(laptop);
+    laptop->push(json{{"type", "user"}, {"text", "slow"}});
+    REQUIRE(child->line(0));
+    // A turn runs: a held line would wait, a device's line does not.
+    json claimed = tools_line(one_tool());
+    claimed["device"] = "someone-else";
+    claimed["disconnected"] = true;
+    laptop->push(claimed);
+    const std::optional<json> tools =
+        child_line(*child, [](const json& l) { return l.value("type", "") == "tools"; });
+    REQUIRE(tools);
+    CHECK((*tools)["device"] == "laptop");
+    CHECK_FALSE(tools->contains("disconnected"));
+    CHECK((*tools)["tools"].size() == 1);
+    laptop->push(
+        json{{"type", "tool_result"}, {"call_id", "dt-1"}, {"content", "ok"}, {"device", "phone"}});
+    const std::optional<json> result =
+        child_line(*child, [](const json& l) { return l.value("type", "") == "tool_result"; });
+    REQUIRE(result);
+    CHECK((*result)["device"] == "laptop");
+    CHECK((*result)["call_id"] == "dt-1");
+}
+
+TEST_CASE("a tool_request reaches its device alone, unnumbered and never replayed",
+          "[httpserver][machine_network][60b]") {
+    Fixture fixture;
+    Served laptop{*fixture.sessions, "laptop"};
+    std::shared_ptr<ChildState> child = fixture.open(laptop);
+    Served phone{*fixture.sessions, "phone"};
+    phone->push(json{{"type", "net_connect"}, {"session", "c1"}});
+    REQUIRE(phone->wait_type("net_connected"));
+    laptop->push(tools_line(one_tool()));
+    REQUIRE(child_line(*child, [](const json& l) { return l.value("type", "") == "tools"; }));
+
+    child->say(json{{"type", "tool_request"},
+                    {"call_id", "dt-1"},
+                    {"device", "laptop"},
+                    {"name", "read_file"},
+                    {"arguments", json{{"path", "a.txt"}}}});
+    child->say(json{{"type", "tool_cancel"}, {"call_id", "dt-1"}, {"device", "laptop"}});
+    child->say(event("answer_end", 1));
+    const std::optional<json> request = laptop->wait_type("tool_request");
+    REQUIRE(request);
+    CHECK_FALSE(request->contains("seq"));
+    CHECK((*request)["name"] == "read_file");
+    REQUIRE(laptop->wait_type("tool_cancel"));
+    // The phone saw the event after them, never the device's own lines.
+    REQUIRE(phone->wait_type("answer_end"));
+    for (const json& e : phone->sent()) {
+        CHECK(e.value("type", "") != "tool_request");
+        CHECK(e.value("type", "") != "tool_cancel");
+    }
+    // A replay from the start holds no request: it never runs a call twice.
+    Served again{*fixture.sessions, "laptop"};
+    again->push(json{{"type", "net_connect"}, {"session", "c1"}, {"after", 0}});
+    REQUIRE(again->wait_type("net_connected"));
+    for (const json& e : again->sent()) {
+        CHECK(e.value("type", "") != "tool_request");
+    }
+}
+
+TEST_CASE("a device that declared tools and drops has them withdrawn for it, said disconnected",
+          "[httpserver][machine_network][60b]") {
+    Fixture fixture;
+    Served phone{*fixture.sessions, "phone"};
+    std::shared_ptr<ChildState> child = fixture.open(phone);
+    std::size_t from = 0;
+    {
+        Served laptop{*fixture.sessions, "laptop"};
+        laptop->push(json{{"type", "net_connect"}, {"session", "c1"}});
+        REQUIRE(laptop->wait_type("net_connected"));
+        laptop->push(tools_line(one_tool()));
+        REQUIRE(child_line(*child, [](const json& l) { return l.value("type", "") == "tools"; }));
+        from = child->written();
+        laptop->drop();
+    }
+    const std::optional<json> withdrawn =
+        child_line(*child, [](const json& l) { return l.value("type", "") == "tools"; }, from);
+    REQUIRE(withdrawn);
+    CHECK((*withdrawn)["device"] == "laptop");
+    CHECK((*withdrawn)["tools"].empty());
+    CHECK((*withdrawn)["disconnected"] == true);
+    // The phone never declared: its leaving withdraws nothing.
+    const std::size_t after = child->written();
+    phone->push(json{{"type", "net_leave"}});
+    std::this_thread::sleep_for(100ms);
+    CHECK(child->written() == after);
+}
+
+TEST_CASE("an app's tools line is refused, never written to the child",
+          "[httpserver][machine_network][60b]") {
+    Fixture fixture;
+    Served app{*fixture.sessions, "portfolio"};
+    app->set_view(app_view("portfolio", {"mock"}));
+    std::shared_ptr<ChildState> child = fixture.open(app, {{"model", "mock"}}, "c-app");
+    app->push(tools_line(one_tool()));
+    const std::optional<json> refused = app->wait_type("net_refused");
+    REQUIRE(refused);
+    CHECK((*refused)["reason"].get<std::string>().find("an app's tools are not offered") !=
+          std::string::npos);
+    std::this_thread::sleep_for(100ms);
+    CHECK(child->written() == 0);
 }

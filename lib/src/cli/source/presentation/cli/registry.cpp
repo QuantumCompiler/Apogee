@@ -19,6 +19,7 @@
 #include "cli/complete_protocol.h"
 #include "cli/config_cmd.h"
 #include "cli/datasets.h"
+#include "cli/device_tools_cmd.h"
 #include "cli/devices_cmd.h"
 #include "cli/embed.h"
 #include "cli/execute.h"
@@ -127,6 +128,8 @@ CommandRegistry default_registry(ShellEntry shell) {
     registry.add(std::make_unique<CapabilitiesCommand>());
     // Hidden too: a quantization run as a child of models quantize (57i).
     registry.add(std::make_unique<QuantizeChildCommand>());
+    // Hidden too: a device's own tools, offered over its driver's pipes (60b).
+    registry.add(std::make_unique<DeviceToolsCommand>());
     registry.add(std::make_unique<TrainCommand>());
     return registry;
 }

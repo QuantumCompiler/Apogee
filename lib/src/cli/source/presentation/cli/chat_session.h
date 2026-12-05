@@ -106,6 +106,10 @@ struct SessionFlags {
     /// Answer every model call through the model channel `serve` started
     /// this session with (59c): hidden, `serve`'s own, refused without one.
     bool model_channel = false;
+    /// Announce that a connected device may offer its own tools (60b):
+    /// hidden, `serve`'s own, set on a network session's child. A local
+    /// driver's `tools` line works without it, unannounced.
+    bool device_tools = false;
     /// The session's answers, given at launch (26o).
     std::vector<std::string> allow;
     std::vector<std::string> deny;

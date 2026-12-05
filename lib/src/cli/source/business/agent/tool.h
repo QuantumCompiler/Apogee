@@ -85,6 +85,9 @@ struct ToolCallReport {
     /// What the call acts on, as the tool names it for the gate -- a path, a
     /// command, a host -- or empty for a tool that names none.
     std::string_view target{};
+    /// The device the call ran on (60b): a connected device's tool's
+    /// `origin.server`, or empty for a tool that runs here.
+    std::string_view device{};
 };
 
 /// Consulted before a gated tool runs -- one that `writes`, or is `outbound`.
@@ -188,6 +191,16 @@ struct Tool : ToolDefinition {
     /// is woken; dispatch never does, so without validation a call runs
     /// exactly as before.
     std::function<std::string(std::string_view arguments)> precheck;
+
+    /// Whether this tool is decided on the device that runs it, never here
+    /// (60b): a connected device's own file, shell or git tool. Its gate is
+    /// the device's -- its `permissions:`, its session mode and its person --
+    /// so `gated()` answers false and dispatch asks this side's checker and
+    /// prompt nothing, whatever this side's mode. It keeps `writes`, `edits`
+    /// and `outbound` as the device declared them, so a narrowing that drops
+    /// writers here (a read-only policy, a pinned toolset) still drops it:
+    /// this side may refuse to offer a device's tool, never allow one.
+    bool device_gated = false;
 };
 
 /// The permission class the gate reads off `tool`'s flags (60a): `outbound`
@@ -195,14 +208,15 @@ struct Tool : ToolDefinition {
 /// a file or a note, `write` for any other writer, else `read`.
 [[nodiscard]] ToolPermission permission_class(const Tool& tool) noexcept;
 
-/// Whether `tool` goes through the permission gate: its class is not `read`
-/// -- it writes, or it reaches off the machine.
+/// Whether `tool` goes through the permission gate here: its class is not
+/// `read` -- it writes, or it reaches off the machine -- and its gate is not
+/// a connected device's (`Tool::device_gated`, 60b).
 [[nodiscard]] bool gated(const Tool& tool) noexcept;
 
 /// `tool`'s definition (60a), its class derived from its flags and -- unless
-/// it is an imported MCP tool, whose hints are its server's word -- its
-/// hints too: `read_only = !writes`, `destructive = writes`, `open_world =
-/// outbound || reaches_hosts`.
+/// it is an imported MCP tool, whose hints are its server's word, or a
+/// device's (60b), whose hints are the device's -- its hints too: `read_only = !writes`,
+/// `destructive = writes`, `open_world = outbound || reaches_hosts`.
 [[nodiscard]] ToolDefinition definition_of(const Tool& tool);
 
 /// The SHA-256 of a definition's name, description and argument schema:
@@ -216,6 +230,10 @@ public:
     /// Registers `tool`. Throws std::invalid_argument on a duplicate name --
     /// a silently shadowed tool is a bug found much later, if ever.
     void add(Tool tool);
+
+    /// Takes the tool named `name` out, when there is one; whether one was
+    /// (60b: a device's tools leave when it disconnects).
+    bool remove(std::string_view name);
 
     [[nodiscard]] const Tool* find(std::string_view name) const noexcept;
     [[nodiscard]] std::vector<std::string> names() const;

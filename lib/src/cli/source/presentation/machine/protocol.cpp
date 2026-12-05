@@ -16,7 +16,7 @@ namespace {
 // Each event's fields beside `type`. Every event but `session` may also carry
 // `turn` (28f): added once, where the schema is rendered, not restated here.
 
-constexpr std::array<FieldSpec, 6> kCapabilities{{
+constexpr std::array<FieldSpec, 7> kCapabilities{{
     {"events", "array", true, "Every event type this build can write.", {}, "string"},
     {"accepts", "array", true, "The line types this session reads on stdin.", {}, "string"},
     {"tools", "boolean", true, "Whether the model can call tools in this session.", {}, {}},
@@ -31,6 +31,13 @@ constexpr std::array<FieldSpec, 6> kCapabilities{{
      "boolean",
      true,
      "Whether a user line may carry a schema for its answer (59h).",
+     {},
+     {}},
+    {"device_tools",
+     "boolean",
+     false,
+     "A network session's (60b): its devices may offer their own tools with a tools line. "
+     "Absent elsewhere.",
      {},
      {}},
 }};
@@ -195,7 +202,7 @@ constexpr std::array<FieldSpec, 4> kQuestionEntry{{
     {"options", "array", true, "Offered answers -- free text is always accepted too.", kOption, {}},
 }};
 
-constexpr std::array<FieldSpec, 4> kToolCall{{
+constexpr std::array<FieldSpec, 5> kToolCall{{
     {"id",
      "string",
      true,
@@ -218,6 +225,13 @@ constexpr std::array<FieldSpec, 4> kToolCall{{
      false,
      "What it acts on, as the gate is told: a path, a command, a host; absent when the tool "
      "names none.",
+     {},
+     {}},
+    {"device",
+     "string",
+     false,
+     "Where the call ran (60b): the connected device whose tool it is; absent for a tool that "
+     "runs here.",
      {},
      {}},
 }};
@@ -820,6 +834,62 @@ constexpr std::array<FieldSpec, 10> kToolDefinition{{
     {"origin", "object", true, "Where the definition came from.", kToolOrigin, {}},
 }};
 
+// Device tools (60b): a connected device's own tools, declared, called and
+// answered over the session's connection.
+constexpr std::array<FieldSpec, 4> kToolsLine{{
+    {"device",
+     "string",
+     false,
+     "The device offering them. Over the network the relay names it, whatever the line says; "
+     "over stdio it is the driver's word (local when absent).",
+     {},
+     {}},
+    {"grant", "string", false, "The folder the device's person granted.", {}, {}},
+    {"tools",
+     "array",
+     true,
+     "Every tool offered, each a tool definition (#/$defs/tool_definition); an empty list "
+     "withdraws them.",
+     kToolDefinition,
+     {}},
+    {"disconnected",
+     "boolean",
+     false,
+     "Written by the relay alone, with an empty list: the device's connection dropped.",
+     {},
+     {}},
+}};
+
+constexpr std::array<FieldSpec, 4> kToolRequest{{
+    {"call_id", "string", true, "The call, as its progress, result and cancel name it.", {}, {}},
+    {"device", "string", true, "The device whose tool it is.", {}, {}},
+    {"name", "string", true, "The tool, by the name the device declared.", {}, {}},
+    {"arguments",
+     "object|string",
+     true,
+     "The model's arguments: an object, or the text the model wrote when it was none.",
+     {},
+     {}},
+}};
+
+constexpr std::array<FieldSpec, 2> kToolCancel{{
+    {"call_id", "string", true, "The call the turn's cancel ended.", {}, {}},
+    {"device", "string", true, "The device whose tool it is.", {}, {}},
+}};
+
+constexpr std::array<FieldSpec, 3> kToolProgress{{
+    {"call_id", "string", true, "The call.", {}, {}},
+    {"text", "string", true, "A line of progress -- droppable.", {}, {}},
+    {"device", "string", false, "Named by the relay over the network.", {}, {}},
+}};
+
+constexpr std::array<FieldSpec, 4> kToolResult{{
+    {"call_id", "string", true, "The call it answers.", {}, {}},
+    {"content", "string", true, "The tool's result, as the model reads it.", {}, {}},
+    {"is_error", "boolean", true, "Whether it is a failure the model reads.", {}, {}},
+    {"device", "string", false, "Named by the relay over the network.", {}, {}},
+}};
+
 constexpr std::array<FieldSpec, 14> kCapabilityDocument{{
     {"object", "string", true, "Always capabilities.", {}, {}},
     {"protocol_version", "integer", true, "The machine protocol's version.", {}, {}},
@@ -953,6 +1023,26 @@ constexpr std::array<LineSpec, 4> kNetworkInbound{{
              kNetAttachLine},
     LineSpec{"net_leave", "Detach this connection; the session runs on.", {}},
     LineSpec{"net_end", "End the session: its child's stdin is closed.", {}},
+}};
+
+constexpr std::array<LineSpec, 2> kDeviceOutbound{{
+    LineSpec{"tool_request",
+             "A call to a connected device's own tool (60b), for that device alone: run it under "
+             "its own gate and answer with tool_result.",
+             kToolRequest},
+    LineSpec{"tool_cancel",
+             "The turn was cancelled while a device's call was out (60b): stop it if you can; "
+             "its result will be dropped.",
+             kToolCancel},
+}};
+
+constexpr std::array<LineSpec, 3> kDeviceInbound{{
+    LineSpec{"tools",
+             "A device's own tools offered to the session it drives (60b), for its next turn; "
+             "an empty list withdraws them.",
+             kToolsLine},
+    LineSpec{"tool_progress", "Progress on a device's call -- droppable.", kToolProgress},
+    LineSpec{"tool_result", "A device's call answered.", kToolResult},
 }};
 
 template <std::size_t N>
@@ -1127,6 +1217,14 @@ std::span<const LineSpec> machine_network_inbound() noexcept {
     return kNetworkInbound;
 }
 
+std::span<const LineSpec> machine_device_events() noexcept {
+    return kDeviceOutbound;
+}
+
+std::span<const LineSpec> machine_device_inbound() noexcept {
+    return kDeviceInbound;
+}
+
 std::span<const FieldSpec> capability_document_fields() noexcept {
     return kCapabilityDocument;
 }
@@ -1157,9 +1255,11 @@ nlohmann::json machine_schema() {
     schema["x-apogee"] = nlohmann::json{{"protocol_version", kMachineProtocolVersion},
                                         {"schema", std::string{kMachineSchemaVersion}}};
     nlohmann::json defs = nlohmann::json::object();
-    defs["outbound"] = direction({kOutbound, kChannelOutbound, kAttachOutbound, kNetworkOutbound},
-                                 "event_", "A line Apogee writes.");
-    defs["inbound"] = direction({kInbound, kNetworkInbound}, "line_", "A line a driver writes.");
+    defs["outbound"] =
+        direction({kOutbound, kChannelOutbound, kAttachOutbound, kNetworkOutbound, kDeviceOutbound},
+                  "event_", "A line Apogee writes.");
+    defs["inbound"] =
+        direction({kInbound, kNetworkInbound, kDeviceInbound}, "line_", "A line a driver writes.");
     for (const LineSpec& line : kOutbound) {
         defs["event_" + std::string{line.type}] = line_schema(line, true);
     }
@@ -1172,7 +1272,13 @@ nlohmann::json machine_schema() {
     for (const LineSpec& line : kAttachOutbound) {
         defs["event_" + std::string{line.type}] = line_schema(line, true);
     }
+    for (const LineSpec& line : kDeviceOutbound) {
+        defs["event_" + std::string{line.type}] = line_schema(line, true);
+    }
     for (const LineSpec& line : kInbound) {
+        defs["line_" + std::string{line.type}] = line_schema(line, false);
+    }
+    for (const LineSpec& line : kDeviceInbound) {
         defs["line_" + std::string{line.type}] = line_schema(line, false);
     }
     for (const LineSpec& line : kNetworkInbound) {
@@ -1190,7 +1296,8 @@ nlohmann::json machine_schema() {
     nlohmann::json tool = object_of(kToolDefinition);
     tool["description"] =
         "One tool, described once: what it is, what it may do, what the gate does with it and "
-        "where it runs (tools.md, One definition for every tool). No event carries one yet.";
+        "where it runs (tools.md, One definition for every tool). A device's tools line "
+        "carries them (60b).";
     defs["tool_definition"] = std::move(tool);
     schema["$defs"] = std::move(defs);
     schema["$ref"] = "#/$defs/outbound";

@@ -248,6 +248,15 @@ the live one always works. The server pings every 15 s and drops a connection
 that misses two pongs; a device revoked while attached is told `net_refused`
 (`device revoked`) and closed, the session running on.
 
+**A device's own tools ride this connection** (60b, 2026-12-05): a paired
+device's `tools` line offers the session its files, shell and git under a
+folder it granted, each call sent back to that device alone as a
+`tool_request` and decided by the device's own gate
+([machine-mode.md → Device tools](machine-mode.md#device-tools-a-connected-device-offers-its-own-files-and-shell)).
+An app's connection offers none. The OpenAI-compatible plane still refuses a
+client's `tools` (below): tools a device offers reach only the session that
+device drives, over this authenticated connection.
+
 The session's child is the binary's own, under `serve`'s root, holding its
 three pipes and no socket; the device's name, never its token, is what
 `serve -v` logs, and nothing of a private chat.

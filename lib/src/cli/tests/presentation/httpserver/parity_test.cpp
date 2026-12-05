@@ -309,6 +309,9 @@ const std::map<std::string, Classification>& table() {
         // What may I use (59g): one core, the caller's scope applied on the
         // harness plane; the local verb is unscoped.
         {"__capabilities", harness_served("/v1/harness/capabilities")},
+        {"__device-tools",
+         carve_out("a device's own tools offered over its driver's pipes (60b): the session "
+                   "connection carries them as a tools line, never a REST route")},
         {"__quantize",
          carve_out("a quantization run as a child of models quantize (57i), its progress a "
                    "protocol on this process's own stdout for the apogee that started it")},

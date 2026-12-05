@@ -77,7 +77,7 @@ One JSON object per line on stdout. Every object has a `type`.
 | `memory` | `chat` only: what a turn was handed from earlier conversations -- `chats`, past chats' summaries, and `decisions`, recorded knowledge records -- injected for this turn and never into the transcript (26l). Sent before the turn, only when it recalled something. Since 52a `sessions` names each past chat recalled, in the order sent: its `id` (what `chats list` and `--resume` take), and the `name` and `updated` time the recall index recorded when it summarised the chat -- what the model was handed, so a later rename shows only once the chat is summarised again (its next run with a turn). Since 55b that `name` is the chat's name as `chats list` gives it -- the one `chats title` or `/title` gave it, else its generated title, else its id -- never a generated title it was renamed from. Absent when `chats` is 0. |
 | `sources` | The excerpts retrieval sent the model this turn (52a), before the answer: `sources`, each `{file, pages?, lines?, times?, score, retriever}` in the order sent -- the chat's attachments' excerpts first, then a collection's. `file` is the file as its index names it (an attachment's file name, a collection's source path); `pages`, `lines` and `times` (seconds, for a recording) are `[first, last]` when the excerpt's chunks record them. **What was sent, never what was found**: an excerpt the context budget trimmed is not here, and with nothing sent there is no event. `score` is on its `retriever`'s scale -- `lexical`, `vector` or `hybrid` scores do not compare. Number them in order to draw citations. Past chats' recall is `memory`'s, not this. |
 | `tool_status` | A tool is running, described in `text` for display -- or another model call the turn makes besides the chat model's own (the embedder, the utility model, the rerank judge, the knowledge clerk, a suite member the model consults), as `<role> — <what it is doing>` (26n). A `consult` (27f) is an ordinary tool call: `[tool] consult`, then `consult — asking utility (<backend>): <the question's first words>` while the member answers, and the answer reaches the model as the tool's result. A suite's verifier checking a tool call or an answer (27g) is said the same way: `validate — asking utility (<backend>): Check …`. A symphony the root model plays on its own (27t, an orchestrating `execute` session) is an ordinary tool call too: `[tool] play_<symphony>`, then `play — the model chose <symphony>: <n> member calls, <roles>`, then a line per stage. A tool the **vendor** ran on its own servers (47a: an entry's `server_tools:`, or the run's `--search`) is said here too, never dispatched: `<tool>, run by <vendor>: <what>` -- `web_search, run by Anthropic: "apogee harness"`, then `web_search, run by Anthropic: 5 results` -- and since it can fall between two parts of an answer, the answer's events end before it and start again after. |
-| `tool_call` | One tool call's state as it moves (56a), beside its `tool_status` line: `id`, the model's id for the call -- which can repeat: where a provider's wire gives a call no id, one is made for it (Gemini's API uses the tool's name), and every call is reported `pending` first, so a `pending` under an id seen before is a new call; `name`, the tool; `state` -- `pending` (before its permission gate), `running`, then `done` or `failed` (an error result, a refusal, a tool that does not exist, or a turn stopped while the call's permission prompt waited -- a `cancel`, or stdin closed -- reported before that turn's `result` or `error`; more states may be added), so every call reported `pending` ends `done` or `failed`; and `target` when the tool names one -- the path, the command or the host the gate is told, absent otherwise. A call answered without running (an `ask_user`, a repeated call, a tool withdrawn for the turn) has none. Draw it as a card keyed on `id`, a new card at each `pending`; `tool_status` is unchanged, and the terminal and the shell keep drawing it. |
+| `tool_call` | One tool call's state as it moves (56a), beside its `tool_status` line: `id`, the model's id for the call -- which can repeat: where a provider's wire gives a call no id, one is made for it (Gemini's API uses the tool's name), and every call is reported `pending` first, so a `pending` under an id seen before is a new call; `name`, the tool; `state` -- `pending` (before its permission gate), `running`, then `done` or `failed` (an error result, a refusal, a tool that does not exist, or a turn stopped while the call's permission prompt waited -- a `cancel`, or stdin closed -- reported before that turn's `result` or `error`; more states may be added), so every call reported `pending` ends `done` or `failed`; and `target` when the tool names one -- the path, the command or the host the gate is told, absent otherwise. A call answered without running (an `ask_user`, a repeated call, a tool withdrawn for the turn) has none. Since 60b, `device` names the connected device a call runs on, for a device's own tool ([Device tools](#device-tools-a-connected-device-offers-its-own-files-and-shell)), absent otherwise. Draw it as a card keyed on `id`, a new card at each `pending`; `tool_status` is unchanged, and the terminal and the shell keep drawing it. |
 | `notice` | A line for the user in `text` that is neither progress nor an error — a local model answering without the tools it was given because its chat template cannot take them, or a reply kept as text because it did not match the template's format, or a request trimmed to fit the model's window (`context budget: 2 earlier exchanges not sent`), or what a suite's verifier said (27g): an objection to a tool call returned to the model, a dispute the call runs over, the two positions on an answer under `answers: always` (`validate: …`), a check that could not be made; what a resumed chat could not carry over (55b, `resume: …`, [below](#which-chat-chat_id)); what the session's suite takes of this machine and its warnings at launch (M29, [below](#which-suite-suite-and-orchestrating)); a compaction that folded nothing or failed ([below](#the-sessions-own-doors-detach-set-compact)); a chat deleted while its session ran; what a session's MCP servers said at startup that stays (56b, [below](#which-suite-suite-and-orchestrating)); a vendor CLI's warning on a turn that still answered (57b, `the Gemini CLI warned: Loop detected, stopping execution`). Show it and keep it; it never ends the turn. |
 | `todo` | The session's todo, whole (41d): `items`, an array of `{text, state}` -- `state` `pending`, `active` (being done now) or `done` -- in the model's order, empty when it cleared it. Sent each time the model rewrites it with `todo_write` (a session with tools), and once as a resumed session opens, right after `session`, when it was left holding one. Draw it in place of the last: it is the plan, not a log. |
 | `answer_start` / `answer_end` | Bracket one answer's deltas. |
@@ -99,6 +99,7 @@ it is talking to:
 | `capabilities.tools` | Whether the model can call tools in this session. |
 | `capabilities.ask` | Whether `ask_user` and the permission prompt reach the driver as `question` events. Without it nothing is asked: `ask` resolves to deny and the tool is never offered. |
 | `capabilities.schema` | The vocabulary's version, a date: moved when a release grows the vocabulary (a new type, a new field, a new inbound line). Two builds with the same `schema` speak the same vocabulary. |
+| `capabilities.device_tools` | Since 60b: `true` on a served session, which takes a connected device's tools ([Device tools](#device-tools-a-connected-device-offers-its-own-files-and-shell)); its `events` then name `tool_request` and `tool_cancel` and its `accepts` `tools`, `tool_progress` and `tool_result`. Absent everywhere else, and a stdio session's announcement is unchanged. |
 | `capabilities.structured_output` | Since 59h: whether a `user` line may carry a `schema` for its turn's answer ([Holding a turn to a schema](#holding-a-turn-to-a-schema-userschema)) -- `true` on a driven `chat` or `execute` session, `false` where no `user` line is read. An older binary does not send it, and drops a `schema` it does not know without a word: this field is how a driver knows before it sends one, and a `result` without `conforms` is how it knows after. |
 
 It names what the binary can do and nothing about this machine — never a key,
@@ -786,8 +787,9 @@ client's types from it, instead of transcribing this page:
   is a tool's definition -- its name, title, description and input schema,
   its hints, its permission class, its ACP kind, where it runs and where it
   came from ([tools.md → One definition for every tool](tools.md#one-definition-for-every-tool)).
-  No event carries one yet; a device's offer (60b) will be the first. Every
-  native tool's definition validates against it.
+  A device's `tools` line (60b) carries a list of them
+  ([Device tools](#device-tools-a-connected-device-offers-its-own-files-and-shell)).
+  Every native tool's definition validates against it.
 - `x-apogee.schema` is the same date `capabilities.schema` announces; a host
   can compare the two to know its generated types match the binary it spawned.
 
@@ -1511,6 +1513,90 @@ in the verb's words, the connection kept. A device halts, cancels and resumes
 the task through the command door (`task halt`, `task cancel`, `task resume`),
 in the CLI's words. Nothing is asked of a device mid-run, even while one is
 attached: a task's authority is decided when it starts.
+
+### Device tools: a connected device offers its own files and shell
+
+*Added 2026-12-05 (60b).* A paired device connected to a session can offer it
+**its own** tools -- the files under a folder its person granted, the shell
+and git run there -- so the model, running on the server, reads and edits
+the laptop it is driven from. The tools run **on the device**, decided by
+**the device's** gate: its `permissions:`, its mode, its person. The server
+asks no prompt for a device's tool and no mode of its reaches one; it may
+leave a device's writer out (a read-only policy, a pinned toolset), never let
+one through. A served session says it takes them with
+`capabilities.device_tools: true`.
+
+**The device declares.** Its first line after `net_connected` -- and again
+whenever its set changes -- is a `tools` line: the granted folder and each
+tool's definition (`#/$defs/tool_definition`, 60a), `runs` `device`:
+
+```jsonl
+{"type":"tools","grant":"/Users/me/project","tools":[{"name":"read_file","description":"Read a file…","input_schema":{"required":["path"],"properties":{"path":{"description":"The file","type":"string"}},"type":"object"},"hints":{"read_only":true,"destructive":false,"open_world":false},"permission":"read","kind":"read","target_is_path":true,"runs":"device","origin":{"kind":"native"}}]}
+```
+
+The relay names the device: `device` is its paired name, whatever the line
+said. A definition that does not validate, a duplicate or anything past 64
+tools is set aside, said in a `notice`; the rest join the session **before
+its next turn**, named `device__<device>__<tool>` (each byte of the device's
+name outside `[A-Za-z0-9-]` a `-`), each description prefixed with where it
+acts, and the model is told those tools act on the device and not on the
+server. An empty list withdraws them. An app's connection (59f) has no tools
+to offer here: its `tools` line is `net_refused`.
+
+**A call goes out, its result comes back.** When the model calls one, the
+session sends that device alone a `tool_request` -- the call's `call_id`
+(`dt-<n>`, the session's own), the tool's own `name` and its `arguments` --
+and the device answers with any number of `tool_progress` lines and one
+`tool_result`, bounded (64 KB, cut and saying so):
+
+```jsonl
+{"type":"tool_request","call_id":"dt-2","device":"laptop","name":"write_file","arguments":{"path":"notes.md","content":"…"}}
+{"type":"tool_progress","call_id":"dt-2","text":"[tool] write_file"}
+{"type":"tool_result","call_id":"dt-2","content":"Wrote 128 bytes to /Users/me/project/notes.md","is_error":false}
+{"type":"tool_cancel","call_id":"dt-3","device":"laptop"}
+```
+
+Its gate asks **the device's** person (a `question` on the device's own
+side, never the session's), and `always` lands in the device's config. The
+session's drivers see the call as any other: `tool_call` events, with
+`device` naming where it runs, and the progress as `tool_status`. A cancelled
+turn sends `tool_cancel` and fails the call (`the turn was cancelled before
+laptop answered write_file; whether notes.md changed is unknown`). These
+lines are a device's own: unnumbered, sent to no other device, never kept
+for a replay -- so a reconnect never runs a call twice -- and a device's
+lines are never held behind a turn, since the turn waits on them.
+
+**A device that goes away.** If its connection drops, it leaves or it is
+revoked, the relay withdraws its tools for it. A call in flight fails with
+the outcome said unknown:
+
+```text
+Error: laptop disconnected before answering write_file; whether notes.md changed is unknown. Its tools are unavailable until it reconnects.
+```
+
+the device's tools leave the session before its next turn, and a reconnect
+declares them again. A result that answers no call waiting -- late, or
+another device's -- is dropped, and its arrival logged without its content.
+
+**Playing the device.** `apogee __device-tools --grant <folder>` (hidden,
+like `__machine-schema`) is the device's side, run on the device under its
+own home: it writes the `tools` line, reads `tool_request` and `tool_cancel`
+lines, runs each call through that home's gate -- asking its own driver with
+`question` events, read back as `answer` lines -- and writes `tool_progress`
+and `tool_result`. A device bridges it to its connection; the Mac app does
+(GUI 7b). It refuses a grant that is the file system's root, the home folder,
+or a folder holding or inside the device's Apogee root, where its secrets
+are. Over stdio a driver may play the device for a local `chat --tools` with
+the same lines; such a session reads them unannounced, its device named
+`local`.
+
+| Line | Direction | Meaning |
+|---|---|---|
+| `tools` | in | A device's tools, declared (or withdrawn: an empty list); joins before the next turn. |
+| `tool_progress` | in | A line of a device's call's progress. |
+| `tool_result` | in | A device's call's answer: `content`, `is_error`. |
+| `tool_request` | out | Run this call on the device (`call_id`, `name`, `arguments`); to that device alone. |
+| `tool_cancel` | out | The turn was cancelled: stop the call. |
 
 ## Everything else is a CLI command
 

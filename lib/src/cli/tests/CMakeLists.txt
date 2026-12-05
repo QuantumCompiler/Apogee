@@ -203,6 +203,8 @@ add_library(apogee_tests_business OBJECT
     business/agentloop/conformance_test.cpp
     business/agent/tool_test.cpp
     business/agent/tool_definition_test.cpp
+    business/devicetools/remote_test.cpp
+    business/devicetools/host_test.cpp
     business/agent/fetch_url_test.cpp
     business/agent/web_search_test.cpp
     business/agent/readable_test.cpp
@@ -1441,6 +1443,21 @@ if(UNIX)
                 ${CMAKE_CURRENT_BINARY_DIR}/machine-network-home
         )
         set_tests_properties(cli.machine_network PROPERTIES TIMEOUT 180)
+
+        # Device tools (60b) on the real binary: two homes, serve --port 0, a
+        # paired device whose bridge carries `__device-tools --grant` over a
+        # stdlib WebSocket -- the device's file read, its folder written and
+        # the server's untouched, the device's own person asked and `always`
+        # in its config alone, the device killed mid-call failing the call
+        # with its outcome unknown and the session alive, a stdio driver
+        # playing the device, and no token or key in anything said.
+        add_test(NAME cli.device_tools
+            COMMAND "${Python3_EXECUTABLE}" -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/py/device_tools_check.py"
+                $<TARGET_FILE:apogee>
+                ${CMAKE_CURRENT_BINARY_DIR}/device-tools-home
+        )
+        set_tests_properties(cli.device_tools PROPERTIES TIMEOUT 180)
 
         # `apogee acp` (56a) driven as an ACP host drives it -- Xcode's Add an
         # Agent -- over pipes: the protocol, a session in a project folder,

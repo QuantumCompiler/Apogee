@@ -17,9 +17,10 @@ void ToolRegistry::add(Tool tool) {
         throw std::invalid_argument("ToolRegistry::add: tool '" + tool.name +
                                     "' has no implementation");
     }
-    if (tool.outbound && !tool.describe_target) {
+    if (tool.outbound && !tool.describe_target && !tool.device_gated) {
         // The gate decides an outbound call by where it goes. A tool that
-        // cannot say would be refused on every call; better to fail here.
+        // cannot say would be refused on every call; better to fail here. A
+        // device's tool is decided on the device (60b), which names it there.
         throw std::invalid_argument("ToolRegistry::add: outbound tool '" + tool.name +
                                     "' names no target");
     }
@@ -35,6 +36,16 @@ void ToolRegistry::add(Tool tool) {
         throw std::invalid_argument("ToolRegistry::add: duplicate tool name '" + name + "'");
     }
     added_.push_back(name);
+}
+
+bool ToolRegistry::remove(std::string_view name) {
+    const auto it = tools_.find(name);
+    if (it == tools_.end()) {
+        return false;
+    }
+    tools_.erase(it);
+    std::erase(added_, std::string{name});
+    return true;
 }
 
 const Tool* ToolRegistry::find(std::string_view name) const noexcept {
@@ -110,13 +121,17 @@ ToolPermission permission_class(const Tool& tool) noexcept {
 }
 
 bool gated(const Tool& tool) noexcept {
-    return permission_class(tool) != ToolPermission::Read;
+    // A device's tool is asked about on the device (60b): this side has no
+    // checker for it, no prompt and no mode that reaches it.
+    return !tool.device_gated && permission_class(tool) != ToolPermission::Read;
 }
 
 ToolDefinition definition_of(const Tool& tool) {
     ToolDefinition out = static_cast<const ToolDefinition&>(tool);
     out.permission = permission_class(tool);
-    if (out.origin.kind != ToolOriginKind::Mcp) {
+    // An imported tool's hints are its server's word, and a device's tool's
+    // the device's (60b).
+    if (out.origin.kind != ToolOriginKind::Mcp && out.origin.kind != ToolOriginKind::Device) {
         out.hints = ToolHints{.read_only = !tool.writes,
                               .destructive = tool.writes,
                               .open_world = tool.outbound || tool.reaches_hosts};
@@ -230,12 +245,16 @@ ToolOutcome dispatch(const ToolRegistry& registry, const harness::ToolCall& call
                      const DispatchContext& context) {
     // Each call's state, said as it moves (56a): pending before its gate,
     // running where `[tool] <name>` is said, then done or failed.
-    const auto report = [&context, &call](ToolCallState state, std::string_view target) {
+    const Tool* tool = registry.find(call.name);
+    // Where a device's call ran (60b), on every state it reports.
+    const std::string_view device = tool != nullptr && tool->origin.kind == ToolOriginKind::Device
+                                        ? std::string_view{tool->origin.server}
+                                        : std::string_view{};
+    const auto report = [&context, &call, device](ToolCallState state, std::string_view target) {
         if (context.on_call) {
-            context.on_call(ToolCallReport{call.id, call.name, state, target});
+            context.on_call(ToolCallReport{call.id, call.name, state, target, device});
         }
     };
-    const Tool* tool = registry.find(call.name);
     if (tool == nullptr) {
         report(ToolCallState::Pending, {});
         report(ToolCallState::Failed, {});
@@ -280,7 +299,10 @@ ToolOutcome dispatch(const ToolRegistry& registry, const harness::ToolCall& call
         }
     }
 
-    if (tool->outbound) {
+    if (tool->device_gated) {
+        // Decided on the device (60b): nothing is asked here, whatever this
+        // side's checker, prompt or mode would say.
+    } else if (tool->outbound) {
         const std::string& target = named;
         if (target.empty()) {
             report(ToolCallState::Failed, named);

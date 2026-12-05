@@ -55,6 +55,9 @@ constexpr std::array kRows{
     RemoteRow{"__capabilities", Refused,
               "a device or app reads what it may use from GET /v1/harness/capabilities, held "
               "to its own scope"},
+    RemoteRow{"__device-tools", Refused,
+              "a device's own tools offered over its driver's pipes (60b) -- a device offers "
+              "them to its session with a tools line, never through the door"},
     RemoteRow{"__quantize", Refused,
               "one quantization run as a child of models quantize, its progress a protocol the "
               "parent reads -- run models quantize"},

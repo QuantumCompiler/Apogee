@@ -134,6 +134,16 @@ struct LineSpec {
 /// child.
 [[nodiscard]] std::span<const LineSpec> machine_network_inbound() noexcept;
 
+/// Device tools' lines the child writes (60b): `tool_request` and
+/// `tool_cancel`, each addressed to one connected device. In the schema;
+/// announced only by a network session's child (`capabilities.device_tools`).
+[[nodiscard]] std::span<const LineSpec> machine_device_events() noexcept;
+
+/// Device tools' lines a device sends (60b): `tools`, `tool_progress` and
+/// `tool_result`. Read on both transports; announced in `accepts` only where
+/// `device_tools` is.
+[[nodiscard]] std::span<const LineSpec> machine_device_inbound() noexcept;
+
 /// The `type`s of `machine_events()`, in order.
 [[nodiscard]] std::span<const std::string_view> machine_event_types() noexcept;
 
@@ -146,8 +156,8 @@ struct LineSpec {
 /// Every list is required (`[]` when empty) and every entry an open object.
 [[nodiscard]] std::span<const FieldSpec> capability_document_fields() noexcept;
 
-/// A tool definition's fields (60a, `agent::to_json`): `$defs/tool_definition`.
-/// No event carries one yet; a device's offer (60b) is the first.
+/// A tool definition's fields (60a, `agent::to_json`): `$defs/tool_definition`,
+/// which a device's `tools` line carries (60b).
 [[nodiscard]] std::span<const FieldSpec> tool_definition_fields() noexcept;
 
 /// The declaration as a JSON Schema (draft 2020-12): the root validates one

@@ -117,6 +117,7 @@ TEST_CASE("the door refuses the ground under the server, other programs' protoco
                                                {"mcp", "serve"},
                                                {"__mcp-tools"},
                                                {"__quantize"},
+                                               {"__device-tools", "--grant", "."},
                                                {"config", "init"},
                                                {"auth", "add", "anthropic"},
                                                {"devices", "pair"},

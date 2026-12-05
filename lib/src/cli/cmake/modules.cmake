@@ -27,7 +27,8 @@ set(APOGEE_LAYERS infrastructure data business presentation)
 set(APOGEE_LAYER_infrastructure platform events ansi version)
 set(APOGEE_LAYER_data contracts transport modelstore logger secrets embedstore backends tls)
 set(APOGEE_LAYER_business harness agent agentloop knowledge graph tools mcp models releases
-                          training tasks scope symphony scaffold forge review video)
+                          training tasks scope symphony scaffold forge review video
+                          devicetools)
 set(APOGEE_LAYER_presentation markdown render views machine operations httpserver tui acp cli)
 
 # ---- Infrastructure ---------------------------------------------------------
@@ -68,6 +69,10 @@ set(APOGEE_LINKS_scaffold contracts platform symphony)
 set(APOGEE_LINKS_forge contracts platform)
 set(APOGEE_LINKS_review contracts forge)
 set(APOGEE_LINKS_video contracts modelstore platform training)
+# Device tools (60b): a connected device's own file, shell and git tools --
+# the server's side registers them in the session that device drives, the
+# device's side runs the native toolsets (`tools`) under its grant.
+set(APOGEE_LINKS_devicetools agent contracts tools)
 
 # ---- Presentation -----------------------------------------------------------
 set(APOGEE_LINKS_markdown ansi)
@@ -86,7 +91,7 @@ set(APOGEE_LINKS_httpserver agent agentloop backends contracts embedstore events
 set(APOGEE_LINKS_tui agentloop ansi contracts markdown operations platform views)
 # ACP reads each tool's kind off its definition (60a, `agent`).
 set(APOGEE_LINKS_acp agent platform version)
-set(APOGEE_LINKS_cli acp agent agentloop ansi backends contracts embedstore events forge graph
+set(APOGEE_LINKS_cli acp agent agentloop ansi backends contracts devicetools embedstore events forge graph
                      harness httpserver knowledge logger machine mcp models modelstore operations
                      platform releases render review scaffold scope secrets symphony tasks tls tools
                      training transport tui version video views)

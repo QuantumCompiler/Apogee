@@ -379,4 +379,12 @@ apogee_add_module(scaffold
     scaffold/symphony.cpp
 )
 
+apogee_add_module(devicetools
+    devicetools/remote.h
+    devicetools/remote.cpp
+    devicetools/host.h
+    devicetools/host.cpp
+)
+target_link_libraries(apogee_business_devicetools PUBLIC nlohmann_json::nlohmann_json)
+
 apogee_add_layer()

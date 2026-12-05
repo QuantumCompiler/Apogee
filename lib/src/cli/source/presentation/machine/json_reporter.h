@@ -100,6 +100,10 @@ struct MachineCapabilities {
     /// Whether a `user` line may carry a `schema` (59h): a driven chat's or
     /// execute session's, read per turn. A driver knows before it sends one.
     bool structured_output = false;
+    /// Whether a connected device may offer its own tools (60b): a network
+    /// session's child (`--device-tools`). It then announces the device
+    /// lines too; a stdio session announces none of them.
+    bool device_tools = false;
 };
 
 class JsonReporter final : public agentloop::Reporter {
@@ -197,6 +201,10 @@ public:
     /// Asked about a call, it names the call: `tool_call_id` (56a), the id of
     /// the `tool_call` event it belongs to.
     void emit_permission_question(const agent::GateRequest& request);
+
+    /// A line addressed to one connected device (60b): a `tool_request` or a
+    /// `tool_cancel`, carrying its `device`.
+    void emit_device_line(nlohmann::json line);
 
     /// Emits an `error` event. Diagnostics also go to stderr; this is the
     /// machine-readable half, so a driver need not scrape prose.
@@ -422,6 +430,15 @@ struct DriverMessage {
         Set,
         /// Compact the conversation's history, as `/compact` does (52d).
         Compact,
+        /// Device tools (60b): a device's `tools` declaration, a call's
+        /// `tool_result` and `tool_progress` (read by a session), and a
+        /// `tool_request` and `tool_cancel` (read by a device's host). Each
+        /// is read whole by whoever takes it.
+        Tools,
+        ToolResult,
+        ToolProgress,
+        ToolRequest,
+        ToolCancel,
         /// A line that parsed but carried no recognised type.
         Unknown,
     };

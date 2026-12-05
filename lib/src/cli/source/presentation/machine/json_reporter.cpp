@@ -95,6 +95,17 @@ void JsonReporter::begin_session(std::string_view model, const MachineCapabiliti
     announced["tools"] = capabilities.tools;
     announced["ask"] = capabilities.ask;
     announced["structured_output"] = capabilities.structured_output;
+    if (capabilities.device_tools) {
+        // A network session's child (60b): its device may offer its own
+        // tools. Said only there, so a stdio session's bytes are unchanged.
+        announced["device_tools"] = true;
+        for (const LineSpec& line : machine_device_events()) {
+            announced["events"].push_back(std::string{line.type});
+        }
+        for (const LineSpec& line : machine_device_inbound()) {
+            announced["accepts"].push_back(std::string{line.type});
+        }
+    }
     announced["schema"] = std::string{kMachineSchemaVersion};
     object["capabilities"] = std::move(announced);
     if (next_turn.has_value()) {
@@ -220,7 +231,17 @@ void JsonReporter::on_tool_call(const agent::ToolCallReport& report) {
     if (!report.target.empty()) {
         object["target"] = std::string{report.target};
     }
+    if (!report.device.empty()) {
+        // Where the call ran (60b): a connected device's tool.
+        object["device"] = std::string{report.device};
+    }
     write(object);
+}
+
+void JsonReporter::emit_device_line(nlohmann::json line) {
+    // A line addressed to one device (60b): `tool_request` or `tool_cancel`,
+    // built by the session's devices, written as every event is.
+    write(std::move(line));
 }
 
 void JsonReporter::on_clear_status() {
@@ -716,6 +737,16 @@ DriverMessage parse_driver_line(std::string_view line) {
         message.kind = DriverMessage::Kind::Answer;
     } else if (type == "cancel") {
         message.kind = DriverMessage::Kind::Cancel;
+        return message;
+    } else if (type == "tools" || type == "tool_result" || type == "tool_progress" ||
+               type == "tool_request" || type == "tool_cancel") {
+        // Device tools (60b): read whole by the one who takes them -- the
+        // session's devices, or a device's host.
+        message.kind = type == "tools"           ? DriverMessage::Kind::Tools
+                       : type == "tool_result"   ? DriverMessage::Kind::ToolResult
+                       : type == "tool_progress" ? DriverMessage::Kind::ToolProgress
+                       : type == "tool_request"  ? DriverMessage::Kind::ToolRequest
+                                                 : DriverMessage::Kind::ToolCancel;
         return message;
     } else if (type == "hello") {
         // A driver introducing itself (28d): recorded, never acted on in this
