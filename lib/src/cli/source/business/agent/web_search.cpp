@@ -359,6 +359,8 @@ std::string render_search(const SearchRequest& request, const SearchResponse& re
 
 Tool make_web_search_tool(SearchProvider provider, std::string host, std::size_t count) {
     Tool tool;
+    // Its ACP kind (60a).
+    tool.kind = "fetch";
     tool.name = std::string{kWebSearchToolName};
     // When to reach for it first, what it returns second (26p): a model reads
     // a description for whether a tool fits the question in front of it.

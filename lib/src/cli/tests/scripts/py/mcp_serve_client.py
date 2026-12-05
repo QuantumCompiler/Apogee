@@ -34,6 +34,10 @@ the full set. `--instructions-out` then writes the profile's introduction.
 usage: mcp_serve_client.py <apogee-binary> <calls.json> [--callables=<name,...>]
                            [--instructions-out=<path>] [--profile=knowledge]
 
+60a: every entry's annotations carry `destructiveHint` (false for every
+served tool, the calls included) and `openWorldHint` (true only for the git
+tools whose review fetch reaches a host).
+
 `calls.json` is a list of {"tool": ..., "arguments": {...}, "expect": <path
 of the CLI's JSON output>}. Exit 0 on success; a failure names what differed.
 The server's lifetime is bounded by its stdin: every request is written, the
@@ -49,6 +53,8 @@ STATUS_READS = ["models_list", "models_status", "train_status", "train_versions"
                 "list_graphs", "graph_stats", "graph_report", "knowledge_list",
                 "knowledge_info", "knowledge_query"]
 WRITERS = ("write_file", "edit_file", "write_note", "run_command")
+# The served tools that reach a host while they run (57x): git's review fetch.
+OPEN_WORLD = ("git_log", "git_diff")
 # 58c: `--profile all` is the full set by another spelling.
 SPELLINGS = (["mcp", "serve"], ["__mcp-tools"], ["mcp", "serve", "--profile", "all"])
 # 58c: what the knowledge profile leaves out -- a coding host's own file and
@@ -136,12 +142,22 @@ def main():
             fail("%s: the status reads and calls are not listed last, in order: %s"
                  % (words, names))
         for tool in tools:
-            read_only = tool.get("annotations", {}).get("readOnlyHint")
+            annotations = tool.get("annotations", {})
+            read_only = annotations.get("readOnlyHint")
             if tool["name"] in callables:
                 if read_only is not False:
                     fail("%s: the call %s is not marked as one" % (words, tool["name"]))
             elif read_only is not True:
                 fail("%s: %s is not marked read-only" % (words, tool["name"]))
+            # 60a: every hint is written, since a host reads MCP's default for
+            # one left out (a missing destructiveHint is true). Nothing served
+            # destroys anything; only the git tools' review fetch reaches out.
+            if annotations.get("destructiveHint") is not False:
+                fail("%s: %s is not marked non-destructive: %r"
+                     % (words, tool["name"], annotations))
+            open_world = annotations.get("openWorldHint")
+            if open_world is not (tool["name"] in OPEN_WORLD):
+                fail("%s: %s has openWorldHint %r" % (words, tool["name"], open_world))
             if tool.get("inputSchema", {}).get("type") != "object":
                 fail("%s: %s has no object input schema" % (words, tool["name"]))
         for writer in WRITERS:

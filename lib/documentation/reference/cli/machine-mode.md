@@ -53,7 +53,7 @@ document last (see [A long job's run](#a-long-jobs-run)) -- and since 55h
 One JSON object per line on stdout. Every object has a `type`.
 
 ```jsonl
-{"type":"session","protocol_version":1,"model":"claude-sonnet-5","chat_id":"20261024-120000-a1b2","next_turn":1,"capabilities":{"events":["session","thinking","…"],"accepts":["user","answer","attach","hello","cancel","detach","set","compact"],"tools":true,"ask":true,"schema":"2026-11-30"}}
+{"type":"session","protocol_version":1,"model":"claude-sonnet-5","chat_id":"20261024-120000-a1b2","next_turn":1,"capabilities":{"events":["session","thinking","…"],"accepts":["user","answer","attach","hello","cancel","detach","set","compact"],"tools":true,"ask":true,"schema":"2026-12-05"}}
 {"type":"thinking"}
 {"type":"thinking_delta","text":"…"}
 {"type":"memory","chats":1,"decisions":1,"sessions":[{"id":"20261019-142233-a1b2c3","name":"asyncio timeouts in the scraper","updated":"2026-10-19T14:40:02Z"}]}
@@ -123,7 +123,7 @@ curl -H "Authorization: Bearer $TOKEN" https://host:port/v1/harness/capabilities
 Both answer one document, built by one core, so the two cannot drift:
 
 ```json
-{"object":"capabilities","protocol_version":1,"schema":"2026-11-30","version":"0.2.3",
+{"object":"capabilities","protocol_version":1,"schema":"2026-12-05","version":"0.2.3",
  "caller":{"kind":"app","name":"portfolio"},
  "backends":[{"name":"mock","type":"mock","kind":"local","model":"mock-1","default":true,
               "generates":true,"embeds":true,"sees":true,"openai":true}],
@@ -513,7 +513,7 @@ diagnostics, as ever. Without the flag every verb prints exactly what it did
 before.
 
 ```jsonl
-{"type":"job","verb":"models pull","protocol_version":1,"schema":"2026-11-30"}
+{"type":"job","verb":"models pull","protocol_version":1,"schema":"2026-12-05"}
 {"type":"notice","text":"pulling org/model, then converting it to F16 and registering it"}
 {"type":"stage","index":1,"count":3,"label":"pull org/model's full weights","state":"started"}
 {"type":"bytes","done":67108864,"total":4971201024,"file":"model-00001-of-00002.safetensors","index":1,"count":4}
@@ -524,7 +524,7 @@ before.
 ```
 
 ```jsonl
-{"type":"job","verb":"video compose","protocol_version":1,"schema":"2026-11-30"}
+{"type":"job","verb":"video compose","protocol_version":1,"schema":"2026-12-05"}
 {"type":"notice","text":"plan: \"Tides\" -- 2 scenes, about 5.5 s of video"}
 {"type":"scene","scene":1,"scenes":2,"state":"speaking"}
 {"type":"ready","device":"mps","engine":"torch","scene":1}
@@ -541,7 +541,7 @@ before.
 ```
 
 ```jsonl
-{"type":"job","verb":"datasets pull","protocol_version":1,"schema":"2026-11-30"}
+{"type":"job","verb":"datasets pull","protocol_version":1,"schema":"2026-12-05"}
 {"type":"notice","text":"downloading 2 file(s), 1.2 MiB, into /Users/you/.apogee/training/datasets/raw/org--ds"}
 {"type":"bytes","done":524288,"total":1048576,"file":"data/train.jsonl","index":1,"count":2}
 …
@@ -623,7 +623,7 @@ as well as in the stream's `error`. Without the flag every verb prints exactly
 what it did before.
 
 ```jsonl
-{"type":"job","verb":"train pipeline run","protocol_version":1,"schema":"2026-11-30"}
+{"type":"job","verb":"train pipeline run","protocol_version":1,"schema":"2026-12-05"}
 {"type":"notice","text":"[pipeline] skills as pipe-20261025-120000: 2 stage(s), mlx on aaaaaaaaaaaa; no judge: unmatched items skip"}
 {"type":"stage","index":1,"count":2,"label":"a","state":"pending","pipeline_run_id":"pipe-20261025-120000"}
 {"type":"stage","index":2,"count":2,"label":"b","state":"pending","pipeline_run_id":"pipe-20261025-120000"}
@@ -640,7 +640,7 @@ what it did before.
 ```
 
 ```jsonl
-{"type":"job","verb":"train cycle run","protocol_version":1,"schema":"2026-11-30"}
+{"type":"job","verb":"train cycle run","protocol_version":1,"schema":"2026-12-05"}
 {"type":"pass","state":"collecting","text":"[cycle] directory: 1 file(s) in /Users/you/queue"}
 {"type":"pass","state":"merging","text":"[cycle] 12 example(s) from directory"}
 {"type":"pass","state":"training","text":"[cycle] pipeline cycle-20261025-030000 (nightly): 1 stage(s)"}
@@ -724,7 +724,7 @@ account.
 
 ```jsonl
 {"type":"pipeline_attached","pipeline_id":"pipe-20261205-120000","after":0,"status":"running","live":true,"logged":true,"last_seq":12,"pipeline":{"kind":"pipeline","pipeline":{…},"holder":{"pid":4242},…}}
-{"type":"job","verb":"train pipeline run","protocol_version":1,"schema":"2026-11-30","seq":1}
+{"type":"job","verb":"train pipeline run","protocol_version":1,"schema":"2026-12-05","seq":1}
 {"type":"notice","text":"[pipeline] skills as pipe-20261205-120000: 2 stage(s), mlx on aaaaaaaaaaaa; no judge: unmatched items skip","seq":2}
 …
 {"type":"iteration","iteration":20,"iterations":600,"loss":1.6021,"lr":0.0001,"throughput":2.4,"stage":1,"seq":14}
@@ -782,6 +782,12 @@ client's types from it, instead of transcribing this page:
   holds what `apogee __capabilities` and `GET /v1/harness/capabilities` answer
   ([What may I use](#what-may-i-use-the-capability-document)) -- a read of its
   own, so the root never validates it as a line.
+- **So is one tool, described** (60a, 2026-12-05): `#/$defs/tool_definition`
+  is a tool's definition -- its name, title, description and input schema,
+  its hints, its permission class, its ACP kind, where it runs and where it
+  came from ([tools.md → One definition for every tool](tools.md#one-definition-for-every-tool)).
+  No event carries one yet; a device's offer (60b) will be the first. Every
+  native tool's definition validates against it.
 - `x-apogee.schema` is the same date `capabilities.schema` announces; a host
   can compare the two to know its generated types match the binary it spawned.
 

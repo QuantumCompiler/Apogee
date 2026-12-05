@@ -34,6 +34,7 @@ void ToolRegistry::add(Tool tool) {
     if (!inserted) {
         throw std::invalid_argument("ToolRegistry::add: duplicate tool name '" + name + "'");
     }
+    added_.push_back(name);
 }
 
 const Tool* ToolRegistry::find(std::string_view name) const noexcept {
@@ -67,6 +68,15 @@ std::vector<harness::Tool> ToolRegistry::definitions() const {
     return out;
 }
 
+std::vector<ToolDefinition> ToolRegistry::tool_definitions() const {
+    std::vector<ToolDefinition> out;
+    out.reserve(tools_.size());
+    for (const auto& [name, tool] : tools_) {
+        out.push_back(definition_of(tool));
+    }
+    return out;
+}
+
 std::map<std::string, std::string, std::less<>> ToolRegistry::definition_hashes() const {
     std::map<std::string, std::string, std::less<>> out;
     for (const harness::Tool& definition : definitions()) {
@@ -89,8 +99,29 @@ std::string_view to_string(ToolCallState state) noexcept {
     return "pending";
 }
 
+ToolPermission permission_class(const Tool& tool) noexcept {
+    if (tool.outbound) {
+        return ToolPermission::Outbound;
+    }
+    if (tool.writes) {
+        return tool.edits ? ToolPermission::Edit : ToolPermission::Write;
+    }
+    return ToolPermission::Read;
+}
+
 bool gated(const Tool& tool) noexcept {
-    return tool.writes || tool.outbound;
+    return permission_class(tool) != ToolPermission::Read;
+}
+
+ToolDefinition definition_of(const Tool& tool) {
+    ToolDefinition out = static_cast<const ToolDefinition&>(tool);
+    out.permission = permission_class(tool);
+    if (out.origin.kind != ToolOriginKind::Mcp) {
+        out.hints = ToolHints{.read_only = !tool.writes,
+                              .destructive = tool.writes,
+                              .open_world = tool.outbound || tool.reaches_hosts};
+    }
+    return out;
 }
 
 std::string definition_hash(const harness::Tool& definition) {

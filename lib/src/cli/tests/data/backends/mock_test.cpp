@@ -295,6 +295,13 @@ TEST_CASE("placeholders expand against the request: the last tool result and the
                      apogee::harness::Tool{.name = "read_file"}};
     CHECK(apogee::backends::expand_mock_text("{{tool_count}}: {{tool_names}}", request) ==
           "2: graph_explain,read_file");
+    // Every definition as sent, in order (60a).
+    request.tools[1].description = "Reads \"a\" file.";
+    request.tools[1].parameters_schema = R"({"type":"object"})";
+    CHECK(apogee::backends::expand_mock_text("{{tools:json}}", request) ==
+          R"([{"description":"","name":"graph_explain","parameters_schema":"{}"},)"
+          R"({"description":"Reads \"a\" file.","name":"read_file",)"
+          R"("parameters_schema":"{\"type\":\"object\"}"}])");
     // The first user message as sent, and every call's id (57q).
     CHECK(apogee::backends::expand_mock_text("[{{first_user}}] [{{tool_call_ids}}]", request) ==
           "[q] []");

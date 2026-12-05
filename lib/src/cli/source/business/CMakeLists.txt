@@ -22,6 +22,8 @@ apogee_add_module(harness
 apogee_add_module(agent
     agent/tool.h
     agent/tool.cpp
+    agent/tool_definition.h
+    agent/tool_definition.cpp
     agent/fetch_url.h
     agent/fetch_url.cpp
     agent/readable.h

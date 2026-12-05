@@ -193,7 +193,7 @@ Guardrails:
   - [59c](../../../assistant/cli/MILESTONES.md#2026-11-29--many-sessions-at-once-backlog-item-59c-the-server-runs-many-sessions-at-once), many sessions at once.
   - [59d](../../../assistant/cli/MILESTONES.md#2026-11-30--reads-and-commands-over-the-network-backlog-item-59d-a-paired-device-runs-the-servers-own-commands), reads and commands.
   - [59e](../../../assistant/cli/MILESTONES.md#2026-11-30--tasks-outlive-the-connection-backlog-item-59e-a-task-runs-on-the-server-whatever-becomes-of-the-connection), tasks that outlive the connection.
-  - [60a](one-tool-definition.md), one tool definition.
+  - [60a](../../../assistant/cli/MILESTONES.md#2026-12-05--one-tool-definition-backlog-item-60a-one-definition-for-every-tool), one tool definition.
   - [60b](device-tools.md), device tools.
   - [darwin 7a](../../darwin/v0.2.4/app-connection-local-or-server.md), the app's connection seam, which ApogeeKit carries.
   - [darwin 8a](../../darwin/v0.2.5/app-builds-for-ios-and-ipados.md), the code built for iOS, the platforms the package must build for.

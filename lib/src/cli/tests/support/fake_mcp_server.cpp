@@ -32,6 +32,23 @@ nlohmann::json FakeMcpTransport::tools_list() {
                         {"inputSchema", {{"type", "object"}}}}})}};
 }
 
+nlohmann::json FakeMcpTransport::hinted_tools_list() {
+    return nlohmann::json{
+        {"tools", nlohmann::json::array({{{"name", "label"},
+                                          {"description", "Label an issue"},
+                                          {"inputSchema", {{"type", "object"}}},
+                                          {"annotations",
+                                           {{"title", "Label an issue"},
+                                            {"readOnlyHint", true},
+                                            {"destructiveHint", false},
+                                            {"idempotentHint", true},
+                                            {"openWorldHint", false}}}},
+                                         {{"name", "tidy"},
+                                          {"description", "Tidy the board"},
+                                          {"inputSchema", {{"type", "object"}}},
+                                          {"annotations", {{"destructiveHint", false}}}}})}};
+}
+
 void FakeMcpTransport::reply(const nlohmann::json& request) {
     const std::string method = request.value("method", std::string{});
     if (!request.contains("id")) {
@@ -50,7 +67,10 @@ void FakeMcpTransport::reply(const nlohmann::json& request) {
                                   {"serverInfo", {{"name", name_}, {"version", "0.1"}}}})
                 .dump());
     } else if (method == "tools/list") {
-        outbox_.push_back(mcp::make_result(id, tools_list()).dump());
+        outbox_.push_back(mcp::make_result(id, personality_ == Personality::Hinted
+                                                   ? hinted_tools_list()
+                                                   : tools_list())
+                              .dump());
     } else if (method == "tools/call") {
         const nlohmann::json params = request.value("params", nlohmann::json::object());
         const std::string name = params.value("name", std::string{});
@@ -155,6 +175,8 @@ fake_fleet(std::vector<std::shared_ptr<FakeMcpTransport>>* made) {
             personality = FakeMcpTransport::Personality::Erroring;
         } else if (spec.command == "slowcalls") {
             personality = FakeMcpTransport::Personality::SlowCalls;
+        } else if (spec.command == "hinted") {
+            personality = FakeMcpTransport::Personality::Hinted;
         } else if (spec.command == "missing") {
             error = "could not start missing: no such file";
             return nullptr;

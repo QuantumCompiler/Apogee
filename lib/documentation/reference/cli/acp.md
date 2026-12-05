@@ -299,9 +299,11 @@ fails a type with no rule (`acp/translate.cpp`'s `event_rules`).
 | `thinking`, `answer_start`, `answer_end` | dropped: markers |
 | a task's and a long job's events | dropped: an execute session never writes them |
 
-A tool call is drawn with its **kind** from a table of Apogee's native tools,
-held to the native registry by the unit suite (a new native tool is classified
-or the suite fails):
+A tool call is drawn with its **kind** from the tool's own definition (since
+60a, 2026-12-05: each native tool states its kind where it is made, and the
+unit suite fails a native tool with none -- [tools.md → One definition for
+every tool](tools.md#one-definition-for-every-tool)). The kinds a host draws
+are the ones the earlier table gave:
 
 | Kind | Tools |
 |---|---|
@@ -312,11 +314,11 @@ or the suite fails):
 | `execute` | `run_command` |
 | `fetch` | `fetch_url`, `web_search` |
 | `think` | `todo_write`, `consult` |
-| `other` | `delegate`; every MCP tool, a symphony played as a tool, anything no row names |
+| `other` | `delegate`; every MCP tool, a symphony played as a tool, anything no definition names |
 
 Its title is the tool and its target (`read_file src/main.swift`). A file
 tool's target -- `read_file`, `write_file`, `edit_file`, `delete_file`,
-`list_directory` -- is its `locations`, decided per tool, never by kind: a
+`list_directory` -- is its `locations` (the definition's `target_is_path`), decided per tool, never by kind: a
 relative path made absolute under the session's folder, and `~` or `~/...`
 under the home folder, as the file tools expand it (no location when no home
 is known). Every other target is the title alone: a note tool's key (the note

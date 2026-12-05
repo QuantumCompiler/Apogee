@@ -8,6 +8,7 @@
 #include <string_view>
 #include <vector>
 
+#include "agent/tool_definition.h"
 #include "contracts/types.h"
 
 /// Tools the model can call, and the registry that dispatches them.
@@ -109,13 +110,13 @@ using RefusalNote = std::function<std::string(const GateRequest& request)>;
 /// true means go ahead.
 using TargetGate = std::function<bool(std::string_view target, std::string_view detail)>;
 
-/// One callable tool.
-struct Tool {
-    std::string name;
-    std::string description;
-    /// JSON Schema for the arguments, verbatim.
-    std::string parameters_schema = R"({"type":"object","properties":{}})";
-
+/// One callable tool: its definition (60a) -- the name, description and
+/// argument schema a model is shown, the kind it is drawn as, where it runs
+/// -- and the facts the gate decides on, with the closures that run it. The
+/// definition's permission class and, for every tool but an imported MCP
+/// one, its hints are derived from these flags by `definition_of`, so no
+/// tool is classified twice.
+struct Tool : ToolDefinition {
     /// Whether this tool mutates the filesystem or anything else destructive.
     /// A `writes` tool goes through the permission gate; a read-only one does
     /// not, because prompting for every read trains the user to say yes.
@@ -189,9 +190,20 @@ struct Tool {
     std::function<std::string(std::string_view arguments)> precheck;
 };
 
-/// Whether `tool` goes through the permission gate: it writes, or it reaches
-/// off the machine.
+/// The permission class the gate reads off `tool`'s flags (60a): `outbound`
+/// for a tool that sends data off the machine, `edit` for a writer that edits
+/// a file or a note, `write` for any other writer, else `read`.
+[[nodiscard]] ToolPermission permission_class(const Tool& tool) noexcept;
+
+/// Whether `tool` goes through the permission gate: its class is not `read`
+/// -- it writes, or it reaches off the machine.
 [[nodiscard]] bool gated(const Tool& tool) noexcept;
+
+/// `tool`'s definition (60a), its class derived from its flags and -- unless
+/// it is an imported MCP tool, whose hints are its server's word -- its
+/// hints too: `read_only = !writes`, `destructive = writes`, `open_world =
+/// outbound || reaches_hosts`.
+[[nodiscard]] ToolDefinition definition_of(const Tool& tool);
 
 /// The SHA-256 of a definition's name, description and argument schema:
 /// what a model is shown of a tool, so a change to any of them is a new
@@ -218,6 +230,16 @@ public:
 
     /// The registry rendered as IR tool definitions, for the outgoing request.
     [[nodiscard]] std::vector<harness::Tool> definitions() const;
+
+    /// Every tool's whole definition (60a), in `names()` order: what MCP
+    /// serve, ACP and the machine schema read.
+    [[nodiscard]] std::vector<ToolDefinition> tool_definitions() const;
+
+    /// The names in the order they were added: the order each surface that
+    /// lists tools by their making reads (`tools::destructive_tool_names`).
+    [[nodiscard]] const std::vector<std::string>& names_as_added() const noexcept {
+        return added_;
+    }
 
     /// Each tool's `definition_hash`, by name: what a vector made from its
     /// definition is cached under, so a changed definition is embedded
@@ -247,6 +269,7 @@ public:
 
 private:
     std::map<std::string, Tool, std::less<>> tools_;
+    std::vector<std::string> added_;
     EnvironmentRender environment_;
 };
 

@@ -202,6 +202,7 @@ add_library(apogee_tests_business OBJECT
     business/agentloop/reasoning_summary_test.cpp
     business/agentloop/conformance_test.cpp
     business/agent/tool_test.cpp
+    business/agent/tool_definition_test.cpp
     business/agent/fetch_url_test.cpp
     business/agent/web_search_test.cpp
     business/agent/readable_test.cpp

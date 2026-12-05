@@ -11,6 +11,7 @@
 #include "agentloop/tool_selection.h"
 #include "contracts/layout.h"
 #include "platform/platform.h"
+#include "tools/consult.h"
 #include "tools/delegate.h"
 #include "tools/environment.h"
 #include "tools/fs.h"
@@ -18,15 +19,13 @@
 #include "tools/notes.h"
 #include "tools/rag_query.h"
 #include "tools/shell.h"
+#include "tools/todo.h"
 
 namespace apogee::tools {
 namespace {
 
 constexpr std::array<std::string_view, 6> kToolsetNames{
     kFsToolset, kShellToolset, kGitToolset, kNotesToolset, kRagToolset, kGraphToolset};
-
-constexpr std::array<std::string_view, 6> kDestructiveTools{
-    "write_file", "edit_file", "delete_file", "run_command", "write_note", "delete_note"};
 
 bool disabled(const ToolsetOptions& options, std::string_view toolset) {
     for (const std::string& name : options.disabled) {
@@ -66,7 +65,41 @@ std::span<const std::string_view> toolset_names() noexcept {
 }
 
 std::span<const std::string_view> destructive_tool_names() noexcept {
-    return kDestructiveTools;
+    // Read once off the definitions: the names held for the program's life,
+    // and the views into them.
+    static const std::vector<std::string> names = [] {
+        agent::ToolRegistry registry;
+        register_every_native_tool(registry);
+        std::vector<std::string> out;
+        for (const std::string& name : registry.names_as_added()) {
+            const agent::ToolPermission permission = agent::permission_class(*registry.find(name));
+            if (permission == agent::ToolPermission::Edit ||
+                permission == agent::ToolPermission::Write) {
+                out.push_back(name);
+            }
+        }
+        return out;
+    }();
+    static const std::vector<std::string_view> views(names.begin(), names.end());
+    return views;
+}
+
+void register_every_native_tool(agent::ToolRegistry& registry) {
+    ToolsetOptions every;
+    every.child_processes = true;
+    register_native_toolsets(registry, every);
+    registry.add(agent::make_fetch_url_tool([](std::string_view) { return agent::FetchResult{}; }));
+    registry.add(agent::make_web_search_tool(
+        [](const agent::SearchRequest&) { return agent::SearchResponse{}; }, "search.invalid", 1));
+    register_todo_tool(registry);
+    registry.add(make_consult_tool(nullptr, {}, harness::ConsultLimits{}));
+    register_delegate_tool(registry);
+}
+
+std::vector<agent::ToolDefinition> native_tool_definitions() {
+    agent::ToolRegistry registry;
+    register_every_native_tool(registry);
+    return registry.tool_definitions();
 }
 
 void register_native_toolsets(agent::ToolRegistry& registry, const ToolsetOptions& options) {

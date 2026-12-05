@@ -84,7 +84,8 @@ set(APOGEE_LINKS_httpserver agent agentloop backends contracts embedstore events
                             knowledge logger operations platform scaffold scope secrets symphony
                             tasks tls tools training)
 set(APOGEE_LINKS_tui agentloop ansi contracts markdown operations platform views)
-set(APOGEE_LINKS_acp platform version)
+# ACP reads each tool's kind off its definition (60a, `agent`).
+set(APOGEE_LINKS_acp agent platform version)
 set(APOGEE_LINKS_cli acp agent agentloop ansi backends contracts embedstore events forge graph
                      harness httpserver knowledge logger machine mcp models modelstore operations
                      platform releases render review scaffold scope secrets symphony tasks tls tools

@@ -285,18 +285,18 @@ std::vector<mcp::ServedRead> status_reads(const RootContext& context, ServedProv
     std::vector<mcp::ServedRead> reads;
 
     reads.push_back(mcp::ServedRead{
-        .name = std::string{kModelsListRead},
-        .description =
+        .definition = mcp::served_definition(
+            std::string{kModelsListRead},
             "Apogee's models: every configured backend and every model in its store, each with "
             "what it is and where it stands -- the document `apogee models list --output-format "
             "json` prints, byte for byte. Reads each stored model's header, so a large store "
             "takes a moment.",
-        .input_schema = object_schema(
-            {{"all",
-              {{"type", "boolean"},
-               {"description",
-                "Also list the SafeTensors sets a conversion has already consumed, as models "
-                "list --all does"}}}}),
+            object_schema(
+                {{"all",
+                  {{"type", "boolean"},
+                   {"description",
+                    "Also list the SafeTensors sets a conversion has already consumed, as models "
+                    "list --all does"}}}})),
         .answer =
             [&context](const nlohmann::json& args) {
                 const bool all = flag_argument(args, "all");
@@ -307,17 +307,17 @@ std::vector<mcp::ServedRead> status_reads(const RootContext& context, ServedProv
     });
 
     reads.push_back(mcp::ServedRead{
-        .name = std::string{kModelsStatusRead},
-        .description =
+        .definition = mcp::served_definition(
+            std::string{kModelsStatusRead},
             "Which backend each of Apogee's roles resolves to -- chat, the helpers, embedding -- "
             "and whether it is configured; under a suite, the suite's footprint too. The "
             "document `apogee models status --output-format json` prints, byte for byte.",
-        .input_schema = object_schema(
-            {{"suite",
-              {{"type", "string"},
-               {"description",
-                "Resolve under this suite instead of models.default_suite, or off for none, as "
-                "models status --suite does"}}}}),
+            object_schema(
+                {{"suite",
+                  {{"type", "string"},
+                   {"description",
+                    "Resolve under this suite instead of models.default_suite, or off for none, as "
+                    "models status --suite does"}}}})),
         .answer =
             [&context](const nlohmann::json& args) {
                 const std::string suite = string_argument(args, "suite");
@@ -333,26 +333,26 @@ std::vector<mcp::ServedRead> status_reads(const RootContext& context, ServedProv
     });
 
     reads.push_back(mcp::ServedRead{
-        .name = std::string{kTrainStatusRead},
-        .description =
+        .definition = mcp::served_definition(
+            std::string{kTrainStatusRead},
             "Apogee's training at a glance: the cycle, the active pipeline, the newest runs and "
             "each fine-tuned backend's active version. The document `apogee train status "
             "--output-format json` prints, byte for byte.",
-        .input_schema = object_schema(),
+            object_schema()),
         .answer =
             [](const nlohmann::json&) { return answered(operations::training_status_document()); },
     });
 
     reads.push_back(mcp::ServedRead{
-        .name = std::string{kTrainVersionsRead},
-        .description =
+        .definition = mcp::served_definition(
+            std::string{kTrainVersionsRead},
             "The versions training has promoted, per backend, each with its run, its eval and "
             "which one is active -- every ledger, or one backend's. The document `apogee train "
             "versions --output-format json` prints, byte for byte.",
-        .input_schema =
-            object_schema({{"backend",
-                            {{"type", "string"},
-                             {"description", "One backend's ledger; every ledger when omitted"}}}}),
+            object_schema(
+                {{"backend",
+                  {{"type", "string"},
+                   {"description", "One backend's ledger; every ledger when omitted"}}}})),
         .answer =
             [](const nlohmann::json& args) {
                 std::string refusal;
@@ -363,13 +363,13 @@ std::vector<mcp::ServedRead> status_reads(const RootContext& context, ServedProv
     });
 
     reads.push_back(mcp::ServedRead{
-        .name = std::string{kCheckRead},
-        .description =
+        .definition = mcp::served_definition(
+            std::string{kCheckRead},
             "Apogee's install check: every row `apogee check` reports -- its section, status, "
             "detail and remedy -- and the counts. The document `apogee check --output-format "
             "json` prints, byte for byte. Nothing is repaired: `apogee check --fix` is the "
             "person's to run.",
-        .input_schema = object_schema(),
+            object_schema()),
         .answer =
             [&context](const nlohmann::json&) {
                 return answered(
@@ -379,14 +379,14 @@ std::vector<mcp::ServedRead> status_reads(const RootContext& context, ServedProv
 
     // ---- the graphs (58b) ------------------------------------------------
     reads.push_back(mcp::ServedRead{
-        .name = std::string{kListGraphsRead},
-        .description =
+        .definition = mcp::served_definition(
+            std::string{kListGraphsRead},
             "Apogee's knowledge graphs: every named graph the config names, then each collection "
             "holding a graph of its own, each with its kind (named or collection), what a named "
             "graph is over, whether it is built, its nodes and edges and its last build. The "
             "names graph_query and the other graph tools take as graph. The document `apogee "
             "graph list --output-format json` prints, byte for byte.",
-        .input_schema = object_schema(),
+            object_schema()),
         .answer =
             [&context](const nlohmann::json&) {
                 try {
@@ -398,21 +398,20 @@ std::vector<mcp::ServedRead> status_reads(const RootContext& context, ServedProv
     });
 
     reads.push_back(mcp::ServedRead{
-        .name = std::string{kGraphStatsRead},
-        .description =
+        .definition = mcp::served_definition(
+            std::string{kGraphStatsRead},
             "One knowledge graph's shape: its nodes by type, its edges and where they came from "
             "(parsed from source, or asserted by a model), mentions, coverage, the code it "
             "parsed, its extractor, what is stale, its communities -- and a named graph's "
             "members. The document `apogee graph stats <graph> --output-format json` prints, "
             "byte for byte. A graph not built yet answers built: false.",
-        .input_schema =
             nlohmann::json{
                 {"type", "object"},
                 {"properties",
                  {{"graph",
                    {{"type", "string"},
                     {"description", "A named graph or a collection, as list_graphs names them"}}}}},
-                {"required", nlohmann::json::array({"graph"})}},
+                {"required", nlohmann::json::array({"graph"})}}),
         .answer =
             [&context](const nlohmann::json& args) {
                 const std::string graph = required_argument(
@@ -426,22 +425,22 @@ std::vector<mcp::ServedRead> status_reads(const RootContext& context, ServedProv
     });
 
     reads.push_back(mcp::ServedRead{
-        .name = std::string{kGraphReportRead},
-        .description =
+        .definition = mcp::served_definition(
+            std::string{kGraphReportRead},
             "A knowledge graph's architecture summary in Markdown -- its communities, hubs, the "
             "origin mix, cross-collection links, decisions and orphans -- from the store, with "
             "no model call. The Markdown document `apogee graph report` prints, byte for byte.",
-        .input_schema = object_schema(
-            {{"graph",
-              {{"type", "string"},
-               {"description",
-                "The graph: a named graph or a collection's own graph, as list_graphs names "
-                "them. Omit when only one graph is built"}}},
-             {"collection",
-              {{"type", "string"},
-               {"description",
-                "Report on the graph covering this collection instead: a named graph listing "
-                "it, else its own"}}}}),
+            object_schema(
+                {{"graph",
+                  {{"type", "string"},
+                   {"description",
+                    "The graph: a named graph or a collection's own graph, as list_graphs names "
+                    "them. Omit when only one graph is built"}}},
+                 {"collection",
+                  {{"type", "string"},
+                   {"description",
+                    "Report on the graph covering this collection instead: a named graph listing "
+                    "it, else its own"}}}})),
         .answer =
             [&context](const nlohmann::json& args) {
                 const std::string graph = string_argument(args, "graph");
@@ -456,21 +455,21 @@ std::vector<mcp::ServedRead> status_reads(const RootContext& context, ServedProv
 
     // ---- the knowledge records (58b) ---------------------------------------
     reads.push_back(mcp::ServedRead{
-        .name = std::string{kKnowledgeListRead},
-        .description =
+        .definition = mcp::served_definition(
+            std::string{kKnowledgeListRead},
             "The project's knowledge records -- each decision's why, what was chosen, whether it "
             "shipped -- newest first, kept to a branch or a discipline when asked. The "
             "document `apogee knowledge list --output-format json` prints, byte for byte.",
-        .input_schema = object_schema(
-            {{"status",
-              {{"type", "string"},
-               {"description",
-                "Keep only this branch -- shipped, rejected or superseded -- as knowledge list "
-                "--status does"}}},
-             {"discipline",
-              {{"type", "string"},
-               {"description",
-                "Keep only this discipline, as knowledge list --discipline does"}}}}),
+            object_schema(
+                {{"status",
+                  {{"type", "string"},
+                   {"description",
+                    "Keep only this branch -- shipped, rejected or superseded -- as knowledge list "
+                    "--status does"}}},
+                 {"discipline",
+                  {{"type", "string"},
+                   {"description",
+                    "Keep only this discipline, as knowledge list --discipline does"}}}})),
         .answer =
             [&context](const nlohmann::json& args) {
                 const std::string status = string_argument(args, "status");
@@ -485,19 +484,18 @@ std::vector<mcp::ServedRead> status_reads(const RootContext& context, ServedProv
     });
 
     reads.push_back(mcp::ServedRead{
-        .name = std::string{kKnowledgeInfoRead},
-        .description =
+        .definition = mcp::served_definition(
+            std::string{kKnowledgeInfoRead},
             "One knowledge record in full: its intent, decision, status, discipline, link, "
             "provenance and when it was captured. The document `apogee knowledge info <id> "
             "--output-format json` prints, byte for byte; the archived conversation is never "
             "served.",
-        .input_schema =
             nlohmann::json{{"type", "object"},
                            {"properties",
                             {{"id",
                               {{"type", "string"},
                                {"description", "The record id, as knowledge_list names them"}}}}},
-                           {"required", nlohmann::json::array({"id"})}},
+                           {"required", nlohmann::json::array({"id"})}}),
         .answer =
             [&context](const nlohmann::json& args) {
                 const std::string id =
@@ -511,15 +509,14 @@ std::vector<mcp::ServedRead> status_reads(const RootContext& context, ServedProv
     });
 
     reads.push_back(mcp::ServedRead{
-        .name = std::string{kKnowledgeQueryRead},
-        .description =
+        .definition = mcp::served_definition(
+            std::string{kKnowledgeQueryRead},
             "Find the shipped knowledge records that best answer a question, each with its score "
             "on the retriever that ran, which the answer names, since their scales differ. The "
             "document `apogee knowledge query \"<question>\" --rerank off --output-format json` "
             "prints, byte for byte: a vector search embeds the question through the records' "
             "embedder, one small call that a paid embedder bills; a lexical one makes none, and "
             "no rerank judge is ever asked.",
-        .input_schema =
             nlohmann::json{
                 {"type", "object"},
                 {"properties",
@@ -531,7 +528,7 @@ std::vector<mcp::ServedRead> status_reads(const RootContext& context, ServedProv
                     {"minimum", 1},
                     {"description",
                      "How many records to return (default 5), as knowledge query -n"}}}}},
-                {"required", nlohmann::json::array({"question"})}},
+                {"required", nlohmann::json::array({"question"})}}),
         .answer =
             [&context, providers = std::move(providers)](const nlohmann::json& args) {
                 const std::string question =
@@ -619,9 +616,8 @@ mcp::ServedCall served_complete(const RootContext& context, ServedModels& models
         names.push_back(backend.name);
     }
     mcp::ServedCall call{
-        .name = std::string{harness::kServedComplete},
-        .description = complete_description(backends),
-        .input_schema =
+        .definition = mcp::served_definition(
+            std::string{harness::kServedComplete}, complete_description(backends),
             {{"type", "object"},
              {"properties",
               {{"prompt",
@@ -638,7 +634,7 @@ mcp::ServedCall served_complete(const RootContext& context, ServedModels& models
                  {"description",
                   "The most tokens the reply may run to, at most the backend's bound (the "
                   "bound when omitted)"}}}}},
-             {"required", nlohmann::json::array({"prompt", "backend"})}},
+             {"required", nlohmann::json::array({"prompt", "backend"})}}),
         .answer = {},
     };
     call.answer = [&context, &models, backends = std::move(backends),
@@ -779,10 +775,9 @@ std::string graph_update_description(const std::vector<std::string>& graphs) {
 mcp::ServedCall served_graph_update(const RootContext& context, std::vector<std::string> graphs,
                                     std::ostream& narration) {
     mcp::ServedCall call{
-        .name = std::string{kGraphUpdateCall},
-        .description = graph_update_description(graphs),
-        .input_schema =
-            refresh_schema("graph", "The graph to refresh: one of those this tool names", graphs),
+        .definition = mcp::served_definition(
+            std::string{kGraphUpdateCall}, graph_update_description(graphs),
+            refresh_schema("graph", "The graph to refresh: one of those this tool names", graphs)),
         .answer = {},
     };
     call.answer = [&context, graphs = std::move(graphs),
@@ -860,10 +855,10 @@ mcp::ServedCall served_collection_refresh(const RootContext& context, ServedMode
                                           std::vector<std::string> collections,
                                           std::ostream& narration) {
     mcp::ServedCall call{
-        .name = std::string{kCollectionRefreshCall},
-        .description = collection_refresh_description(collections),
-        .input_schema = refresh_schema(
-            "collection", "The collection to refresh: one of those this tool names", collections),
+        .definition = mcp::served_definition(
+            std::string{kCollectionRefreshCall}, collection_refresh_description(collections),
+            refresh_schema("collection", "The collection to refresh: one of those this tool names",
+                           collections)),
         .answer = {},
     };
     call.answer = [&context, &models, collections = std::move(collections),

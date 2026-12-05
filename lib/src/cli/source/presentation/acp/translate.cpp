@@ -55,40 +55,6 @@ constexpr std::array kEventRules{
     EventRule{"document", Dropped, "a long job's: never written by an execute session"},
 };
 
-/// The native tools' kinds (ACP's ToolKind), and whether each one's target
-/// is a path. The unit suite holds the rows to the native registry: a new
-/// native tool is classified here, or fails.
-constexpr std::array kKinds{
-    KindRow{"read_file", "read", true},
-    KindRow{"write_file", "edit", true},
-    KindRow{"edit_file", "edit", true},
-    KindRow{"delete_file", "delete", true},
-    KindRow{"list_directory", "read", true},
-    KindRow{"search_files", "search"},
-    KindRow{"grep_files", "search"},
-    KindRow{"run_command", "execute"},
-    KindRow{"git_status", "read"},
-    KindRow{"git_log", "read"},
-    KindRow{"git_diff", "read"},
-    KindRow{"git_show", "read"},
-    KindRow{"read_note", "read"},
-    KindRow{"list_notes", "read"},
-    KindRow{"write_note", "edit"},
-    KindRow{"delete_note", "delete"},
-    KindRow{"search_documents", "search"},
-    KindRow{"list_collections", "read"},
-    KindRow{"collection_info", "read"},
-    KindRow{"graph_query", "search"},
-    KindRow{"graph_path", "search"},
-    KindRow{"graph_explain", "read"},
-    KindRow{"graph_neighbors", "read"},
-    KindRow{"todo_write", "think"},
-    KindRow{"fetch_url", "fetch"},
-    KindRow{"web_search", "fetch"},
-    KindRow{"consult", "think"},
-    KindRow{"delegate", "other"},
-};
-
 [[nodiscard]] nlohmann::json text_block(std::string_view text) {
     return nlohmann::json{{"type", "text"}, {"text", std::string{text}}};
 }
@@ -140,18 +106,17 @@ const EventRule* event_rule(std::string_view type) noexcept {
     return found == kEventRules.end() ? nullptr : &*found;
 }
 
-std::span<const KindRow> tool_kinds() noexcept {
-    return kKinds;
+std::string_view tool_kind(std::span<const agent::ToolDefinition> tools,
+                           std::string_view tool) noexcept {
+    const auto found = std::ranges::find(tools, tool, &agent::ToolDefinition::name);
+    // A definition nobody classified is drawn as `other`, never as nothing.
+    return found == tools.end() || found->kind.empty() ? std::string_view{"other"}
+                                                       : std::string_view{found->kind};
 }
 
-std::string_view tool_kind(std::string_view tool) noexcept {
-    const auto found = std::ranges::find(kKinds, tool, &KindRow::tool);
-    return found == kKinds.end() ? std::string_view{"other"} : found->kind;
-}
-
-bool tool_takes_path(std::string_view tool) noexcept {
-    const auto found = std::ranges::find(kKinds, tool, &KindRow::tool);
-    return found != kKinds.end() && found->path;
+bool tool_takes_path(std::span<const agent::ToolDefinition> tools, std::string_view tool) noexcept {
+    const auto found = std::ranges::find(tools, tool, &agent::ToolDefinition::name);
+    return found != tools.end() && found->target_is_path;
 }
 
 std::string_view stop_reason(std::string_view finish_reason) noexcept {
@@ -207,8 +172,9 @@ nlohmann::json notice_update(std::string_view text) {
     return update;
 }
 
-Translator::Translator(std::filesystem::path cwd, std::filesystem::path home)
-    : cwd_{std::move(cwd)}, home_{std::move(home)} {}
+Translator::Translator(std::filesystem::path cwd, std::vector<agent::ToolDefinition> tools,
+                       std::filesystem::path home)
+    : cwd_{std::move(cwd)}, home_{std::move(home)}, tools_{std::move(tools)} {}
 
 std::filesystem::path Translator::location(std::string_view target) const {
     if (target.empty()) {
@@ -271,10 +237,10 @@ std::string Translator::card_for(const nlohmann::json& event, bool& opened) {
 nlohmann::json Translator::drawn(std::string_view id, const Card& call) const {
     nlohmann::json out{{"toolCallId", std::string{id}},
                        {"title", call.target.empty() ? call.name : call.name + " " + call.target},
-                       {"kind", std::string{tool_kind(call.name)}}};
+                       {"kind", std::string{tool_kind(tools_, call.name)}}};
     // A location only where the target is a path: a note's key, a command or
     // a host is none.
-    if (tool_takes_path(call.name)) {
+    if (tool_takes_path(tools_, call.name)) {
         if (const std::filesystem::path path = location(call.target); !path.empty()) {
             out["locations"] = nlohmann::json::array({{{"path", path.generic_string()}}});
         }
@@ -702,7 +668,8 @@ nlohmann::json listed_sessions(const std::vector<ListedChat>& chats, std::string
     return sessions;
 }
 
-std::vector<nlohmann::json> replay_updates(const std::vector<SavedEntry>& entries) {
+std::vector<nlohmann::json> replay_updates(const std::vector<SavedEntry>& entries,
+                                           std::span<const agent::ToolDefinition> tools) {
     std::vector<nlohmann::json> out;
     for (std::size_t index = 0; index < entries.size(); ++index) {
         const SavedEntry& entry = entries[index];
@@ -729,7 +696,7 @@ std::vector<nlohmann::json> replay_updates(const std::vector<SavedEntry>& entrie
                 {"sessionUpdate", "tool_call"},
                 {"toolCallId", prefix + "tool-" + std::to_string(n + 1)},
                 {"title", tool.summary.empty() ? tool.name : tool.name + " " + tool.summary},
-                {"kind", std::string{tool_kind(tool.name)}},
+                {"kind", std::string{tool_kind(tools, tool.name)}},
                 {"status", "completed"}});
         }
         for (std::size_t n = 0; n < entry.answer.size(); ++n) {

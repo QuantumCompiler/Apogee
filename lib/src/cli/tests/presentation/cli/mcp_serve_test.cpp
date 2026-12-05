@@ -325,7 +325,8 @@ TEST_CASE("a status read reads at its call: a promotion after the server started
     context.config_path = home.config_path().string();
     const std::vector<apogee::mcp::ServedRead> reads = apogee::commands::status_reads(context);
     const auto versions =
-        std::ranges::find(reads, "train_versions", &apogee::mcp::ServedRead::name);
+        std::ranges::find(reads, "train_versions",
+                          [](const apogee::mcp::ServedRead& read) { return read.definition.name; });
     REQUIRE(versions != reads.end());
     const apogee::mcp::ToolCallResult before = versions->answer(nlohmann::json::object());
     CHECK(nlohmann::json::parse(before.text)["data"].empty());
@@ -433,26 +434,26 @@ TEST_CASE("the status reads are named once, in order", "[cli][mcp][serve]") {
     const std::vector<apogee::mcp::ServedRead> reads = apogee::commands::status_reads(context);
     REQUIRE(reads.size() == names.size());
     for (std::size_t i = 0; i < reads.size(); ++i) {
-        CHECK(reads[i].name == names[i]);
-        CHECK(reads[i].input_schema["type"] == "object");
-        CHECK_THAT(reads[i].description, ContainsSubstring("byte for byte"));
+        CHECK(reads[i].definition.name == names[i]);
+        CHECK(nlohmann::json::parse(reads[i].definition.parameters_schema)["type"] == "object");
+        CHECK_THAT(reads[i].definition.description, ContainsSubstring("byte for byte"));
     }
     // The reads that cannot answer without an argument say so in their
     // schema (58b); the rest require nothing.
     for (const apogee::mcp::ServedRead& read : reads) {
-        INFO(read.name);
-        const nlohmann::json required =
-            read.input_schema.value("required", nlohmann::json::array());
-        if (read.name == "graph_stats") {
+        INFO(read.definition.name);
+        const nlohmann::json schema = nlohmann::json::parse(read.definition.parameters_schema);
+        const nlohmann::json required = schema.value("required", nlohmann::json::array());
+        if (read.definition.name == "graph_stats") {
             CHECK(required == nlohmann::json::array({"graph"}));
-        } else if (read.name == "knowledge_info") {
+        } else if (read.definition.name == "knowledge_info") {
             CHECK(required == nlohmann::json::array({"id"}));
-        } else if (read.name == "knowledge_query") {
+        } else if (read.definition.name == "knowledge_query") {
             CHECK(required == nlohmann::json::array({"question"}));
         } else {
             CHECK(required.empty());
         }
-        for (const auto& [key, property] : read.input_schema["properties"].items()) {
+        for (const auto& [key, property] : schema["properties"].items()) {
             INFO(key);
             CHECK_FALSE(property.value("description", std::string{}).empty());
         }
@@ -891,7 +892,8 @@ struct CountedProviders {
 
 [[nodiscard]] const apogee::mcp::ServedRead& read_named(
     const std::vector<apogee::mcp::ServedRead>& reads, std::string_view name) {
-    const auto found = std::ranges::find(reads, name, &apogee::mcp::ServedRead::name);
+    const auto found = std::ranges::find(
+        reads, name, [](const apogee::mcp::ServedRead& read) { return read.definition.name; });
     REQUIRE(found != reads.end());
     return *found;
 }

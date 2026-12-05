@@ -16326,3 +16326,60 @@ The bare listing costs 11.2 ms on this checkout (3,001 files) and 34.4 ms on 100
 - **The darwin suite was not run** (nothing under `lib/src/darwin` or a command word changed).
 - **The e2e addition was not watched fail on the old binary**; the in-process red run stands for it.
 - **Costs.** A JSON promote reads the ledger once more after the save, for `entry`. A promote's next-step hints are not in the document by design, so a front end composes its own commands.
+
+## Milestone AW — One tool definition and device tools
+
+**Goal.** One description of a tool that every door reads (track 60, from the Apple-platforms spike and brainstorm of 2026-11-07): what a tool is, what it may do, what the gate does with it and where it runs, stated once -- so a connected desktop's own tools (60b) and an app's own tools (60c) arrive in the same shape as the native ones, and the CLI alone stays complete with nothing new to reach.
+
+### 2026-12-05 — `one-tool-definition` (backlog item 60a): one definition for every tool
+
+**Why.** Measured 2026-11-07 and re-read on the branch: a tool was described in four shapes and a fifth list -- `agent::Tool` (name, description, schema and the `writes`/`edits`/`outbound` flags), `mcp::ToolInfo` (which dropped every MCP hint but `readOnlyHint`), `mcp serve`'s `ServedTool` (which wrote only `readOnlyHint`, so a served call such as `complete` read as possibly destructive by MCP's default), ACP's `KindRow` side table in `translate.cpp`, and `check`'s hand-kept `kDestructiveTools` array of six names. Each door classified tools on its own, and none could take a tool described by someone else.
+
+**What was built**
+
+- [x] **The definition** (`agent/tool_definition.h/.cpp`, new): `ToolDefinition` -- `name`, `title`, `description`, `parameters_schema` (`input_schema` in JSON), `hints` (`read_only`, `destructive`, `open_world`), `permission` (`read`, `edit`, `write`, `outbound`, `listed`), `kind` (ACP's ten ToolKind words, `tool_kinds()`), `target_is_path`, `runs` (`harness` or `device`) and `origin` (`native`, `mcp`, `served`, `symphony`, `device`, with its `server`). `to_json`/`from_json` (snake_case; unknown fields ignored; text made valid UTF-8; each refusal says why) and `validate` (a name of at most 64 `[A-Za-z0-9_-]`, a schema that is a JSON object, a known kind) -- what 60b will run on a device's offer. Plain data: nothing in it starts a tool or reads a network, a pairing or an account.
+- [x] **The native registry** (`agent/tool`): `struct Tool : ToolDefinition`, the run closures staying on `Tool`; `permission_class` and `gated()` read the flags; `definition_of(tool)` derives the class and, for every tool not imported, the hints (`read_only = !writes`, `destructive = writes`, `open_world = outbound || reaches_hosts`); `ToolRegistry::tool_definitions()` sits beside the IR's `definitions()`, which is unchanged. Each native tool states its kind (and, for the file tools, that its target is a path) where it is made -- the kinds ACP drew before, tool for tool.
+- [x] **`check`'s list** (`tools/toolsets`): `kDestructiveTools` is gone; `destructive_tool_names()` keeps its signature and its six names, read once off the native definitions whose class is `edit` or `write`, in registration order. `register_every_native_tool` and `native_tool_definitions()` build every native tool with inert stubs (nothing is reached).
+- [x] **MCP import** (`mcp/types`, `mcp/registry`): `ToolInfo` keeps `title` and all four hints; `register_into` sets them (MCP's defaults where the server said nothing), kind `other`, origin `mcp` with the server's name. The gate is unchanged: a tool not marked read-only still asks, `destructiveHint: false` alone included.
+- [x] **MCP serve** (`mcp/serve_stdio`, `cli/mcp_serve`): `ServedTool` is a `ToolDefinition`; `ServedRead`/`ServedCall` carry one (`served_definition`). `tools/list` writes `readOnlyHint`, `destructiveHint` and `openWorldHint` from the hints, and `title` when one is set; names, order, descriptions and schemas are unchanged. A served read is `read`, kind `read`; a served call is `listed`, kind `other`, `{false, false, false}` -- so `complete` now says `destructiveHint: false`.
+- [x] **ACP** (`acp/translate`, `acp/session`, `cli/acp_cmd`): the `KindRow` table is retired; `Translator` and `replay_updates` take the session's definitions, and `tool_kind`/`tool_takes_path` read them, `other` for a name none holds. `apogee acp` hands it `native_tool_definitions()`; the `acp` module now links `agent` (`cmake/modules.cmake`).
+- [x] **The machine schema** (`machine/protocol`): `$defs/tool_definition`, built from field specs like every other `$def`; `kMachineSchemaVersion` moves `2026-11-01` → `2026-12-05`. No event carries a definition yet; 60b's offer line is the first.
+- [x] **The mock backend** gains `{{tools:json}}`, the tool definitions as the provider was sent them -- how the byte-identical criterion is held.
+- [x] **Tests.** `tool_definition_test` (new: the JSON round trip, every refusal, `validate`, the derivation table), `tool_test` (the definitions' hash pinned), `toolsets_test` (every native tool's kind, path flag, class and hints as a table; the destructive names and order), `types_test` and `registry_test` (a hinted server's four hints and title; read-only ungated, unmarked and `destructiveHint: false` gated), `serve_stdio_test` and `mcp_serve_test` (the three hints on every listed tool; `complete`'s), `translate_test` (every native tool's kind from its definition; an unknown name `other`), `machine_mode_test` (`$defs/tool_definition`, and every native definition validates against it), `mock_test` (`{{tools:json}}`), `graph_nav_test`; the fake MCP server's `Hinted` personality. Each new case tagged `[60a]`. `mcp_serve_client.py` (`cli.mcp_lifecycle`) checks the new hints; `schema_conformance.py` checks the new `$def`. The chat and execute goldens changed in the schema date only.
+- [x] **Docs.** [tools.md](../../reference/cli/tools.md): the new chapter "One definition for every tool" (the fields, the derivation table, how each maps to the IR, MCP's annotations, ACP's kind and the machine schema). [acp.md](../../reference/cli/acp.md) and [machine-mode.md](../../reference/cli/machine-mode.md): a pointer each, and the schema date. DEVELOPER.md's rows for the changed modules and tests.
+
+**Decisions** (2026-12-05; the ticket's `[default]`s taken as their answers, and the rulings made while building, each recorded for veto):
+
+| Decision | Choice | Why |
+|---|---|---|
+| Inherit or hold | `Tool` inherits `ToolDefinition` *(default taken)* | Every `tool.name` compiles unchanged; the diff is the new fields. |
+| `runs` | `harness` or `device`, never `server` *(default taken)* | Every tool today runs in the process whose loop calls it; nothing needs a server. |
+| The hints | Derived from the flags; an imported tool keeps its server's *(default taken)* | No tool is classified twice. |
+| The classes | `read`, `edit`, `write`, `outbound`, `listed`; `destructiveHint: false` lifts no gate *(default taken)* | The gate reads the class, never a hint. |
+| An imported tool's kind | `other` *(default taken)* | MCP has no kind; guessing would change cards hosts draw. |
+| The JSON form | snake_case; `tools/list` gains `destructiveHint`, `openWorldHint` and `title` where set *(default taken)* | Additive at the MCP edge. |
+| A listing verb | None *(default taken)* | The `$def`, `tools/list` and ACP's cards publish it. |
+| The schema field's name | `parameters_schema` in C++, `input_schema` in JSON (ruling) | Every caller compiles unchanged; JSON says what MCP says. |
+| `open_world` | `outbound || reaches_hosts` (ruling) | `git_log` and `git_diff` can reach a remote; they now say `openWorldHint: true`, a hint only -- they stay ungated. |
+| Served reads and calls | Classified where `grown` builds them: a read `read`/kind `read`, a call `listed`/kind `other` (ruling) | One place for a served tool's definition. |
+| An MCP title | `annotations.title` or the top-level `title`, the top-level one preferred (ruling) | MCP has both; the newer spelling wins. |
+| `check`'s order | Registration order (`names_as_added`) (ruling) | `check`'s rows print as before. |
+| Where ACP's definitions come from | `acp_cmd` hands every native definition to the session; `Translator` requires them; `acp` links `agent` (ruling) | Presentation reading Business, the map's direction. |
+| The capability document's `read_only` | Left on the flags (ruling) | Switching it to definitions would have moved an imported tool's bytes. |
+| A non-object schema in `tools/list` | Written as `{"type":"object"}` (ruling) | MCP requires an object; native schemas all are. |
+| The schema version | `2026-12-05`; goldens changed in the date only (ruling) | A new `$def` is a new version. |
+| The milestone | Track 60 named none; **Milestone AW** opened, after 65a's AV (ruling) | The house pattern. |
+| Claude Code's live pass | Skipped (ruling) | Optional; running a vendor CLI is outside the build's rules. |
+
+**Verified.**
+- **Red first.** The new tests did not compile before the types existed; with `read_file`'s kind removed the toolsets `[60a]` case failed (2 assertions); with `$defs/tool_definition` removed the schema case failed its `REQUIRE`; then all passed.
+- **Targeted**: `apogee_tests` from an empty cwd under `env -i` -- `[60a],[tools],[agent]` 272 cases, 12,891 assertions; the MCP, ACP, tool, mock and `[60a]` tags 482 cases, 15,998 assertions, one skipped as before; `[schema],[machine],[60a]` 152 cases, 3,031 assertions; `[chat],[execute],[acp]` 332 cases, 12,636 assertions -- all green. ctest `harness.layering`, `harness.layer_context`, `cli.mcp_lifecycle`, `cli.acp_conformance` and `cli.machine_schema_conformance` passed.
+- **On the real binary** (the build tree's `apogee`, `env -i`, a scratch `APOGEE_HOME`, `APOGEE_NO_UPDATE_CHECK=1`, stdin `/dev/null`), against baselines taken from the same build before the change: `mcp serve`'s `tools/list` gave the same 29 tools (22 when the ticket was written; v0.2.2's and v0.2.3's reads since) in the same order with the same names, descriptions, schemas and `readOnlyHint`, differing only by the added `destructiveHint` and `openWorldHint`; `complete` read `readOnlyHint: false, destructiveHint: false`. A hermetic `chat --tools` turn on the mock backend sent byte-identical tool definitions before and after (`{{tools:json}}`), with no network, pairing or server touched.
+- **The gate**, `lib/scripts/cicd.sh --app cli --test`: exit 0, **5,233 ctest cases**, 100% passed in 845 s, four skipped as before (the two `[powershell]` cases, no `pdftotext`, the extended-attribute guard).
+- **Scans.** `clang-format` (Homebrew LLVM 22) over every changed C++ file. **MinGW GCC** `-fsyntax-only -Wall -Wextra -Wmissing-field-initializers` with the windows-x64 compile database's flags over every changed `.cpp`, sources and tests (the new test with a sibling's flags; the ACP files with `-I source/business` added, the stale database predating the `agent` link): no error, no warning. No `_WIN32` path was touched.
+
+**Not verified, and costs.**
+- **CI has not run**, so neither Linux nor Windows has built it; Windows was syntax-checked only. `make pr-ci` was not run.
+- **Claude Code's live pass** (a registered `apogee-dev mcp serve` listing the new hints) was skipped; the bytes were checked over the real binary's stdio instead.
+- **An ACP host was not driven**; the cards' kinds are held by `translate_test` and `cli.acp_conformance`.
+- **Costs.** Every `tools/list` entry gains two annotation keys; `git_log` and `git_diff` now say `openWorldHint: true`. The machine schema's version moves, so a reader pinned to `2026-11-01` sees the new date.

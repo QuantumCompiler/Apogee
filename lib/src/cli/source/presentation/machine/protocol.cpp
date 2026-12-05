@@ -749,6 +749,77 @@ constexpr std::array<FieldSpec, 3> kCapProblem{{
     {"message", "string", true, "What happened, never why (a reason may carry a path).", {}, {}},
 }};
 
+// --- the tool definition (60a) --------------------------------------------------
+//
+// One tool, described: `agent::to_json`'s form, `$defs/tool_definition`. No
+// event carries one yet; a device's offer (60b) is the first.
+
+constexpr std::array<FieldSpec, 3> kToolHints{{
+    {"read_only", "boolean", true, "It changes nothing.", {}, {}},
+    {"destructive",
+     "boolean",
+     true,
+     "It may change or delete what is there (meaningful when not read-only).",
+     {},
+     {}},
+    {"open_world", "boolean", true, "It reaches beyond the machine: a website, a service.", {}, {}},
+}};
+
+constexpr std::array<FieldSpec, 2> kToolOrigin{{
+    {"kind",
+     "string",
+     true,
+     "native, mcp, served, symphony or device -- a string that may grow.",
+     {},
+     {}},
+    {"server",
+     "string",
+     false,
+     "The MCP server or device it came from; absent for any other origin.",
+     {},
+     {}},
+}};
+
+constexpr std::array<FieldSpec, 10> kToolDefinition{{
+    {"name", "string", true, "The tool's name, as a model calls it.", {}, {}},
+    {"title", "string", false, "A human title; absent when none was given.", {}, {}},
+    {"description", "string", true, "What it does, as a model is shown it.", {}, {}},
+    {"input_schema", "object", true, "Its arguments' JSON Schema.", {}, {}},
+    {"hints",
+     "object",
+     true,
+     "What it says of itself, MCP's hints by Apogee's names: never trusted for safety.",
+     kToolHints,
+     {}},
+    {"permission",
+     "string",
+     true,
+     "What the gate does with a call: read (never asks), edit (accept-edits runs it), write, "
+     "outbound (asked per host) or listed (allowed where the config lists it) -- may grow.",
+     {},
+     {}},
+    {"kind",
+     "string",
+     true,
+     "ACP's ToolKind word: read, edit, delete, move, search, execute, think, fetch, "
+     "switch_mode or other -- may grow.",
+     {},
+     {}},
+    {"target_is_path",
+     "boolean",
+     true,
+     "The target it names is a path, drawn as the call's location.",
+     {},
+     {}},
+    {"runs",
+     "string",
+     true,
+     "harness (the process whose loop calls it) or device (a connected device) -- may grow.",
+     {},
+     {}},
+    {"origin", "object", true, "Where the definition came from.", kToolOrigin, {}},
+}};
+
 constexpr std::array<FieldSpec, 14> kCapabilityDocument{{
     {"object", "string", true, "Always capabilities.", {}, {}},
     {"protocol_version", "integer", true, "The machine protocol's version.", {}, {}},
@@ -1060,6 +1131,10 @@ std::span<const FieldSpec> capability_document_fields() noexcept {
     return kCapabilityDocument;
 }
 
+std::span<const FieldSpec> tool_definition_fields() noexcept {
+    return kToolDefinition;
+}
+
 std::span<const std::string_view> machine_event_types() noexcept {
     return kOutboundTypes;
 }
@@ -1110,6 +1185,13 @@ nlohmann::json machine_schema() {
         "list is present ([] when empty); what a scope does not name is absent, never denied.";
     capabilities["properties"]["object"] = nlohmann::json{{"const", "capabilities"}};
     defs["capability_document"] = std::move(capabilities);
+    // One tool, described (60a): what every surface reads, and what a
+    // device's offer will carry (60b).
+    nlohmann::json tool = object_of(kToolDefinition);
+    tool["description"] =
+        "One tool, described once: what it is, what it may do, what the gate does with it and "
+        "where it runs (tools.md, One definition for every tool). No event carries one yet.";
+    defs["tool_definition"] = std::move(tool);
     schema["$defs"] = std::move(defs);
     schema["$ref"] = "#/$defs/outbound";
     return schema;

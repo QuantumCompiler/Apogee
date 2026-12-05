@@ -28,6 +28,7 @@
 #include <utility>
 #include <vector>
 
+#include "agent/tool_definition.h"
 #include "agentloop/embed_func.h"
 #include "agentloop/loop.h"
 #include "agentloop/recall.h"
@@ -56,6 +57,7 @@
 #include "tasks/ledger.h"
 #include "tasks/task.h"
 #include "tasks/view.h"
+#include "tools/toolsets.h"
 #include "transport/jsonl_framer.h"
 
 /// Machine mode: the JSONL protocol a GUI drives Apogee over.
@@ -2360,6 +2362,59 @@ TEST_CASE("a served session says queued, and announces it; a standalone one anno
             declared.fields,
             [&key](const apogee::commands::FieldSpec& field) { return field.name == key; }));
     }
+}
+
+TEST_CASE("the tool definition has its definition in the schema, and every native tool's validates",
+          "[commands][machine][schema][60a]") {
+    const nlohmann::json schema = apogee::commands::machine_schema();
+    // The date moved with the vocabulary's growth: 59h's was 2026-11-30.
+    CHECK(std::string{apogee::commands::kMachineSchemaVersion} >= "2026-12-05");
+    CHECK(schema.at("x-apogee").at("schema") ==
+          std::string{apogee::commands::kMachineSchemaVersion});
+    REQUIRE(schema.at("$defs").contains("tool_definition"));
+    const nlohmann::json& def = schema.at("$defs").at("tool_definition");
+    CHECK(def.at("additionalProperties") == true);
+    for (const char* key : {"name", "description", "input_schema", "hints", "permission", "kind",
+                            "target_is_path", "runs", "origin"}) {
+        INFO(key);
+        CHECK(def.at("properties").contains(key));
+        CHECK(std::ranges::find(def.at("required"), key) != def.at("required").end());
+    }
+    CHECK(def.at("properties").contains("title"));
+    CHECK(std::ranges::find(def.at("required"), "title") == def.at("required").end());
+    // A value that may grow is a string, never a closed enum.
+    CHECK_FALSE(def.at("properties").at("kind").contains("enum"));
+    CHECK_FALSE(def.at("properties").at("permission").contains("enum"));
+
+    // Every native tool's definition validates against it (60a), and so does
+    // an imported one's and a device's, with a field from a later build.
+    const std::vector<apogee::agent::ToolDefinition> native =
+        apogee::tools::native_tool_definitions();
+    REQUIRE_FALSE(native.empty());
+    for (const apogee::agent::ToolDefinition& definition : native) {
+        INFO(definition.name);
+        CHECK(apogee::testing::schema_violations(schema, "tool_definition",
+                                                 apogee::agent::to_json(definition))
+                  .empty());
+    }
+    apogee::agent::ToolDefinition device;
+    device.name = "read_file";
+    device.title = "Read a file on studio-mac";
+    device.kind = "read";
+    device.runs = apogee::agent::ToolRuns::Device;
+    device.origin = {.kind = apogee::agent::ToolOriginKind::Device, .server = "studio-mac"};
+    nlohmann::json later = apogee::agent::to_json(device);
+    later["a_later_key"] = 1;
+    CHECK(apogee::testing::schema_violations(schema, "tool_definition", later).empty());
+    nlohmann::json broken = later;
+    broken["hints"]["read_only"] = "yes";
+    CHECK_FALSE(apogee::testing::schema_violations(schema, "tool_definition", broken).empty());
+    broken = later;
+    broken.erase("name");
+    CHECK_FALSE(apogee::testing::schema_violations(schema, "tool_definition", broken).empty());
+    broken = later;
+    broken["input_schema"] = "not an object";
+    CHECK_FALSE(apogee::testing::schema_violations(schema, "tool_definition", broken).empty());
 }
 
 TEST_CASE("the capability document has its definition in the schema, under a moved date (59g)",

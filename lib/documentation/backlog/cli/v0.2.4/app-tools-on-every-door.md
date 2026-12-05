@@ -4,12 +4,12 @@
 |---|---|
 | **Type** | ✨ Feature |
 | **Project** | CLI |
-| **Status** | 🔒 Blocked (60a) |
+| **Status** | 🟢 Ready |
 | **Fix version** | v0.2.4 |
 | **Component** | Client tools: the agent loop's hand-back, the machine protocol (`machine/`) and the OpenAI door (`httpserver/`) |
 | **Labels** | `client-tools` `apps-as-clients` `openai-compat` `machine-mode` |
 | **Epic** | Track 60 · one tool definition and device tools |
-| **Blocked by** | [60a](one-tool-definition.md) |
+| **Blocked by** | — |
 | **Blocks** | [60d](building-an-app-on-apogee.md) |
 | **Reporter** | The apps-as-clients spike (2026-11-14), from the user's goal that other apps use Apogee as their AI back end |
 | **Created** | 2026-11-14 |
@@ -18,7 +18,7 @@
 
 ## Summary
 
-A client app cannot offer Apogee tools it implements itself: the OpenAI door refuses `tools`, Apogee's protocol has no line for them, and a model that calls one is answered by the server's own registry. This item lets an app declare its own tools in [60a](one-tool-definition.md)'s one definition on both doors (a `tools` line on stdio and over [59b](../../../assistant/cli/MILESTONES.md#2026-11-29--machine-mode-over-the-network-backlog-item-59b-one-protocol-two-transports), and standard OpenAI function-calling), held to the app's [59f](../../../assistant/cli/MILESTONES.md#2026-11-30--paired-apps-with-scopes-backlog-item-59f-an-app-pairs-like-a-device-and-is-held-to-the-scope-the-person-approves) scope, and **never run by the server**.
+A client app cannot offer Apogee tools it implements itself: the OpenAI door refuses `tools`, Apogee's protocol has no line for them, and a model that calls one is answered by the server's own registry. This item lets an app declare its own tools in [60a](../../../assistant/cli/MILESTONES.md#2026-12-05--one-tool-definition-backlog-item-60a-one-definition-for-every-tool)'s one definition on both doors (a `tools` line on stdio and over [59b](../../../assistant/cli/MILESTONES.md#2026-11-29--machine-mode-over-the-network-backlog-item-59b-one-protocol-two-transports), and standard OpenAI function-calling), held to the app's [59f](../../../assistant/cli/MILESTONES.md#2026-11-30--paired-apps-with-scopes-backlog-item-59f-an-app-pairs-like-a-device-and-is-held-to-the-scope-the-person-approves) scope, and **never run by the server**.
 
 ## Description
 
@@ -32,7 +32,7 @@ A client app cannot offer Apogee tools it implements itself: the OpenAI door ref
 
 The user's goal, 2026-11-14: other apps use Apogee as their AI back end, Taylor'd Portfolio (the user's job hunter) first, and they use the full harness, not just model calls. An app has things only it can do: search its own job store, read a posting it saved, look up the person's profile. Today a model working for that app cannot ask the app to do any of them.
 
-This item lets a client app declare **tools it implements itself**, in [60a](one-tool-definition.md)'s one definition, on both of Apogee's doors. On Apogee's own protocol (a declare line on stdio, and on [59b](../../../assistant/cli/MILESTONES.md#2026-11-29--machine-mode-over-the-network-backlog-item-59b-one-protocol-two-transports)'s paired connection), the agent loop calls them by name and the app answers each call. On the OpenAI-compatible door, they work the standard way: the request carries `tools`, the response carries `tool_calls`, the app sends the results back, and the turn continues. Every call is held to the app's scope ([59f](../../../assistant/cli/MILESTONES.md#2026-11-30--paired-apps-with-scopes-backlog-item-59f-an-app-pairs-like-a-device-and-is-held-to-the-scope-the-person-approves)) and to the app's own consent. **A client tool is never run by the server.** A task ([59e](../../../assistant/cli/MILESTONES.md#2026-11-30--tasks-outlive-the-connection-backlog-item-59e-a-task-runs-on-the-server-whatever-becomes-of-the-connection)) can use a connected app's tools while the app stays connected.
+This item lets a client app declare **tools it implements itself**, in [60a](../../../assistant/cli/MILESTONES.md#2026-12-05--one-tool-definition-backlog-item-60a-one-definition-for-every-tool)'s one definition, on both of Apogee's doors. On Apogee's own protocol (a declare line on stdio, and on [59b](../../../assistant/cli/MILESTONES.md#2026-11-29--machine-mode-over-the-network-backlog-item-59b-one-protocol-two-transports)'s paired connection), the agent loop calls them by name and the app answers each call. On the OpenAI-compatible door, they work the standard way: the request carries `tools`, the response carries `tool_calls`, the app sends the results back, and the turn continues. Every call is held to the app's scope ([59f](../../../assistant/cli/MILESTONES.md#2026-11-30--paired-apps-with-scopes-backlog-item-59f-an-app-pairs-like-a-device-and-is-held-to-the-scope-the-person-approves)) and to the app's own consent. **A client tool is never run by the server.** A task ([59e](../../../assistant/cli/MILESTONES.md#2026-11-30--tasks-outlive-the-connection-backlog-item-59e-a-task-runs-on-the-server-whatever-becomes-of-the-connection)) can use a connected app's tools while the app stays connected.
 
 This is not [60b](device-tools.md): device tools are the CLI's **own** toolsets (files, shell, git), run by the CLI's own code on a desktop (`apogee __device-tools`). A client tool is the app's code, which Apogee never sees.
 
@@ -99,7 +99,7 @@ Code paths under `lib/src/cli/source/`; test paths (`tests/…`) under `lib/src/
 
 **Reference.**
 - Siblings:
-  - [60a](one-tool-definition.md), the definition an app declares in. Its scope note leaves serve's refusal of client tools as it is; this item is where that changes.
+  - [60a](../../../assistant/cli/MILESTONES.md#2026-12-05--one-tool-definition-backlog-item-60a-one-definition-for-every-tool), the definition an app declares in. Its scope note leaves serve's refusal of client tools as it is; this item is where that changes.
   - [60b](device-tools.md), the CLI's own toolsets offered by a device, which shares the lines and the remote adapter. The difference is who runs the code and whose gate decides.
   - [59b](../../../assistant/cli/MILESTONES.md#2026-11-29--machine-mode-over-the-network-backlog-item-59b-one-protocol-two-transports), the connection and its liveness.
   - [59c](../../../assistant/cli/MILESTONES.md#2026-11-29--many-sessions-at-once-backlog-item-59c-the-server-runs-many-sessions-at-once), the lanes. A hand-back ends the request, so no lane is held while the app works.
@@ -198,7 +198,7 @@ Guardrails:
 
 ## Links
 
-- **Blocked by:** [60a](one-tool-definition.md) (59b shipped 2026-11-29, [Milestone AU](../../../assistant/cli/MILESTONES.md#2026-11-29--machine-mode-over-the-network-backlog-item-59b-one-protocol-two-transports); 59f shipped 2026-11-30, [Milestone AU](../../../assistant/cli/MILESTONES.md#2026-11-30--paired-apps-with-scopes-backlog-item-59f-an-app-pairs-like-a-device-and-is-held-to-the-scope-the-person-approves)) · **Blocks:** [60d](building-an-app-on-apogee.md)
+- **Blocked by:** — (60a shipped 2026-12-05, [Milestone AW](../../../assistant/cli/MILESTONES.md#2026-12-05--one-tool-definition-backlog-item-60a-one-definition-for-every-tool); 59b shipped 2026-11-29, [Milestone AU](../../../assistant/cli/MILESTONES.md#2026-11-29--machine-mode-over-the-network-backlog-item-59b-one-protocol-two-transports); 59f shipped 2026-11-30, [Milestone AU](../../../assistant/cli/MILESTONES.md#2026-11-30--paired-apps-with-scopes-backlog-item-59f-an-app-pairs-like-a-device-and-is-held-to-the-scope-the-person-approves)) · **Blocks:** [60d](building-an-app-on-apogee.md)
 - **Sibling:** [60b](device-tools.md) (shares the lines and the remote adapter; not gated either way, whichever builds first lays them down)
 - **Relates to:** [59c](../../../assistant/cli/MILESTONES.md#2026-11-29--many-sessions-at-once-backlog-item-59c-the-server-runs-many-sessions-at-once), [59e](../../../assistant/cli/MILESTONES.md#2026-11-30--tasks-outlive-the-connection-backlog-item-59e-a-task-runs-on-the-server-whatever-becomes-of-the-connection), [59g](../../../assistant/cli/MILESTONES.md#2026-11-30--capability-discovery-backlog-item-59g-an-app-asks-once-what-its-scope-lets-it-use), [59h](../../../assistant/cli/MILESTONES.md#2026-11-30--structured-output-on-every-door-backlog-item-59h-every-door-holds-an-answer-to-a-schema-and-refuses-one-it-cannot), [maintaining-the-app-integration.md](maintaining-the-app-integration.md), darwin [7d](../../darwin/v0.2.4/apogeekit-swift-package.md), darwin [7b](../../darwin/macos/v0.2.4/mac-offers-its-files-and-shell.md), 56b, 57a, 26g, [ADR 0001](../../../adrs/cli/layer-enforcement.md), [ADR 0002](../../../adrs/cli/mode-parity.md), [ADR 0006](../../../adrs/cli/backwards-compatibility.md), [ADR 0008](../../../adrs/cli/module-map.md)
 - **Reverses:** serve's recorded refusal of client tools ([http-api.md](../../../reference/cli/http-api.md) → What this server does not do); revises 59e's recorded default for an app's own tools only

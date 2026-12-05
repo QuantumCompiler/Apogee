@@ -49,6 +49,10 @@ void register_notes_tools(agent::ToolRegistry& registry, const std::filesystem::
     };
 
     agent::Tool write;
+
+    // Its ACP kind (60a).
+
+    write.kind = "edit";
     write.name = "write_note";
     write.description =
         "Save a note under a key, replacing any note with that key. Notes persist across "
@@ -89,6 +93,10 @@ void register_notes_tools(agent::ToolRegistry& registry, const std::filesystem::
     registry.add(write);
 
     agent::Tool read;
+
+    // Its ACP kind (60a).
+
+    read.kind = "read";
     read.name = "read_note";
     read.description = "Read a saved note by key.";
     read.parameters_schema = key_schema;
@@ -117,6 +125,10 @@ void register_notes_tools(agent::ToolRegistry& registry, const std::filesystem::
     registry.add(read);
 
     agent::Tool list;
+
+    // Its ACP kind (60a).
+
+    list.kind = "read";
     list.name = "list_notes";
     list.description = "List every saved note with its size.";
     list.parameters_schema = R"({"type":"object","properties":{}})";
@@ -148,6 +160,10 @@ void register_notes_tools(agent::ToolRegistry& registry, const std::filesystem::
     registry.add(list);
 
     agent::Tool remove;
+
+    // Its ACP kind (60a).
+
+    remove.kind = "delete";
     remove.name = "delete_note";
     remove.description =
         "Delete a saved note by key. This operation requires the user's permission.";

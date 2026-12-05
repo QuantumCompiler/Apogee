@@ -69,9 +69,17 @@ struct ToolInfo {
     std::string name;
     std::string description;
     nlohmann::json input_schema;
+    /// Its title (60a): MCP's top-level `title` (2025-06-18), else
+    /// `annotations.title` (2025-03-26); empty when it sent neither.
+    std::string title{};
     /// `annotations.readOnlyHint`, when the server sent one. Absent means
     /// unknown -- and unknown is treated as destructive by the gate.
     std::optional<bool> read_only_hint;
+    /// MCP's other three hints (60a), each when the server sent a boolean:
+    /// kept for the definition, never read by the gate.
+    std::optional<bool> destructive_hint{};
+    std::optional<bool> idempotent_hint{};
+    std::optional<bool> open_world_hint{};
 };
 
 /// What `tools/call` returned: the text blocks joined, and whether the server

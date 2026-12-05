@@ -52,6 +52,8 @@ agent::Tool make_consult_tool(std::shared_ptr<agentloop::MemberCalls> calls,
                               const std::vector<agentloop::ConsultableMember>& offered,
                               const harness::ConsultLimits& limits) {
     agent::Tool tool;
+    // Its ACP kind (60a).
+    tool.kind = "think";
     tool.name = std::string{kConsultToolName};
     tool.description = consult_description(offered, limits);
     nlohmann::json roles = nlohmann::json::array();

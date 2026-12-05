@@ -100,6 +100,16 @@ std::string expand_mock_text(std::string_view text, const harness::ChatRequest& 
         }
         replace_all(out, "{{tool_names}}", names);
     }
+    // Every definition as sent (60a): what a model is shown, byte for byte.
+    if (out.find("{{tools:json}}") != std::string::npos) {
+        nlohmann::json tools = nlohmann::json::array();
+        for (const harness::Tool& tool : request.tools) {
+            tools.push_back({{"name", tool.name},
+                             {"description", tool.description},
+                             {"parameters_schema", tool.parameters_schema}});
+        }
+        replace_all(out, "{{tools:json}}", tools.dump());
+    }
     // The `:json` variants expand to a JSON string literal, quotes included,
     // so a scripted JSON answer can carry a tool result verbatim.
     replace_all(out, "{{last_tool_result:json}}", nlohmann::json(last_tool_result).dump());

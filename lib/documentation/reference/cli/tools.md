@@ -472,7 +472,12 @@ under the knowledge profile, [below](#a-lighter-set-for-a-coding-host---profile-
 same.
 
 **What it serves.** Two kinds of tool, every one read-only
-(`readOnlyHint: true`), and the calls you switch on yourself. Nothing asks a
+(`readOnlyHint: true`), and the calls you switch on yourself. Since 60a
+(2026-12-05) every entry's `annotations` also carry `destructiveHint` (false
+for everything served, the calls included) and `openWorldHint` (true only for
+`git_log` and `git_diff`, whose review fetch may reach a host), each read off
+the tool's [one definition](#one-definition-for-every-tool) -- so a host never
+falls back on MCP's default, which reads a missing `destructiveHint` as true. Nothing asks a
 question, since a server has nobody to ask, and nothing writes but the
 refreshes your config lists, each over what Apogee already records
 ([*Refreshing what you list*](#refreshing-what-you-list-graph_update-and-collection_refresh),
@@ -829,6 +834,70 @@ is never served. Neither the admin plane's graph routes nor its collection
 routes write or show a listing: a `PUT /v1/admin/graphs/{id}` replaces an
 entry whole and so takes its listing back, as `config add-graph --force`
 does.
+
+## One definition for every tool
+
+*Since 60a (2026-12-05).* Every tool Apogee offers -- a native one, one
+imported from an MCP server, a read or call `mcp serve` serves, a symphony
+played as a tool -- is described by one definition, `agent::ToolDefinition`
+(`business/agent/tool_definition.h`). It says what the tool is, what it may
+do, what the permission gate does with it, and where it runs. The native
+registry, MCP import, `mcp serve`, `acp` and the machine schema all read it;
+none keeps a table of its own. No tool was renamed, and what a model is shown
+-- the name, the description and the argument schema, and so
+`definition_hash` -- did not change.
+
+**The fields**, and their JSON form (snake_case, as the machine protocol
+spells it; `$defs/tool_definition` in `apogee __machine-schema`):
+
+| Field | JSON | What it is |
+|---|---|---|
+| name | `name` | What a model calls it |
+| title | `title` | A human title (an MCP server's); absent when none was given |
+| description | `description` | What a model is shown |
+| input schema | `input_schema` | The arguments' JSON Schema, an object |
+| hints | `hints.read_only`, `hints.destructive`, `hints.open_world` | What it says of itself: changes nothing; may change or delete what is there; reaches beyond the machine. Hints, never trusted for safety |
+| permission class | `permission` | What the gate does: `read` (never asks), `edit` (accept-edits runs it), `write` (any other writer), `outbound` (asked per host), `listed` (a served call: allowed only where the config lists it, never prompted) |
+| ACP kind | `kind` | ACP's ToolKind word: `read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode` or `other` |
+| path target | `target_is_path` | The target it names is a path, drawn as the call's location |
+| where it runs | `runs` | `harness` -- the process whose loop calls it: the CLI itself when it runs alone, `serve`, `acp` -- or `device`, a connected desktop's (60b). Every tool today runs in the harness |
+| origin | `origin.kind`, `origin.server` | `native`, `mcp` (with its server), `served`, `symphony` or `device` |
+
+A definition has no field for how to start a tool: an MCP server's command,
+arguments and environment, and a backend with its key, stay in the config,
+so serving a definition or sending one anywhere cannot leak them. Building
+one reads no network, no pairing and no account.
+
+**How the class and hints are derived.** A native tool states its kind (and
+whether its target is a path) where it is made, and the flags the gate has
+always read; the class and hints are read off those flags, so no tool is
+classified twice:
+
+| The tool | Class | `read_only` | `destructive` | `open_world` |
+|---|---|---|---|---|
+| reads (no flag) | `read` | true | false | false |
+| reaches a host while it runs (`git_log`, `git_diff`'s review fetch) | `read` | true | false | true |
+| edits a file or a note (`write_file`, `edit_file`, `delete_file`, `write_note`, `delete_note`) | `edit` | false | true | false |
+| any other writer (`run_command`) | `write` | false | true | false |
+| sends data off the machine (`fetch_url`, `web_search`) | `outbound` | true | false | true |
+| an imported MCP tool its server marks `readOnlyHint: true` | `read` | as its server said | | |
+| any other imported MCP tool -- unmarked, `readOnlyHint: false`, or `destructiveHint: false` alone | `write` | as its server said, MCP's defaults where it said nothing (`false`, `true`, `true`) | | |
+| a read `mcp serve` serves | `read` | true | false | false |
+| a call `mcp serve` serves (`complete`, `graph_update`, `collection_refresh`) | `listed` | false | false | false |
+
+A level in `permissions:` still binds an imported tool whatever its hints say
+(57o), and its class with it. `check`'s `permissions.<tool>` rows are the
+native definitions whose class is `edit` or `write`.
+
+**Where each field goes.**
+
+| Surface | What it reads |
+|---|---|
+| The model (every provider) | `name`, `description`, `input_schema` -- the IR, unchanged |
+| `mcp serve`'s `tools/list` | `name`, `description`, `inputSchema`, and `annotations`: `readOnlyHint`, `destructiveHint`, `openWorldHint` from the hints, `title` when one is set |
+| MCP import | the server's `title` and its four hints (`idempotentHint` kept on the import, never on the definition: no rule reads it); the kind `other` (MCP has no kind) |
+| `apogee acp`'s cards | `kind` and `target_is_path`; a name no definition holds -- an imported tool, a symphony, a replayed call to a tool no longer offered -- is `other` |
+| The machine schema | the whole definition, `$defs/tool_definition`; no event carries one yet -- a device's offer (60b) will be the first |
 
 ## Running code: the code-execution server
 

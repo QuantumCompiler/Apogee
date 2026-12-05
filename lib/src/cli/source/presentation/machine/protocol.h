@@ -44,7 +44,7 @@ inline constexpr int kMachineProtocolVersion = 1;
 /// tell two builds' streams apart without diffing them. Unlike
 /// `protocol_version` it says nothing about compatibility: every growth is
 /// additive under the stability promise.
-inline constexpr std::string_view kMachineSchemaVersion = "2026-11-30";
+inline constexpr std::string_view kMachineSchemaVersion = "2026-12-05";
 
 struct FieldSpec;
 
@@ -145,6 +145,10 @@ struct LineSpec {
 /// stream, so it is `$defs/capability_document` and neither direction's.
 /// Every list is required (`[]` when empty) and every entry an open object.
 [[nodiscard]] std::span<const FieldSpec> capability_document_fields() noexcept;
+
+/// A tool definition's fields (60a, `agent::to_json`): `$defs/tool_definition`.
+/// No event carries one yet; a device's offer (60b) is the first.
+[[nodiscard]] std::span<const FieldSpec> tool_definition_fields() noexcept;
 
 /// The declaration as a JSON Schema (draft 2020-12): the root validates one
 /// line the child writes -- or, on the network transport (59b), the relay --

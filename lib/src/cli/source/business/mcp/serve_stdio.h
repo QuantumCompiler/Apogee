@@ -20,12 +20,17 @@
 /// gets no reply, and an unknown method with an id gets `-32601`.
 namespace apogee::mcp {
 
-struct ServedTool {
-    std::string name;
-    std::string description;
-    nlohmann::json input_schema;
-    bool read_only = true;
-};
+/// A served tool is a tool definition (60a): `tools/list` writes its name,
+/// description and schema, its `title` when it has one, and MCP's
+/// `readOnlyHint`, `destructiveHint` and `openWorldHint` from its hints.
+using ServedTool = agent::ToolDefinition;
+
+/// A definition for a read or call served beside a registry's tools, from
+/// what its declaration says: its name, its description and its arguments'
+/// schema (`{"type":"object"}` when that is not an object). `with_reads` and
+/// `with_calls` give it the rest -- origin `served`, its class and hints.
+[[nodiscard]] agent::ToolDefinition served_definition(std::string name, std::string description,
+                                                      const nlohmann::json& input_schema);
 
 using Dispatch = std::function<ToolCallResult(std::string_view name, const nlohmann::json& args)>;
 
@@ -56,9 +61,8 @@ int serve_stdio(std::istream& in, std::ostream& out, std::string_view server_nam
 /// `apogee mcp serve` serves Apogee's status reads with no rendering of its
 /// own: each `answer` calls the function its command prints from.
 struct ServedRead {
-    std::string name;
-    std::string description;
-    nlohmann::json input_schema;
+    /// What it is, declared once (`served_definition`).
+    agent::ToolDefinition definition;
     std::function<ToolCallResult(const nlohmann::json& args)> answer;
 };
 
@@ -69,7 +73,9 @@ struct ServedSet {
 };
 
 /// `tools` and `dispatch`, grown by `reads` (54a): each read listed after the
-/// tools, in order, marked read-only, and called by its own name -- its text
+/// tools, in order, defined as a read (60a: origin `served`, class `read`,
+/// kind `read`, read-only, neither destructive nor open-world), and called
+/// by its own name -- its text
 /// mended to UTF-8 where it enters, and an exception it throws said as an
 /// error result, never the server's end. Every other name goes to `dispatch`.
 /// Tools are only ever added, never shadowed: a read named like a served
@@ -84,7 +90,10 @@ struct ServedSet {
 using ServedCall = ServedRead;
 
 /// `set` grown by `calls` (54b) as `with_reads` grows a set: each call listed
-/// after what `set` lists, in order, marked as not read-only, called by its
+/// after what `set` lists, in order, defined as a listed call (60a: origin
+/// `served`, class `listed`, kind `other`, and `read_only: false,
+/// destructive: false, open_world: false` -- a bounded local model call or a
+/// rebuild of the person's own material, never a destructive one), called by its
 /// own name, its text mended to UTF-8 and an exception said as an error
 /// result. A call named like anything `set` lists, or like another call,
 /// throws `std::invalid_argument`.

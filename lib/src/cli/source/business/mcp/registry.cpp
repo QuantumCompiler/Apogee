@@ -102,6 +102,17 @@ void Registry::register_into(agent::ToolRegistry& registry,
             tool.description =
                 info.description.empty() ? "(" + server + ") " + info.name : info.description;
             tool.parameters_schema = info.input_schema.dump();
+            // The definition (60a): what its server said of it, MCP's own
+            // defaults where it said nothing -- a hint, never the gate's
+            // reading, which is `writes` below.
+            tool.title = info.title;
+            tool.hints = agent::ToolHints{.read_only = info.read_only_hint.value_or(false),
+                                          .destructive = info.destructive_hint.value_or(true),
+                                          .open_world = info.open_world_hint.value_or(true)};
+            // MCP has no kind; guessing one from a hint would change cards
+            // ACP hosts already draw.
+            tool.kind = "other";
+            tool.origin = agent::ToolOrigin{.kind = agent::ToolOriginKind::Mcp, .server = server};
             // A `deny` or `ask` the person set outranks the server's hint
             // (57o): the tool is gated, and the checker decides it by that
             // level.

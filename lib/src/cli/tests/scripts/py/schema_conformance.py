@@ -164,6 +164,29 @@ def main():
                     failures.append("the schema accepts a result with no text")
                 if ok({"type": "answer_delta", "text": 7}):
                     failures.append("the schema accepts an answer_delta whose text is a number")
+                # One tool, described (60a): a definition validates against
+                # its $def, a later field included, and one with no name or
+                # a schema that is no object does not.
+                definition = defs.get("tool_definition")
+                if definition is None:
+                    failures.append("the schema has no $defs/tool_definition")
+                else:
+                    tool = Draft202012Validator({**schema, "$ref": "#/$defs/tool_definition"})
+                    sample = {"name": "read_file", "description": "Reads a file.",
+                              "input_schema": {"type": "object"},
+                              "hints": {"read_only": True, "destructive": False,
+                                        "open_world": False},
+                              "permission": "read", "kind": "read", "target_is_path": True,
+                              "runs": "harness", "origin": {"kind": "native"},
+                              "from_a_later_build": 1}
+                    if list(tool.iter_errors(sample)):
+                        failures.append("the schema rejects a native tool's definition")
+                    if not list(tool.iter_errors({k: v for k, v in sample.items()
+                                                  if k != "name"})):
+                        failures.append("the schema accepts a tool definition with no name")
+                    if not list(tool.iter_errors({**sample, "input_schema": "{}"})):
+                        failures.append("the schema accepts a tool definition whose input "
+                                        "schema is no object")
 
         # The reads (28h, M27): every command that prints a JSON document is
         # named in the document as `apogee <command>`, so a host knows each

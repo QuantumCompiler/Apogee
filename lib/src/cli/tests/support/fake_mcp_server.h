@@ -27,7 +27,7 @@ namespace apogee::testing {
 
 class FakeMcpTransport final : public mcp::Transport {
 public:
-    enum class Personality { Well, Chatty, Slow, Dying, Malformed, Erroring, SlowCalls };
+    enum class Personality { Well, Chatty, Slow, Dying, Malformed, Erroring, SlowCalls, Hinted };
 
     explicit FakeMcpTransport(Personality personality, std::string name = "fake");
 
@@ -44,6 +44,11 @@ public:
     /// (no annotation). Shared so tests can assert names.
     [[nodiscard]] static nlohmann::json tools_list();
 
+    /// What a `hinted` server advertises instead (60a): `label`, titled and
+    /// with every hint set, and `tidy`, marked `destructiveHint: false` and
+    /// nothing else.
+    [[nodiscard]] static nlohmann::json hinted_tools_list();
+
 private:
     void reply(const nlohmann::json& request);
 
@@ -59,7 +64,7 @@ private:
 
 /// A `RegistryOptions::spawn` that hands out fakes by server name:
 /// the spec's `command` names the personality (`well`, `chatty`, `slow`,
-/// `dying`, `malformed`, `erroring`, or `missing` for a spawn failure).
+/// `dying`, `malformed`, `erroring`, `hinted`, or `missing` for a spawn failure).
 [[nodiscard]] std::function<std::unique_ptr<mcp::Transport>(const mcp::ServerSpec&,
                                                             mcp::StderrTail::Sink, std::string&)>
 fake_fleet(std::vector<std::shared_ptr<FakeMcpTransport>>* made = nullptr);

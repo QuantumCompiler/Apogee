@@ -1,7 +1,9 @@
 #include "mcp/registry.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <memory>
 #include <string>
@@ -224,5 +226,69 @@ TEST_CASE("built-ins dispatch identically with zero, one failed, or one connecte
         // model reads -- never a fall-through, never an exception.
         call.name = "mcp__dying__echo";
         CHECK(apogee::agent::dispatch(registry, call, {}).is_error);
+    }
+}
+
+TEST_CASE("an imported tool comes in with its server's hints and title, gated unless read-only",
+          "[mcp][registry][permission][60a]") {
+    const Run run{{server("gh", "hinted"), server("srv", "well")}};
+    apogee::agent::ToolRegistry registry;
+    run.registry.register_into(registry);
+    const std::vector<apogee::agent::ToolDefinition> definitions = registry.tool_definitions();
+    const auto find = [&definitions](std::string_view name) {
+        const auto found =
+            std::ranges::find(definitions, name, &apogee::agent::ToolDefinition::name);
+        REQUIRE(found != definitions.end());
+        return *found;
+    };
+    // Marked read-only, with every hint and a title: ungated.
+    const apogee::agent::ToolDefinition label = find("mcp__gh__label");
+    CHECK(label.title == "Label an issue");
+    CHECK(label.hints.read_only);
+    CHECK_FALSE(label.hints.destructive);
+    CHECK_FALSE(label.hints.open_world);
+    CHECK(label.permission == apogee::agent::ToolPermission::Read);
+    CHECK(label.kind == "other");
+    CHECK(label.origin.kind == apogee::agent::ToolOriginKind::Mcp);
+    CHECK(label.origin.server == "gh");
+    CHECK(label.runs == apogee::agent::ToolRuns::Harness);
+    CHECK_FALSE(apogee::agent::gated(*registry.find("mcp__gh__label")));
+    // Marked destructiveHint: false and nothing else: still asks, and MCP's
+    // defaults fill what it did not say.
+    const apogee::agent::ToolDefinition tidy = find("mcp__gh__tidy");
+    CHECK_FALSE(tidy.hints.read_only);
+    CHECK_FALSE(tidy.hints.destructive);
+    CHECK(tidy.hints.open_world);
+    CHECK(tidy.permission == apogee::agent::ToolPermission::Write);
+    CHECK(apogee::agent::gated(*registry.find("mcp__gh__tidy")));
+    // Unmarked: MCP's defaults, and it asks.
+    const apogee::agent::ToolDefinition write = find("mcp__srv__write");
+    CHECK_FALSE(write.hints.read_only);
+    CHECK(write.hints.destructive);
+    CHECK(write.hints.open_world);
+    CHECK(write.permission == apogee::agent::ToolPermission::Write);
+    CHECK(find("mcp__srv__echo").permission == apogee::agent::ToolPermission::Read);
+    // The IR a model is shown is unchanged by any of it.
+    for (const apogee::harness::Tool& shown : registry.definitions()) {
+        INFO(shown.name);
+        CHECK(shown.description == find(shown.name).description);
+        CHECK(shown.parameters_schema == find(shown.name).parameters_schema);
+    }
+}
+
+TEST_CASE("a definition has no slot for how a server starts, so its secret never leaks",
+          "[mcp][registry][secrets][60a]") {
+    ServerSpec planted = server("srv", "well");
+    planted.args = {"--token", "sk-planted-arg-secret"};
+    planted.env = {"API_KEY=sk-planted-env-secret"};
+    const Run run{{planted}};
+    apogee::agent::ToolRegistry registry;
+    run.registry.register_into(registry);
+    REQUIRE(registry.size() == 2);
+    for (const apogee::agent::ToolDefinition& definition : registry.tool_definitions()) {
+        const std::string json = apogee::agent::to_json(definition).dump();
+        INFO(json);
+        CHECK(json.find("sk-planted") == std::string::npos);
+        CHECK(json.find("well") == std::string::npos);  // nor the command
     }
 }
