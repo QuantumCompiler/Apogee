@@ -83,12 +83,18 @@ void JsonReporter::begin_session(std::string_view model, const MachineCapabiliti
     for (const std::string_view type : machine_event_types()) {
         announced["events"].push_back(std::string{type});
     }
+    if (capabilities.served) {
+        for (const LineSpec& line : machine_channel_events()) {
+            announced["events"].push_back(std::string{line.type});
+        }
+    }
     announced["accepts"] = nlohmann::json::array();
     for (const std::string_view type : capabilities.accepts) {
         announced["accepts"].push_back(std::string{type});
     }
     announced["tools"] = capabilities.tools;
     announced["ask"] = capabilities.ask;
+    announced["structured_output"] = capabilities.structured_output;
     announced["schema"] = std::string{kMachineSchemaVersion};
     object["capabilities"] = std::move(announced);
     if (next_turn.has_value()) {
@@ -189,6 +195,14 @@ void JsonReporter::on_notice(std::string_view text) {
     write(object);
 }
 
+void JsonReporter::on_queued(const harness::StatusEvent& status) {
+    nlohmann::json object = event("queued");
+    object["backend"] = status.name;
+    object["position"] = status.position.value_or(0);
+    object["reason"] = status.detail.empty() ? std::string{"busy"} : status.detail;
+    write(object);
+}
+
 void JsonReporter::on_tool_status(std::string_view detail) {
     if (detail.empty()) {
         return;
@@ -237,8 +251,16 @@ void JsonReporter::on_answer_end() {
     write(event("answer_end"));
 }
 
-void JsonReporter::emit_result(const harness::ChatResponse& response) {
+void JsonReporter::emit_result(const harness::ChatResponse& response,
+                               const agentloop::StructuredResult* structured) {
     nlohmann::json object = event("result");
+    object.update(result_fields(response, structured));
+    write(object);
+}
+
+nlohmann::json result_fields(const harness::ChatResponse& response,
+                             const agentloop::StructuredResult* structured) {
+    nlohmann::json object = nlohmann::json::object();
     // The whole answer, so a driver that dropped every delta still has it --
     // the same reason stream_chat returns the complete response as well as
     // streaming it. Reasoning is NOT here: `plain_text()` is the answer, and
@@ -253,7 +275,18 @@ void JsonReporter::emit_result(const harness::ChatResponse& response) {
         usage["output_tokens"] = response.usage.completion_tokens;
         object["usage"] = std::move(usage);
     }
-    write(object);
+    if (structured != nullptr) {
+        // The verdict (59h), on a turn that carried a schema and no other:
+        // the parsed answer when it parsed at all, conforming or not, and
+        // `text` above is the raw final answer either way.
+        if (structured->json.has_value()) {
+            object["json"] = *structured->json;
+        }
+        object["conforms"] = structured->conforms;
+        object["attempts"] = structured->attempts;
+        object["errors"] = structured->errors;
+    }
+    return object;
 }
 
 void JsonReporter::emit_question(const agentloop::QuestionRequest& request) {
@@ -533,6 +566,27 @@ void JsonReporter::emit_task_grant(const tasks::Task& task, int round,
     write(object);
 }
 
+void JsonReporter::emit_task_attached(const tasks::Task& task, std::int64_t after, bool logged,
+                                      std::int64_t last_seq,
+                                      const std::optional<tasks::LockHolder>& holder) {
+    nlohmann::json object = event("task_attached");
+    object["task_id"] = task.id;
+    object["after"] = after;
+    object["status"] = task.status;
+    object["live"] = holder.has_value() && holder->running && holder->task_id == task.id;
+    object["logged"] = logged;
+    object["last_seq"] = last_seq;
+    object["task"] = tasks::to_json(tasks::make_task_view(task, holder));
+    if (!logged) {
+        nlohmann::json history = nlohmann::json::array();
+        for (const tasks::Transition& transition : task.transitions) {
+            history.push_back(tasks::transition_to_json(transition));
+        }
+        object["history"] = std::move(history);
+    }
+    write(object);
+}
+
 bool JsonReporter::wrote_answer() const noexcept {
     return wrote_answer_;
 }
@@ -713,6 +767,14 @@ DriverMessage parse_driver_line(std::string_view line) {
     }
 
     message.text = root.value("text", std::string{});
+    if (const auto schema = root.find("schema"); schema != root.end() && !schema->is_null()) {
+        // Read again, ordered (59h): the parsed line sorts an object's keys,
+        // and a grammar writes the answer in the order its schema lists them
+        // (26f). The line parsed above, so this one does too.
+        const nlohmann::ordered_json ordered = nlohmann::ordered_json::parse(line, nullptr, false);
+        message.schema =
+            ordered.at("schema").dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+    }
     return message;
 }
 

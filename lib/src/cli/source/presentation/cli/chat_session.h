@@ -103,6 +103,9 @@ struct SessionFlags {
     /// Write nothing of this chat (52d): no transcript, no recall, its
     /// attachments indexed in a place gone with the run.
     bool private_chat = false;
+    /// Answer every model call through the model channel `serve` started
+    /// this session with (59c): hidden, `serve`'s own, refused without one.
+    bool model_channel = false;
     /// The session's answers, given at launch (26o).
     std::vector<std::string> allow;
     std::vector<std::string> deny;

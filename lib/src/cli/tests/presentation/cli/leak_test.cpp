@@ -4,6 +4,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <optional>
 #include <random>
 #include <sstream>
@@ -13,9 +14,13 @@
 
 #include "agentloop/reasoning_summary.h"
 #include "backends/factory.h"
+#include "backends/mock.h"
+#include "cli/apps_cmd.h"
 #include "cli/auth_cmd.h"
 #include "cli/check.h"
+#include "cli/devices_cmd.h"
 #include "cli/models.h"
+#include "cli/remote_parity.h"
 #include "cli/tui_agents.h"
 #include "cli/tui_doctor.h"
 #include "cli/tui_knowledge.h"
@@ -26,19 +31,35 @@
 #include "cli/tui_workbench.h"
 #include "contracts/config.h"
 #include "contracts/layout.h"
+#include "contracts/sha256.h"
 #include "contracts/todo.h"
+#include "embedstore/store.h"
 #include "events/bus.h"
 #include "harness/harness.h"
 #include "httpserver/admin_auth_routes.h"
 #include "httpserver/admin_config.h"
+#include "httpserver/admin_devices.h"
 #include "httpserver/admin_tasks.h"
+#include "httpserver/capabilities_route.h"
+#include "httpserver/command_door.h"
+#include "httpserver/device_auth.h"
+#include "httpserver/handler.h"
+#include "httpserver/jobs.h"
+#include "httpserver/mux.h"
+#include "httpserver/scope_file.h"
 #include "logger/operational.h"
+#include "operations/capabilities.h"
+#include "operations/collections.h"
 #include "operations/read_views.h"
+#include "scope/scope.h"
+#include "secrets/devices.h"
 #include "secrets/resolve.h"
 #include "secrets/store.h"
 #include "support/cli_home.h"
 #include "support/env_guard.h"
+#include "support/fake_child.h"
 #include "tasks/ledger.h"
+#include "tls/identity.h"
 #include "tui/progress.h"
 #include "tui/pump.h"
 #include "tui/runner_view.h"
@@ -247,6 +268,405 @@ TEST_CASE("a stored key reaches no listing, report, response, event or log", "[s
                std::filesystem::perms::mask) ==
               (std::filesystem::perms::owner_read | std::filesystem::perms::owner_write));
     }
+}
+
+/// The paired devices' secrets (59a): a device token, a pairing code and a
+/// TLS private key, each made the way serve and `devices pair` make them,
+/// then every listing, doctor row, admin response, harness answer, event and
+/// log line searched for each. The token is said once, by the exchange that
+/// mints it, and that response is the only place it may be.
+TEST_CASE(
+    "a device token, a pairing code and a TLS key reach no listing, report, response, "
+    "event or log",
+    "[secrets][leak][devices]") {
+    const World world;
+    apogee::events::Subscription subscription =
+        apogee::events::subscribe(apogee::events::default_bus());
+    apogee::logger::set_enabled(true);
+
+    struct Restore {
+        Restore() = default;
+
+        ~Restore() {
+            apogee::logger::set_enabled(false);
+        }
+
+        Restore(const Restore&) = delete;
+        Restore& operator=(const Restore&) = delete;
+        Restore(Restore&&) = delete;
+        Restore& operator=(Restore&&) = delete;
+    } restore;
+
+    const std::string code = "LEAKC-ODE77";
+    const std::string secret = "QRLEAKSECRETQRLEAKSECRETQR";
+    const apogee::tls::Identity identity =
+        apogee::tls::load_or_create_self_signed(world.config_path, "leak-host");
+    // The key's body, past its PEM header: what a leak would carry.
+    const std::string key_body =
+        identity.private_key_pem.substr(identity.private_key_pem.find('\n') + 1, 40);
+    apogee::secrets::DeviceRegistry registry{apogee::secrets::devices_path(world.config_path)};
+    registry.begin_pairing(code, secret, "phone");
+    const apogee::httpserver::DeviceGate gate{registry, identity.pin};
+    apogee::httpserver::HttpRequest exchange;
+    exchange.method = "POST";
+    exchange.path = "/v1/pair";
+    exchange.body =
+        nlohmann::json{{"proof", apogee::httpserver::pairing_proof(code, identity.pin)}}.dump();
+    const apogee::httpserver::HttpResponse paired = gate.pair(exchange);
+    REQUIRE(paired.status == 200);
+    const std::string token = nlohmann::json::parse(paired.body)["token"].get<std::string>();
+    REQUIRE(registry.authenticate(token).has_value());
+
+    const auto clean = [&](const std::string& surface, const std::string& text) {
+        INFO(surface << ":\n" << text);
+        CHECK(text.find(token) == std::string::npos);
+        CHECK(text.find(token.substr(4, 16)) == std::string::npos);
+        CHECK(text.find(code) == std::string::npos);
+        CHECK(text.find(apogee::secrets::normalize_pairing_code(code)) == std::string::npos);
+        CHECK(text.find(secret) == std::string::npos);
+        CHECK(text.find(key_body) == std::string::npos);
+        CHECK(text.find("PRIVATE KEY") == std::string::npos);
+    };
+
+    // The listings, both faces, and the completion menu's names.
+    clean("devices list", apogee::commands::render_device_list(registry.list()));
+    clean("devices list --json", apogee::commands::devices_document(registry.list()).dump());
+    clean("GET /v1/admin/devices", apogee::httpserver::admin_list_devices(registry).body);
+    clean("GET /v1/harness/device",
+          apogee::httpserver::DeviceGate::own_view(*registry.authenticate(token)).body);
+    // A refused exchange says why and nothing else.
+    clean("POST /v1/pair, refused", gate.pair(exchange).body);
+    // The doctor.
+    apogee::commands::CheckInputs inputs;
+    inputs.home = world.home.path();
+    inputs.config_path = world.config_path;
+    inputs.config = world.config;
+    const apogee::commands::CheckReport report = apogee::commands::run_checks(inputs);
+    for (const apogee::commands::CheckRow& row : report.rows) {
+        clean("check row " + row.name, row.name + row.detail + row.remedy);
+    }
+    clean("check report", apogee::commands::render_report(report, false));
+    clean("check --output-format json",
+          apogee::commands::render_report_document(report, std::nullopt).dump());
+    // The registry file holds hashes only.
+    std::ifstream in{registry.path()};
+    std::ostringstream file;
+    file << in.rdbuf();
+    clean("devices.json", file.str());
+
+    clean("event bus", drain(subscription));
+    clean("operational log", logs_under(world.home.path() / "logs"));
+}
+
+/// A paired app's token (59f): minted by the exchange an app pairing waits
+/// for, then every listing, scope edit, admin response, doctor row, scope
+/// file, bus event and log line searched for it. The exchange's answer is the
+/// only place it may be; a scope file names an app and its scope, never it.
+TEST_CASE("an app token reaches no listing, scope, response, scope file, event or log",
+          "[secrets][leak][devices][59f]") {
+    const World world;
+    apogee::events::Subscription subscription =
+        apogee::events::subscribe(apogee::events::default_bus());
+    apogee::logger::set_enabled(true);
+
+    struct Restore {
+        Restore() = default;
+
+        ~Restore() {
+            apogee::logger::set_enabled(false);
+        }
+
+        Restore(const Restore&) = delete;
+        Restore& operator=(const Restore&) = delete;
+        Restore(Restore&&) = delete;
+        Restore& operator=(Restore&&) = delete;
+    } restore;
+
+    const std::string code = "APPLE-AKC0D";
+    const std::string secret = "APPQRSECRETAPPQRSECRETAPPQ";
+    const apogee::tls::Identity identity =
+        apogee::tls::load_or_create_self_signed(world.config_path, "leak-host");
+    apogee::secrets::DeviceRegistry registry{apogee::secrets::devices_path(world.config_path)};
+    apogee::secrets::AppScope scope;
+    scope.backends = {"mock"};
+    registry.begin_app_pairing(code, secret, "portfolio", "this machine", scope);
+    const apogee::httpserver::DeviceGate gate{registry, identity.pin};
+    apogee::httpserver::HttpRequest exchange;
+    exchange.method = "POST";
+    exchange.path = "/v1/pair";
+    exchange.body = nlohmann::json{{"proof", apogee::httpserver::pairing_proof(code, identity.pin)},
+                                   {"requested_scope", {{"backends", {"mock", "other"}}}}}
+                        .dump();
+    const apogee::httpserver::HttpResponse paired = gate.pair(exchange);
+    REQUIRE(paired.status == 200);
+    const std::string token = nlohmann::json::parse(paired.body)["token"].get<std::string>();
+    REQUIRE(token.starts_with("apa_"));
+    const auto app = registry.authenticate(token);
+    REQUIRE(app.has_value());
+
+    const auto clean = [&](const std::string& surface, const std::string& text) {
+        INFO(surface << ":\n" << text);
+        CHECK(text.find(token) == std::string::npos);
+        CHECK(text.find(token.substr(4, 16)) == std::string::npos);
+        CHECK(text.find(apogee::models::sha256_hex(token)) == std::string::npos);
+        CHECK(text.find(code) == std::string::npos);
+        CHECK(text.find(secret) == std::string::npos);
+    };
+
+    clean("apps list", apogee::commands::render_app_list({*app}, world.config));
+    clean("apps list --json", apogee::commands::apps_document({*app}).dump());
+    clean("devices list", apogee::commands::render_device_list(registry.list()));
+    clean("GET /v1/admin/apps", apogee::httpserver::admin_list_apps(registry).body);
+    clean("GET /v1/admin/devices", apogee::httpserver::admin_list_devices(registry).body);
+    clean("GET /v1/harness/device", apogee::httpserver::DeviceGate::own_view(*app).body);
+    apogee::httpserver::HttpRequest widen;
+    widen.method = "POST";
+    widen.path = "/v1/admin/apps/scope";
+    widen.body = nlohmann::json{{"name", "portfolio"}, {"grant_requested", true}}.dump();
+    const apogee::scope::ApproveContext approve{.config = &world.config};
+    clean("POST /v1/admin/apps/scope",
+          apogee::httpserver::admin_scope_app(registry, approve, widen).body);
+    clean("POST /v1/pair, refused", gate.pair(exchange).body);
+    // The grant a child is handed.
+    std::string error;
+    const std::unique_ptr<apogee::httpserver::ScopeFile> file =
+        apogee::httpserver::ScopeFile::write(apogee::httpserver::grant_of(*app), world.home.path(),
+                                             error);
+    REQUIRE(file != nullptr);
+    {
+        std::ifstream in{file->path()};
+        std::ostringstream grant;
+        grant << in.rdbuf();
+        clean("scope file", grant.str());
+        CHECK(grant.str().find("portfolio") != std::string::npos);
+    }
+    if (apogee::harness::supports_private_modes()) {
+        CHECK(
+            (std::filesystem::status(file->path()).permissions() & std::filesystem::perms::mask) ==
+            (std::filesystem::perms::owner_read | std::filesystem::perms::owner_write));
+    }
+    // The doctor.
+    apogee::commands::CheckInputs inputs;
+    inputs.home = world.home.path();
+    inputs.config_path = world.config_path;
+    inputs.config = world.config;
+    const apogee::commands::CheckReport report = apogee::commands::run_checks(inputs);
+    for (const apogee::commands::CheckRow& row : report.rows) {
+        clean("check row " + row.name, row.name + row.detail + row.remedy);
+    }
+    // The registry file holds the token's hash alone.
+    std::ifstream in{registry.path()};
+    std::ostringstream stored;
+    stored << in.rdbuf();
+    CHECK(stored.str().find(token) == std::string::npos);
+    clean("event bus", drain(subscription));
+    clean("operational log", logs_under(world.home.path() / "logs"));
+}
+
+/// The capability document (59g): names, kinds, counts and booleans -- a
+/// planted key, model and projector path, system prompt, MCP env value,
+/// collection path, source file name, recipe path and device and app token
+/// in none of its renderings, the verb's stdout or the route's body.
+TEST_CASE("the capability document carries no key, path, prompt or token",
+          "[secrets][leak][capabilities][59g]") {
+    constexpr std::string_view kPrompt = "PROMPTPROBE-system-prompt";
+    constexpr std::string_view kEnvValue = "ENVPROBE-mcp-value";
+    constexpr std::string_view kDevice =
+        "apd_dddd0000000000000000000000000000000000000000000000000000000000dd";
+    constexpr std::string_view kAppToken =
+        "apa_eeee0000000000000000000000000000000000000000000000000000000000ee";
+    const std::string config = std::string{"models:\n  default: mock\nbackends:\n"} +
+                               "  mock:\n    type: mock\n    system_prompt: \"" +
+                               std::string{kPrompt} + "\"\n" +
+                               "  cloud:\n    type: anthropic\n    model: claude-x\n"
+                               "    api_key: \"" +
+                               std::string{kKey} + "\"\n" +
+                               "  local:\n    type: llamacpp\n"
+                               "    model_path: /planted/weights/MODELPROBE.gguf\n"
+                               "    mmproj_path: /planted/weights/MMPROJPROBE.gguf\n"
+                               "mcp_servers:\n  probe:\n    command: /bin/true\n    env:\n"
+                               "      - \"TOKEN=" +
+                               std::string{kEnvValue} + "\"\n";
+    const apogee::testing::CliHome home{config};
+    {
+        apogee::embedstore::Store store{apogee::commands::collection_path("resumes")};
+        store.replace_source((home.home() / "SOURCEPROBE.md").string(), {"one"});
+    }
+    std::filesystem::create_directories(apogee::harness::recipes_dir());
+    std::ofstream{apogee::harness::recipes_dir() / "probe-recipe.yaml"}
+        << "description: a planted recipe\ngoal: Say hi\n";
+
+    const auto clean = [&](const std::string& surface, const std::string& text) {
+        INFO(surface << ":\n" << text);
+        for (const std::string_view planted :
+             {kKey, kFragment, kPrompt, kEnvValue, std::string_view{"MODELPROBE"},
+              std::string_view{"MMPROJPROBE"}, std::string_view{"/planted/"},
+              std::string_view{"SOURCEPROBE"}, std::string_view{"probe-recipe.yaml"}, kDevice,
+              kAppToken}) {
+            CHECK(text.find(planted) == std::string::npos);
+        }
+        CHECK(text.find(home.home().string()) == std::string::npos);
+        CHECK(text.find(home.config_path().string()) == std::string::npos);
+    };
+
+    std::string out;
+    std::string err;
+    REQUIRE(home.run({"__capabilities"}, &out, &err) == 0);
+    clean("apogee __capabilities", out);
+    CHECK(out.find("probe-recipe") != std::string::npos);  // named, by its name alone
+    CHECK(out.find("resumes") != std::string::npos);
+
+    // The route, for a device and for an app over the same install.
+    const apogee::harness::Config loaded = apogee::harness::load_config(home.config_path());
+    apogee::harness::Harness harness{loaded};
+    apogee::backends::BuildOptions build;
+    build.config_path = home.config_path();
+    (void)apogee::backends::build_providers(harness, build);
+    apogee::secrets::DeviceRegistry registry{apogee::secrets::devices_path(home.config_path())};
+    apogee::secrets::AppScope scope;
+    scope.backends = {"mock"};
+    scope.collections = {"resumes"};
+    scope.tasks = {"recipe:probe-recipe"};
+    (void)registry.add("phone", "phone", kDevice);
+    (void)registry.add_app("portfolio", "this machine", scope, kAppToken);
+    const apogee::httpserver::DeviceGate gate{registry, "sha256//pin"};
+    apogee::httpserver::Handler handler{harness, {}, nullptr};
+    apogee::httpserver::Mux mux{handler};
+    mux.mount_harness(gate);
+    const apogee::httpserver::CapabilityRoute route{apogee::httpserver::CapabilityRouteOptions{
+        .config = &loaded, .harness = &harness, .version = "0"}};
+    mux.mount_capabilities(route);
+    for (const std::string_view token : {kDevice, kAppToken}) {
+        apogee::httpserver::HttpRequest request;
+        request.method = "GET";
+        request.path = "/v1/harness/capabilities";
+        request.remote_address = "127.0.0.1";
+        request.headers["authorization"] = "Bearer " + std::string{token};
+        const apogee::httpserver::HttpResponse response = mux.dispatch(request);
+        REQUIRE(response.status == 200);
+        clean("GET /v1/harness/capabilities", response.body);
+    }
+}
+
+/// The command door (59d): a device's token reaches no door child -- on argv,
+/// in its environment, on stdin -- and neither it nor a stored key reaches a
+/// door response the door writes itself, a job's events, its records, the
+/// admin registry's bus events, or the door's log lines.
+TEST_CASE("a device token and a stored key reach no door child, response, event or log",
+          "[secrets][leak][devices][door]") {
+    const World world;
+    apogee::events::Subscription subscription =
+        apogee::events::subscribe(apogee::events::default_bus());
+    apogee::secrets::DeviceRegistry registry{apogee::secrets::devices_path(world.config_path)};
+    const std::string token = apogee::httpserver::mint_device_token();
+    (void)registry.add("phone", "phone", token);
+    const apogee::httpserver::DeviceGate gate{registry, "sha256//pin"};
+
+    std::vector<apogee::platform::ChildCommand> started;
+    std::vector<apogee::httpserver::DoorRequest> ran;
+    std::vector<std::string> logged;
+    apogee::testing::FakeSpawner spawner;
+    spawner.stdout_scripts = {"{\"type\":\"job\",\"verb\":\"models pull\"}\n"};
+    spawner.stderr_script = "apogee models: pulled\n";
+    apogee::httpserver::JobRegistry jobs{apogee::events::default_bus()};
+    apogee::httpserver::CommandDoorOptions options;
+    options.child.program = "/opt/apogee";
+    options.child.extra_environment = {{"APOGEE_HOME", world.home.path().string()}};
+    options.start_child = [&](const apogee::platform::ChildCommand& command, std::string& error) {
+        started.push_back(command);
+        return spawner(command, error);
+    };
+    options.run = [&](const apogee::httpserver::DoorRequest& request) {
+        ran.push_back(request);
+        return apogee::httpserver::DoorResult{.exit = 0, .stdout_text = "{\"data\":[]}\n"};
+    };
+    options.classify = [](const std::vector<std::string>& argv) {
+        return apogee::commands::remote_door(argv);
+    };
+    options.commands = apogee::commands::remote_commands_json();
+    options.registry = &jobs;
+    options.on_log = [&logged](std::string_view line) { logged.emplace_back(line); };
+    apogee::httpserver::CommandDoor door{std::move(options)};
+    apogee::harness::Harness harness{world.config};
+    apogee::httpserver::Handler handler{harness, {}, nullptr};
+    apogee::httpserver::Mux mux{handler};
+    mux.mount_harness(gate);
+    mux.mount_door(door);
+
+    const auto send = [&](std::string method, std::string path, std::string body,
+                          std::string bearer) {
+        apogee::httpserver::HttpRequest request;
+        request.method = std::move(method);
+        request.path = std::move(path);
+        request.remote_address = "192.168.1.9";
+        request.headers["authorization"] = "Bearer " + bearer;
+        request.body = std::move(body);
+        apogee::httpserver::HttpResponse response = mux.dispatch(request);
+        std::string text = response.body;
+        if (response.streamed()) {
+            response.stream([&text](std::string_view bytes) {
+                text += bytes;
+                return true;
+            });
+        }
+        return text;
+    };
+    const auto clean = [&](const std::string& surface, const std::string& text) {
+        INFO(surface << ":\n" << text);
+        CHECK(text.find(token) == std::string::npos);
+        CHECK(text.find(token.substr(4, 16)) == std::string::npos);
+        CHECK(text.find(kKey) == std::string::npos);
+        CHECK(text.find(kFragment) == std::string::npos);
+    };
+
+    clean("POST /v1/harness/run",
+          send("POST", "/v1/harness/run", R"({"argv":["models","list","--output-format","json"]})",
+               token));
+    clean("POST /v1/harness/run, refused",
+          send("POST", "/v1/harness/run", R"({"argv":["auth","add","anthropic"]})", token));
+    clean("POST /v1/harness/run, unpaired",
+          send("POST", "/v1/harness/run", R"({"argv":["models","list"]})",
+               "apd_" + std::string{kKey.substr(3)}));
+    const std::string job =
+        send("POST", "/v1/harness/jobs", R"({"argv":["models","pull","o/m"]})", token);
+    clean("POST /v1/harness/jobs", job);
+    const std::string id = nlohmann::json::parse(job).at("job_id").get<std::string>();
+    clean("GET /v1/harness/jobs/{id}/events",
+          send("GET", "/v1/harness/jobs/" + id + "/events", {}, token));
+    clean("GET /v1/harness/jobs", send("GET", "/v1/harness/jobs", {}, token));
+    clean("GET /v1/harness/jobs/{id}", send("GET", "/v1/harness/jobs/" + id, {}, token));
+    clean("DELETE /v1/harness/jobs/{id}", send("DELETE", "/v1/harness/jobs/" + id, {}, token));
+    clean("GET /v1/harness/commands", send("GET", "/v1/harness/commands", {}, token));
+    door.stop_all();
+
+    // What reached each child: never the token, on argv, in its environment
+    // or on its stdin.
+    REQUIRE(started.size() == 1);
+    REQUIRE(ran.size() == 1);
+    for (const apogee::platform::ChildCommand& command : started) {
+        std::string all = command.program;
+        for (const std::string& word : command.arguments) {
+            all += " " + word;
+        }
+        for (const auto& [name, value] : command.extra_environment) {
+            all += " " + name + "=" + value;
+        }
+        clean("a job's child", all);
+    }
+    for (const apogee::httpserver::DoorRequest& request : ran) {
+        std::string all = request.stdin_bytes.value_or("");
+        for (const std::string& word : request.argv) {
+            all += " " + word;
+        }
+        clean("a command's child", all);
+    }
+    std::string log;
+    for (const std::string& line : logged) {
+        log += line + "\n";
+    }
+    REQUIRE_FALSE(logged.empty());
+    clean("the door's log", log);
+    clean("event bus", drain(subscription));
 }
 
 /// The ledger sweep (27i): a task's declared answer is stored in its ledger
@@ -460,4 +880,81 @@ TEST_CASE("a task's declared answer is found only where it belongs", "[tasks][le
     served("task run --output-format stream-json (stdout)", stream);
     clean("task run --output-format stream-json (stderr)", err);
     clean("event bus, after the surfaces", drain(subscription));
+}
+
+TEST_CASE("a response_format's schema and its answer reach no log line or event (59h)",
+          "[leak][structured][59h]") {
+    // Request data, never secrets -- but never logged either: serve's log
+    // stays method, path and status, and the turn's line names the backend.
+    constexpr std::string_view kSchemaProbe = "SCHEMAPROBE-2b8e4f1a";
+    constexpr std::string_view kAnswerText = "ANSWERTEXTPROBE-9c3d5e7f";
+    const apogee::testing::TempDir home{"structured-leak-" +
+                                        std::to_string(std::random_device{}())};
+    const apogee::testing::EnvGuard guard{"APOGEE_HOME", home.path().string()};
+    std::filesystem::create_directories(home.path() / "logs");
+    apogee::events::Subscription subscription =
+        apogee::events::subscribe(apogee::events::default_bus());
+    apogee::logger::set_enabled(true);
+
+    struct Restore {
+        Restore() = default;
+
+        ~Restore() {
+            apogee::logger::set_enabled(false);
+        }
+
+        Restore(const Restore&) = delete;
+        Restore& operator=(const Restore&) = delete;
+        Restore(Restore&&) = delete;
+        Restore& operator=(Restore&&) = delete;
+    } restore;
+
+    const std::string conforming = R"({"probe": ")" + std::string{kAnswerText} + R"("})";
+    apogee::backends::MockProvider::Options options;
+    options.backend_name = "mock";
+    // Conforming; then twice prose, for the 502; then conforming, streamed.
+    options.turns = {{conforming, {}, apogee::harness::FinishReason::Stop, {}},
+                     {std::string{kAnswerText}, {}, apogee::harness::FinishReason::Stop, {}},
+                     {std::string{kAnswerText}, {}, apogee::harness::FinishReason::Stop, {}},
+                     {conforming, {}, apogee::harness::FinishReason::Stop, {}}};
+    apogee::harness::Harness harness{apogee::harness::parse_config(
+        "models:\n  default: mock\nbackends:\n  mock:\n    type: mock\n", "test")};
+    harness.register_provider("mock",
+                              std::make_shared<apogee::backends::MockProvider>(std::move(options)));
+    harness.use_default_router();
+    apogee::httpserver::HandlerOptions served;
+    served.served = {"mock"};
+    served.default_backend = "mock";
+    apogee::httpserver::Handler handler{harness, served, nullptr};
+    const apogee::httpserver::Mux mux{handler};
+
+    nlohmann::json body = nlohmann::json::parse(
+        R"({"messages": [{"role": "user", "content": "who?"}], "response_format": {"type":
+        "json_schema", "json_schema": {"name": "probe", "schema": {"type": "object"}}}})");
+    body["response_format"]["json_schema"]["schema"]["description"] = std::string{kSchemaProbe};
+    apogee::httpserver::HttpRequest request;
+    request.method = "POST";
+    request.path = "/v1/chat/completions";
+    request.body = body.dump();
+    CHECK(mux.dispatch(request).status == 200);
+    CHECK(mux.dispatch(request).status == 502);
+    body["stream"] = true;
+    request.body = body.dump();
+    const apogee::httpserver::HttpResponse streamed = mux.dispatch(request);
+    REQUIRE(streamed.streamed());
+    std::string frames;
+    streamed.stream([&frames](std::string_view piece) {
+        frames += piece;
+        return true;
+    });
+    CHECK(frames.find(kAnswerText) != std::string::npos);  // the client got it
+
+    const std::string bus = drain(subscription);
+    const std::string logs = logs_under(home.path() / "logs");
+    INFO(logs);
+    CHECK_FALSE(logs.empty());
+    for (const std::string_view probe : {kSchemaProbe, kAnswerText}) {
+        CHECK(logs.find(probe) == std::string::npos);
+        CHECK(bus.find(probe) == std::string::npos);
+    }
 }

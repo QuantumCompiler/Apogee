@@ -946,6 +946,15 @@ struct UpdateConfig {
     bool check = true;
 };
 
+/// `serve:` (59a): the TLS identity `apogee serve` presents in place of its
+/// self-signed one -- a certificate and its private key the person
+/// supplies, both or neither (`serve` refuses one alone). `${ENV_VAR}` references are expanded. The
+/// flags `--tls-cert`/`--tls-key` win over them.
+struct ServeConfig {
+    std::string tls_cert{};
+    std::string tls_key{};
+};
+
 /// Optional search roots that pre-populate path prompts. All optional; a
 /// missing value means "no default", not an error.
 struct PathsConfig {
@@ -1226,6 +1235,7 @@ struct Config {
     KnowledgeConfig knowledge;
     MemoryConfig memory;
     UpdateConfig update;
+    ServeConfig serve;
     AttachmentsConfig attachments;
     UiConfig ui;
     TrainingConfig training;
@@ -1405,9 +1415,20 @@ struct SuiteBackend {
 /// `-`, not empty.
 [[nodiscard]] bool is_symphony_name(std::string_view name) noexcept;
 
-/// Reads and parses the file at `path`.
+/// Reads and parses the file at `path`, through the process's config view
+/// when one is set (`set_config_view`).
 /// Throws ConfigError when it cannot be read or does not parse.
 [[nodiscard]] Config load_config(const std::filesystem::path& path);
+
+/// What a process reads of its config, when it is not the whole (59f): a
+/// paired app's view, the config narrowed to its scope. `serve` hands a
+/// command or session child a scope (the hidden `--scope-file`), whose root
+/// sets this once, before any command runs; every `load_config` then
+/// returns the view, so no verb of the child reaches past it. Unset -- every
+/// standalone run, and `serve` itself -- `load_config` returns the file as
+/// written. A config's editor (`config_edit.h`) reads the text, never this.
+using ConfigView = std::function<Config(Config)>;
+void set_config_view(ConfigView view);
 
 /// The starter config shipped by `apogee config init`, as bytes.
 ///

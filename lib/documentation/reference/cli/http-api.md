@@ -29,9 +29,43 @@ apogee serve --all-backends --rag notes        # every servable backend, retriev
 | `--preload` | Load every served local model now rather than on the first request. |
 | `--ignore-timeout` | Keep local models resident: ignore `idle_unload_seconds`. |
 | `--session-ttl MINUTES` | How long a server-side session may sit idle before it leaves memory (default 60; 0 keeps them). |
+| `--tls auto\|on\|off` | TLS on the listener (59a, 2026-11-29). `auto`, the default, speaks TLS on a non-loopback bind and plain HTTP on loopback; `on` forces TLS on loopback too; `off` serves plain HTTP for an operator whose proxy terminates TLS in front, and on a non-loopback bind **the harness plane is then not mounted**, so a device credential never crosses plain HTTP off the machine. See [TLS and the pin](#tls-and-the-pin). |
+| `--tls-cert PATH` / `--tls-key PATH` | Present this certificate and key in place of the self-signed identity — both or neither, the flags winning over the config's `serve.tls_cert`/`serve.tls_key`. A key readable beyond its owner is refused, naming `chmod 600`. |
+| `--workspace DIR` | A folder a paired device's [machine session](#get-v1harnessmachine) may run in, and anything below it (59b, 2026-11-29). Repeatable; by default the folder `serve` starts in, and the first is a session's own when it names none. A folder that is not one is refused at the start. |
+| `--devices-only` | Put the inference plane behind the [device gate](#the-harness-plane) too: a stock OpenAI client then sends a paired device's token as its API key (its usual `Authorization: Bearer`). Off by default; refused with `--tls off` on a non-loopback bind, which mounts no gate. Since 59f (2026-11-30) it admits a [paired app](#apps-and-their-scopes)'s `apa_` token too, held to its scope. |
+| `--cloud-parallel N` | How many calls one cloud backend runs at once (59c, 2026-11-29; default 4). A local model runs one call at a time, its sessions taking turns. |
+| `--queue-limit N` | How many calls may wait on one backend's lane (default 16); the next is turned away `503 server_busy`. |
+| `--max-sessions N` | How many paired devices' [machine sessions](#get-v1harnessmachine) may run at once (default 16); the next `net_connect` is refused by name. |
 
-The server serves **one inference at a time**. A second chat request waits for
-the first; `/health`, `/v1/models` and the session routes answer meanwhile.
+**Many sessions at once** (59c, 2026-11-29; until then the server served one
+inference at a time). Every model call takes its backend's **lane** for that
+one call -- never across a tool call, a permission wait or a member call:
+
+- **A local model is one lane**, one call at a time (its one context), and two
+  entries on one loaded base share it. Its callers -- each served session,
+  each stateless request, each network session's child -- take turns **round
+  robin**, so a five-call turn never holds back another session's one-call
+  turn until it ends.
+- **A cloud backend's lane runs `--cloud-parallel` calls at once** (default
+  4), so cloud backends answer side by side, and beside the local ones.
+- **The line is bounded** (`--queue-limit`, default 16 per lane): the next
+  call is `503 server_busy` -- `slowa: 16 calls are waiting (the queue limit)
+  -- try again` -- with no `Retry-After`. A client that hangs up while it
+  waits leaves the line.
+- **A waiting turn is told its place**, on a stream that asked for
+  `apogee_events`, as a [`queued` meta-frame](#meta-frames-apogee_events); a
+  stock client sees no new frame, and a non-streamed request hears nothing.
+- **Before another local model loads beside the ones in memory, it is
+  priced** with the footprint's arithmetic (the store's own records, one base
+  counted once, a drafter counted): what fits loads; what does not frees the
+  least recently used idle model nobody holds (`--ignore-timeout` holds every
+  model), said in the log and as a `notice` to the waiting turn; while another
+  model is busy the load waits (`queued`, reason `memory`) up to 120 seconds,
+  then is `503 server_busy` with the arithmetic; a model that can never fit,
+  even alone, is refused at once with it. An unknown budget or size loads,
+  and says so. A load is never made over a known budget.
+
+`/health`, `/v1/models` and the session routes answer beside the lanes.
 **Turns on one session run in arrival order, each on the last one's history**:
 a request that waited behind another turn on its session reads the session
 when its own turn starts, so it answers with that exchange in context and
@@ -89,6 +123,434 @@ another origin could not use the server before either (its preflight
 `OPTIONS` gets a `404`), and opening that is a later decision. There is no
 `Content-Type` requirement, so `curl -d '{…}'` (form-encoded) keeps working.
 
+## TLS and the pin
+
+*(59a, 2026-11-29 — a dated revision of "It does not terminate TLS", [What this server does not do](#what-this-server-does-not-do).)*
+Every non-loopback bind speaks TLS by default, through httplib's mbedTLS
+backend — the same TLS stack on all five targets. The identity is either the
+person's own (`--tls-cert`/`--tls-key`, or `serve.tls_cert`/`serve.tls_key`)
+or Apogee's **self-signed** one: ECDSA P-256, valid ten years, the host name
+its subject, in `<config dir>/tls/identity-key.pem` (`0600`) and
+`identity-cert.pem`, made by the first TLS `serve` or `apogee devices pair`.
+Deleting the pair makes a new one, and every device then pairs again (the
+start note says so). There is no rotation verb.
+
+The **pin** is the SHA-256 of the certificate's public key (its
+SubjectPublicKeyInfo), base64, written `sha256//<base64>` — exactly what
+`curl --pinnedpubkey` checks. A device pins it when it pairs; a renewal on the
+same key keeps every pairing. The start notes name the scheme, the pin and the
+pairing line:
+
+```
+apogee serve: listening on https://0.0.0.0:8080
+apogee serve: TLS pin sha256//9ndc7uEkofq0oETc9vPC5bEqGudngHxu6uBEHnfb8oM= -- a device pins it when it pairs
+apogee serve: pair a device: apogee devices pair
+```
+
+```bash
+curl -k --pinnedpubkey 'sha256//9ndc…8oM=' https://server:8080/v1/models   # the pin alone is the trust
+```
+
+`--tls off` keeps the old shape — plain HTTP behind the operator's own
+proxy — one named flag away (ADR 0006).
+
+## The harness plane
+
+*(59a.)* A plane for **the person's own paired devices**, beside the open
+inference plane and the admin plane. Every route on it admits a paired device
+only: `Authorization: Bearer apd_…`, header-only — a token in the query
+string is refused even when correct — compared in constant time against the
+hashes in the device registry. The gate runs **before routing** for the
+`/v1/harness/` prefix, as the admin gate does for `/v1/admin/`, so an
+unauthenticated probe gets `401` (`authentication_error`, `WWW-Authenticate:
+Bearer realm="apogee-harness"`) on every harness path and learns nothing
+about which exist; a route a sibling registers on the plane outside the
+prefix sits behind the same gate. The plane requires a device on loopback
+too. The admin token is no device's and opens nothing here; a device token
+opens no admin route. A revoked token is refused from its next request.
+
+The plane is mounted wherever TLS or loopback carries it — always, except
+`--tls off` on a non-loopback bind, where the start note says so and every
+harness path is `404 the harness plane is not mounted on this server`.
+
+### Pairing
+
+A device trades a one-time code for a token of its own, once:
+
+1. On the server's own terminal, `apogee devices pair [--name NAME]` prints a
+   code (`XXXXX-XXXXX`, Crockford base32, about 50 bits; valid ten minutes,
+   one use, burned after five wrong tries), this machine's addresses (or
+   `--address HOST`), the port and the pin — and, on a terminal, a QR code of
+   `{"apogee_pair":1,"addresses":[…],"port":N,"pin":"sha256//…","secret":"…"}`,
+   whose 130-bit `secret` stands in for the code. `--json` prints the offer
+   for a local front end over pipes. The server need not be running: the code
+   waits in the registry. **A pairing code is never minted over HTTP.** A new
+   `devices pair` replaces a pairing still waiting.
+2. The device proves it holds the code, bound to the certificate it saw:
+   `proof = HMAC-SHA256(key = verifier, message = pin)`, lower-case hex,
+   where `verifier` is the SHA-256 (lower-case hex) of the code's normal form
+   — upper-cased, dashes and spaces dropped, `O` read as `0` and `I`/`L` as
+   `1` — or of the QR's `secret`. A relay presenting another certificate pins
+   differently, so its proof fails. Typed by hand, the device shows the pin's
+   first groups for the person to compare with the server's start line.
+3. `POST /v1/pair` returns the token, once.
+
+### `POST /v1/pair`
+
+Unauthenticated; served wherever the harness plane is mounted. Body:
+`{"proof": "<64 hex>", "name": "…", "kind": "…"}` — `name` and `kind`
+optional, offered by the device. `200`, with `Cache-Control: no-store`:
+
+```json
+{"object":"device.pairing","name":"phone","kind":"phone","paired_at":"2026-11-29T20:00:00Z","last_seen":"2026-11-29T20:00:00Z","token":"apd_…","pin":"sha256//…"}
+```
+
+`token` is `apd_` and 64 hex characters, said in this response and nowhere
+else: the server keeps its SHA-256 alone. The device is named as the operator
+said (`--name`), else by its offered name — mended to UTF-8, cut to 64 bytes
+and made unique ignoring case with ` (2)` — else `device`. `401`
+(`authentication_error`) when the proof does not match (an attempt burned),
+the code expired, was used or burned, or nothing is waiting; `400` for a body
+that is not `{"proof": "<64 hex>"}`; `409` when the server has no TLS
+identity to bind a pairing to.
+
+### `GET /v1/harness/device`
+
+The calling device's own view: `{"object":"device","name","kind","paired_at","last_seen"}`.
+`last_seen` is kept in memory and reaches the registry at most once a minute.
+
+### `GET /v1/harness/machine`
+
+*(59b, 2026-11-29.)* **The machine mode over the network**: upgraded to a
+WebSocket, a paired device's connection to a session of `apogee chat` or
+`execute` that `serve` runs as a child -- the stdio machine mode's own events
+and lines, under the same schema, one WebSocket text message per JSONL line
+([machine-mode.md → Two transports](machine-mode.md#two-transports-the-machine-mode-over-the-network)).
+The upgrade is gated **before the protocol switches**: the request gate's
+`403`, then the device gate's `401` for anything but a paired device's
+`Authorization: Bearer apd_…`, so nothing is upgraded for an unpaired caller,
+on loopback too. Over a non-loopback bind it is `wss://`, under the pin. A
+request for this path that asks for no upgrade is `426` with `Upgrade:
+websocket`.
+
+A connection's first line is a `net_connect`: `"session":"new"` with
+`command` (`chat` or `execute`) and the launch options `model`, `suite`,
+`private`, `permission_mode` (never `bypass`) and `cwd` (under a
+`--workspace`); a live session's id to attach; a saved chat's id to resume
+it; and `after`, the last `seq` the device holds, to replay what it missed.
+Every event relayed carries `seq`; `net_connected`, `net_replay_gap`,
+`net_answered` and `net_refused` are the network's own. **Permission and
+question cards are answered on the device** -- the first device's answer is
+taken -- and a question nobody is attached for waits, listed below. A drop
+never ends the session; `net_end` does. Until 59c, **one live network session
+at a time** per server: a second `"new"` is refused by name, and attaching to
+the live one always works. The server pings every 15 s and drops a connection
+that misses two pongs; a device revoked while attached is told `net_refused`
+(`device revoked`) and closed, the session running on.
+
+The session's child is the binary's own, under `serve`'s root, holding its
+three pipes and no socket; the device's name, never its token, is what
+`serve -v` logs, and nothing of a private chat.
+
+### `GET /v1/harness/machine/sessions`
+
+*(59b.)* Every live network session, for a device choosing one to attach to
+or answering a question nobody is attached for:
+
+```json
+{"object":"list","sessions":[{"id":"20261129-101500-a1b2","command":"chat","state":"waiting","devices":[],"last_seq":42,"question":{"kind":"permission","tool":"write_file","target":"notes/todo.md","header":"Permission","seq":42}}]}
+```
+
+`state` is `running`, `waiting` (a question outstanding) or `idle`;
+`devices` names the attached devices; `private: true` marks a private chat;
+`question` is there while one waits. On the harness plane only: **a waiting
+question, which can hold a path, a command or a diff, is never listed on the
+open `GET /v1/sessions`**.
+
+## The command door
+
+*(59d, 2026-11-30.)* **A paired device runs the commands a person types
+after `apogee`, on the server**, and gets back the same document and the same
+refusals -- by construction, since the door runs the command itself as a
+captured child of `serve`'s own binary, never a second implementation (ADR
+0002: one core, many renderers). Every route is on the harness plane, behind
+its gate before routing: an unpaired request gets `401` on every door path
+and learns nothing about which commands exist. The door is mounted with the
+machine mode -- wherever the harness plane is and the platform can start a
+child; elsewhere every door path is `404 the command door is not served here`.
+
+**What a door child gets.** The binary itself, under `serve`'s root -- its
+`--config` and data directory, each made absolute -- and `serve`'s
+environment, its three pipes and nothing else: never a device's token, on
+argv or in its environment. It runs in the folder `serve` started in, or in a
+request's `cwd` when that sits, by its canonical path, under a folder `serve
+--workspace` names (a relative one read against the first). A request cannot
+pass a root flag (`--config`, `--custom`, a channel, `--version`) or an
+environment: a first word that is a flag is refused, and a field the door
+does not know reaches nothing.
+
+**The classification.** Every leaf command has a door (`cli/remote_parity`,
+held to the live command tree by a test): a **command**, run by `run`; a
+**job**, run by `jobs`; a **session**, refused here naming
+`/v1/harness/machine` (`task attach` among them, followed there with
+`net_attach`); a **task**, `task run` and `task resume`, started on the server
+as [the served task](#the-served-task) (59e); or **refused**, with its reason --
+the ground under the server (`serve`, `reset`, `uninstall`, `update`, `config
+init`), another program's stdio protocol (`mcp serve`, `__mcp-tools`,
+`__quantize`, `acp` and its `registration`), a terminal (`tui`, `agents
+edit`, `symphonies edit`), `chats recall` (26l), `auth add` (a literal secret
+from a non-loopback peer, as `PUT /v1/admin/auth/{id}` refuses it) and
+`devices pair` (a code is never minted over the network). It is matched by
+word prefix, the longest row first, as the shell's exec line matches its
+refusals; words no row begins are refused naming no command. A refusal is
+`403`:
+
+```json
+{"error":{"message":"refused: 'reset' -- deletes the data directory the running server stands on -- run it at the server's prompt, with the server stopped","type":"refused_remotely","words":"reset","door":"refused"}}
+```
+
+The host's own facts run as commands, since the device's person owns the
+host: `check` and `check --fix`, `providers scan|register`, `config
+scan|migrate|upgrade`. So do `task halt|cancel|status|list`, `__complete` (a
+device's command line completes from the server's live state) and
+`__machine-schema` (the schema of the build the device talks to). **The
+training precedent's verbs run as jobs through this door alone** (the user's
+call, 2026-11-29): `train` (`setup`, `run`, `eval`, `promote`, `rollback`,
+`pipeline run|resume`, `regime run`, `cycle run|halt|resume`), `bootstrap`,
+`video generate|compose`, `voice say`, `symphonies play`, `review mr|sweep`,
+`review targets add|delete` and `config set-default-video`. The admin
+plane's carve-outs are unchanged: no REST route runs any of them.
+
+#### The served task
+
+*(59e, 2026-11-30.)* `task
+run …` or `task resume …` sent to `POST /v1/harness/run` (or `/jobs`) runs
+**on the server, in `serve`'s own process** -- not as a door child -- through
+`task run`'s own open function, the one the shell's Task view runs, so it is
+exactly the task the same words would make at the server's prompt: its
+grants, `--on-question`, checks, budget, agent and recipe read by the verb's
+own flag tables, held to **the server's** `permissions:` and agent policy (no
+blanket grant exists), and nothing asked of anyone mid-run. It runs on the
+server's config, models and lanes (one more caller, `task`), with the
+server's tools acting in its folder: a request's `cwd` under a `--workspace`,
+else the first workspace for a new task and the task's own folder for a
+resume. A `--suite` other than the one `serve` runs, and a vendor-CLI backend,
+are refused by name. One task runs at a time, under the task lock, as at the
+terminal -- `serve`'s process holds it while its task runs.
+
+The answer waits until the run has begun or been refused. Begun, it is `202`
+with the task's id and the line that follows it:
+
+```json
+{"object":"harness.task","task_id":"task-20261130-120000","attach":{"type":"net_attach","task_id":"task-20261130-120000","after":0}}
+```
+
+Refused before it began -- the lock, a grant past the ceiling, a backend --
+it is `200` `harness.run` with the command's `exit` and its words in
+`stderr_tail`, as any command's run. **The run outlives the request and the
+device**: the server is its driver and its stream is the task's event log
+beside its ledger, which any of the person's devices follows from a cursor
+over [`/v1/harness/machine`](#get-v1harnessmachine) with `net_attach`
+([machine-mode.md](machine-mode.md#following-a-task-net_attach)). `task halt`,
+`task cancel`, `task status` and `task list` run as commands and reach the
+served task through its ledger and request file. **A stopping `serve`
+cancels its running task** through the loop's own cancellation, as SIGTERM
+cancels one at a terminal; the ledger says `cancelled`, and any device
+resumes it once the server is back.
+
+### `POST /v1/harness/run`
+
+A short command. Body: `{"argv": ["models", "list", "--output-format",
+"json"], "stdin": "…", "timeout_s": 60, "cwd": "project"}` -- `argv` the
+words after `apogee`, with `--output-format json` when the device wants a
+document (there is no separate read route); the rest optional. `200`
+whatever the command's exit:
+
+```json
+{"object":"harness.run","exit":0,"stdout":"{\"object\":\"list\",…}\n","stdout_truncated":false,"stderr_tail":"","timed_out":false,"restart_required":false}
+```
+
+`stdout` is the command's whole stdout up to 16 MiB, `stdout_truncated` past
+it; `stderr_tail` its last 64 KiB of stderr; `signal` (`SIGTERM`) is there
+only when the door had to end the child after the interrupt's grace. A
+command runs 120 s at most, which `timeout_s` may lower and never raise; past
+it the child is interrupted as Ctrl-C would, ten seconds later terminated,
+and answered `timed_out: true` with what it wrote. `stdin` is up to 1 MiB
+(`413` past it), written and then closed; without it stdin is closed at
+once, so a command that would ask a question declines, as on the Mac's
+pipes. `restart_required` is the admin plane's: the config read fresh against
+what `serve` started with. Four commands run at once; the next waits for a
+slot within its own time limit, then is `503 server_busy`. A job's verb is
+`409 runs_as_job`, naming the jobs route. `500` when the child could not
+start.
+
+### `POST /v1/harness/jobs`
+
+A long command, run on after the device leaves. Body: `{"argv": […], "cwd":
+"…"}`. `202 {"job_id": "job_…", "object": "harness.job"}`. A verb that takes
+`--output-format stream-json` runs with it (added when the argv names no
+format; another format is `400`), and its lines are relayed verbatim; a long
+verb that prints text is relayed as a `notice` per stdout line after a first
+line `{"type":"job","verb":…,"relay":true}`, and each stderr line it says in
+the house voice (`apogee <verb>: …`) is relayed as a `notice` as it is
+written. A command's verb may run as a job too, relayed the same way. Two
+jobs run at once; a third is `409` `busy`, naming the running ones. A job is
+also an admin job of kind `command` (`GET /v1/admin/jobs`, its `admin.job.*`
+events), its fields the argv and the device's name. Jobs live for the
+process: a stopping `serve` interrupts every one, recorded cancelled.
+
+### `GET /v1/harness/jobs`
+
+Every job, newest first: `{"object":"list","data":[…]}`, each as below.
+
+### `GET /v1/harness/jobs/{id}`
+
+```json
+{"id":"job_1a2b3c4d5e6f","object":"harness.job","argv":["video","generate","a heron","--output-format","stream-json"],"words":"video generate","stream":"stream-json","device":"phone","status":"succeeded","started":"…","finished":"…","exit":0,"last_seq":14,"document":{…}}
+```
+
+`status` is `running`, `succeeded`, `failed` or `cancelled` (cancel wins: a
+cancelled job stays cancelled however its child then ends); `stream` is
+`stream-json` or `relay`; `document` is the stream's last `document`, kept
+for the job's life; `last_seq` the last line's number.
+
+### `GET /v1/harness/jobs/{id}/events`
+
+Server-Sent Events: each line of the job's stream as one frame, `id:` its
+`seq` and `data:` the line with `"seq":N` added to its own bytes (59b's
+convention, so the stdio stream is unchanged). `?after=N` (or
+`Last-Event-ID`) replays exactly the lines after `N`, then goes live. A job
+keeps its last 4,096 lines; a cursor older than that gets 59b's
+`{"type":"net_replay_gap","from":…,"to":…,"read":"GET /v1/harness/jobs/<id>"}`
+first, with no `id:`, then the kept lines. Every stream ends with the door's
+own `{"type":"net_exit","code":…,"signal":…,"stderr_tail":…,"seq":N}` --
+`code` null when the child never started, `signal` only when the door ended
+it -- and the response then ends. A `: heartbeat` comment every 15 s keeps
+an idle stream open.
+
+### `DELETE /v1/harness/jobs/{id}`
+
+The interrupt Ctrl-C sends; `SIGTERM` ten seconds later if the child is
+still running. A verb that handles it ends on its own terms -- a stream-json
+verb's stream on its `error`, exit `130` -- then `net_exit`. Answers the
+record, `200`; `404` for an unknown id.
+
+### `GET /v1/harness/commands`
+
+The classification itself, so a device can say a refusal before it asks:
+`{"object":"list","data":[{"words":"models list","door":"command"},{"words":"models pull","door":"job","stream":"stream-json"},{"words":"reset","door":"refused","reason":"…"},…]}`.
+To a [paired app](#apps-and-their-scopes) (59f) it answers the app's own
+classification: a row outside its command families, or in a family never an
+app's, is `refused` with the `scope_refused` words a run would say, and a
+`task` row is refused to an app granted no kind of task.
+
+### `GET /v1/harness/capabilities`
+
+*(59g, 2026-11-30.)* What may I use: the caller's **capability document**, in
+one read -- the protocol version and schema date, the backends with their kind
+and whether each generates, embeds, sees and is served on this door
+(`openai`), the collections and named graphs, the tools this server's loop
+offers (none without `--tools`), the MCP servers by name, the task recipes and
+agents, and the command families the [command door](#the-command-door) would
+run for the caller, each with its leaves (none where no door is served).
+`{"object":"capabilities","protocol_version":1,"schema":"…","caller":{"kind":"app","name":"portfolio"},"backends":[…],…,"problems":[]}`;
+the shape, each field and the growth rule are in
+[machine-mode.md → What may I use](machine-mode.md#what-may-i-use-the-capability-document),
+and the schema is `$defs/capability_document` in `apogee __machine-schema`.
+
+Behind the device gate before routing, like every harness path: an unpaired
+probe is `401` and learns nothing about what exists. A paired device reads the
+whole harness. A [paired app](#apps-and-their-scopes) reads its scope's alone:
+everything else is **absent**, never listed as denied, so one app never learns
+another's collections. It is computed per request from the server's own
+config, providers and served set -- a scope narrowed or widened since shows at
+the next request, a revoked app gets `401` -- and loads no model, starts no
+child and names nothing by value: no key, path, prompt or token. For one app
+token, the backends it marks `openai: true` are exactly what
+[`GET /v1/models`](#get-v1models) lists. A local app with no server runs
+`apogee __capabilities` for the same document, unscoped; the command door
+refuses that verb, naming this route.
+
+## Apps and their scopes
+
+*(59f, 2026-11-30.)* Other apps -- Taylor'd Portfolio first -- use the
+server as their AI back end. **An app is a kind of paired client**: it pairs
+the way a device does, into the same registry, as a row of kind `app` with its
+own name and the device it runs on, and the person approves its **scope** at
+pairing, on the server's own terminal. Every door holds it to that scope, and
+a scope never reaches past the config. Until the person widens it, a new app
+gets completions on the default backend and nothing else. The person's own
+devices are not scoped: they keep the whole harness.
+
+**Pairing an app.** `apogee apps pair --name NAME [--on DEVICE] [--allow
+KIND:NAME]… [--print-token] [--json]` says, before anything else, what the app
+may and may not do in plain words -- `portfolio on this machine may use
+backend 'mock' for completions. It may not use tools, read collections, run
+commands or start tasks.` -- then mints a code exactly as `devices pair` does,
+which the app trades at [`POST /v1/pair`](#post-v1pair) for its token; or,
+with `--print-token`, stores the app and prints its token once, for an app on
+the server itself. `--on` names a paired device or `this machine` (the
+default); revoking that device revokes its apps and names them. The app's
+exchange may carry `"requested_scope": {…}`: recorded beside the scope as what
+it **asks for**, shown by `apps list` and `apps scope NAME`, and never applied
+until the person runs `apps scope NAME --grant-requested` or allows each piece.
+The exchange answers `{"object":"app.pairing", …, "token":"apa_…"}`.
+
+**The token.** `apa_` and 64 hex characters, the device token's twin: returned
+once, stored as its SHA-256, header-only, compared in constant time, refused
+from a query string. An `apa_` token opens only an app's row and an `apd_`
+token only a device's.
+
+**A scope.** One flag shape for every part, `--allow KIND:NAME` and `--deny
+KIND:NAME`, repeatable: `backend:NAME` (written out by name -- changing
+`models.default` later never widens what an app reaches), `collection:NAME`
+(which may not exist yet), `tools:CLASS` (`read`, `edit`, `write`, `outbound`,
+`listed`), `command:WORDS` (a word prefix, `command:models list`) and
+`task:goal`, `task:recipe:NAME` or `task:agent:NAME`. Approval refuses a
+backend, agent or recipe the config lacks, a vendor-CLI backend, an unknown
+class or family, and the families never an app's -- `apps`, `devices`,
+`auth`, `config`, `reset`, `uninstall` and `serve` -- whatever its scope says.
+A tool class is a **standing grant**: its tools run without asking unless the
+config's `permissions:` say `deny`, which wins; a class outside the scope is
+not offered at all, so an app never answers a permission card. `outbound`
+reaches the hosts in `tools.allowed_hosts` alone. A scope change applies at
+the app's next request. `apps scope` and its twin below edit it; a narrowed
+scope shuts the app out of a live machine session it started with more at its
+next event (`net_refused`, `scope changed`).
+
+**What each door checks.**
+
+| Door | An app |
+|---|---|
+| The inference plane | `GET /v1/models` and `GET /v1/model/status` list its backends alone; a `model`, or `?rerank=`, outside them is `403 scope_refused`; a request naming none lands on the default, or the first of its backends when the default is outside them; `tool_mode: all` offers its classes' tools alone |
+| Retrieval | A server-wide `--rag` or `auto_rag` collection outside the scope is **withheld**, not refused -- the response says so in `Apogee-Scope-Withheld: rag:<collection>`, and a stream with `apogee_events` in a `notice` |
+| Sessions | A served session records the credential that minted it: another app naming it, or an anonymous caller naming an app's, gets `404 session_not_found` as for an unknown id, and `GET /v1/sessions` lists to each caller what it may see -- an app its own, an anonymous caller anonymous ones, the person's devices every one |
+| [The machine mode](#get-v1harnessmachine) | `net_connect`'s `model` and `suite` held to its backends; its child started with the hidden `--scope-file`, so its config is the app's view, its tools its classes and its recall off; it lists, attaches to and resumes the sessions it started alone |
+| [The command door](#the-command-door) | A command outside its families is `403 scope_refused` before anything runs; each child is handed the scope (`--scope-file`), so `models list` lists its backends and a verb naming a backend outside it is refused by the child's own resolver; it sees its own jobs alone |
+| [The served task](#the-served-task) | Held to its kinds, agent, recipe, backend and classes before it begins; recorded `started_by: app:<name>` in the ledger's policy; run on the narrowed config with recall off; reached -- attached, halted, cancelled, resumed, listed -- by that app alone |
+
+**`scope_refused`.** Anything an app asks for outside its scope is refused,
+never silently dropped: `403`, type `scope_refused`, the message naming the
+thing, the app and the `apps scope` line that would grant it --
+`backend 'other' is outside app 'portfolio''s scope -- the person grants it on
+the server: apogee apps scope portfolio --allow backend:other`. The words are
+the same whether or not the thing exists, so a refusal tells an app nothing
+about what else the server holds.
+
+**An open inference plane.** A bearer with an Apogee prefix (`apd_`, `apa_`)
+is resolved wherever the harness plane is mounted: a valid one is held to its
+scope, so an app gets the same answers on an open server as on a gated one,
+and an unknown or revoked one is `401`, never quietly served as anonymous.
+Every other bearer -- a stock client's dummy key -- stays anonymous, byte for
+byte as before. Only `--devices-only` makes a scope binding on everyone; the
+start note counts the paired apps and says so.
+
+**How a scope reaches a child.** `serve` writes the grant -- the app's name,
+its device and its scope; names, never a key -- to a file owner-only (`0600`,
+in a `0700` folder of its own) before the child starts, hands its path on the
+hidden root flag `--scope-file`, and removes it once the child has gone. A
+child started without it reads no registry.
+
 ## Errors
 
 Every refusal is the OpenAI error envelope, so a stock client library turns it
@@ -100,14 +562,17 @@ into its usual typed exception:
 
 | Status | `type` | When |
 |---|---|---|
-| 400 | `invalid_request_error` | A malformed body, an unknown or unserved model, a vendor-CLI backend, client-side `tools`, a bad `tool_mode` or `?retriever=`, an explicit retriever that cannot run |
+| 400 | `invalid_request_error` | A malformed body, an unknown or unserved model, a vendor-CLI backend, client-side `tools`, a bad `tool_mode` or `?retriever=`, an explicit retriever that cannot run; since 59h a `response_format` the door cannot honor -- an unknown `type`, a `json_schema` without its `schema` or with one that is not a valid draft-07 schema (or over 64 KiB), and any `response_format` sent to `/v1/completions` |
 | 403 | `forbidden` | A request from a page on another site, or one addressed to a loopback-bound server without `--allow-remote` by a name that is not loopback ([Browsers and DNS rebinding](#browsers-and-dns-rebinding)), refused before any route runs; on the admin plane, a literal secret from a non-loopback peer |
+| 403 | `scope_refused` | A [paired app](#apps-and-their-scopes) asked for something outside its scope -- a backend, `?rerank=`, a command family -- named with the `apps scope` line that would grant it (59f) |
 | 404 | `not_found_error` | No such route, or a backend that reports no load state |
 | 404 | `session_not_found` | An unknown or evicted `session_id`, or one ended while the request waited its turn; the body also carries `session_id` |
 | 405 | `invalid_request_error` | Wrong method; the `Allow` header names the right one |
 | 501 | `backend_unavailable` | An admin route that needs a generation backend on a server that serves none (`/v1/admin/knowledge/capture`) |
 | 502 | `backend_error` | The provider failed -- since 57c a connection that could not be made or was dropped, a stream cut before its end, a Gemini prompt blocked, and a llama.cpp context or decode refused among them, never a 500 or an answer finished with `stop`; the knowledge clerk returned no record |
+| 502 | `backend_error` | Since 59h: an answer held to `response_format`'s schema that still did not conform after its one correction. The message names the validator's first errors; the error object adds `apogee_errors` (every one, pointer first) and `apogee_raw` (the final answer as written). A client's own retry is a fresh request with its own correction |
 | 503 | `backend_unavailable` | A backend that is configured but could not be built, with its reason |
+| 503 | `server_busy` | A backend's lane is at its bound (`--queue-limit`), or a load waited past 120 seconds for memory (59c): try again |
 
 On a streamed response an error arrives as a `data:` frame carrying the same
 `error` object, and the stream still ends with `[DONE]`.
@@ -129,7 +594,9 @@ The standard request, plus Apogee's extensions:
   "system": "be terse",
   "tool_mode": "all",
   "apogee_events": true,
-  "session_id": "new"
+  "session_id": "new",
+  "response_format": {"type": "json_schema", "json_schema": {"name": "posting",
+    "schema": {"type": "object", "properties": {"title": {"type": "string"}}, "required": ["title"]}}}
 }
 ```
 
@@ -143,6 +610,7 @@ The standard request, plus Apogee's extensions:
 | `tool_mode` | `all` (default: whatever `--tools` enabled) or `none`. **A client cannot send `tools`** — the server runs its own loop and returns only the final answer; a request with `tools` is a 400. |
 | `apogee_events` | With `stream`, interleave status meta-frames (below). |
 | `session_id` | `"new"` to mint a server-side session, a known id to continue one, absent to stay stateless. See **Sessions**. |
+| `response_format` | Since 59h, honored or refused -- never ignored: `json_schema` holds the answer to `json_schema.schema` (`name`, `description` and `strict` accepted; `strict` is moot, since Apogee checks every answer, and is not passed on), `json_object` to `{"type":"object"}`, `text` is today's prose, and anything else is a 400 naming the accepted types. See [Structured output](#structured-output-response_format). |
 
 Query parameters: `?retriever=lexical|vector|hybrid|auto` and `?rerank=BACKEND|on|off`
 override the server's retrieval settings for one request, through the same
@@ -190,6 +658,38 @@ Reasoning never appears in a served response, streamed or not: a local model's
 thinking is filtered at the source, and a cloud model's arrives on its own
 channel and is dropped here.
 
+#### Structured output: `response_format`
+
+*Since 59h (2026-11-30).* A request with `response_format` `json_schema` or
+`json_object` runs Apogee's one structured-output machinery -- the one a
+driven chat's `user.schema` and `apogee complete --json-schema` run
+([machine-mode.md](machine-mode.md#holding-a-turn-to-a-schema-userschema)):
+the schema asked of the backend natively where it has a mode for it, an
+`OUTPUT FORMAT` block on the turn's requests for every backend (never the
+session's history), the answer checked by Apogee, and **one** corrective turn
+carrying the validator's words when it does not conform. The correction is
+part of the same request: one response, one lane occupancy.
+
+- **The conforming answer's `content` is the parsed JSON, re-serialized
+  compactly** -- no fence, no prose -- so a client decodes it as it decodes
+  OpenAI's. Key order is not part of JSON's meaning.
+- **Streamed, the answer is held until its verdict**: `apogee_events`
+  meta-frames still flow live, then the conforming JSON goes out as content
+  chunks and the stream ends as any other. No chunk ever carries an attempt
+  that was discarded.
+- **An answer that still does not conform is a 502 `backend_error`**
+  ([Errors](#errors)), with `apogee_errors` and `apogee_raw`; streamed, it is
+  the stream's error frame.
+- **A request without `response_format`, or with `text`, is answered byte for
+  byte as before.**
+- With `tools` (the server's own, `tool_mode`), the schema governs the final
+  answer only.
+
+A stock OpenAI client library's own structured-output call -- the Python
+library's `chat.completions.parse(response_format=MyModel)` -- decodes the
+answer unmodified (`cli.serve_lifecycle` runs it where the library is
+installed).
+
 #### Meta-frames (`apogee_events`)
 
 With `"stream": true, "apogee_events": true`, status rides the stream as
@@ -215,13 +715,15 @@ indicator. The vocabulary is the same one the terminal status line shows.
 | `tool_call` | `start` / `done` | `name` = tool | A server-side tool call. |
 | `todo` | — | `items`, an array of `{text, state}` (`pending`, `active`, `done`) | The session's todo, whole, each time the model rewrites it with `todo_write` (41d): a served request with tools keeps it on its session, saved there, and a stateless one only for its turn. Draw it in place of the last. |
 | `token_count` | `done` | `tokens`, `tokens_per_second`, `detail: "estimated"` when estimated | After the answer. |
+| `queued` | `start` / `done` | `name` = backend, `position` (the calls ahead of it), `detail` (`busy`, or `memory` for a load waiting for room) | A model call waits for its backend's lane (59c): said when it starts waiting and again when its place moves, then `done` with `position: 0` as it runs, before its content. It never names another request, session or device. |
 
 ### `POST /v1/completions`
 
 The legacy text-completion shape: `prompt` (one string), `model`, `stream`,
 `temperature`, `max_tokens`. One user message, no tools, no retrieval, no
 session. Answers a `text_completion` object, or `text_completion` chunks ending
-with `[DONE]`.
+with `[DONE]`. It holds no answer to a schema: a `response_format` here is a 400
+naming `/v1/chat/completions` (59h), never ignored.
 
 ### `GET /v1/models`
 
@@ -229,11 +731,18 @@ The served backends, in the OpenAI list shape. Each entry carries two
 extensions: `apogee_backend` (the config key) and `default` (which one answers
 when a request names no model).
 
+With an [app's token](#apps-and-their-scopes) the list holds its scope's
+backends alone (59f) -- today's entries, only fewer, with no field added --
+and they are exactly the backends its
+[capability document](#get-v1harnesscapabilities) marks `openai: true`
+(59g). Without one, the body is what it always was.
+
 ### `GET /v1/model/status`
 
 Load state for served backends that report one — local models. `?backend=NAME`
 asks about one (404 when it reports none). A cloud backend never appears here:
-it has nothing to load.
+it has nothing to load. Since 59c each entry also carries `running` and `waiting`:
+the calls its lane runs and holds in line now.
 
 ### `GET /health`
 
@@ -507,8 +1016,11 @@ and `restart_required: true` — servers connect at startup. `409` (`type:
 conflict`) on a name that collides, case-folded, with an entry, or an entry
 or a scaffold folder that exists without `force`; `400` (`type:
 invalid_request_error`) on a name that is not a server name or one the
-config cannot hold, a new scaffolded name past 200 bytes, or a malformed
-body; `500` (`type: config_error`) when a scaffold's config cannot be read
+config cannot hold, a new scaffolded name past 200 bytes, on Windows a
+scaffold whose folder or files would pass the path limit (CLI-M65: `MCP
+server name '<name>' needs <path> (<n> characters with its temporary
+suffix), <e> past the 259 Windows holds a path to -- a name of at most <k>
+bytes fits this home`, a replaced name too), or a malformed body; `500` (`type: config_error`) when a scaffold's config cannot be read
 (a registration, which writes no file, answers that `400` in the edit's own
 words). Since CLI-M52 a scaffold says each of these before anything is
 written, so a refused one leaves no `mcp/<name>/`; only trouble after the
@@ -561,7 +1073,11 @@ collides, case-folded, with an entry (`agent 'FOO' collides with existing
 'foo'`), or the agent or its files exist without `force`; `400` (`type:
 invalid_request_error`) on an invalid name, policy, format, or body, a name
 the config cannot hold (`agent name '-x' is not one both config formats can
-edit -- …`), a new name past 200 bytes, and on a `collection` written as a
+edit -- …`), a new name past 200 bytes, on Windows a name whose prompt or
+schema would pass the path limit, its temporary file included (CLI-M65:
+`agent name '<name>' needs <path> (…), <e> past the 259 Windows holds a path
+to -- a name of at most <k> bytes fits this home`, a replaced name too), and
+on a `collection` written as a
 path (CLI-M45), in the CLI's words (`'../x' is not a plain collection
 name`), or a new collection the config cannot hold, with no store on disk
 and no other reference in the config (CLI-M46); `500` (`type: config_error`)
@@ -1544,11 +2060,13 @@ ledger says it is planning or running with no process left to run it, `false`
 on every other row. A ledger that cannot be read is left out. The body is byte
 for byte what `apogee task list --output-format json` prints.
 
-**Task control is CLI-only** -- the training track's split. `apogee task run`,
-`resume`, `halt` and `cancel` have no route: a task is an unattended run of the
-host's own session and tools under its lock, not a control surface a remote
-client should hold. Each is a documented parity carve-out; what a remote client
-may do is read.
+**Task control is CLI-only on this plane** -- the training track's split.
+`apogee task run`, `resume`, `halt`, `cancel` and `attach` have no admin
+route: the admin bearer plane stays read-only for tasks. Each is a documented
+parity carve-out. *Retired for paired devices 2026-11-30 (59e):* a paired
+device starts, resumes, halts, cancels and follows a task through the
+harness plane -- [the served task](#the-served-task) and `net_attach` -- in
+the CLI's own words.
 
 ### `GET /v1/admin/tasks/{id}`
 
@@ -1606,8 +2124,9 @@ The twin of `apogee config set <key> <value>` (52e). `{id}` is one of the
 plain scalars the CLI moves — `memory.recall`, `knowledge.auto_capture`,
 `ui.markdown`, `ui.thinking_display`, `attachments.graph`,
 `tools.search.provider`, `tools.search.url`, `tools.search.results`,
-`training.python` and, since 64a, `update.check` (the update notifier's
-switch) — and the
+`training.python`, since 64a `update.check` (the update notifier's
+switch) and, since 59a, `serve.tls_cert` and `serve.tls_key` (the identity
+`serve` presents in place of its self-signed one, read at its next start) — and the
 body `{"value": …}`: a string, or a boolean or a whole number, which is the
 CLI's text (`false`, `7`). The same transform writes both, so the bytes are
 identical: the line replaced in place keeping its comment, else inserted into
@@ -1688,6 +2207,45 @@ The twin of `apogee auth clear <provider>`. `200 {"cleared": "<provider>"}`;
 `404` when nothing was stored for it. It accepts no secret and mints none, so
 the bearer alone gates it.
 
+### `GET /v1/admin/devices`
+
+The twin of `apogee devices list --json` (59a): `{"object":"list","data":[{"object":"device","name","kind","paired_at","last_seen"}, …]}`,
+views only — no token and no hash, which the view has no field for — and a
+`warning` when the registry cannot be read (it then admits nobody). Since 59f
+it lists the paired apps too, `kind` `app`, each with its `device` and
+`scope` (and `requested_scope` when it asked for one).
+
+### `POST /v1/admin/devices/revoke`
+
+The twin of `apogee devices revoke NAME`. Body: `{"name": "…"}`, case
+ignored — in the body, never the path, so no request log line carries a
+device's name. `200 {"object":"device.revoked","name":"…"}`; the device's
+token opens nothing from its next request. `404` for a name no device has.
+A pairing code is never minted here: `devices pair` is CLI-only. Since 59f a
+device takes the apps recorded on it, named in `"apps": […]`.
+
+### `GET /v1/admin/apps`
+
+The twin of `apogee apps list --json` (59f): `{"object":"list","data":[{"object":"app","name","kind":"app","device","scope":{"backends","collections","tools","commands","tasks"},"requested_scope"?,"paired_at","last_seen"}, …]}`,
+views only, as the device listing is.
+
+### `POST /v1/admin/apps/scope`
+
+The twin of `apogee apps scope NAME --allow …/--deny …/--grant-requested`,
+the same edit through the same function. Body: `{"name": "…", "allow":
+["KIND:NAME"], "deny": ["KIND:NAME"], "grant_requested": false}` -- a name in
+the body, never the path, as the device routes take it. `200` with the app's
+view; `400` for an item that is malformed or reaches past the config (`cannot
+grant backend:x -- the config has no backend named 'x'`); `404` for a name no
+app has. It applies at the app's next request.
+
+### `POST /v1/admin/apps/revoke`
+
+The twin of `apogee apps revoke NAME`. Body: `{"name": "…"}`. `200
+{"object":"app.revoked","name":"…"}`; `404` for a name no app has. `apps
+pair` is CLI-only, as `devices pair` is: an app's scope is approved on the
+server's own terminal.
+
 ### `GET /v1/admin/events`
 
 One server-wide stream of lifecycle events — distinct from a chat request's
@@ -1735,18 +2293,50 @@ after a successful ingest, the twin of `apogee embed ingest --graph`.
 
 ## What this server does not do
 
-- **The inference plane does not authenticate.** It stays open for
-  OpenAI-client compatibility; the bind policy is the guard, and a deployment
-  puts its own access control in front. Only the admin plane takes a bearer.
+- **The inference plane does not authenticate** unless `--devices-only` puts
+  it behind the device gate (59a). It stays open for OpenAI-client
+  compatibility; the bind policy is the guard, and a deployment puts its own
+  access control in front. The admin plane takes its bearer, the harness plane
+  a paired device's.
 - **It does not answer a page from another site.** No CORS headers, no origin
   allow-list; a loopback server without `--allow-remote` answers only
   requests addressed to it by a loopback name
   ([Browsers and DNS rebinding](#browsers-and-dns-rebinding)).
-- **It does not terminate TLS.** Plain HTTP, behind a reverse proxy that does
-  (started with `--allow-remote`: [Browsers and DNS rebinding](#browsers-and-dns-rebinding)).
+- ~~**It does not terminate TLS.**~~ *Revised 2026-11-29 (59a):* a
+  non-loopback bind speaks TLS by default, with a pinned self-signed or a
+  supplied certificate ([TLS and the pin](#tls-and-the-pin)). Until then it
+  served plain HTTP behind a reverse proxy that terminated TLS, and `--tls
+  off` keeps exactly that shape (started with `--allow-remote`:
+  [Browsers and DNS rebinding](#browsers-and-dns-rebinding)) — with the
+  harness plane not mounted on such a bind.
+- **It does not mint a pairing code over HTTP.** A code appears only on the
+  server's own terminal (`apogee devices pair`, and since 59f `apogee apps
+  pair`) or to a local front end over pipes.
+- **It does not let an app approve its own scope.** *Since 59f (2026-11-30)*
+  an app's scope is approved on the server's own terminal; what the app asks
+  for at its exchange is recorded and never applied, and no consent page is
+  served over the network. A scope never reaches past the config.
 - **It does not serve subscription backends.** A vendor-CLI entry is refused by
   type, with a 400 that says why. The refusal is about credentials, not
   runtimes: a local `mlx` entry is served like a `llamacpp` one, its driver a
   child of the server over pipes that holds no socket.
+- **It does not answer a permission prompt on the inference plane.** A
+  served request has nobody to ask, so `ask` is deny there. *Since 59b
+  (2026-11-29)* a paired device's [machine session](#get-v1harnessmachine)
+  is the door for that: its cards are answered on the device.
+- **It does not reimplement a command for the network.** *Since 59d
+  (2026-11-30)* a paired device runs the command itself through
+  [the command door](#the-command-door), a child of `serve`'s own binary --
+  the training precedent's verbs among them, as jobs, through that door
+  alone; the admin plane still has no route that runs one.
+- **It does not tie a task to a connection.** *Since 59e (2026-11-30)* a
+  task a paired device starts runs in `serve`'s own process until it ends,
+  the device there or not, and is followed from its log with `net_attach`;
+  there are no push notifications.
 - **It does not run tools the client defines.** The loop is the server's; a
   request with `tools` is refused rather than silently ignored.
+- **It does not ignore a field it was asked to honor.** *Since 59h
+  (2026-11-30)* `response_format` is honored (`json_schema`, `json_object`), a
+  no-op (`text`), or refused with a 400 -- until then it was silently
+  ignored, every type answering `200` with prose. Other standard fields it
+  does not name (`n`, `stop`, `seed`, …) are still ignored.

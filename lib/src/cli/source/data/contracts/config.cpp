@@ -2426,6 +2426,17 @@ Config parse_config(std::string_view content, std::string_view origin) {
         config.update.check = boolean(update["check"], origin, "update.check", true);
     }
 
+    // The identity `serve` presents in place of its self-signed one (59a).
+    // One without the other is refused by `serve`, not here: `config set`
+    // writes them one at a time.
+    if (const YAML::Node serve = root["serve"]; serve.IsDefined() && !serve.IsNull()) {
+        if (!serve.IsMap()) {
+            fail(origin, "serve: expected a mapping");
+        }
+        config.serve.tls_cert = scalar(serve["tls_cert"], origin, "serve.tls_cert");
+        config.serve.tls_key = scalar(serve["tls_key"], origin, "serve.tls_key");
+    }
+
     // The method an attach takes when nothing on the line says (27p). A word
     // outside the set is refused naming it -- never read as the default.
     if (const YAML::Node attachments = root["attachments"];
@@ -2563,6 +2574,20 @@ SymphonySpec parse_symphony_spec(std::string_view content, std::string_view orig
     return parse_symphony_node(root, origin, "", fallback_name, false, backends);
 }
 
+namespace {
+
+/// The process's config view (59f), set once at a scoped child's start.
+ConfigView& config_view() {
+    static ConfigView view;
+    return view;
+}
+
+}  // namespace
+
+void set_config_view(ConfigView view) {
+    config_view() = std::move(view);
+}
+
 Config load_config(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary);
     if (!in) {
@@ -2574,7 +2599,11 @@ Config load_config(const std::filesystem::path& path) {
     if (in.bad()) {
         throw ConfigError(path.string() + ": error reading config file");
     }
-    return parse_config(buffer.str(), path.string());
+    Config config = parse_config(buffer.str(), path.string());
+    if (const ConfigView& view = config_view(); view) {
+        return view(std::move(config));
+    }
+    return config;
 }
 
 }  // namespace apogee::harness

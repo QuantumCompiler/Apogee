@@ -87,6 +87,10 @@ void SseReporter::on_tool_status(std::string_view detail) {
                            last_tool_));
 }
 
+void SseReporter::on_queued(const harness::StatusEvent& event) {
+    emit_meta(event);
+}
+
 void SseReporter::on_notice(std::string_view text) {
     harness::StatusEvent event =
         simple_event(harness::StatusEvent::Type::Notice, harness::StatusEvent::Phase::Done);
@@ -124,10 +128,20 @@ void SseReporter::on_answer_token(std::string_view chunk) {
         // stream ends when the loop returns, never on an empty piece.
         return;
     }
-    emitted_ = true;
     answer_ += chunk;
+    if (options_.hold_answer) {
+        return;
+    }
+    send_content(chunk);
+}
+
+void SseReporter::send_content(std::string_view text) {
+    if (text.empty()) {
+        return;
+    }
+    emitted_ = true;
     (void)writer_->send(
-        chat_chunk(identity_, nlohmann::json{{"content", std::string{chunk}}}, std::nullopt));
+        chat_chunk(identity_, nlohmann::json{{"content", std::string{text}}}, std::nullopt));
 }
 
 void SseReporter::on_answer_end() {

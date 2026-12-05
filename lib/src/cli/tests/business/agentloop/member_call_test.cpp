@@ -16,6 +16,7 @@
 #include "contracts/config.h"
 #include "contracts/errors.h"
 #include "harness/harness.h"
+#include "harness/lanes.h"
 #include "support/media_fakes.h"
 
 /// The bounded, brief-only member call (27f): the one model-calling path the
@@ -336,6 +337,55 @@ TEST_CASE("no two member calls ever generate at once", "[agentloop][member_call]
     CHECK(suite.mocks["helper"]->requests().size() == 3);
     CHECK(suite.mocks["scribe"]->requests().size() == 3);
     CHECK(most.load() == 1);
+}
+
+TEST_CASE("on a server, one turn's member calls never overlap, and two turns' do",
+          "[agentloop][member_call][lanes]") {
+    // 59c: the gate is per turn once lanes are set; two sessions' members
+    // run side by side on their own lanes.
+    Suite suite;
+    std::atomic<int> inflight{0};
+    std::atomic<int> most{0};
+    const auto slow = [&](const ChatRequest&) {
+        const int now = ++inflight;
+        int seen = most.load();
+        while (now > seen && !most.compare_exchange_weak(seen, now)) {
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds{80});
+        --inflight;
+    };
+    for (const char* name : {"helper", "scribe"}) {
+        MockProvider::Options options;
+        options.backend_name = name;
+        options.turns = {MockTurn{.text = "ok"}};
+        options.on_request = slow;
+        suite.mocks[name] = std::make_shared<MockProvider>(std::move(options));
+        suite.harness.register_provider(name, suite.mocks[name]);
+    }
+    suite.harness.use_default_router();
+    apogee::harness::Lanes lanes;
+    suite.harness.set_lanes(&lanes);
+    const auto run = [&suite](const std::string& turn_a, const std::string& turn_b) {
+        std::thread a{[&suite, turn_a] {
+            const apogee::harness::CallerScope scope{turn_a};
+            (void)call_member(suite.harness, asking(ModelRole::Utility, "a"), {}, {});
+        }};
+        std::thread b{[&suite, turn_b] {
+            const apogee::harness::CallerScope scope{turn_b};
+            (void)call_member(suite.harness, asking(ModelRole::Extraction, "b"), {}, {});
+        }};
+        a.join();
+        b.join();
+    };
+
+    SECTION("one turn's two member calls, from two threads, never overlap") {
+        run("session-1", "session-1");
+        CHECK(most.load() == 1);
+    }
+    SECTION("two turns' calls on two backends do") {
+        run("session-1", "session-2");
+        CHECK(most.load() == 2);
+    }
 }
 
 TEST_CASE("a turn's member calls are counted against the suite's cap, and refused past it",

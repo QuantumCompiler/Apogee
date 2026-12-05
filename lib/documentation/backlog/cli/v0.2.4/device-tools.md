@@ -9,7 +9,7 @@
 | **Component** | `devicetools` (new Business module) · the machine protocol |
 | **Labels** | `device-tools` `machine-protocol` `permissions` `remote-tools` |
 | **Epic** | Track 60 · one tool definition and device tools |
-| **Blocked by** | [60a](one-tool-definition.md), [59b](../v0.2.3/machine-mode-over-the-network.md) |
+| **Blocked by** | [60a](one-tool-definition.md) |
 | **Blocks** | [GUI 7b](../../darwin/macos/v0.2.4/mac-offers-its-files-and-shell.md) |
 | **Reporter** | The user's vision, and the Apple-platforms spike and brainstorm (2026-11-07) |
 | **Created** | 2026-11-07 |
@@ -91,7 +91,7 @@ Where 59b ships a CLI client of a server, that client hosts the same `Host` in-p
 
 **Reference.**
 
-- Siblings: [60a](one-tool-definition.md) (the definition a device declares in); [59a](../v0.2.3/paired-devices.md) (the device's identity and name); [59b](../v0.2.3/machine-mode-over-the-network.md) (the connection, both transports, and the `Link` this item rides); [59c](../v0.2.3/many-sessions-at-once.md) (per-session registries, so one session's device tools are its own); [59e](../v0.2.3/tasks-outlive-the-connection.md) (a task that outlives its device's connection); GUI [7a](../../darwin/v0.2.4/app-connection-local-or-server.md) and [7b](../../darwin/macos/v0.2.4/mac-offers-its-files-and-shell.md) (the Mac's connection, and the Mac as the first real device).
+- Siblings: [60a](one-tool-definition.md) (the definition a device declares in); [59a](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices) (the device's identity and name); [59b](../../../assistant/cli/MILESTONES.md#2026-11-29--machine-mode-over-the-network-backlog-item-59b-one-protocol-two-transports) (the connection, both transports, and the `Link` this item rides); [59c](../../../assistant/cli/MILESTONES.md#2026-11-29--many-sessions-at-once-backlog-item-59c-the-server-runs-many-sessions-at-once) (per-session registries, so one session's device tools are its own); [59e](../../../assistant/cli/MILESTONES.md#2026-11-30--tasks-outlive-the-connection-backlog-item-59e-a-task-runs-on-the-server-whatever-becomes-of-the-connection) (a task that outlives its device's connection); GUI [7a](../../darwin/v0.2.4/app-connection-local-or-server.md) and [7b](../../darwin/macos/v0.2.4/mac-offers-its-files-and-shell.md) (the Mac's connection, and the Mac as the first real device).
 - In-house precedents:
   - The MCP client is a remotely run tool set: namespaced, `writes` unless the server says read-only, and a bad server skipped, never fatal (`business/mcp/registry.h:15-26`, `:85-88`). Divergence: a device's tools are gated on the device, where MCP's are gated by Apogee.
   - 56b, an ACP host's MCP servers handed to a session (`presentation/acp/host_servers.h:10-26`): tools a host brings to a session, its credentials kept out of every line.
@@ -130,9 +130,9 @@ What the guardrails pin:
 | Which of 59b's transports carry the lines? | `[default]` | Both, so the conformance suite drives a scripted device over stdio. A local driver offering tools to a local child is harmless and unadvertised. |
 | Which sessions are a device's tools offered to? | `[default]` | Only sessions that device drives. Driving one device's files from another device's session (the phone editing the Mac's project) is out of scope, a ROADMAP idea. |
 | The definition's fields and effect hints | `(consumed decision)` | [60a](one-tool-definition.md)'s |
-| The device's identity, name and pairing | `(consumed decision)` | [59a](../v0.2.3/paired-devices.md)'s |
-| The connection, its framing and liveness | `(consumed decision)` | [59b](../v0.2.3/machine-mode-over-the-network.md)'s |
-| A task's behaviour when its device is gone | `(consumed decision)` | [59e](../v0.2.3/tasks-outlive-the-connection.md)'s: by this item's rule its device tools are `unavailable`, never widened by the task's policy |
+| The device's identity, name and pairing | `(consumed decision)` | [59a](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices)'s |
+| The connection, its framing and liveness | `(consumed decision)` | [59b](../../../assistant/cli/MILESTONES.md#2026-11-29--machine-mode-over-the-network-backlog-item-59b-one-protocol-two-transports)'s |
+| A task's behaviour when its device is gone | `(consumed decision)` | [59e](../../../assistant/cli/MILESTONES.md#2026-11-30--tasks-outlive-the-connection-backlog-item-59e-a-task-runs-on-the-server-whatever-becomes-of-the-connection)'s: by this item's rule its device tools are `unavailable`, never widened by the task's policy |
 | The Mac's grant picker, its permission cards for device calls, and its bridge | `(consumed decision)` | GUI [7b](../../darwin/macos/v0.2.4/mac-offers-its-files-and-shell.md)'s |
 
 ## Decision log
@@ -154,6 +154,6 @@ What the guardrails pin:
 
 ## Links
 
-- **Blocked by:** [60a](one-tool-definition.md), [59b](../v0.2.3/machine-mode-over-the-network.md) · **Blocks:** [GUI 7b](../../darwin/macos/v0.2.4/mac-offers-its-files-and-shell.md)
-- **Relates to:** [59a](../v0.2.3/paired-devices.md), [59c](../v0.2.3/many-sessions-at-once.md), [59e](../v0.2.3/tasks-outlive-the-connection.md), GUI [7a](../../darwin/v0.2.4/app-connection-local-or-server.md); 56a, 56b; 57n ([Milestone AT](../../../assistant/cli/MILESTONES.md#milestone-at--the-second-sweeps-cli-findings)); ADRs [0001](../../../adrs/cli/layer-enforcement.md), [0002](../../../adrs/cli/mode-parity.md), [0006](../../../adrs/cli/backwards-compatibility.md), [0008](../../../adrs/cli/module-map.md); [machine-mode.md](../../../reference/cli/machine-mode.md), [http-api.md](../../../reference/cli/http-api.md)
+- **Blocked by:** [60a](one-tool-definition.md) (59b shipped 2026-11-29, [Milestone AU](../../../assistant/cli/MILESTONES.md#2026-11-29--machine-mode-over-the-network-backlog-item-59b-one-protocol-two-transports)) · **Blocks:** [GUI 7b](../../darwin/macos/v0.2.4/mac-offers-its-files-and-shell.md)
+- **Relates to:** [59a](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices), [59c](../../../assistant/cli/MILESTONES.md#2026-11-29--many-sessions-at-once-backlog-item-59c-the-server-runs-many-sessions-at-once), [59e](../../../assistant/cli/MILESTONES.md#2026-11-30--tasks-outlive-the-connection-backlog-item-59e-a-task-runs-on-the-server-whatever-becomes-of-the-connection), GUI [7a](../../darwin/v0.2.4/app-connection-local-or-server.md); 56a, 56b; 57n ([Milestone AT](../../../assistant/cli/MILESTONES.md#milestone-at--the-second-sweeps-cli-findings)); ADRs [0001](../../../adrs/cli/layer-enforcement.md), [0002](../../../adrs/cli/mode-parity.md), [0006](../../../adrs/cli/backwards-compatibility.md), [0008](../../../adrs/cli/module-map.md); [machine-mode.md](../../../reference/cli/machine-mode.md), [http-api.md](../../../reference/cli/http-api.md)
 - **Follows from:** the Apple-platforms spike and brainstorm (2026-11-07) and the user's call C (where the work happens); the CLI SPEC amendment (→ `apogee serve`)

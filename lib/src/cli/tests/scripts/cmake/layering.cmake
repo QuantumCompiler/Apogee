@@ -209,7 +209,9 @@ if(NOT VIOLATIONS STREQUAL "")
 endif()
 
 # `secrets/` sits on the contracts: it may include `contracts/` (for the
-# backend types and the config editor) and itself, and nothing else. The day it includes
+# backend types and the config editor), `platform/` (since 59a, the advisory
+# lock the device registry holds beside its file -- Infrastructure, below
+# it) and itself, and nothing else. The day it includes
 # `httpserver/` or `cli/`, the one place that returns a key has grown a
 # dependency on a surface that renders -- the leak the package exists to
 # make impossible.
@@ -222,7 +224,7 @@ endif()
 foreach(source IN LISTS secrets_sources)
     file(STRINGS "${source}" project_includes REGEX "^[ \t]*#[ \t]*include[ \t]*\"")
     foreach(line IN LISTS project_includes)
-        if(NOT line MATCHES "#[ \t]*include[ \t]*\"(secrets|contracts)/")
+        if(NOT line MATCHES "#[ \t]*include[ \t]*\"(secrets|contracts|platform)/")
             get_filename_component(name "${source}" NAME)
             list(APPEND VIOLATIONS "  secrets/${name} reaches past the contracts: ${line}")
         endif()
@@ -231,7 +233,7 @@ endforeach()
 if(NOT VIOLATIONS STREQUAL "")
     string(REPLACE ";" "\n" pretty "${VIOLATIONS}")
     message(FATAL_ERROR "the secrets package includes a surface:\n${pretty}\n"
-                        "secrets/ may include only contracts/ and itself.")
+                        "secrets/ may include only contracts/, platform/ and itself.")
 endif()
 
 # `markdown/` renders an answer for a terminal: it may include `ansi/` (the

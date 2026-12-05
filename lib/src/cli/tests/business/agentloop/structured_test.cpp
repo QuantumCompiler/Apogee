@@ -270,3 +270,58 @@ TEST_CASE("the correction sees the turn's tool results whole, never stubs tellin
                                    return message.content.plain_text() == file;
                                }));
 }
+
+// --- a schema a caller hands a request (59h) ------------------------------------
+
+TEST_CASE("a request's schema is refused when it is not JSON, not an object, or no schema",
+          "[agentloop][structured][59h]") {
+    using apogee::agentloop::parse_request_schema;
+    const auto refused = [](std::string_view text) {
+        const apogee::agentloop::RequestSchema parsed = parse_request_schema(text);
+        CHECK(parsed.text.empty());
+        return parsed.refusal;
+    };
+    CHECK(refused("").find("empty") != std::string::npos);
+    CHECK(refused("{not json").find("not valid JSON") != std::string::npos);
+    CHECK(refused("[1, 2]").find("must be a JSON object") != std::string::npos);
+    CHECK(refused("\"text\"").find("must be a JSON object") != std::string::npos);
+    // A keyword of the wrong shape: draft-07's own metaschema refuses it.
+    const std::string bad_type = refused(R"({"type": 7})");
+    CHECK_FALSE(bad_type.empty());
+    CHECK(bad_type.find("not a valid JSON Schema") != std::string::npos);
+}
+
+TEST_CASE("a request's schema is bounded, and its text kept as written",
+          "[agentloop][structured][59h]") {
+    using apogee::agentloop::kRequestSchemaMaxBytes;
+    using apogee::agentloop::parse_request_schema;
+    CHECK(kRequestSchemaMaxBytes == 64U * 1024U);
+    // Over the bound: refused by its size, before it is parsed.
+    std::string big = R"({"description": ")";
+    big.append(kRequestSchemaMaxBytes, 'x');
+    big += R"("})";
+    const apogee::agentloop::RequestSchema over = parse_request_schema(big);
+    CHECK(over.text.empty());
+    CHECK(over.refusal.find("64 KiB") != std::string::npos);
+
+    // The author's order kept (26f): the text is returned as written.
+    const std::string ordered =
+        R"({"type": "object", "properties": {"zeta": {"type": "string"}, "alpha": {"type": "integer"}}, "required": ["zeta"]})";
+    const apogee::agentloop::RequestSchema kept = parse_request_schema(ordered);
+    CHECK(kept.refusal.empty());
+    CHECK(kept.text == ordered);
+}
+
+TEST_CASE("a request's schema that is not UTF-8 is mended before it is read or echoed",
+          "[agentloop][structured][59h][utf8]") {
+    using apogee::agentloop::parse_request_schema;
+    // A Latin-1 byte in a description: mended to U+FFFD, then accepted.
+    const std::string latin1 = "{\"type\": \"object\", \"description\": \"caf\xE9\"}";
+    const apogee::agentloop::RequestSchema mended = parse_request_schema(latin1);
+    CHECK(mended.refusal.empty());
+    CHECK(mended.text == "{\"type\": \"object\", \"description\": \"caf\xEF\xBF\xBD\"}");
+    // And a refusal that quotes nothing it cannot dump.
+    const apogee::agentloop::RequestSchema refused = parse_request_schema("\xE9\xE9");
+    CHECK(refused.text.empty());
+    CHECK_NOTHROW(nlohmann::json(refused.refusal).dump());
+}

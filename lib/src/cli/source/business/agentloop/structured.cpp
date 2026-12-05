@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "agentloop/budget.h"
+#include "contracts/utf8.h"
 
 namespace apogee::agentloop {
 namespace {
@@ -140,6 +141,48 @@ std::string schema_instruction(const std::vector<std::string>& schema_texts, boo
         out += schema_texts[i];
     }
     return out;
+}
+
+RequestSchema parse_request_schema(std::string_view text) {
+    RequestSchema result;
+    if (text.size() > kRequestSchemaMaxBytes) {
+        result.refusal = "the schema is " + std::to_string(text.size()) +
+                         " bytes; a schema may be at most 64 KiB";
+        return result;
+    }
+    // Mended where it enters (the UTF-8 rule): a flag, a driver line or a
+    // body may carry bytes that are not text, and the refusal below may
+    // quote the parser.
+    const std::string mended = harness::valid_utf8(text);
+    if (trim(mended).empty()) {
+        result.refusal = "the schema is empty";
+        return result;
+    }
+    nlohmann::json parsed;
+    try {
+        parsed = nlohmann::json::parse(mended);
+    } catch (const nlohmann::json::parse_error& e) {
+        // The parser's message quotes the bytes it last read, which may
+        // stop inside a character: mended too.
+        result.refusal = "the schema is not valid JSON: " + harness::valid_utf8(e.what());
+        return result;
+    }
+    if (!parsed.is_object()) {
+        result.refusal = "the schema must be a JSON object";
+        return result;
+    }
+    const ValidationResult valid = validate_schema(parsed);
+    if (!valid.ok) {
+        std::string why;
+        for (const std::string& error : valid.errors) {
+            why += why.empty() ? "" : "; ";
+            why += error;
+        }
+        result.refusal = "the schema is not a valid JSON Schema (draft-07): " + why;
+        return result;
+    }
+    result.text = mended;
+    return result;
 }
 
 std::string correction_message(const std::vector<std::string>& errors) {

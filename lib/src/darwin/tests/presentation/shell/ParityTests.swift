@@ -32,14 +32,14 @@ struct ParityTests {
         #expect(ParityTable.violations(words: []) == ["no command words -- the law would pass vacuously"])
     }
 
-    @Test("today's truth: twenty-four screens, the gaps by their items, the console's two, four carve-outs -- acp the fourth (5a) -- the plumbing")
+    @Test("today's truth: twenty-four screens, the gaps by their items, the console's four -- devices and apps since the CLI's 59a and 59f -- the carve-outs, acp among them (5a), the plumbing, __capabilities the fourth (59g)")
     func census() {
         func count(_ match: (CommandPlace.Kind) -> Bool) -> Int { ParityTable.places.filter { match($0.kind) }.count }
         #expect(count { if case .screen = $0 { true } else { false } } == 24)
         #expect(count { if case .queued = $0 { true } else { false } } == 0)
-        #expect(count { $0 == .console } == 2)
+        #expect(count { $0 == .console } == 4)
         #expect(count { if case .carvedOut = $0 { true } else { false } } == 5)
-        #expect(count { $0 == .plumbing } == 3)
+        #expect(count { $0 == .plumbing } == 4)
     }
 
     /// GUI 5a: the CLI's 56a carved `acp` out of the shell -- an agent host
@@ -150,9 +150,10 @@ struct ParityTests {
     @Test("the refusals are the CLI exec line's set, word for word: the three doors, the two $EDITOR verbs, the four carve-outs -- each carve-out by its row's reason")
     func refusalSet() {
         // tui_parity.cpp's kRefusals as a set, in the app's own order: the
-        // doors, the $EDITOR verbs, then the carve-outs in the table's rows.
+        // doors, the $EDITOR verbs, the live credentials (the CLI's 59a, 59f),
+        // then the carve-outs in the table's rows.
         #expect(ParityTable.refusals.map { $0.words.joined(separator: " ") }
-            == ["chat", "execute", "tui", "agents edit", "symphonies edit", "serve", "acp", "reset", "uninstall", "update"])
+            == ["chat", "execute", "tui", "agents edit", "symphonies edit", "devices pair", "apps pair", "serve", "acp", "reset", "uninstall", "update"])
         for place in ParityTable.places {
             guard case .carvedOut(let reason) = place.kind else { continue }
             #expect(ParityTable.refusal(of: [place.command])?.reason == reason, "\(place.command)")

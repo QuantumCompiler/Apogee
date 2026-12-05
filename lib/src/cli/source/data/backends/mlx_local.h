@@ -383,7 +383,8 @@ class MlxLocalProvider final : public harness::LLMProvider,
                                public harness::ContextWindowReporting,
                                public harness::VisionCapable,
                                public harness::AudioCapable,
-                               public harness::ResidencyHolding {
+                               public harness::ResidencyHolding,
+                               public harness::ConcurrentCalls {
 public:
     /// Starts the driver. Injected so the provider is tested over a scripted
     /// child: a driver that dies mid-turn, a stream cut between any two bytes,
@@ -502,6 +503,13 @@ public:
     /// The family's profile, resolved from `config.json`'s `model_type` and
     /// then the names; a directory with no chat template is a base model.
     [[nodiscard]] harness::ModelBehavior model_behavior() const override;
+
+    /// Its child's lane, one request at a time (59c): the driver takes one
+    /// at a time.
+    [[nodiscard]] harness::Lane lane() const override {
+        return harness::Lane{
+            .key = "mlx:" + std::string{backend_name()}, .width = 1, .cloud = false};
+    }
 
     // --- StatusReporting ----------------------------------------------------
 

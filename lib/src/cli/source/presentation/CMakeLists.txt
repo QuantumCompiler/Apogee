@@ -77,6 +77,8 @@ apogee_add_module(operations
     operations/backend_fields.cpp
     operations/backend_names.h
     operations/backend_names.cpp
+    operations/capabilities.h
+    operations/capabilities.cpp
     operations/collections.h
     operations/credential_views.h
     operations/credential_views.cpp
@@ -166,6 +168,24 @@ apogee_add_module(httpserver
     httpserver/admin.cpp
     httpserver/admin_auth_routes.h
     httpserver/admin_auth_routes.cpp
+    httpserver/admin_devices.h
+    httpserver/admin_devices.cpp
+    httpserver/device_auth.h
+    httpserver/device_auth.cpp
+    httpserver/machine_link.h
+    httpserver/machine_link.cpp
+    httpserver/scope_file.h
+    httpserver/scope_file.cpp
+    httpserver/capabilities_route.h
+    httpserver/capabilities_route.cpp
+    httpserver/command_door.h
+    httpserver/command_door.cpp
+    httpserver/served_tasks.h
+    httpserver/served_tasks.cpp
+    httpserver/machine_sessions.h
+    httpserver/machine_sessions.cpp
+    httpserver/model_channel.h
+    httpserver/model_channel.cpp
 
     # The ONE translation unit that may reference listen()/accept(). The
     # no-listen symbol check allow-lists exactly this object and requires it to
@@ -174,7 +194,17 @@ apogee_add_module(httpserver
     httpserver/serve.cpp
 )
 target_link_libraries(apogee_presentation_httpserver PUBLIC nlohmann_json::nlohmann_json
-                      PRIVATE httplib::httplib)
+                      PRIVATE httplib::httplib MbedTLS::mbedtls MbedTLS::mbedx509
+                              MbedTLS::mbedcrypto)
+# httplib's TLS server over mbedTLS (59a), in serve.cpp, the one file that
+# includes it. The platform trust-store integrations are httplib's CLIENT's
+# (verifying a server against the OS roots) and stay off, so the macOS
+# Security framework and Windows' crypt32 are never linked: a server
+# presents its own identity and verifies no peer.
+target_compile_definitions(apogee_presentation_httpserver PRIVATE
+    CPPHTTPLIB_MBEDTLS_SUPPORT
+    CPPHTTPLIB_DISABLE_MACOSX_AUTOMATIC_ROOT_CERTIFICATES
+    CPPHTTPLIB_DISABLE_WINDOWS_AUTOMATIC_ROOT_CERTIFICATES_UPDATE)
 
 # The full-screen shell (32b): the only module that links FTXUI -- PRIVATE,
 # its headers naming none of FTXUI's types -- and the link policy holds it so.
@@ -273,6 +303,8 @@ apogee_add_module(cli
     cli/auth_cmd.cpp
     cli/machine_schema_cmd.h
     cli/machine_schema_cmd.cpp
+    cli/capabilities_cmd.h
+    cli/capabilities_cmd.cpp
     cli/quantize_child_cmd.h
     cli/quantize_child_cmd.cpp
     cli/provider_offer.h
@@ -308,6 +340,8 @@ apogee_add_module(cli
     cli/tui_doctor.cpp
     cli/tui_knowledge.h
     cli/tui_knowledge.cpp
+    cli/remote_parity.h
+    cli/remote_parity.cpp
     cli/tui_parity.h
     cli/tui_parity.cpp
     cli/tui_runner.h
@@ -329,6 +363,12 @@ apogee_add_module(cli
     cli/graph_artifacts.cpp
     cli/datasets.h
     cli/datasets.cpp
+    cli/devices_cmd.h
+    cli/devices_cmd.cpp
+    cli/apps_cmd.h
+    cli/apps_cmd.cpp
+    cli/app_view.h
+    cli/app_view.cpp
     cli/train.h
     cli/train.cpp
     cli/train_stream.h
@@ -375,6 +415,8 @@ apogee_add_module(cli
     cli/task_cmd.cpp
     cli/complete_sources.h
 )
-target_link_libraries(apogee_presentation_cli PUBLIC CLI11::CLI11 nlohmann_json::nlohmann_json)
+target_link_libraries(apogee_presentation_cli PUBLIC CLI11::CLI11 nlohmann_json::nlohmann_json
+                      # `devices pair`'s terminal QR code (59a), and nothing else.
+                      PRIVATE apogee_qrcodegen)
 
 apogee_add_layer()

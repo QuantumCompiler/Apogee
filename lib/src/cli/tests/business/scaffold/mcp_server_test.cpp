@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <random>
@@ -16,6 +17,7 @@
 #include "contracts/config.h"
 #include "contracts/config_edit.h"
 #include "contracts/layout.h"
+#include "platform/platform.h"
 #include "support/env_guard.h"
 #include "support/text_edits.h"
 
@@ -43,8 +45,43 @@ struct Tree {
     }
 };
 
+/// A path as the scaffold measures and names it: absolute, in the
+/// platform's own separators (CLI-M65).
+std::filesystem::path measured(const std::filesystem::path& path) {
+    return std::filesystem::absolute(path).make_preferred();
+}
+
+/// A home whose absolute path is exactly `length` UTF-16 units -- the
+/// temporary folder, then one padding folder -- so Windows' limits are passed
+/// by a known count on any host (CLI-M65).
+struct PaddedTree {
+    apogee::testing::TempDir home{"scaffold-mcp-pad-" + std::to_string(std::random_device{}())};
+    std::filesystem::path root;
+    std::filesystem::path config;
+
+    explicit PaddedTree(std::size_t length) {
+        const std::size_t taken = apogee::platform::utf16_length(measured(home.path()));
+        if (length <= taken + 1 || length - taken - 1 > 200) {
+            SKIP("the temporary folder is " + std::to_string(taken) +
+                 " characters, too long to pad to " + std::to_string(length));
+        }
+        root = home.path() / std::string(length - taken - 1, 'p');
+        config = root / "config" / "config.yaml";
+        std::filesystem::create_directories(config.parent_path());
+        std::ofstream{config} << apogee::harness::config_template();
+    }
+
+    [[nodiscard]] std::string bytes() const {
+        std::ifstream in{config, std::ios::binary};
+        std::ostringstream out;
+        out << in.rdbuf();
+        return out.str();
+    }
+};
+
 /// Every file under the home but the config itself, sorted (CLI-M52).
-std::vector<std::filesystem::path> files_besides_config(const Tree& tree) {
+template <typename AnyTree>
+std::vector<std::filesystem::path> files_besides_config(const AnyTree& tree) {
     std::vector<std::filesystem::path> files;
     std::error_code code;
     for (const auto& entry :
@@ -67,6 +104,30 @@ std::string refusal(const Tree& tree, const McpServerSpec& spec) {
     }
     FAIL("'" + spec.name + "' was created, not refused");
     return {};
+}
+
+/// The same, with `limits` in place of the platform's (CLI-M65).
+std::string refusal(const std::filesystem::path& config, const McpServerSpec& spec,
+                    const apogee::platform::PathLimits& limits) {
+    try {
+        (void)create_mcp_server(config, spec, apogee::harness::kConfigLockWait, limits);
+    } catch (const std::runtime_error& e) {
+        return e.what();
+    }
+    FAIL("'" + spec.name + "' was created, not refused");
+    return {};
+}
+
+/// The longest name a path refusal says this home holds (CLI-M65).
+std::size_t longest_fitting(const std::string& words) {
+    const std::string marker = "a name of at most ";
+    const std::size_t at = words.find(marker);
+    REQUIRE(at != std::string::npos);
+    return std::stoul(words.substr(at + marker.size()));
+}
+
+bool on_windows() {
+    return apogee::platform::host_os() == apogee::platform::OperatingSystem::Windows;
 }
 
 }  // namespace
@@ -172,7 +233,7 @@ TEST_CASE("a name the config cannot hold makes no scaffold folder, run after run
 }
 
 TEST_CASE("a missing or broken config, a collision and the cap make no scaffold folder",
-          "[scaffold][mcp][M52]") {
+          "[scaffold][mcp][M52][M65]") {
     const Tree tree;
     McpServerSpec spec;
     spec.name = "weather";
@@ -192,12 +253,25 @@ TEST_CASE("a missing or broken config, a collision and the cap make no scaffold 
     CHECK(files_besides_config(tree).empty());
     CHECK(tree.bytes() == bytes);
     spec.name = std::string(200, 'm');
-    // Windows bounds a whole path at 260 characters (MAX_PATH), not each name
-    // at 255 bytes: under the runner's temporary folder a 200-byte name passes
-    // it, so the create is checked where NAME_MAX is the bound.
-#if !defined(_WIN32)
+    if (on_windows()) {
+        // Windows bounds a whole path at 259 characters (MAX_PATH), not each
+        // name at 255 bytes: under any temporary folder of this suite's a
+        // 200-byte name's `test_server.py` passes it, so the dry run refuses
+        // it with no folder made (CLI-M65), and the longest name it says
+        // fits is created.
+        const std::string path_words = refusal(tree, spec);
+        CHECK(path_words.starts_with(
+            "MCP server name '" + spec.name + "' needs " +
+            measured(tree.home.path() / "mcp" / spec.name / "test_server.py").string()));
+        CHECK(path_words.find(" past the 259 Windows holds a path to -- a name of at most ") !=
+              std::string::npos);
+        CHECK(files_besides_config(tree).empty());
+        CHECK_FALSE(std::filesystem::exists(tree.home.path() / "mcp" / spec.name));
+        CHECK(tree.bytes() == bytes);
+        spec.name = std::string(longest_fitting(path_words), 'm');
+    }
     CHECK(create_mcp_server(tree.config, spec).name == spec.name);
-#endif
+    CHECK(std::filesystem::exists(tree.home.path() / "mcp" / spec.name / "test_server.py"));
     std::filesystem::remove_all(tree.home.path() / "mcp");
     std::filesystem::remove(tree.config.string() + ".lock");
     std::ofstream{tree.config, std::ios::binary} << bytes;
@@ -247,7 +321,7 @@ TEST_CASE("register-only takes no dry run: its refusals keep their words", "[sca
 }
 
 TEST_CASE("a hand-written entry past 200 bytes is not new: force replaces it",
-          "[scaffold][mcp][M52]") {
+          "[scaffold][mcp][M52][M65]") {
     // The cap is for new names only (ADR 0006): an existing entry keeps
     // working, and `--force` rewrites its scaffold.
     const Tree tree;
@@ -260,11 +334,79 @@ TEST_CASE("a hand-written entry past 200 bytes is not new: force replaces it",
     McpServerSpec spec;
     spec.name = name;
     spec.force = true;
-    // Windows bounds a whole path at 260 characters (MAX_PATH), not each name
-    // at 255 bytes: under the runner's temporary folder a 210-byte name passes
-    // it, so the create is checked where NAME_MAX is the bound.
-#if !defined(_WIN32)
-    CHECK(create_mcp_server(tree.config, spec).name == name);
-    CHECK(std::filesystem::exists(tree.home.path() / "mcp" / name / "server.py"));
-#endif
+    if (on_windows()) {
+        // The cap exempts an existing name; Windows' path limit cannot
+        // (CLI-M65): under any temporary folder of this suite's the 210-byte
+        // scaffold passes 259 characters, so the replacement is refused with
+        // no folder made and the entry kept as it was.
+        const std::string bytes = tree.bytes();
+        const std::string words = refusal(tree, spec);
+        CHECK(words.starts_with(
+            "MCP server name '" + name + "' needs " +
+            measured(tree.home.path() / "mcp" / name / "test_server.py").string()));
+        CHECK(words.find(" past the 259 Windows holds a path to -- ") != std::string::npos);
+        CHECK(files_besides_config(tree).empty());
+        CHECK(tree.bytes() == bytes);
+    } else {
+        CHECK(create_mcp_server(tree.config, spec).name == name);
+        CHECK(std::filesystem::exists(tree.home.path() / "mcp" / name / "server.py"));
+    }
+}
+
+TEST_CASE("a scaffold this home cannot hold is refused with no folder, naming the longest name",
+          "[scaffold][mcp][M65]") {
+    // Windows' limits on every host, the home padded so a 20-byte name's
+    // `mcp/<name>/test_server.py` with the writer's widest temporary suffix
+    // is 261 characters, 2 past 259: no folder is made, and 18 bytes, which
+    // lands on the limit exactly, is created.
+    const PaddedTree tree{206};
+    const std::string bytes = tree.bytes();
+    McpServerSpec spec;
+    spec.name = std::string(20, 'w');
+    CHECK(refusal(tree.config, spec, apogee::platform::kWindowsPathLimits) ==
+          "MCP server name '" + spec.name + "' needs " +
+              measured(tree.root / "mcp" / spec.name / "test_server.py").string() +
+              " (261 characters with its temporary suffix), 2 past the 259 Windows holds a path "
+              "to -- a name of at most 18 bytes fits this home");
+    CHECK(files_besides_config(tree).empty());
+    CHECK_FALSE(std::filesystem::exists(tree.root / "mcp"));
+    CHECK(tree.bytes() == bytes);
+
+    spec.name = std::string(18, 'w');
+    const apogee::scaffold::McpServerResult made = create_mcp_server(
+        tree.config, spec, apogee::harness::kConfigLockWait, apogee::platform::kWindowsPathLimits);
+    CHECK(apogee::platform::utf16_length(measured(made.directory / "test_server.py")) +
+              apogee::harness::kAtomicTempSuffixMax ==
+          259);
+    CHECK(std::filesystem::exists(made.directory / "README.md"));
+}
+
+TEST_CASE("the scaffold's folder is held to the directory limit", "[scaffold][mcp][M65]") {
+    // A folder is measured with no suffix, against the directory limit, and
+    // said as such; a forced replacement is measured too.
+    const Tree tree;
+    McpServerSpec spec;
+    spec.name = "tool";
+    const std::filesystem::path folder = measured(tree.home.path() / "mcp" / "tool");
+    const std::size_t length = apogee::platform::utf16_length(folder);
+    const apogee::platform::PathLimits limits{.directory = length - 1};
+    CHECK(refusal(tree.config, spec, limits) ==
+          "MCP server name 'tool' needs " + folder.string() + " (" + std::to_string(length) +
+              " characters), 1 past the " + std::to_string(length - 1) +
+              " Windows holds a directory to -- a name of at most 3 bytes fits this home");
+    CHECK_FALSE(std::filesystem::exists(tree.home.path() / "mcp"));
+    spec.force = true;
+    CHECK(refusal(tree.config, spec, limits).find(" Windows holds a directory to -- ") !=
+          std::string::npos);
+    CHECK_NOTHROW(create_mcp_server(tree.config, spec, apogee::harness::kConfigLockWait,
+                                    {.directory = length}));
+}
+
+TEST_CASE("register-only measures nothing: it writes no file", "[scaffold][mcp][M65]") {
+    const Tree tree;
+    McpServerSpec spec;
+    spec.name = std::string(30, 'r');
+    spec.command = "/usr/bin/true";
+    CHECK_NOTHROW(create_mcp_server(tree.config, spec, apogee::harness::kConfigLockWait,
+                                    {.file = 1, .directory = 1}));
 }

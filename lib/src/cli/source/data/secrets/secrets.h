@@ -15,5 +15,6 @@
 /// This umbrella header is what `tests/crosscutting/packages_test.cpp` includes; it names
 /// the package's own headers so a broken include path fails the day it breaks.
 
+#include "secrets/devices.h"
 #include "secrets/resolve.h"
 #include "secrets/store.h"

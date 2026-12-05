@@ -11,6 +11,7 @@
 #include <fstream>
 #include <functional>
 #include <future>
+#include <iostream>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -30,6 +31,7 @@
 #include "agentloop/embed_func.h"
 #include "agentloop/loop.h"
 #include "agentloop/recall.h"
+#include "agentloop/structured.h"
 #include "agentloop/tool_selection.h"
 #include "backends/llamacpp.h"
 #include "backends/mock.h"
@@ -47,8 +49,10 @@
 #include "machine/json_reporter.h"
 #include "machine/protocol.h"
 #include "operations/collections.h"
+#include "support/cli_home.h"
 #include "support/env_guard.h"
 #include "support/fake_llama.h"
+#include "support/schema_subset.h"
 #include "tasks/ledger.h"
 #include "tasks/task.h"
 #include "tasks/view.h"
@@ -1763,8 +1767,10 @@ TEST_CASE("the session announces its capabilities, today's fields unchanged",
     // The golden: everything a v1 driver read before is byte for byte as it was.
     session.erase("capabilities");
     CHECK(session.dump() == R"({"model":"m","protocol_version":1,"type":"session"})");
-    // No secret, path or config value has a slot to ride in.
-    CHECK(capabilities.size() == 5);
+    // No secret, path or config value has a slot to ride in: since 59h the
+    // sixth is `structured_output`, a boolean.
+    CHECK(capabilities.size() == 6);
+    CHECK(capabilities.at("structured_output") == false);
 }
 
 TEST_CASE("a session with nothing to read accepts nothing and asks nobody",
@@ -2252,8 +2258,391 @@ TEST_CASE("the schema is generated from the declaration and keeps the promise",
         CHECK(defs.contains("line_" + std::string{line.type}));
     }
     // An unknown type is held to nothing but being an object with a string type.
-    CHECK(defs.at("outbound").at("allOf").size() == apogee::commands::machine_events().size());
+    CHECK(defs.at("outbound").at("allOf").size() ==
+          apogee::commands::machine_events().size() +
+              apogee::commands::machine_channel_events().size() +
+              apogee::commands::machine_attach_events().size() +
+              apogee::commands::machine_network_events().size());
     CHECK(defs.at("outbound").at("properties").at("type").at("type") == "string");
     // A value that may grow is a string, never a closed enum.
     CHECK_FALSE(defs.at("event_result").at("properties").at("finish_reason").contains("enum"));
+}
+
+TEST_CASE("the network transport's lines are declared beside the stdio vocabulary (59b)",
+          "[commands][machine][schema][59b]") {
+    const nlohmann::json schema = apogee::commands::machine_schema();
+    const nlohmann::json& defs = schema.at("$defs");
+    std::set<std::string> network_out;
+    for (const apogee::commands::LineSpec& line : apogee::commands::machine_network_events()) {
+        network_out.insert(std::string{line.type});
+        const nlohmann::json& def = defs.at("event_" + std::string{line.type});
+        CHECK(def.at("properties").at("type").at("const") == std::string{line.type});
+        CHECK(def.at("properties").contains("seq"));
+    }
+    CHECK(network_out ==
+          std::set<std::string>{"net_connected", "net_replay_gap", "net_answered", "net_refused"});
+    std::set<std::string> network_in;
+    for (const apogee::commands::LineSpec& line : apogee::commands::machine_network_inbound()) {
+        network_in.insert(std::string{line.type});
+        CHECK(defs.contains("line_" + std::string{line.type}));
+    }
+    CHECK(network_in == std::set<std::string>{"net_connect", "net_attach", "net_leave", "net_end"});
+    // seq on every event, line_id on every inbound line -- optional, so a
+    // stdio stream without them validates as before.
+    for (const apogee::commands::LineSpec& line : apogee::commands::machine_events()) {
+        const nlohmann::json& def = defs.at("event_" + std::string{line.type});
+        CHECK(def.at("properties").contains("seq"));
+        CHECK(std::ranges::find(def.at("required"), "seq") == def.at("required").end());
+    }
+    for (const apogee::commands::LineSpec& line : apogee::commands::machine_inbound()) {
+        CHECK(defs.at("line_" + std::string{line.type}).at("properties").contains("line_id"));
+    }
+    // The stdio session announces what it speaks: the network's lines are not
+    // among its capabilities.
+    for (const std::string_view type : apogee::commands::machine_event_types()) {
+        CHECK_FALSE(type.starts_with("net_"));
+    }
+    for (const std::string_view type : apogee::commands::machine_inbound_types()) {
+        CHECK_FALSE(type.starts_with("net_"));
+    }
+    CHECK(defs.at("outbound").at("allOf").size() ==
+          apogee::commands::machine_events().size() +
+              apogee::commands::machine_channel_events().size() +
+              apogee::commands::machine_attach_events().size() +
+              apogee::commands::machine_network_events().size());
+    CHECK(defs.at("inbound").at("allOf").size() ==
+          apogee::commands::machine_inbound().size() +
+              apogee::commands::machine_network_inbound().size());
+}
+
+TEST_CASE("a served session says queued, and announces it; a standalone one announces nothing new",
+          "[commands][machine][queued]") {
+    // 59c: only a session whose model calls go through serve's lanes says it.
+    const auto announced = [](bool served) {
+        std::ostringstream out;
+        JsonReporter reporter{out};
+        reporter.begin_session(
+            "m", apogee::commands::MachineCapabilities{.accepts = {}, .served = served});
+        return events(out.str()).front().at("capabilities").at("events");
+    };
+    const nlohmann::json standalone = announced(false);
+    CHECK(std::ranges::find(standalone, "queued") == standalone.end());
+    CHECK(standalone.size() == apogee::commands::machine_events().size());
+    const nlohmann::json served = announced(true);
+    CHECK(std::ranges::find(served, "queued") != served.end());
+
+    std::ostringstream out;
+    JsonReporter reporter{out};
+    apogee::harness::StatusEvent waiting;
+    waiting.type = apogee::harness::StatusEvent::Type::Queued;
+    waiting.phase = apogee::harness::StatusEvent::Phase::Start;
+    waiting.name = "local";
+    waiting.detail = "busy";
+    waiting.position = 2;
+    reporter.on_queued(waiting);
+    waiting.phase = apogee::harness::StatusEvent::Phase::Done;
+    waiting.position = 0;
+    reporter.on_queued(waiting);
+    const std::vector<nlohmann::json> said = events(out.str());
+    REQUIRE(said.size() == 2);
+    CHECK(said[0] ==
+          nlohmann::json{
+              {"type", "queued"}, {"backend", "local"}, {"position", 2}, {"reason", "busy"}});
+    CHECK(said[1].at("position") == 0);
+    // Every field it writes is declared.
+    const apogee::commands::LineSpec& declared = apogee::commands::machine_channel_events().front();
+    CHECK(declared.type == "queued");
+    for (const auto& [key, value] : said[0].items()) {
+        if (key == "type") {
+            continue;
+        }
+        CHECK(std::ranges::any_of(
+            declared.fields,
+            [&key](const apogee::commands::FieldSpec& field) { return field.name == key; }));
+    }
+}
+
+TEST_CASE("the capability document has its definition in the schema, under a moved date (59g)",
+          "[commands][machine][schema][59g]") {
+    const nlohmann::json schema = apogee::commands::machine_schema();
+    // The date moved with the vocabulary's growth: 59b-59f's was 2026-11-29.
+    CHECK(std::string{apogee::commands::kMachineSchemaVersion} >= "2026-11-30");
+    REQUIRE(schema.at("$defs").contains("capability_document"));
+    const nlohmann::json& def = schema.at("$defs").at("capability_document");
+    CHECK(def.at("additionalProperties") == true);
+    // Every declared field is in the definition, and every list is required:
+    // empty is `[]`, never absent.
+    std::set<std::string> declared;
+    for (const apogee::commands::FieldSpec& field :
+         apogee::commands::capability_document_fields()) {
+        declared.insert(std::string{field.name});
+        CHECK(def.at("properties").contains(std::string{field.name}));
+        if (field.type == "array") {
+            INFO(field.name);
+            CHECK(field.required);
+        }
+    }
+    for (const char* key :
+         {"object", "protocol_version", "schema", "version", "caller", "backends", "collections",
+          "graphs", "tools", "mcp_servers", "recipes", "agents", "commands", "problems"}) {
+        INFO(key);
+        CHECK(declared.contains(key));
+    }
+    // A value that may grow is a string, never a closed enum.
+    CHECK_FALSE(def.at("properties").at("caller").at("properties").at("kind").contains("enum"));
+
+    const nlohmann::json sample = nlohmann::json::parse(R"({
+        "object": "capabilities", "protocol_version": 1, "schema": "2026-11-30",
+        "version": "0.2.3", "caller": {"kind": "local"},
+        "backends": [{"name": "mock", "type": "mock", "kind": "local", "default": true,
+                      "generates": true, "embeds": true, "sees": false, "openai": false}],
+        "collections": [{"name": "resumes", "chunks": 1, "sources": 1, "graph": false}],
+        "graphs": [{"name": "work", "collections": ["resumes"]}],
+        "tools": [{"name": "read_file", "description": "Reads", "input_schema": {},
+                   "read_only": true}],
+        "mcp_servers": [{"name": "files"}],
+        "recipes": [{"name": "digest-folder", "description": "d", "input": "", "tools": true}],
+        "agents": [{"name": "security-review", "description": "d", "output_schema": true}],
+        "commands": [{"family": "models", "leaves": ["models list"]}],
+        "problems": [], "a_later_key": 1})");
+    CHECK(apogee::testing::schema_violations(schema, "capability_document", sample).empty());
+    nlohmann::json broken = sample;
+    broken["backends"][0]["embeds"] = "yes";
+    CHECK_FALSE(apogee::testing::schema_violations(schema, "capability_document", broken).empty());
+    broken = sample;
+    broken.erase("problems");
+    CHECK_FALSE(apogee::testing::schema_violations(schema, "capability_document", broken).empty());
+}
+
+// --- structured output on every door (59h) --------------------------------------
+
+TEST_CASE("a session says whether a user line may carry a schema (59h)",
+          "[commands][machine][59h]") {
+    std::ostringstream plain;
+    JsonReporter quiet{plain};
+    quiet.begin_session("m", {});
+    CHECK(events(plain.str()).front().at("capabilities").at("structured_output") == false);
+
+    std::ostringstream driven;
+    JsonReporter reporter{driven};
+    reporter.begin_session("m", apogee::commands::MachineCapabilities{.structured_output = true});
+    CHECK(events(driven.str()).front().at("capabilities").at("structured_output") == true);
+}
+
+TEST_CASE("a result carries the verdict only on a turn that carried a schema (59h)",
+          "[commands][machine][59h]") {
+    std::ostringstream out;
+    JsonReporter reporter{out};
+    reporter.begin_session("m", {});
+    apogee::harness::ChatResponse response;
+    response.message = apogee::harness::ChatMessage::assistant(R"({"name":"Ada"})");
+    response.model = "m";
+
+    apogee::agentloop::StructuredResult conforming;
+    conforming.answer = R"({"name":"Ada"})";
+    conforming.json = nlohmann::json{{"name", "Ada"}};
+    conforming.conforms = true;
+    conforming.attempts = 2;
+    reporter.emit_result(response, &conforming);
+
+    apogee::agentloop::StructuredResult missed;
+    missed.answer = "no JSON here";
+    missed.conforms = false;
+    missed.attempts = 2;
+    missed.errors = {"/: the answer is not a JSON object"};
+    response.message = apogee::harness::ChatMessage::assistant("no JSON here");
+    reporter.emit_result(response, &missed);
+
+    reporter.emit_result(response);
+
+    const std::vector<nlohmann::json> lines = events(out.str());
+    REQUIRE(lines.size() == 4);
+    const nlohmann::json& first = lines[1];
+    CHECK(first.at("json") == nlohmann::json{{"name", "Ada"}});
+    CHECK(first.at("conforms") == true);
+    CHECK(first.at("attempts") == 2);
+    CHECK(first.at("errors") == nlohmann::json::array());
+    const nlohmann::json& second = lines[2];
+    CHECK_FALSE(second.contains("json"));
+    CHECK(second.at("conforms") == false);
+    CHECK(second.at("text") == "no JSON here");
+    CHECK(second.at("errors") == nlohmann::json::array({"/: the answer is not a JSON object"}));
+    const nlohmann::json& plain = lines[3];
+    for (const char* field : {"json", "conforms", "attempts", "errors"}) {
+        CHECK_FALSE(plain.contains(field));
+    }
+    // And every one of them validates against the schema this build prints.
+    const nlohmann::json schema = apogee::commands::machine_schema();
+    for (std::size_t i = 1; i < lines.size(); ++i) {
+        INFO(lines[i].dump());
+        CHECK(apogee::testing::schema_violations(schema, "event_result", lines[i]).empty());
+    }
+    // complete's one document is the same object without `type`.
+    const nlohmann::json document = apogee::commands::result_fields(response, &conforming);
+    CHECK_FALSE(document.contains("type"));
+    CHECK(document.at("conforms") == true);
+    CHECK(document.at("json") == nlohmann::json{{"name", "Ada"}});
+}
+
+TEST_CASE("a user line's schema is read as its author wrote it, and absent when not sent (59h)",
+          "[commands][machine][59h]") {
+    const DriverMessage with = apogee::commands::parse_driver_line(
+        R"({"type":"user","text":"hi","schema":{"type":"object","properties":{"zeta":{},"alpha":{}}}})");
+    CHECK(with.kind == DriverMessage::Kind::User);
+    REQUIRE(with.schema.has_value());
+    // The order kept (26f): zeta before alpha, as written.
+    CHECK(*with.schema == R"({"type":"object","properties":{"zeta":{},"alpha":{}}})");
+
+    const DriverMessage without =
+        apogee::commands::parse_driver_line(R"({"type":"user","text":"hi"})");
+    CHECK_FALSE(without.schema.has_value());
+    const DriverMessage null_schema =
+        apogee::commands::parse_driver_line(R"({"type":"user","text":"hi","schema":null})");
+    CHECK_FALSE(null_schema.schema.has_value());
+    // Not an object: kept, so the turn can refuse it by name, never ignored.
+    const DriverMessage wrong =
+        apogee::commands::parse_driver_line(R"({"type":"user","text":"hi","schema":7})");
+    REQUIRE(wrong.schema.has_value());
+    CHECK(*wrong.schema == "7");
+}
+
+TEST_CASE("the schema declares the user line's schema, the verdict and the capability (59h)",
+          "[commands][machine][schema][59h]") {
+    const nlohmann::json schema = apogee::commands::machine_schema();
+    const nlohmann::json& defs = schema.at("$defs");
+    const nlohmann::json& user = defs.at("line_user").at("properties");
+    REQUIRE(user.contains("schema"));
+    CHECK(user.at("schema").at("type") == "object");
+    CHECK(std::ranges::find(defs.at("line_user").at("required"), "schema") ==
+          defs.at("line_user").at("required").end());
+    const nlohmann::json& result = defs.at("event_result");
+    for (const char* field : {"json", "conforms", "attempts", "errors"}) {
+        INFO(field);
+        CHECK(result.at("properties").contains(field));
+        CHECK(std::ranges::find(result.at("required"), field) == result.at("required").end());
+    }
+    CHECK(result.at("properties").at("json").at("type") ==
+          nlohmann::json::array({"object", "array"}));
+    const nlohmann::json& capabilities =
+        defs.at("event_session").at("properties").at("capabilities").at("properties");
+    CHECK(capabilities.at("structured_output").at("type") == "boolean");
+}
+
+namespace {
+
+/// A driven chat over the real command tree (59h): the lines fed on stdin,
+/// the events read back.
+struct DrivenChat {
+    apogee::testing::CliHome home{std::string{}};
+
+    explicit DrivenChat(std::string_view script) {
+        const std::filesystem::path path = home.home() / "turns.json";
+        std::ofstream{path} << script;
+        std::ofstream{home.config_path(), std::ios::binary | std::ios::trunc}
+            << "backends:\n  mock:\n    type: mock\n    model_path: " << path.generic_string()
+            << "\nmodels:\n  default: mock\nmemory:\n  recall: false\n";
+    }
+
+    [[nodiscard]] std::vector<nlohmann::json> drive(const std::string& lines,
+                                                    const std::string& command = "chat") const {
+        const std::istringstream fed{lines};
+        std::streambuf* old_in = std::cin.rdbuf(fed.rdbuf());
+        std::string out;
+        std::string err;
+        const int code = home.run({command, "--output-format", "stream-json"}, &out, &err);
+        std::cin.rdbuf(old_in);
+        std::cin.clear();
+        INFO(err);
+        REQUIRE(code == 0);
+        return events(out);
+    }
+};
+
+[[nodiscard]] std::vector<nlohmann::json> of_type(const std::vector<nlohmann::json>& all,
+                                                  std::string_view type) {
+    std::vector<nlohmann::json> out;
+    for (const nlohmann::json& event : all) {
+        if (event.at("type") == type) {
+            out.push_back(event);
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("a driven chat holds one turn to its schema, and the next turn to none (59h)",
+          "[commands][machine][59h]") {
+    // Turn 1: prose, then JSON echoing the system prompt that turn was sent;
+    // turn 2: a plain answer echoing its own.
+    const DrivenChat chat{R"({"turns": [
+      {"text": "Let me think about who that is."},
+      {"text": "{\"name\": \"Ada\", \"sys\": {{system:json}}}"},
+      {"text": "plain: {{system}}"}]})"};
+    const std::vector<nlohmann::json> all = chat.drive(
+        R"({"type":"user","text":"who?","schema":{"type":"object","properties":{"name":{"type":"string"},"sys":{"type":"string"}},"required":["name"]}})"
+        "\n"
+        R"({"type":"user","text":"and now?"})"
+        "\n");
+    CHECK(all.front().at("capabilities").at("structured_output") == true);
+    const std::vector<nlohmann::json> results = of_type(all, "result");
+    REQUIRE(results.size() == 2);
+    const nlohmann::json& held = results[0];
+    CHECK(held.at("turn") == 1);
+    CHECK(held.at("conforms") == true);
+    CHECK(held.at("attempts") == 2);
+    CHECK(held.at("json").at("name") == "Ada");
+    // The OUTPUT FORMAT block rode that turn's requests...
+    CHECK(held.at("json").at("sys").get<std::string>().find("OUTPUT FORMAT") != std::string::npos);
+    // ...and both attempts streamed, each its own answer.
+    std::size_t first_turn_answers = 0;
+    for (const nlohmann::json& event : of_type(all, "answer_start")) {
+        first_turn_answers += event.value("turn", 0) == 1 ? 1U : 0U;
+    }
+    CHECK(first_turn_answers == 2);
+    // The next plain line: no verdict, and no schema in its prompt.
+    const nlohmann::json& plain = results[1];
+    for (const char* field : {"json", "conforms", "attempts", "errors"}) {
+        CHECK_FALSE(plain.contains(field));
+    }
+    CHECK(plain.at("text").get<std::string>().find("OUTPUT FORMAT") == std::string::npos);
+}
+
+TEST_CASE("a driven chat's turn that never conforms is still a result, never an error (59h)",
+          "[commands][machine][59h]") {
+    const DrivenChat chat{R"({"turns": [{"text": "no"}, {"text": "still no"}]})"};
+    const std::vector<nlohmann::json> all =
+        chat.drive(R"({"type":"user","text":"who?","schema":{"type":"object"}})"
+                   "\n");
+    CHECK(of_type(all, "error").empty());
+    const std::vector<nlohmann::json> results = of_type(all, "result");
+    REQUIRE(results.size() == 1);
+    CHECK(results[0].at("conforms") == false);
+    CHECK(results[0].at("text") == "still no");
+    CHECK(results[0].at("errors") == nlohmann::json::array({"/: the answer is not a JSON object"}));
+}
+
+TEST_CASE(
+    "a user line's schema that cannot be honored ends its turn in an error, no model call (59h)",
+    "[commands][machine][59h]") {
+    const DrivenChat chat{R"({"turns": [{"text": "answered"}]})"};
+    const std::vector<nlohmann::json> all =
+        chat.drive(R"({"type":"user","text":"who?","schema":7})"
+                   "\n"
+                   R"({"type":"user","text":"who?","schema":{"type":7}})"
+                   "\n"
+                   R"({"type":"user","text":"plain"})"
+                   "\n");
+    const std::vector<nlohmann::json> errors = of_type(all, "error");
+    REQUIRE(errors.size() == 2);
+    CHECK(errors[0].at("message").get<std::string>().find("must be a JSON object") !=
+          std::string::npos);
+    CHECK(errors[1].at("message").get<std::string>().find("not a valid JSON Schema") !=
+          std::string::npos);
+    CHECK(errors[0].at("turn") == 1);
+    // Neither asked the model: the one scripted answer is the third line's.
+    const std::vector<nlohmann::json> results = of_type(all, "result");
+    REQUIRE(results.size() == 1);
+    CHECK(results[0].at("text") == "answered");
+    CHECK(of_type(all, "answer_start").size() == 1);
 }

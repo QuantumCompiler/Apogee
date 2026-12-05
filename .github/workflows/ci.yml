@@ -419,6 +419,11 @@ jobs:
     needs: changes
     if: github.event.action != 'closed' && !inputs.release_rehearsal_pr
     runs-on: ${{ matrix.runner }}
+    # The suite runs as one process, so ctest's per-test timeouts never
+    # apply: a test that hangs would hold the row to GitHub's six hours (on
+    # 2026-11-30 one did, on linux-arm64). Rows take 23-47 minutes; this ends
+    # a hang well before that ceiling.
+    timeout-minutes: 75
     env:
       APOGEE_CMAKE_ARGS: -DAPOGEE_ENABLE_LLAMA=OFF
     strategy:

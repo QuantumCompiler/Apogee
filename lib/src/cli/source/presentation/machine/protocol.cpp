@@ -3,7 +3,9 @@
 #include <nlohmann/json.hpp>
 
 #include <array>
+#include <initializer_list>
 #include <string>
+#include <vector>
 
 namespace apogee::commands {
 
@@ -14,7 +16,7 @@ namespace {
 // Each event's fields beside `type`. Every event but `session` may also carry
 // `turn` (28f): added once, where the schema is rendered, not restated here.
 
-constexpr std::array<FieldSpec, 5> kCapabilities{{
+constexpr std::array<FieldSpec, 6> kCapabilities{{
     {"events", "array", true, "Every event type this build can write.", {}, "string"},
     {"accepts", "array", true, "The line types this session reads on stdin.", {}, "string"},
     {"tools", "boolean", true, "Whether the model can call tools in this session.", {}, {}},
@@ -25,6 +27,12 @@ constexpr std::array<FieldSpec, 5> kCapabilities{{
      {},
      {}},
     {"schema", "string", true, "The vocabulary's version, a date.", {}, {}},
+    {"structured_output",
+     "boolean",
+     true,
+     "Whether a user line may carry a schema for its answer (59h).",
+     {},
+     {}},
 }};
 
 constexpr std::array<FieldSpec, 8> kSession{{
@@ -131,7 +139,7 @@ constexpr std::array<FieldSpec, 2> kUsage{{
     {"output_tokens", "integer", true, "Tokens generated.", {}, {}},
 }};
 
-constexpr std::array<FieldSpec, 4> kResult{{
+constexpr std::array<FieldSpec, 8> kResult{{
     {"text", "string", true, "The whole answer, reasoning never in it.", {}, {}},
     {"model", "string", true, "The model that answered.", {}, {}},
     {"finish_reason",
@@ -147,6 +155,32 @@ constexpr std::array<FieldSpec, 4> kResult{{
      "Absent when the provider reported none -- absent is not zero.",
      kUsage,
      {}},
+    {"json",
+     "object|array",
+     false,
+     "A turn that carried a schema (59h): the answer parsed, conforming or not; absent when it "
+     "did not parse.",
+     {},
+     {}},
+    {"conforms",
+     "boolean",
+     false,
+     "A turn that carried a schema: whether the final answer conforms to it.",
+     {},
+     {}},
+    {"attempts",
+     "integer",
+     false,
+     "A turn that carried a schema: model answers taken, 1, or 2 after the one correction.",
+     {},
+     {}},
+    {"errors",
+     "array",
+     false,
+     "A turn that carried a schema: the validator's complaints about the final answer, pointer "
+     "first; empty when it conforms.",
+     {},
+     "string"},
 }};
 
 constexpr std::array<FieldSpec, 2> kOption{{
@@ -395,8 +429,15 @@ constexpr std::array<FieldSpec, 1> kDocument{{
 
 // Inbound lines.
 
-constexpr std::array<FieldSpec, 1> kUserLine{{
+constexpr std::array<FieldSpec, 2> kUserLine{{
     {"text", "string", true, "The user's message: one turn.", {}, {}},
+    {"schema",
+     "object",
+     false,
+     "A JSON Schema (draft-07) this turn's answer must satisfy (59h): checked, corrected once, "
+     "and the verdict on its result.",
+     {},
+     {}},
 }};
 
 constexpr std::array<FieldSpec, 1> kAnswerLine{{
@@ -449,6 +490,279 @@ constexpr std::array<FieldSpec, 6> kSetLine{{
      "manual, accept-edits, plan, dont-ask or bypass, as --permission-mode takes it; bypass "
      "only in a session launched allowing it.",
      {},
+     {}},
+}};
+
+// --- the network transport's lines (59b) -------------------------------------
+//
+// What `serve`'s relay adds on a paired device's connection: never on stdio.
+
+constexpr std::array<FieldSpec, 8> kNetConnectLine{{
+    {"session",
+     "string",
+     true,
+     "new to start a session, a live session's id to attach to it, or a saved chat's id to "
+     "resume it.",
+     {},
+     {}},
+    {"after",
+     "integer",
+     false,
+     "The last seq this device holds: the events after it are replayed, then it goes live. "
+     "Absent replays every event kept.",
+     {},
+     {}},
+    {"command", "string", false, "A new session's command: chat (the default) or execute.", {}, {}},
+    {"model", "string", false, "A new session's -m: a backend, as -m takes it.", {}, {}},
+    {"suite", "string", false, "A new session's --suite.", {}, {}},
+    {"private",
+     "boolean",
+     false,
+     "A new chat that writes nothing (--private); it can be attached while live, never resumed.",
+     {},
+     {}},
+    {"permission_mode",
+     "string",
+     false,
+     "A new session's --permission-mode; bypass is refused over the network.",
+     {},
+     {}},
+    {"cwd",
+     "string",
+     false,
+     "The folder a new session runs in, under a folder serve --workspace names; the first "
+     "workspace when absent.",
+     {},
+     {}},
+}};
+
+constexpr std::array<FieldSpec, 6> kNetConnected{{
+    {"session", "string", true, "The session this connection is attached to, by its id.", {}, {}},
+    {"command", "string", true, "chat or execute.", {}, {}},
+    {"state", "string", true, "running, waiting (a question is outstanding) or idle.", {}, {}},
+    {"last_seq", "integer", true, "The seq of the last event the session has written.", {}, {}},
+    {"device", "string", true, "This connection's device, as the registry names it.", {}, {}},
+    {"devices",
+     "array",
+     true,
+     "Every device attached to the session, this one included.",
+     {},
+     "string"},
+}};
+
+constexpr std::array<FieldSpec, 3> kNetReplayGap{{
+    {"from", "integer", true, "The first seq the replay could not send.", {}, {}},
+    {"to", "integer", true, "The last seq the replay could not send.", {}, {}},
+    {"read",
+     "string",
+     false,
+     "The read that holds those turns (chats show); absent for a private chat.",
+     {},
+     {}},
+}};
+
+constexpr std::array<FieldSpec, 2> kNetAnswered{{
+    {"question_seq", "integer", true, "The seq of the question that was answered.", {}, {}},
+    {"device", "string", true, "The device whose answer was taken.", {}, {}},
+}};
+
+constexpr std::array<FieldSpec, 2> kNetRefused{{
+    {"reason", "string", true, "Why the line or the connection was refused.", {}, {}},
+    {"line_id", "string", false, "The refused line's line_id, when it carried one.", {}, {}},
+}};
+
+constexpr std::array<FieldSpec, 8> kTaskAttached{{
+    {"task_id", "string", true, "The task.", {}, {}},
+    {"after", "integer", true, "The cursor: the log's lines after this seq follow.", {}, {}},
+    {"status", "string", true, "The task's status now.", {}, {}},
+    {"live",
+     "boolean",
+     true,
+     "Whether a process runs the task now: its lines follow live.",
+     {},
+     {}},
+    {"logged",
+     "boolean",
+     true,
+     "Whether the task has an event log; a task run before the log existed has none.",
+     {},
+     {}},
+    {"last_seq", "integer", true, "The seq of the log's last line now, or 0.", {}, {}},
+    {"task", "object", true, "The task's whole view.", {}, {}},
+    {"history",
+     "array",
+     false,
+     "A task with no log: every transition its ledger holds.",
+     {},
+     "object"},
+}};
+
+constexpr std::array<FieldSpec, 2> kNetAttachLine{{
+    {"task_id", "string", true, "The task to follow.", {}, {}},
+    {"after",
+     "integer",
+     false,
+     "The last seq this device holds of the task's log: the lines after it are sent, then the "
+     "live ones. Absent sends every line.",
+     {},
+     {}},
+}};
+
+constexpr std::array<FieldSpec, 3> kQueued{{
+    {"backend", "string", true, "The backend the model call waits for.", {}, {}},
+    {"position",
+     "integer",
+     true,
+     "How many calls are ahead of it; 0 once it runs (said once, when it does).",
+     {},
+     {}},
+    {"reason",
+     "string",
+     true,
+     "busy (the backend's lane is in use) or memory (its load waits for room).",
+     {},
+     {}},
+}};
+
+// --- the capability document (59g) ---------------------------------------------
+//
+// One read, not a line of the stream: `$defs/capability_document`. Each
+// entry names a configured thing by name, with kinds, counts and booleans --
+// never a value (a key, a path, a prompt).
+
+constexpr std::array<FieldSpec, 2> kCapCaller{{
+    {"kind",
+     "string",
+     true,
+     "local (the stdio verb), device or app -- a string that may grow.",
+     {},
+     {}},
+    {"name", "string", false, "The paired device's or app's name; absent for local.", {}, {}},
+}};
+
+constexpr std::array<FieldSpec, 9> kCapBackend{{
+    {"name", "string", true, "The backend's key, as a request names it.", {}, {}},
+    {"type", "string", true, "Its type: mock, llamacpp, mlx, anthropic, openai, ...", {}, {}},
+    {"kind",
+     "string",
+     true,
+     "local, api (a provider's API by key) or subscription (a vendor CLI) -- may grow.",
+     {},
+     {}},
+    {"model",
+     "string",
+     false,
+     "The model it names, for an entry that picks its model by name; absent for local weights.",
+     {},
+     {}},
+    {"default", "boolean", true, "Where a request naming no backend lands.", {}, {}},
+    {"generates",
+     "boolean",
+     true,
+     "Whether it answers a chat; false for an embedding-only model.",
+     {},
+     {}},
+    {"embeds", "boolean", true, "Whether it embeds (the Harness's own probe).", {}, {}},
+    {"sees",
+     "boolean",
+     true,
+     "Whether it accepts images; true for a provider that does not declare the capability.",
+     {},
+     {}},
+    {"openai",
+     "boolean",
+     true,
+     "Whether the OpenAI door (/v1/chat/completions) serves it; false on the stdio form.",
+     {},
+     {}},
+}};
+
+constexpr std::array<FieldSpec, 4> kCapCollection{{
+    {"name", "string", true, "The collection's name.", {}, {}},
+    {"chunks", "integer", true, "Its chunks.", {}, {}},
+    {"sources", "integer", true, "Its sources, counted, never named.", {}, {}},
+    {"graph", "boolean", true, "Whether a knowledge graph is built over it.", {}, {}},
+}};
+
+constexpr std::array<FieldSpec, 2> kCapGraph{{
+    {"name", "string", true, "The named graph.", {}, {}},
+    {"collections", "array", true, "Its member collections.", {}, "string"},
+}};
+
+constexpr std::array<FieldSpec, 4> kCapTool{{
+    {"name", "string", true, "The tool's name.", {}, {}},
+    {"description", "string", true, "What it does.", {}, {}},
+    {"input_schema", "object", true, "Its arguments' JSON Schema.", {}, {}},
+    {"read_only", "boolean", true, "Neither writes nor reaches a website.", {}, {}},
+}};
+
+constexpr std::array<FieldSpec, 1> kCapNamed{{
+    {"name", "string", true, "Its name.", {}, {}},
+}};
+
+constexpr std::array<FieldSpec, 4> kCapRecipe{{
+    {"name", "string", true, "The recipe, as task run --recipe names it.", {}, {}},
+    {"description", "string", true, "What it does.", {}, {}},
+    {"input", "string", true, "What --input is for; empty when it takes none.", {}, {}},
+    {"tools", "boolean", true, "Whether its turns are offered tools.", {}, {}},
+}};
+
+constexpr std::array<FieldSpec, 3> kCapAgent{{
+    {"name", "string", true, "The agent.", {}, {}},
+    {"description", "string", true, "What it does.", {}, {}},
+    {"output_schema", "boolean", true, "Whether it answers to an output schema.", {}, {}},
+}};
+
+constexpr std::array<FieldSpec, 2> kCapCommand{{
+    {"family", "string", true, "The command's first word.", {}, {}},
+    {"leaves", "array", true, "The commands of the family the caller may run.", {}, "string"},
+}};
+
+constexpr std::array<FieldSpec, 3> kCapProblem{{
+    {"kind",
+     "string",
+     true,
+     "What could not be read: backend, collection, recipe -- may grow.",
+     {},
+     {}},
+    {"name", "string", false, "Its name, when it has one.", {}, {}},
+    {"message", "string", true, "What happened, never why (a reason may carry a path).", {}, {}},
+}};
+
+constexpr std::array<FieldSpec, 14> kCapabilityDocument{{
+    {"object", "string", true, "Always capabilities.", {}, {}},
+    {"protocol_version", "integer", true, "The machine protocol's version.", {}, {}},
+    {"schema", "string", true, "The vocabulary's version, a date.", {}, {}},
+    {"version", "string", true, "This binary's version.", {}, {}},
+    {"caller", "object", true, "Who asked.", kCapCaller, {}},
+    {"backends", "array", true, "The backends the caller may use.", kCapBackend, {}},
+    {"collections",
+     "array",
+     true,
+     "The collections on disk the caller may read.",
+     kCapCollection,
+     {}},
+    {"graphs", "array", true, "The named graphs over the caller's collections.", kCapGraph, {}},
+    {"tools", "array", true, "The tools Apogee runs for the caller.", kCapTool, {}},
+    {"mcp_servers",
+     "array",
+     true,
+     "The enabled MCP servers, by name; their tools not enumerated.",
+     kCapNamed,
+     {}},
+    {"recipes", "array", true, "The task recipes the caller may run.", kCapRecipe, {}},
+    {"agents", "array", true, "The agents the caller may run.", kCapAgent, {}},
+    {"commands",
+     "array",
+     true,
+     "The command families the caller may run, with their leaves.",
+     kCapCommand,
+     {}},
+    {"problems",
+     "array",
+     true,
+     "Entries that could not be read, left out of their list.",
+     kCapProblem,
      {}},
 }};
 
@@ -509,6 +823,43 @@ constexpr std::array<LineSpec, 8> kInbound{{
     LineSpec{"compact", "Compact the conversation's history now, as /compact does.", {}},
 }};
 
+constexpr std::array<LineSpec, 4> kNetworkOutbound{{
+    LineSpec{"net_connected",
+             "The connection is attached: the replay is sent, and live events follow.",
+             kNetConnected},
+    LineSpec{"net_replay_gap",
+             "Events the replay no longer keeps, after the session event: read them with chats "
+             "show.",
+             kNetReplayGap},
+    LineSpec{"net_answered",
+             "A question was answered from a device: close its card. In the session's log.",
+             kNetAnswered},
+    LineSpec{"net_refused", "A line or the connection refused, and why.", kNetRefused},
+}};
+
+constexpr std::array<LineSpec, 1> kChannelOutbound{{
+    LineSpec{"queued",
+             "A served session's model call waits its turn on the server, or runs now: only a "
+             "session whose model calls go through serve's lanes (a network session) says it.",
+             kQueued},
+}};
+
+constexpr std::array<LineSpec, 1> kAttachOutbound{{
+    LineSpec{"task_attached",
+             "task attach's first line: the task, its view and the cursor its log's lines "
+             "follow from. Only task attach writes it.",
+             kTaskAttached},
+}};
+
+constexpr std::array<LineSpec, 4> kNetworkInbound{{
+    LineSpec{"net_connect", "Start, attach to or resume a session, from a cursor.",
+             kNetConnectLine},
+    LineSpec{"net_attach", "Follow a task's event log from a cursor, as task attach does.",
+             kNetAttachLine},
+    LineSpec{"net_leave", "Detach this connection; the session runs on.", {}},
+    LineSpec{"net_end", "End the session: its child's stdin is closed.", {}},
+}};
+
 template <std::size_t N>
 [[nodiscard]] constexpr std::array<std::string_view, N> types_of(
     const std::array<LineSpec, N>& lines) {
@@ -530,6 +881,24 @@ constexpr FieldSpec kTurn{"turn",
                           {},
                           {}};
 
+constexpr FieldSpec kSeq{"seq",
+                         "integer",
+                         false,
+                         "On the network transport (59b): the event's number in its session, "
+                         "from 1. A cursor is the last seq a device holds. On task attach's "
+                         "lines (59e): the line's number in its task's event log, from 1.",
+                         {},
+                         {}};
+
+constexpr FieldSpec kLineId{"line_id",
+                            "string",
+                            false,
+                            "On the network transport (59b): a client-chosen id; a resend of an "
+                            "id the session has seen is dropped. Removed before the child reads "
+                            "the line.",
+                            {},
+                            {}};
+
 [[nodiscard]] nlohmann::json type_of(std::string_view type) {
     const std::size_t bar = type.find('|');
     if (bar == std::string_view::npos) {
@@ -540,7 +909,7 @@ constexpr FieldSpec kTurn{"turn",
 }
 
 [[nodiscard]] nlohmann::json object_of(std::span<const FieldSpec> fields,
-                                       const FieldSpec* extra = nullptr);
+                                       std::span<const FieldSpec* const> extras = {});
 
 [[nodiscard]] nlohmann::json field_schema(const FieldSpec& field) {
     nlohmann::json schema = nlohmann::json::object();
@@ -564,7 +933,8 @@ constexpr FieldSpec kTurn{"turn",
     return schema;
 }
 
-nlohmann::json object_of(std::span<const FieldSpec> fields, const FieldSpec* extra) {
+nlohmann::json object_of(std::span<const FieldSpec> fields,
+                         std::span<const FieldSpec* const> extras) {
     nlohmann::json schema = nlohmann::json::object();
     schema["type"] = "object";
     nlohmann::json properties = nlohmann::json::object();
@@ -575,8 +945,10 @@ nlohmann::json object_of(std::span<const FieldSpec> fields, const FieldSpec* ext
             required.push_back(std::string{field.name});
         }
     }
-    if (extra != nullptr) {
-        properties[std::string{extra->name}] = field_schema(*extra);
+    for (const FieldSpec* extra : extras) {
+        if (!properties.contains(std::string{extra->name})) {
+            properties[std::string{extra->name}] = field_schema(*extra);
+        }
     }
     schema["properties"] = std::move(properties);
     schema["required"] = std::move(required);
@@ -587,8 +959,17 @@ nlohmann::json object_of(std::span<const FieldSpec> fields, const FieldSpec* ext
 
 /// A line's definition: its fields, and its `type` pinned to its name.
 [[nodiscard]] nlohmann::json line_schema(const LineSpec& line, bool outbound) {
-    nlohmann::json schema =
-        object_of(line.fields, outbound && line.type != "session" ? &kTurn : nullptr);
+    // Every event but `session` may carry `turn` (28f); every event `seq`, and
+    // every inbound line `line_id`, on the network transport (59b).
+    static constexpr std::array<const FieldSpec*, 2> kEventExtras{&kTurn, &kSeq};
+    static constexpr std::array<const FieldSpec*, 1> kSessionExtras{&kSeq};
+    static constexpr std::array<const FieldSpec*, 1> kInboundExtras{&kLineId};
+    const std::span<const FieldSpec* const> extras =
+        !outbound                       ? std::span<const FieldSpec* const>{kInboundExtras}
+        : line.type == "session"        ? std::span<const FieldSpec* const>{kSessionExtras}
+        : line.type.starts_with("net_") ? std::span<const FieldSpec* const>{kSessionExtras}
+                                        : std::span<const FieldSpec* const>{kEventExtras};
+    nlohmann::json schema = object_of(line.fields, extras);
     schema["description"] = std::string{line.description};
     schema["properties"]["type"] = nlohmann::json{{"const", std::string{line.type}}};
     schema["required"].insert(schema["required"].begin(), "type");
@@ -597,15 +978,22 @@ nlohmann::json object_of(std::span<const FieldSpec> fields, const FieldSpec* ext
 
 /// One direction: an object with a string `type`, and a known type held to
 /// its definition -- an unknown one validates, as the promise says it must.
-[[nodiscard]] nlohmann::json direction(std::span<const LineSpec> lines, std::string_view prefix,
-                                       std::string_view description) {
+[[nodiscard]] nlohmann::json direction(std::initializer_list<std::span<const LineSpec>> groups,
+                                       std::string_view prefix, std::string_view description) {
     nlohmann::json schema = nlohmann::json::object();
     schema["description"] = std::string{description};
     schema["type"] = "object";
     schema["required"] = nlohmann::json::array({"type"});
     schema["properties"] = nlohmann::json{{"type", {{"type", "string"}}}};
     nlohmann::json each = nlohmann::json::array();
-    for (const LineSpec& line : lines) {
+    std::vector<const LineSpec*> all;
+    for (const std::span<const LineSpec> group : groups) {
+        for (const LineSpec& line : group) {
+            all.push_back(&line);
+        }
+    }
+    for (const LineSpec* known : all) {
+        const LineSpec& line = *known;
         nlohmann::json when = nlohmann::json::object();
         when["if"] = nlohmann::json{{"properties", {{"type", {{"const", std::string{line.type}}}}}},
                                     {"required", nlohmann::json::array({"type"})}};
@@ -627,6 +1015,26 @@ std::span<const LineSpec> machine_inbound() noexcept {
     return kInbound;
 }
 
+std::span<const LineSpec> machine_network_events() noexcept {
+    return kNetworkOutbound;
+}
+
+std::span<const LineSpec> machine_channel_events() noexcept {
+    return kChannelOutbound;
+}
+
+std::span<const LineSpec> machine_attach_events() noexcept {
+    return kAttachOutbound;
+}
+
+std::span<const LineSpec> machine_network_inbound() noexcept {
+    return kNetworkInbound;
+}
+
+std::span<const FieldSpec> capability_document_fields() noexcept {
+    return kCapabilityDocument;
+}
+
 std::span<const std::string_view> machine_event_types() noexcept {
     return kOutboundTypes;
 }
@@ -642,20 +1050,41 @@ nlohmann::json machine_schema() {
                     std::string{kMachineSchemaVersion};
     schema["title"] = "Apogee machine mode";
     schema["description"] =
-        "One JSON object per line. The root validates a line Apogee writes on stdout; "
-        "#/$defs/inbound a line a driver writes on stdin. An unknown type validates, and every "
+        "One JSON object per line. The root validates a line Apogee writes on stdout, or on a "
+        "paired device's connection to serve; #/$defs/inbound a line a driver writes on stdin "
+        "or that connection. An unknown type validates, and every "
         "line admits fields it does not name: ignore what you do not know.";
     schema["x-apogee"] = nlohmann::json{{"protocol_version", kMachineProtocolVersion},
                                         {"schema", std::string{kMachineSchemaVersion}}};
     nlohmann::json defs = nlohmann::json::object();
-    defs["outbound"] = direction(kOutbound, "event_", "A line Apogee writes.");
-    defs["inbound"] = direction(kInbound, "line_", "A line a driver writes.");
+    defs["outbound"] = direction({kOutbound, kChannelOutbound, kAttachOutbound, kNetworkOutbound},
+                                 "event_", "A line Apogee writes.");
+    defs["inbound"] = direction({kInbound, kNetworkInbound}, "line_", "A line a driver writes.");
     for (const LineSpec& line : kOutbound) {
+        defs["event_" + std::string{line.type}] = line_schema(line, true);
+    }
+    for (const LineSpec& line : kNetworkOutbound) {
+        defs["event_" + std::string{line.type}] = line_schema(line, true);
+    }
+    for (const LineSpec& line : kChannelOutbound) {
+        defs["event_" + std::string{line.type}] = line_schema(line, true);
+    }
+    for (const LineSpec& line : kAttachOutbound) {
         defs["event_" + std::string{line.type}] = line_schema(line, true);
     }
     for (const LineSpec& line : kInbound) {
         defs["line_" + std::string{line.type}] = line_schema(line, false);
     }
+    for (const LineSpec& line : kNetworkInbound) {
+        defs["line_" + std::string{line.type}] = line_schema(line, false);
+    }
+    // The capability document (59g): a read of its own, beside the lines.
+    nlohmann::json capabilities = object_of(kCapabilityDocument);
+    capabilities["description"] =
+        "What the caller may use: apogee __capabilities and GET /v1/harness/capabilities. Every "
+        "list is present ([] when empty); what a scope does not name is absent, never denied.";
+    capabilities["properties"]["object"] = nlohmann::json{{"const", "capabilities"}};
+    defs["capability_document"] = std::move(capabilities);
     schema["$defs"] = std::move(defs);
     schema["$ref"] = "#/$defs/outbound";
     return schema;

@@ -8,8 +8,10 @@
 #include "cli/acp_cmd.h"
 #include "cli/agents_cmd.h"
 #include "cli/analyze.h"
+#include "cli/apps_cmd.h"
 #include "cli/auth_cmd.h"
 #include "cli/bootstrap_cmd.h"
+#include "cli/capabilities_cmd.h"
 #include "cli/chat.h"
 #include "cli/chat_history.h"
 #include "cli/check.h"
@@ -17,6 +19,7 @@
 #include "cli/complete_protocol.h"
 #include "cli/config_cmd.h"
 #include "cli/datasets.h"
+#include "cli/devices_cmd.h"
 #include "cli/embed.h"
 #include "cli/execute.h"
 #include "cli/graph.h"
@@ -87,6 +90,7 @@ CommandRegistry default_registry(ShellEntry shell) {
     registry.add(std::make_unique<AcpCommand>());
     registry.add(std::make_unique<AgentsCommand>());
     registry.add(std::make_unique<AnalyzeCommand>());
+    registry.add(std::make_unique<AppsCommand>());
     registry.add(std::make_unique<AuthCommand>());
     registry.add(std::make_unique<ChatCommand>());
     registry.add(std::make_unique<CheckCommand>());
@@ -94,6 +98,7 @@ CommandRegistry default_registry(ShellEntry shell) {
     registry.add(std::make_unique<CompleteCommand>());
     registry.add(std::make_unique<ConfigCommand>());
     registry.add(std::make_unique<DatasetsCommand>());
+    registry.add(std::make_unique<DevicesCommand>());
     registry.add(std::make_unique<EmbedCommand>());
     registry.add(std::make_unique<ExecuteCommand>());
     registry.add(std::make_unique<GraphCommand>());
@@ -118,6 +123,8 @@ CommandRegistry default_registry(ShellEntry shell) {
     registry.add(std::make_unique<CompleteProtocolCommand>());
     registry.add(std::make_unique<McpToolsServerCommand>());
     registry.add(std::make_unique<MachineSchemaCommand>());
+    // Hidden too: what a local caller may use (59g).
+    registry.add(std::make_unique<CapabilitiesCommand>());
     // Hidden too: a quantization run as a child of models quantize (57i).
     registry.add(std::make_unique<QuantizeChildCommand>());
     registry.add(std::make_unique<TrainCommand>());

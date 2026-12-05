@@ -127,6 +127,10 @@ apogee_add_module(secrets
     secrets/store.cpp
     secrets/resolve.h
     secrets/resolve.cpp
+    secrets/devices.h
+    secrets/devices.cpp
+    secrets/app_scope.h
+    secrets/app_scope.cpp
 )
 target_link_libraries(apogee_data_secrets PRIVATE nlohmann_json::nlohmann_json)
 
@@ -231,6 +235,10 @@ apogee_add_module(backends
     backends/llamacpp.cpp
     backends/mlx_protocol.h
     backends/mlx_protocol.cpp
+    backends/model_channel_protocol.h
+    backends/model_channel_protocol.cpp
+    backends/channel_provider.h
+    backends/channel_provider.cpp
     backends/mlx_local.h
     backends/mlx_local.cpp
     backends/mlx_embed.h
@@ -280,4 +288,15 @@ if(APOGEE_ENABLE_LLAMA)
     target_compile_definitions(apogee_data_backends PRIVATE APOGEE_ENABLE_LLAMA=1)
 endif()
 
+# The TLS identity (59a): the self-signed or supplied certificate and key,
+# the pin, and the crypto pairing needs -- the only module that names
+# mbedTLS's own API. Linked by `httpserver` and `cli` alone.
+apogee_add_module(tls
+    tls/identity.h
+    tls/identity.cpp
+)
+target_link_libraries(apogee_data_tls PRIVATE MbedTLS::mbedtls MbedTLS::mbedx509
+                      MbedTLS::mbedcrypto)
+
 apogee_add_layer()
+

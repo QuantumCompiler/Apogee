@@ -17,7 +17,8 @@
 # recorded per-item skip (CLAUDE.md -> Platforms), and the script also skips
 # itself cleanly wherever lsof is simply absent.
 #
-# The phases: a mock turn, a code-exec turn (47b), an ACP turn across
+# The phases: a mock turn, a code-exec turn (47b), a network machine session's
+# child under serve (59b), a command door's child under serve (59d), an ACP turn across
 # `apogee acp`'s process tree (56a), a turn answered by the mlx backend's real
 # driver (27a), and a turn that driver answers under `serve` (27c) -- where
 # serve's own process is the one allowed a port, and its driver child never
@@ -243,6 +244,159 @@ HOST
     echo "no listening sockets across an ACP turn and its session's child - OK"
 else
     echo "no_listen_check: the ACP phase needs python3; skipping it"
+fi
+
+# --- a network machine session: serve's child over pipes, never a socket (59b)
+#
+# A paired device starts a chat over `serve`'s WebSocket and sends a slow turn,
+# while the sample walks serve's whole process tree: serve itself holds the
+# listener and the device's connection, and the session's child -- apogee's
+# own chat, in machine mode -- must hold no socket of any kind, and must be
+# SEEN, or the sample proved nothing. Skipped without python3, which plays
+# the device.
+if command -v python3 >/dev/null 2>&1 && command -v ps >/dev/null 2>&1; then
+    mkdir -p "$WORK_DIR/net-space"
+    TOKEN="$("$APOGEE_BIN" devices pair --print-token --name probe </dev/null 2>/dev/null)"
+    "$APOGEE_BIN" serve --port 0 --workspace "$WORK_DIR/net-space" </dev/null \
+        >/dev/null 2>"$WORK_DIR/net-serve.err" &
+    NET_SERVER=$!
+    NET_PORT=""
+    for _ in $(seq 1 200); do
+        NET_PORT="$(grep -o 'listening on http://127.0.0.1:[0-9]*' "$WORK_DIR/net-serve.err" 2>/dev/null | grep -o '[0-9]*$' || true)"
+        [ -n "$NET_PORT" ] && break
+        kill -0 "$NET_SERVER" 2>/dev/null || break
+        sleep 0.05
+    done
+    if [ -z "$NET_PORT" ]; then
+        echo "no_listen_check: serve never listened for the network phase" >&2
+        cat "$WORK_DIR/net-serve.err" >&2
+        exit 1
+    fi
+    python3 - "$(dirname "$0")/../py" "$NET_PORT" "$TOKEN" \
+        >"$WORK_DIR/net-out.txt" 2>"$WORK_DIR/net-err.txt" <<'DEVICE' &
+import sys
+sys.path.insert(0, sys.argv[1])
+import ws_client
+device = ws_client.Connection("127.0.0.1", int(sys.argv[2]), token=sys.argv[3])
+device.send({"type": "net_connect", "session": "new", "model": "acp-slow"})
+device.until_type("net_connected")
+device.send({"type": "user", "text": "go"})
+done = device.until_type("result", timeout=60)[-1]
+print(done["finish_reason"])
+device.send({"type": "net_end"})
+try:
+    device.until(lambda e: False, timeout=20)
+except (ws_client.Closed, TimeoutError):
+    pass
+DEVICE
+    DEVICE_PID=$!
+    HELD=""
+    CHILD_SEEN=""
+    while kill -0 "$DEVICE_PID" 2>/dev/null; do
+        for pid in $(code_descendants "$NET_SERVER"); do
+            if ps -o command= -p "$pid" 2>/dev/null | grep ' chat ' >/dev/null; then
+                CHILD_SEEN=1
+            fi
+            HIT="$(lsof -a -p "$pid" -i -Fn 2>/dev/null)"
+            if [ -n "$HIT" ]; then
+                HELD="$pid: $HIT"
+                break 2
+            fi
+        done
+    done
+    wait "$DEVICE_PID"
+    STATUS=$?
+    kill -TERM "$NET_SERVER" 2>/dev/null
+    wait "$NET_SERVER" 2>/dev/null
+    if [ -n "$HELD" ]; then
+        echo "INVARIANT VIOLATED: a network session's child held a socket:" >&2
+        echo "$HELD" >&2
+        exit 1
+    fi
+    if [ "$STATUS" -ne 0 ] || ! grep -q "stop" "$WORK_DIR/net-out.txt"; then
+        echo "no_listen_check: the network session's turn failed (exit $STATUS)" >&2
+        cat "$WORK_DIR/net-out.txt" "$WORK_DIR/net-err.txt" "$WORK_DIR/net-serve.err" >&2
+        exit 1
+    fi
+    if [ -z "$CHILD_SEEN" ]; then
+        echo "no_listen_check: the sample never saw the network session's child, so it proved nothing" >&2
+        exit 1
+    fi
+    echo "no socket held by a network machine session's child - OK"
+else
+    echo "no_listen_check: the network phase needs python3; skipping it"
+fi
+
+# --- the command door: a device's command a child over pipes (59d) -----------
+#
+# A paired device runs a slow `analyze` through `serve`'s command door while
+# the sample walks serve's whole process tree: the door's child -- apogee's
+# own analyze -- must hold no socket of any kind, and must be SEEN.
+if command -v python3 >/dev/null 2>&1 && command -v ps >/dev/null 2>&1; then
+    printf 'Summarize the input.\n' >"$WORK_DIR/door-prompt.txt"
+    DOOR_TOKEN="$("$APOGEE_BIN" devices pair --print-token --name door-probe </dev/null 2>/dev/null)"
+    "$APOGEE_BIN" serve --port 0 </dev/null >/dev/null 2>"$WORK_DIR/door-serve.err" &
+    DOOR_SERVER=$!
+    DOOR_PORT=""
+    for _ in $(seq 1 200); do
+        DOOR_PORT="$(grep -o 'listening on http://127.0.0.1:[0-9]*' "$WORK_DIR/door-serve.err" 2>/dev/null | grep -o '[0-9]*$' || true)"
+        [ -n "$DOOR_PORT" ] && break
+        kill -0 "$DOOR_SERVER" 2>/dev/null || break
+        sleep 0.05
+    done
+    if [ -z "$DOOR_PORT" ]; then
+        echo "no_listen_check: serve never listened for the command door's phase" >&2
+        cat "$WORK_DIR/door-serve.err" >&2
+        exit 1
+    fi
+    python3 - "$DOOR_PORT" "$DOOR_TOKEN" "$WORK_DIR/door-prompt.txt" \
+        >"$WORK_DIR/door-out.txt" 2>"$WORK_DIR/door-err.txt" <<'DEVICE' &
+import json, sys, urllib.request
+port, token, prompt = sys.argv[1:4]
+body = {"argv": ["analyze", "-m", "acp-slow", "--prompt", prompt, "--input", "go"]}
+request = urllib.request.Request("http://127.0.0.1:%s/v1/harness/run" % port, method="POST",
+                                 data=json.dumps(body).encode())
+request.add_header("Authorization", "Bearer " + token)
+with urllib.request.urlopen(request, timeout=60) as response:
+    run = json.loads(response.read())
+print(run["exit"], run["stdout"][:40])
+DEVICE
+    DEVICE_PID=$!
+    HELD=""
+    CHILD_SEEN=""
+    while kill -0 "$DEVICE_PID" 2>/dev/null; do
+        for pid in $(code_descendants "$DOOR_SERVER"); do
+            if ps -o command= -p "$pid" 2>/dev/null | grep ' analyze ' >/dev/null; then
+                CHILD_SEEN=1
+            fi
+            HIT="$(lsof -a -p "$pid" -i -Fn 2>/dev/null)"
+            if [ -n "$HIT" ]; then
+                HELD="$pid: $HIT"
+                break 2
+            fi
+        done
+    done
+    wait "$DEVICE_PID"
+    STATUS=$?
+    kill -TERM "$DOOR_SERVER" 2>/dev/null
+    wait "$DOOR_SERVER" 2>/dev/null
+    if [ -n "$HELD" ]; then
+        echo "INVARIANT VIOLATED: a command door's child held a socket:" >&2
+        echo "$HELD" >&2
+        exit 1
+    fi
+    if [ "$STATUS" -ne 0 ] || ! grep -q "^0 slowly" "$WORK_DIR/door-out.txt"; then
+        echo "no_listen_check: the command door's run failed (exit $STATUS)" >&2
+        cat "$WORK_DIR/door-out.txt" "$WORK_DIR/door-err.txt" "$WORK_DIR/door-serve.err" >&2
+        exit 1
+    fi
+    if [ -z "$CHILD_SEEN" ]; then
+        echo "no_listen_check: the sample never saw the command door's child, so it proved nothing" >&2
+        exit 1
+    fi
+    echo "no socket held by a command door's child - OK"
+else
+    echo "no_listen_check: the command door's phase needs python3; skipping it"
 fi
 
 # --- the mlx backend: a child over pipes, never a port (27a) -------------------

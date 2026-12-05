@@ -20,6 +20,7 @@
 #include "agentloop/graph_context.h"
 #include "agentloop/media.h"
 #include "ansi/inert.h"
+#include "cli/app_view.h"
 #include "cli/command.h"
 #include "cli/embed.h"
 #include "cli/tool_vectors.h"
@@ -333,8 +334,17 @@ agent::ToolRegistry make_native_tools(const BuiltInToolOptions& options) {
         toolsets.fs_root = harness::expand_env(options.config->tools.fs_root);
         toolsets.disabled = options.config->tools.disabled;
     }
+    if (!options.working_directory.empty()) {
+        // A run in a folder of its own (59e): the shell and git work there,
+        // and the file tools reach it unless `tools.fs_root` says otherwise.
+        toolsets.working_directory = options.working_directory;
+        if (toolsets.fs_root.empty()) {
+            toolsets.fs_root = options.working_directory;
+        }
+    }
     tools::register_native_toolsets(registry, toolsets);
-    return apply_tool_policy(registry, options.policy);
+    // A paired app's child (59f): its scope's classes alone.
+    return narrowed_for_app(apply_tool_policy(registry, options.policy));
 }
 
 void connect_mcp_tools(agent::ToolRegistry& registry, const BuiltInToolOptions& options) {
@@ -385,6 +395,9 @@ void connect_mcp_tools(agent::ToolRegistry& registry, const BuiltInToolOptions& 
     if (options.policy != harness::AgentToolPolicy::All) {
         registry = apply_tool_policy(registry, options.policy);
     }
+    // A paired app's child (59f): its scope's classes alone, the servers'
+    // tools among them.
+    registry = narrowed_for_app(std::move(registry));
 }
 
 std::vector<std::string> mcp_servers_dialled(const BuiltInToolOptions& options) {

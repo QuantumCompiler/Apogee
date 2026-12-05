@@ -44,7 +44,7 @@ inline constexpr int kMachineProtocolVersion = 1;
 /// tell two builds' streams apart without diffing them. Unlike
 /// `protocol_version` it says nothing about compatibility: every growth is
 /// additive under the stability promise.
-inline constexpr std::string_view kMachineSchemaVersion = "2026-11-01";
+inline constexpr std::string_view kMachineSchemaVersion = "2026-11-30";
 
 struct FieldSpec;
 
@@ -112,17 +112,49 @@ struct LineSpec {
 /// Every line a driven session may read on stdin.
 [[nodiscard]] std::span<const LineSpec> machine_inbound() noexcept;
 
+/// The network transport's own events (59b): what `serve`'s relay writes on
+/// a paired device's connection beside the child's events -- never on stdio,
+/// so a stdio session's `capabilities` does not announce them.
+[[nodiscard]] std::span<const LineSpec> machine_network_events() noexcept;
+
+/// The events only a served session writes (59c): `queued`, said by a
+/// session whose model calls go through `serve`'s lanes over the model
+/// channel. In the schema; announced in `capabilities` only by such a
+/// session, so a standalone one announces exactly what it did.
+[[nodiscard]] std::span<const LineSpec> machine_channel_events() noexcept;
+
+/// The line only `task attach` writes (59e): `task_attached`, before the
+/// task's logged lines. In the schema; announced in no session's
+/// `capabilities`, since no session writes it.
+[[nodiscard]] std::span<const LineSpec> machine_attach_events() noexcept;
+
+/// The network transport's own lines (59b): what a device sends the relay
+/// beside the session's lines, which the relay reads and never writes to the
+/// child.
+[[nodiscard]] std::span<const LineSpec> machine_network_inbound() noexcept;
+
 /// The `type`s of `machine_events()`, in order.
 [[nodiscard]] std::span<const std::string_view> machine_event_types() noexcept;
 
 /// The `type`s of `machine_inbound()`, in order.
 [[nodiscard]] std::span<const std::string_view> machine_inbound_types() noexcept;
 
+/// The capability document's fields (59g): what `apogee __capabilities` and
+/// `GET /v1/harness/capabilities` answer -- one read, not a line of the
+/// stream, so it is `$defs/capability_document` and neither direction's.
+/// Every list is required (`[]` when empty) and every entry an open object.
+[[nodiscard]] std::span<const FieldSpec> capability_document_fields() noexcept;
+
 /// The declaration as a JSON Schema (draft 2020-12): the root validates one
-/// line the child writes; `#/$defs/inbound` one line a driver writes. Each
+/// line the child writes -- or, on the network transport (59b), the relay --
+/// and `#/$defs/inbound` one line a driver writes. Both transports' lines are
+/// in it: every event may carry `seq` and every inbound line `line_id`, the
+/// network's numbering and resend id, optional so a stdio stream validates
+/// as it did. Each
 /// known type is held to its definition, an unknown one only to being an
 /// object with a string `type`; every definition admits fields it does not
-/// name. Carries `kMachineSchemaVersion` as `x-apogee.schema`.
+/// name. Carries `kMachineSchemaVersion` as `x-apogee.schema`, and the
+/// capability document as `$defs/capability_document` (59g).
 [[nodiscard]] nlohmann::json machine_schema();
 
 }  // namespace apogee::commands

@@ -6,8 +6,12 @@
 #include <vector>
 
 #include "httpserver/admin.h"
+#include "httpserver/capabilities_route.h"
+#include "httpserver/command_door.h"
+#include "httpserver/device_auth.h"
 #include "httpserver/handler.h"
 #include "httpserver/http_types.h"
+#include "httpserver/machine_sessions.h"
 
 /// The route table, and the one gate in front of part of it.
 ///
@@ -24,7 +28,15 @@
 /// which routes there are. An authenticated one gets the ordinary `404` for a
 /// missing path, which is what the parity test reads.
 ///
-/// In front of both, on every route, the **request gate** (57n): who may
+/// A third plane, since 59a: the **harness plane**, for the person's paired
+/// devices. Mounted only when the mux is given a `DeviceGate` (`serve`
+/// mounts it where TLS or loopback carries it), and gated by it -- the
+/// `/v1/harness/` prefix before routing, as the admin prefix is, and every
+/// row of the plane's own table wherever its path lies. Beside it, the
+/// unauthenticated exchange that admits a device, `POST /v1/pair`.
+/// `--devices-only` puts the inference plane behind the same gate.
+///
+/// In front of all of them, on every route, the **request gate** (57n): who may
 /// reach the server at all. A page the user opens can aim `fetch` at
 /// `127.0.0.1` with a CORS-safelisted body, and after a DNS rebinding can
 /// read the reply too; the socket's peer is loopback either way, so the gate
@@ -39,6 +51,8 @@ struct RouteSpec {
     std::string pattern;
     /// Whether the row sits behind the bearer gate.
     bool admin = false;
+    /// Whether the row is on the harness plane, behind the device gate.
+    bool harness = false;
 };
 
 class Mux {
@@ -63,6 +77,63 @@ public:
         return admin_ != nullptr;
     }
 
+    /// Mounts the harness plane and the exchange (59a) behind `gate`, which
+    /// outlives the mux. Before the first request.
+    void mount_harness(const DeviceGate& gate) noexcept {
+        devices_ = &gate;
+    }
+
+    [[nodiscard]] bool harness_mounted() const noexcept {
+        return devices_ != nullptr;
+    }
+
+    /// Mounts the machine mode over the network (59b) on the harness plane:
+    /// `GET /v1/harness/machine` (the WebSocket `serve.cpp` upgrades) and
+    /// its listing. `sessions` outlives the mux. Before the first request.
+    void mount_machine(MachineSessions& sessions) noexcept {
+        machine_ = &sessions;
+    }
+
+    [[nodiscard]] MachineSessions* machine_sessions() const noexcept {
+        return machine_;
+    }
+
+    /// Mounts the command door (59d) on the harness plane: `POST
+    /// /v1/harness/run`, the jobs and `GET /v1/harness/commands`. `door`
+    /// outlives the mux. Before the first request.
+    void mount_door(CommandDoor& door) noexcept {
+        door_ = &door;
+    }
+
+    [[nodiscard]] CommandDoor* command_door() const noexcept {
+        return door_;
+    }
+
+    /// Mounts the capability document (59g) on the harness plane: `GET
+    /// /v1/harness/capabilities`. `route` outlives the mux. Before the first
+    /// request.
+    void mount_capabilities(const CapabilityRoute& route) noexcept {
+        capabilities_ = &route;
+    }
+
+    [[nodiscard]] const DeviceGate* device_gate() const noexcept {
+        return devices_;
+    }
+
+    /// Whether a WebSocket upgrade `request` may go on (59b): nullopt for a
+    /// paired device's upgrade to `/v1/harness/machine` on a mux with the
+    /// machine mounted, else the answer that refuses it -- the request
+    /// gate's `403`, the harness gate's `401`, a `404` for any other path or
+    /// a plane not mounted -- so the protocol never switches for a caller
+    /// the plane would not admit. `serve.cpp` asks it before the upgrade.
+    [[nodiscard]] std::optional<HttpResponse> upgrade_refusal(const HttpRequest& request) const;
+
+    /// `--devices-only` (59a): the inference plane admits paired devices
+    /// alone, through the same gate. Needs the harness plane mounted.
+    void set_devices_only(bool only) noexcept {
+        devices_only_ = only;
+    }
+
     /// Whether the gate checks `Host` (57n): a loopback bind without
     /// `--allow-remote` (`host_check_applies`). `run_server` sets it from the
     /// bind before the first request; until then it is true, the stricter
@@ -79,6 +150,11 @@ private:
     Handler* handler_;
     AdminHandler* admin_ = nullptr;
     std::string admin_token_;
+    const DeviceGate* devices_ = nullptr;
+    MachineSessions* machine_ = nullptr;
+    CommandDoor* door_ = nullptr;
+    const CapabilityRoute* capabilities_ = nullptr;
+    bool devices_only_ = false;
     bool host_check_ = true;
 };
 

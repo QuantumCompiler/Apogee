@@ -24,6 +24,7 @@ add_library(apogee_tests_infrastructure OBJECT
     infrastructure/platform/replace_binary_test.cpp
     infrastructure/platform/pid_lock_test.cpp
     infrastructure/platform/file_lock_test.cpp
+    infrastructure/platform/network_test.cpp
     infrastructure/platform/child_process_test.cpp
     infrastructure/platform/ffmpeg_test.cpp
     infrastructure/platform/ffmpeg_assembly_test.cpp
@@ -44,6 +45,7 @@ add_library(apogee_tests_infrastructure OBJECT
     support/temp_mode_watch.h
     support/temp_mode_watch.cpp
     support/fake_child.h
+    support/memory_pipe.h
     support/fake_mlx_driver.h
     support/fake_ffmpeg.h
     support/fake_xcode.h
@@ -117,6 +119,7 @@ add_library(apogee_tests_data OBJECT
     data/backends/codex_cli_test.cpp
     data/backends/gemini_cli_test.cpp
     data/backends/mlx_protocol_test.cpp
+    data/backends/channel_provider_test.cpp
     data/backends/mlx_local_test.cpp
     data/backends/mlx_driver_test.cpp
     data/backends/mlx_embed_test.cpp
@@ -145,6 +148,8 @@ add_library(apogee_tests_data OBJECT
     data/embedstore/ingest_test.cpp
     data/logger/session_test.cpp
     data/secrets/store_test.cpp
+    data/secrets/devices_test.cpp
+    data/tls/identity_test.cpp
     data/secrets/resolve_test.cpp
     data/contracts/assets_test.cpp
     data/embedstore/metadata_test.cpp
@@ -167,6 +172,8 @@ target_link_libraries(apogee_tests_data PRIVATE apogee_data apogee_infrastructur
 
 add_library(apogee_tests_business OBJECT
     business/harness/harness_test.cpp
+    business/harness/lanes_test.cpp
+    business/harness/admission_test.cpp
     business/harness/factory_harness_test.cpp
     business/harness/provider_capability_test.cpp
     business/harness/llamacpp_harness_test.cpp
@@ -289,11 +296,13 @@ add_library(apogee_tests_business OBJECT
     business/training/cycle_test.cpp
     business/tasks/task_test.cpp
     business/tasks/ledger_test.cpp
+    business/tasks/event_log_test.cpp
     business/tasks/policy_test.cpp
     business/tasks/unattended_test.cpp
     business/tasks/runner_test.cpp
     business/tasks/view_test.cpp
     business/tasks/recipe_test.cpp
+    business/scope/scope_test.cpp
     business/symphony/definition_test.cpp
     business/symphony/runner_test.cpp
     business/symphony/tools_test.cpp
@@ -329,6 +338,7 @@ add_library(apogee_tests_presentation OBJECT
     presentation/cli/tui_agents_test.cpp
     presentation/cli/tui_doctor_test.cpp
     presentation/cli/tui_knowledge_test.cpp
+    presentation/cli/remote_parity_test.cpp
     presentation/cli/tui_parity_test.cpp
     presentation/cli/tui_runner_test.cpp
     presentation/cli/tui_session_test.cpp
@@ -354,6 +364,7 @@ add_library(apogee_tests_presentation OBJECT
     presentation/cli/job_stream_test.cpp
     presentation/cli/notes_test.cpp
     presentation/cli/complete_sources_test.cpp
+    presentation/cli/complete_structured_test.cpp
     presentation/cli/models_test.cpp
     presentation/cli/suite_residency_test.cpp
     presentation/cli/config_cmd_test.cpp
@@ -383,6 +394,9 @@ add_library(apogee_tests_presentation OBJECT
     presentation/cli/chat_test.cpp
     presentation/cli/chat_history_test.cpp
     presentation/cli/check_test.cpp
+    presentation/cli/apps_cmd_test.cpp
+    presentation/cli/capabilities_cmd_test.cpp
+    presentation/cli/devices_cmd_test.cpp
     presentation/cli/lifecycle_test.cpp
     presentation/cli/reset_test.cpp
     presentation/cli/update_cmd_test.cpp
@@ -400,6 +414,7 @@ add_library(apogee_tests_presentation OBJECT
     presentation/operations/backend_fields_test.cpp
     presentation/operations/mcp_presets_test.cpp
     presentation/operations/training_reads_test.cpp
+    presentation/operations/capabilities_test.cpp
     presentation/cli/chat_completer_test.cpp
     presentation/cli/chat_roster_test.cpp
     presentation/cli/chat_session_test.cpp
@@ -413,6 +428,16 @@ add_library(apogee_tests_presentation OBJECT
     presentation/httpserver/serve_test.cpp
     presentation/httpserver/mux_test.cpp
     presentation/httpserver/admin_auth_test.cpp
+    presentation/httpserver/admin_devices_test.cpp
+    presentation/httpserver/app_scope_test.cpp
+    presentation/httpserver/capabilities_route_test.cpp
+    presentation/httpserver/device_auth_test.cpp
+    presentation/httpserver/command_door_test.cpp
+    presentation/httpserver/served_tasks_test.cpp
+    presentation/httpserver/command_jobs_test.cpp
+    presentation/httpserver/machine_sessions_test.cpp
+    presentation/httpserver/model_channel_test.cpp
+    presentation/httpserver/pair_route_test.cpp
     presentation/httpserver/admin_config_test.cpp
     presentation/httpserver/admin_events_test.cpp
     presentation/httpserver/jobs_test.cpp
@@ -440,6 +465,7 @@ add_library(apogee_tests_presentation OBJECT
     presentation/cli/train_test.cpp
     presentation/cli/train_stream_test.cpp
     presentation/cli/task_test.cpp
+    presentation/cli/served_task_test.cpp
     presentation/cli/symphonies_test.cpp
     presentation/httpserver/admin_datasets_test.cpp
     presentation/httpserver/admin_training_test.cpp
@@ -715,6 +741,14 @@ add_test(NAME cli.one_role_resolver
     COMMAND "${CMAKE_COMMAND}"
         -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/../source
         -P "${CMAKE_CURRENT_SOURCE_DIR}/scripts/cmake/one_role_resolver.cmake"
+)
+
+# One JSON Schema validator, and only one (59h): every door's structured
+# output is checked by agentloop/structured. See the file.
+add_test(NAME cli.one_validator
+    COMMAND "${CMAKE_COMMAND}"
+        -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/../source
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/scripts/cmake/one_validator.cmake"
 )
 
 # One key-resolution chain, and only one: the same bug class, for secrets.
@@ -1008,6 +1042,64 @@ if(UNIX)
             ${CMAKE_CURRENT_BINARY_DIR}/serve-e2e-home
     )
     set_tests_properties(cli.serve_lifecycle PROPERTIES TIMEOUT 120)
+
+    # `serve` over TLS and the harness plane (59a): the pin `devices pair`
+    # offers is the only trust curl is given, a device pairs by proof and
+    # reaches /v1/harness/device until it is revoked, the inference plane
+    # answers the same over TLS and plain HTTP, -v's log holds no secret, and
+    # chat and complete never need the registry or the identity -- absent or
+    # unreadable. Needs curl and python3 (skips itself without them).
+    add_test(NAME cli.serve_tls
+        COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sh/serve_tls.sh"
+            $<TARGET_FILE:apogee>
+            ${CMAKE_CURRENT_BINARY_DIR}/serve-tls-home
+    )
+    set_tests_properties(cli.serve_tls PROPERTIES TIMEOUT 120)
+
+    # A paired app held to its scope (59f) on the real binary: `apps pair
+    # --print-token` saying the scope and the token once, the app over
+    # `serve --tls on --devices-only` listing and reaching its own backend
+    # and refused the other by name and by ?rerank=, a scope widened and
+    # narrowed seen at the next request, the command door holding it to its
+    # families and its child to its backends, a revoke making the next
+    # request 401, and no token in -v's log. Needs curl and python3.
+    add_test(NAME cli.apps_scope
+        COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sh/apps_scope.sh"
+            $<TARGET_FILE:apogee>
+            ${CMAKE_CURRENT_BINARY_DIR}/apps-scope-home
+    )
+    set_tests_properties(cli.apps_scope PROPERTIES TIMEOUT 120)
+
+    # What may I use (59g) on the real binary: __capabilities listing both
+    # mock backends and the ingested collections on stdout alone, an app
+    # scoped to mock and resumes reading exactly those on
+    # GET /v1/harness/capabilities under serve --tls on and mock alone on
+    # /v1/models, 401 unpaired and after a revoke, a narrowing seen at the
+    # next read, both renderings validated against $defs/capability_document
+    # (with jsonschema), and no child of serve started by the reads. Needs
+    # curl and python3.
+    add_test(NAME cli.capabilities_discovery
+        COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sh/capabilities.sh"
+            $<TARGET_FILE:apogee>
+            ${CMAKE_CURRENT_BINARY_DIR}/capabilities-home
+    )
+    set_tests_properties(cli.capabilities_discovery PROPERTIES TIMEOUT 120)
+
+    # The command door (59d) on the real binary: a paired device's reads byte
+    # for byte the local commands' over one home, a refusal's exit and stderr,
+    # an edit's config byte-identical, the ground under the server refused with
+    # the data directory untouched, a video generate job over the seeded driver
+    # (its event types the local stream's, seq, net_exit, a reconnect after a
+    # cursor, a cancel ending on 130), no socket in a door child's tree, 401
+    # unpaired on every door path, no token in the log. Skips (77) without
+    # python3.
+    add_test(NAME cli.command_door_lifecycle
+        COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sh/command_door_e2e.sh"
+            $<TARGET_FILE:apogee>
+            ${CMAKE_CURRENT_BINARY_DIR}/command-door
+            ${CMAKE_CURRENT_SOURCE_DIR}/business/video/scripts
+    )
+    set_tests_properties(cli.command_door_lifecycle PROPERTIES TIMEOUT 240 SKIP_RETURN_CODE 77)
 
     # The MCP client on the real binary: a scaffolded server created, tested
     # through the production client, connected by a tool-using run, a dying
@@ -1312,10 +1404,37 @@ if(UNIX)
         add_test(NAME cli.reference_driver
             COMMAND "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/py/reference_driver.py"
+                --transport stdio
                 $<TARGET_FILE:apogee>
                 ${CMAKE_CURRENT_BINARY_DIR}/reference-driver-home
         )
         set_tests_properties(cli.reference_driver PROPERTIES TIMEOUT 120)
+
+        # One protocol, two transports (59b): the same scenario driven over
+        # stdio and over a paired device's WebSocket to `serve`, the same
+        # events in the same order, `seq` and the network's own lines aside.
+        add_test(NAME cli.reference_driver_network
+            COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/py/reference_driver.py"
+                --transport network
+                $<TARGET_FILE:apogee>
+                ${CMAKE_CURRENT_BINARY_DIR}/reference-driver-network-home
+        )
+        set_tests_properties(cli.reference_driver_network PROPERTIES TIMEOUT 120)
+
+        # The machine mode over the network (59b) on the real binary: serve
+        # --port 0, paired test devices, a stdlib WebSocket client -- a turn,
+        # a drop mid-turn and the cursor's replay, permission cards answered
+        # yes and no as over stdio, an unattended question listed and answered
+        # later, two devices, the unpaired 401, a revoke while attached, the
+        # tokens in nothing said, and wss:// under --tls on.
+        add_test(NAME cli.machine_network
+            COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/py/machine_network_check.py"
+                $<TARGET_FILE:apogee>
+                ${CMAKE_CURRENT_BINARY_DIR}/machine-network-home
+        )
+        set_tests_properties(cli.machine_network PROPERTIES TIMEOUT 180)
 
         # `apogee acp` (56a) driven as an ACP host drives it -- Xcode's Add an
         # Agent -- over pipes: the protocol, a session in a project folder,

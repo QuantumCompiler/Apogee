@@ -1,6 +1,7 @@
 acp
 agents
 analyze
+apps
 auth
 bootstrap
 chat
@@ -9,6 +10,7 @@ check
 complete
 config
 datasets
+devices
 embed
 execute
 graph

@@ -4,8 +4,11 @@
 
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
+
+#include "secrets/devices.h"
 
 /// The transport-neutral request and response every handler speaks.
 ///
@@ -29,6 +32,10 @@ struct HttpRequest {
     std::map<std::string, std::string> headers;
     std::string body;
     std::string remote_address;
+    /// Who presented an Apogee token (59f): a paired device or app, as the
+    /// mux's gate resolved it, or nullopt for an anonymous caller. Set by
+    /// the mux alone, never read off the wire.
+    std::optional<secrets::DeviceView> caller{};
 
     [[nodiscard]] bool has_query(std::string_view key) const;
     /// The query value, or empty when absent.
@@ -65,6 +72,9 @@ inline constexpr std::string_view kInvalidRequestError = "invalid_request_error"
 inline constexpr std::string_view kNotFoundError = "not_found_error";
 inline constexpr std::string_view kSessionNotFound = "session_not_found";
 inline constexpr std::string_view kBackendUnavailable = "backend_unavailable";
+/// A model call turned away by its lane's bound, or by memory that did not
+/// come free in time (59c): `503`, try again.
+inline constexpr std::string_view kServerBusy = "server_busy";
 inline constexpr std::string_view kServerError = "server_error";
 
 /// Whether `host` -- a bind host or a peer address -- can only be this machine:

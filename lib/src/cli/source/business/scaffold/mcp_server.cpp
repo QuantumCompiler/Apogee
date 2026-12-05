@@ -9,6 +9,7 @@
 #include "contracts/config.h"
 #include "contracts/config_edit.h"
 #include "contracts/layout.h"
+#include "scaffold/path_fit.h"
 
 namespace apogee::scaffold {
 namespace {
@@ -271,7 +272,8 @@ std::string readme_template(std::string_view name) {
 }
 
 McpServerResult create_mcp_server(const std::filesystem::path& config_path,
-                                  const McpServerSpec& spec, std::chrono::milliseconds lock_wait) {
+                                  const McpServerSpec& spec, std::chrono::milliseconds lock_wait,
+                                  const platform::PathLimits& limits) {
     McpServerResult result;
     result.name = sanitize_server_name(spec.name);
     result.config_path = config_path;
@@ -319,6 +321,19 @@ McpServerResult create_mcp_server(const std::filesystem::path& config_path,
         }
         (void)harness::parse_edited_config(
             harness::append_mcp_server(text, result.name, entry, spec.force));
+        // The folder and every file in it, each temporary sibling included,
+        // fit the platform's path limit (CLI-M65); a replaced name too.
+        const std::vector<PlannedPath> planned{
+            {.path = result.directory, .is_directory = true},
+            {.path = result.directory / "server.py"},
+            {.path = result.directory / "test_server.py"},
+            {.path = result.directory / "README.md"},
+        };
+        if (const std::string refused =
+                path_fit_refusal("MCP server name", result.name, planned, limits);
+            !refused.empty()) {
+            throw std::runtime_error(refused);
+        }
     } catch (const std::exception& e) {
         throw std::runtime_error(naming_both(e.what(), spec.name, result.name));
     }

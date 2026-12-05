@@ -20,6 +20,8 @@
 /// built to avoid.
 namespace apogee::backends {
 
+class ChannelClient;
+
 /// What happened to one backend entry during construction.
 struct BackendStatus {
     std::string name;
@@ -58,6 +60,13 @@ struct BuildOptions {
     /// snapshot; a test passes its own so the developer's shell cannot leak
     /// a real key into a case that expects none.
     const secrets::EnvSnapshot* env = nullptr;
+
+    /// The model channel this process was started with (59c, `--model-channel`):
+    /// set, every backend the parent describes is built as a channel provider,
+    /// answered by the server's own -- and no other, so no key is resolved and
+    /// no model loaded here. A backend the parent does not describe is skipped,
+    /// saying so.
+    std::shared_ptr<ChannelClient> channel{};
 };
 
 /// Constructs a provider for every backend in `config` and registers it on

@@ -31,7 +31,13 @@ And the launch, both ways (M29): a session under a suite names it on its
 a launch the child refuses writes no `session` at all -- stdout closes empty,
 the child exits 1, and stderr says why.
 
-Usage: reference_driver.py <apogee-binary> <work-dir>
+And since 59b, the other transport: `--transport network` drives the same
+conversation over a paired device's WebSocket to `apogee serve`
+(`/v1/harness/machine`) and requires the same events in the same order as
+over stdio -- `seq`, the session's ids and the network's own `net_*` lines
+aside. One protocol, two transports.
+
+Usage: reference_driver.py [--transport stdio|network] <apogee-binary> <work-dir>
 """
 
 import json
@@ -110,18 +116,140 @@ def drive(apogee, env, prompts, flags=()):
             "notices": notices, "stderr": child.stderr.read(), "code": code}
 
 
+def drive_network(apogee, env, work, prompts):
+    """The same conversation over the network: one device, one session."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import re
+    import signal
+    import time
+    import ws_client
+
+    token = subprocess.run([apogee, "devices", "pair", "--print-token", "--name", "driver"],
+                           env=env, check=True, capture_output=True, text=True,
+                           stdin=subprocess.DEVNULL).stdout.strip()
+    space = os.path.join(work, "space")
+    os.makedirs(space, exist_ok=True)
+    err_path = os.path.join(work, "serve.err")
+    with open(err_path, "w", encoding="utf-8") as err:
+        server = subprocess.Popen([apogee, "serve", "--port", "0", "--workspace", space],
+                                  env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                  stderr=err)
+        try:
+            port = None
+            deadline = time.monotonic() + 30
+            while port is None and time.monotonic() < deadline:
+                with open(err_path, encoding="utf-8") as handle:
+                    found = re.search(r"listening on http://127\.0\.0\.1:(\d+)", handle.read())
+                if found:
+                    port = int(found.group(1))
+                elif server.poll() is not None:
+                    break
+                time.sleep(0.05)
+            if port is None:
+                raise RuntimeError("serve never listened")
+            device = ws_client.Connection("127.0.0.1", port, token=token)
+            device.send({"type": "net_connect", "session": "new"})
+            events = device.until_type("net_connected")
+            for prompt in prompts:
+                device.send({"type": "user", "text": prompt})
+                events += device.until(lambda e: e.get("type") in ("result", "error"))
+            device.send({"type": "net_end"})
+            try:
+                events += device.until(lambda e: False, timeout=20)
+            except (ws_client.Closed, TimeoutError):
+                pass
+        finally:
+            server.send_signal(signal.SIGTERM)
+            server.wait(timeout=30)
+    return events
+
+
+def stripped(events):
+    """What a stream says with the network's numbering and ids taken off --
+    and, since 59c, what only a served session says: its `queued` events
+    and their announcement in `capabilities.events`, its model calls being
+    serve's own over the model channel."""
+    out = []
+    for event in events:
+        if event.get("type", "").startswith("net_") or event.get("type") == "queued":
+            continue
+        kept = {k: v for k, v in event.items() if k not in ("seq", "chat_id")}
+        announced = kept.get("capabilities", {}).get("events")
+        if isinstance(announced, list) and "queued" in announced:
+            kept["capabilities"] = dict(kept["capabilities"],
+                                        events=[e for e in announced if e != "queued"])
+        out.append(kept)
+    return out
+
+
+def run_network(apogee, work):
+    env = dict(os.environ, APOGEE_HOME=work, APOGEE_NO_UPDATE_CHECK="1")
+    for args in (["config", "init"],
+                 ["config", "add-backend", "mock", "--type", "mock", "--model", "mock-1"],
+                 ["config", "set-default", "mock"]):
+        subprocess.run([apogee, *args], env=env, check=True, stdout=subprocess.DEVNULL)
+    prompts = ["what is 2+2?", "and 3+3?"]
+    failures = []
+    network = drive_network(apogee, env, work, prompts)
+    seqs = [e["seq"] for e in network if "seq" in e]
+    if seqs != list(range(1, len(seqs) + 1)):
+        failures.append(f"the network's seqs are not 1..n: {seqs}")
+
+    # stdio, driven turn by turn as the network was, so the two see the same
+    # conversation in the same order.
+    child = subprocess.Popen([apogee, "chat", "--output-format", "stream-json",
+                              "--input-format", "stream-json", "--tools"],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, env=env, text=True, bufsize=1,
+                             cwd=os.path.join(work, "space"))
+    stdio = []
+    pending = list(prompts)
+    child.stdin.write(json.dumps({"type": "user", "text": pending.pop(0)}) + "\n")
+    child.stdin.flush()
+    for line in child.stdout:
+        event = json.loads(line)
+        stdio.append(event)
+        if event["type"] in ("result", "error"):
+            if pending:
+                child.stdin.write(json.dumps({"type": "user", "text": pending.pop(0)}) + "\n")
+                child.stdin.flush()
+            else:
+                child.stdin.close()
+    child.wait(timeout=60)
+
+    if stripped(network) != stripped(stdio):
+        failures.append("the two transports' streams differ:\n    network "
+                        f"{[e.get('type') for e in stripped(network)]}\n    stdio   "
+                        f"{[e.get('type') for e in stripped(stdio)]}")
+    if not network or network[0].get("type") != "session":
+        failures.append("the network stream does not begin with session")
+    if failures:
+        print("reference driver: the two transports disagree", file=sys.stderr)
+        for failure in failures:
+            print(f"  - {failure}", file=sys.stderr)
+        return 1
+    print(f"reference driver: {len(stripped(network))} events, the same over the network as "
+          "over stdio - OK")
+    return 0
+
+
 def main():
-    if len(sys.argv) != 3:
+    args = sys.argv[1:]
+    transport = "stdio"
+    if len(args) >= 2 and args[0] == "--transport":
+        transport = args[1]
+        args = args[2:]
+    if len(args) != 2 or transport not in ("stdio", "network"):
         print(__doc__)
         return 2
-    apogee, work = sys.argv[1], sys.argv[2]
+    apogee, work = args[0], args[1]
 
     # A home of this run's own beside the path ctest gives, removed when the
     # run ends: two runs of the suite in one build tree once shared it (M17).
     os.makedirs(os.path.dirname(work), exist_ok=True)
     work = tempfile.mkdtemp(prefix=os.path.basename(work) + ".", dir=os.path.dirname(work))
     try:
-        return run(apogee, work)
+        return run_network(apogee, work) if transport == "network" else run(apogee, work)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 

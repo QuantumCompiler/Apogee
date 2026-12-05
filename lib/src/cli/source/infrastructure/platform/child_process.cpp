@@ -7,6 +7,7 @@
 #include <cstring>
 #include <filesystem>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -161,6 +162,53 @@ void suppress_sigpipe(int fd) {
     return ReadStatus::Error;
 }
 
+/// Writes all of `bytes` to `fd`; false once it is closed or broken.
+[[nodiscard]] bool write_all(const Fd& fd, std::string_view bytes) {
+    if (!fd.valid()) {
+        return false;
+    }
+    std::size_t written = 0;
+    while (written < bytes.size()) {
+        const ssize_t wrote = ::write(fd.get(), bytes.data() + written, bytes.size() - written);
+        if (wrote < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            return false;
+        }
+        written += static_cast<std::size_t>(wrote);
+    }
+    return true;
+}
+
+/// The descriptors a child's channel lands on (59c): it reads the first and
+/// writes the second.
+constexpr int kChannelRead = 3;
+constexpr int kChannelWrite = 4;
+
+class PosixInheritedChannel final : public InheritedChannel {
+public:
+    PosixInheritedChannel(Fd read_end, Fd write_end)
+        : read_{std::move(read_end)}, write_{std::move(write_end)} {}
+
+    [[nodiscard]] bool write(std::string_view bytes) override {
+        return write_all(write_, bytes);
+    }
+
+    [[nodiscard]] ReadStatus read(std::string& out, std::chrono::milliseconds timeout) override {
+        return poll_and_read(read_, out, timeout);
+    }
+
+    void close() override {
+        read_.close();
+        write_.close();
+    }
+
+private:
+    Fd read_;
+    Fd write_;
+};
+
 class PosixChild final : public ChildProcess {
 public:
     PosixChild(const PosixChild&) = delete;
@@ -168,17 +216,21 @@ public:
     PosixChild(PosixChild&&) = delete;
     PosixChild& operator=(PosixChild&&) = delete;
 
-    PosixChild(pid_t pid, Fd stdin_write, Fd stdout_read, Fd stderr_read)
+    PosixChild(pid_t pid, Fd stdin_write, Fd stdout_read, Fd stderr_read, Fd channel_write = Fd{},
+               Fd channel_read = Fd{})
         : pid_{pid},
           stdin_{std::move(stdin_write)},
           stdout_{std::move(stdout_read)},
-          stderr_{std::move(stderr_read)} {}
+          stderr_{std::move(stderr_read)},
+          channel_write_{std::move(channel_write)},
+          channel_read_{std::move(channel_read)} {}
 
     ~PosixChild() override {
         // A destructor must not leave a process running. Close stdin first so
         // the child can finish cleanly, then reap; terminate only if it will
-        // not go.
+        // not go. Its channel closes with it.
         close_stdin();
+        channel_write_.close();
         if (!reaped_) {
             if (!wait_for_exit(std::chrono::seconds{2}).has_value()) {
                 terminate();
@@ -188,25 +240,19 @@ public:
     }
 
     [[nodiscard]] bool write_stdin(std::string_view bytes) override {
-        if (!stdin_.valid()) {
-            return false;
-        }
-        std::size_t written = 0;
-        while (written < bytes.size()) {
-            const ssize_t wrote =
-                ::write(stdin_.get(), bytes.data() + written, bytes.size() - written);
-            if (wrote < 0) {
-                if (errno == EINTR) {
-                    continue;
-                }
-                // EPIPE: the child is gone. The caller respawns; it is not an
-                // exception, because a dead child mid-conversation is a state
-                // this backend is required to recover from.
-                return false;
-            }
-            written += static_cast<std::size_t>(wrote);
-        }
-        return true;
+        // EPIPE: the child is gone. The caller respawns; it is not an
+        // exception, because a dead child mid-conversation is a state this
+        // backend is required to recover from.
+        return write_all(stdin_, bytes);
+    }
+
+    [[nodiscard]] bool write_channel(std::string_view bytes) override {
+        return write_all(channel_write_, bytes);
+    }
+
+    [[nodiscard]] ReadStatus read_channel(std::string& out,
+                                          std::chrono::milliseconds timeout) override {
+        return poll_and_read(channel_read_, out, timeout);
     }
 
     void close_stdin() override {
@@ -275,6 +321,8 @@ private:
     Fd stdin_;
     Fd stdout_;
     Fd stderr_;
+    Fd channel_write_;
+    Fd channel_read_;
     bool reaped_ = false;
     int exit_status_ = 0;
 };
@@ -494,6 +542,13 @@ std::optional<int> run_foreground(const ChildCommand& command, std::string& erro
     return std::nullopt;
 }
 
+std::unique_ptr<InheritedChannel> open_inherited_channel(std::string_view variable,
+                                                         std::string& error) {
+    (void)variable;
+    error = "this build starts no child on Windows yet, so it has no channel";
+    return nullptr;
+}
+
 #else
 
 std::optional<int> run_foreground(const ChildCommand& command, std::string& error) {
@@ -571,6 +626,36 @@ std::unique_ptr<ChildProcess> start_child(const ChildCommand& command, std::stri
     Fd parent_err{err[0]};
     Fd child_err{err[1]};
 
+    // The model channel (59c): a pair of the child's own, landing on 3 and
+    // 4. Its child ends are moved above the numbers they land on first, so
+    // one dup2 never overwrites the next one's source.
+    const bool channel = !command.channel_variable.empty();
+    Fd parent_channel_write;
+    Fd parent_channel_read;
+    Fd child_channel_read;
+    Fd child_channel_write;
+    if (channel) {
+        std::array<int, 2> down{-1, -1};
+        std::array<int, 2> up{-1, -1};
+        if (::pipe(down.data()) != 0 || ::pipe(up.data()) != 0) {
+            error = std::string{"could not create the channel's pipes: "} + std::strerror(errno);
+            return nullptr;
+        }
+        Fd down_read{down[0]};
+        parent_channel_write = Fd{down[1]};
+        parent_channel_read = Fd{up[0]};
+        Fd up_write{up[1]};
+        child_channel_read = Fd{::fcntl(down_read.get(), F_DUPFD_CLOEXEC, 10)};
+        child_channel_write = Fd{::fcntl(up_write.get(), F_DUPFD_CLOEXEC, 10)};
+        if (!child_channel_read.valid() || !child_channel_write.valid()) {
+            error = std::string{"could not place the channel's pipes: "} + std::strerror(errno);
+            return nullptr;
+        }
+        ::fcntl(parent_channel_write.get(), F_SETFD, FD_CLOEXEC);
+        suppress_sigpipe(parent_channel_write.get());
+        ::fcntl(parent_channel_read.get(), F_SETFD, FD_CLOEXEC);
+    }
+
     // CLOEXEC on the ends the parent keeps, so a later spawn from elsewhere in
     // the process does not inherit them and hold a pipe open forever -- which
     // shows up as a reader that never sees EOF.
@@ -584,6 +669,10 @@ std::unique_ptr<ChildProcess> start_child(const ChildCommand& command, std::stri
     posix_spawn_file_actions_adddup2(&actions, child_in.get(), STDIN_FILENO);
     posix_spawn_file_actions_adddup2(&actions, child_out.get(), STDOUT_FILENO);
     posix_spawn_file_actions_adddup2(&actions, child_err.get(), STDERR_FILENO);
+    if (channel) {
+        posix_spawn_file_actions_adddup2(&actions, child_channel_read.get(), kChannelRead);
+        posix_spawn_file_actions_adddup2(&actions, child_channel_write.get(), kChannelWrite);
+    }
 
     // Its three pipes are ALL a child gets. Anything else this process holds
     // without CLOEXEC would otherwise be held open for the child's whole life:
@@ -596,7 +685,8 @@ std::unique_ptr<ChildProcess> start_child(const ChildCommand& command, std::stri
 #if defined(__APPLE__)
     posix_spawnattr_setflags(&attributes, POSIX_SPAWN_CLOEXEC_DEFAULT);
 #elif defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 34))
-    posix_spawn_file_actions_addclosefrom_np(&actions, STDERR_FILENO + 1);
+    posix_spawn_file_actions_addclosefrom_np(&actions,
+                                             channel ? kChannelWrite + 1 : STDERR_FILENO + 1);
 #endif
     // The child's folder (56a), changed into in the child before it runs, so
     // this process's own folder never moves -- every thread here reads it.
@@ -624,21 +714,27 @@ std::unique_ptr<ChildProcess> start_child(const ChildCommand& command, std::stri
     // The environment is INHERITED, less only what the caller explicitly
     // dropped and with only what it explicitly added layered on. Never
     // synthesised: see ChildCommand::extra_environment.
+    std::vector<std::pair<std::string, std::string> > added = command.extra_environment;
+    if (channel) {
+        added.emplace_back(command.channel_variable,
+                           std::to_string(kChannelRead) + "," + std::to_string(kChannelWrite));
+    }
     std::vector<std::string> env_storage;
     std::vector<char*> envp;
-    if (command.extra_environment.empty() && command.unset_environment.empty()) {
+    if (added.empty() && command.unset_environment.empty()) {
         envp.clear();
     } else {
         for (char** entry = environ; entry != nullptr && *entry != nullptr; ++entry) {
             const std::string_view inherited{*entry};
             const std::string_view name = inherited.substr(0, inherited.find('='));
             if (std::ranges::find(command.unset_environment, name) !=
-                command.unset_environment.end()) {
+                    command.unset_environment.end() ||
+                (channel && name == command.channel_variable)) {
                 continue;
             }
             env_storage.emplace_back(inherited);
         }
-        for (const auto& [name, value] : command.extra_environment) {
+        for (const auto& [name, value] : added) {
             std::string entry = name;
             entry += "=";
             entry += value;
@@ -666,9 +762,46 @@ std::unique_ptr<ChildProcess> start_child(const ChildCommand& command, std::stri
     child_in.close();
     child_out.close();
     child_err.close();
+    child_channel_read.close();
+    child_channel_write.close();
 
     return std::make_unique<PosixChild>(pid, std::move(parent_in), std::move(parent_out),
-                                        std::move(parent_err));
+                                        std::move(parent_err), std::move(parent_channel_write),
+                                        std::move(parent_channel_read));
+}
+
+std::unique_ptr<InheritedChannel> open_inherited_channel(std::string_view variable,
+                                                         std::string& error) {
+    const std::string name{variable};
+    const char* value = std::getenv(name.c_str());
+    if (value == nullptr || *value == '\0') {
+        error = name + " is not set: this process was not started with a channel";
+        return nullptr;
+    }
+    const std::string_view text{value};
+    const std::size_t comma = text.find(',');
+    int read_fd = -1;
+    int write_fd = -1;
+    try {
+        if (comma == std::string_view::npos) {
+            throw std::invalid_argument("no comma");
+        }
+        read_fd = std::stoi(std::string{text.substr(0, comma)});
+        write_fd = std::stoi(std::string{text.substr(comma + 1)});
+    } catch (const std::exception&) {
+        error = name + " is not two descriptors (<read>,<write>): " + std::string{text};
+        return nullptr;
+    }
+    if (read_fd < 0 || write_fd < 0 || ::fcntl(read_fd, F_GETFD) == -1 ||
+        ::fcntl(write_fd, F_GETFD) == -1) {
+        error = name + " names descriptors this process does not hold";
+        return nullptr;
+    }
+    // Nothing this process starts inherits them.
+    ::fcntl(read_fd, F_SETFD, FD_CLOEXEC);
+    ::fcntl(write_fd, F_SETFD, FD_CLOEXEC);
+    suppress_sigpipe(write_fd);
+    return std::make_unique<PosixInheritedChannel>(Fd{read_fd}, Fd{write_fd});
 }
 
 #endif  // _WIN32

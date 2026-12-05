@@ -1232,5 +1232,55 @@ else
     grep -q '"type":"result"' "$WORK_DIR/held.jsonl" || fail "the held turn produced no result"
 fi
 
+# --- structured output on every door (59h): complete and a driven chat -------
+# The real binary over pipes, no serve: `complete --json-schema` prints the
+# conforming JSON alone (`| python3 -m json.tool` reads it), its one document
+# says the verdict, a schema that cannot be honored exits 1, one that never
+# conforms exits 2, and a driven chat holds one turn to its line's schema and
+# the next turn to none.
+SO_DIR="$WORK_DIR/structured"
+mkdir -p "$SO_DIR"
+printf '%s' '{"turns":[{"text":"{\"name\": \"Ada\"}"}]}' >"$SO_DIR/json.json"
+printf '%s' '{"turns":[{"text":"Let me see."},{"text":"{\"name\": \"Ada\"}"}]}' >"$SO_DIR/late.json"
+printf '%s' '{"turns":[{"text":"no"},{"text":"still no"}]}' >"$SO_DIR/never.json"
+printf '%s' '{"turns":[{"text":"Let me see."},{"text":"{\"name\": \"Ada\"}"},{"text":"plain"}]}' \
+    >"$SO_DIR/chat.json"
+printf '%s' '{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}' \
+    >"$SO_DIR/person.json"
+for entry in json late never chat; do
+    "$APOGEE_BIN" config add-backend "so-$entry" --type mock --model-path "$SO_DIR/$entry.json" \
+        >/dev/null || fail "add so-$entry"
+done
+"$APOGEE_BIN" complete -q -m so-json --json-schema '{"type":"object"}' hi </dev/null \
+    >"$SO_DIR/plain.out" 2>"$SO_DIR/plain.err" || fail "complete --json-schema: $(cat "$SO_DIR/plain.err")"
+python3 -m json.tool "$SO_DIR/plain.out" >/dev/null || fail "stdout is not JSON: $(cat "$SO_DIR/plain.out")"
+[ "$(cat "$SO_DIR/plain.out")" = '{"name":"Ada"}' ] || fail "not the compact JSON: $(cat "$SO_DIR/plain.out")"
+"$APOGEE_BIN" complete -m so-late --json-schema "$SO_DIR/person.json" --output-format json hi \
+    </dev/null >"$SO_DIR/late.out" 2>/dev/null || fail "the corrected document"
+"$APOGEE_BIN" complete -m so-never --json-schema "$SO_DIR/person.json" --output-format json hi \
+    </dev/null >"$SO_DIR/never.out" 2>/dev/null
+[ $? -eq 2 ] || fail "a schema never met did not exit 2"
+"$APOGEE_BIN" complete -m so-json --json-schema '{"type": 7}' hi </dev/null >/dev/null 2>&1
+[ $? -eq 1 ] || fail "a schema that cannot be honored did not exit 1"
+printf '%s\n' \
+    '{"type":"user","text":"who?","schema":{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}}' \
+    '{"type":"user","text":"and?"}' \
+    | "$APOGEE_BIN" chat -m so-chat --output-format stream-json --input-format stream-json \
+        >"$SO_DIR/chat.jsonl" 2>"$SO_DIR/chat.err" || fail "the driven chat: $(cat "$SO_DIR/chat.err")"
+python3 - "$SO_DIR" <<'PY' || fail "structured output's verdicts"
+import json, sys
+d = sys.argv[1]
+late = json.load(open(d + "/late.out"))
+assert late["conforms"] is True and late["attempts"] == 2 and late["json"] == {"name": "Ada"}, late
+never = json.load(open(d + "/never.out"))
+assert never["conforms"] is False and never["text"] == "still no", never
+events = [json.loads(line) for line in open(d + "/chat.jsonl") if line.strip()]
+assert events[0]["capabilities"]["structured_output"] is True, events[0]
+results = [e for e in events if e["type"] == "result"]
+assert len(results) == 2, results
+assert results[0]["conforms"] is True and results[0]["attempts"] == 2, results[0]
+assert "conforms" not in results[1] and results[1]["text"] == "plain", results[1]
+PY
+
 echo "machine mode: stdout is pure JSONL, one child served 2 turns, a Ctrl-C'd pull ended on its" \
-    "cancel, bytes that are not UTF-8 ended nothing, no listening socket - OK"
+    "cancel, structured output held to its schema on complete and a driven chat, bytes that are not UTF-8 ended nothing, no listening socket - OK"

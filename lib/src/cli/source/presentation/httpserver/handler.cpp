@@ -14,15 +14,19 @@
 #include "agentloop/query_rewrite.h"
 #include "agentloop/rag.h"
 #include "agentloop/retriever.h"
+#include "agentloop/structured.h"
 #include "agentloop/thinking.h"
 #include "contracts/errors.h"
+#include "contracts/utf8.h"
 #include "events/bus.h"
+#include "harness/lanes.h"
 #include "harness/roles.h"
 #include "httpserver/sse_reporter.h"
 #include "httpserver/sse_writer.h"
 #include "logger/operational.h"
 #include "operations/backend_names.h"
 #include "operations/run_settings.h"
+#include "scope/scope.h"
 #include "tools/todo.h"
 
 namespace apogee::httpserver {
@@ -38,6 +42,56 @@ constexpr std::string_view kBackendError = "backend_error";
 constexpr int kNotFound = 404;
 constexpr int kUnavailable = 503;
 constexpr int kBadGateway = 502;
+constexpr int kForbidden = 403;
+/// An app asked for something outside its scope (59f).
+constexpr std::string_view kScopeRefused = "scope_refused";
+/// What a request's scope kept from it that the server would otherwise
+/// have used: `rag:<collection>` (59f).
+constexpr std::string_view kWithheldHeader = "Apogee-Scope-Withheld";
+
+using Caller = std::optional<secrets::DeviceView>;
+
+/// The caller's scope when it is an app, else null: a device and an
+/// anonymous caller keep the whole plane.
+[[nodiscard]] const secrets::AppScope* app_scope_of(const Caller& caller) {
+    return caller.has_value() && caller->is_app() && caller->scope.has_value() ? &*caller->scope
+                                                                               : nullptr;
+}
+
+/// Who a session is recorded as minted by.
+[[nodiscard]] std::string owner_of(const Caller& caller) {
+    if (!caller.has_value()) {
+        return {};
+    }
+    return (caller->is_app() ? "app:" : "device:") + caller->name;
+}
+
+/// Whether `caller` may see a session `owner` minted (59f): an app its own
+/// alone, an anonymous caller only anonymous ones, and the person's devices
+/// every one.
+[[nodiscard]] bool may_see(const std::string& owner, const Caller& caller) {
+    if (!caller.has_value()) {
+        return owner.empty();
+    }
+    if (caller->is_app()) {
+        return owner == owner_of(caller);
+    }
+    return true;
+}
+
+[[nodiscard]] HttpError session_not_found(std::string_view id) {
+    return HttpError{.status = kNotFound,
+                     .message = "session not found",
+                     .type = std::string{kSessionNotFound},
+                     .extra = nlohmann::json{{"session_id", std::string{id}}}};
+}
+
+[[nodiscard]] HttpError scope_error(const secrets::DeviceView& app, const std::string& what,
+                                    const std::string& item) {
+    return HttpError{.status = kForbidden,
+                     .message = scope::scope_refused(what, app.name, item),
+                     .type = std::string{kScopeRefused}};
+}
 
 // `HttpError`, `error_json` and `to_response` live in http_types.h: the
 // admin plane borrows `resolve_served` and needs to catch what it throws.
@@ -211,6 +265,11 @@ struct Handler::ChatCall {
     /// From the query string; empty defers to the server-wide setting.
     std::string retriever;
     std::string rerank;
+    /// Who asked (59f).
+    Caller caller;
+    /// `response_format`'s schema as its author wrote it (59h); empty for
+    /// prose -- no `response_format`, or `text`.
+    std::string response_schema;
 };
 
 /// Everything one turn needs, decided before any model is called.
@@ -230,6 +289,12 @@ struct Handler::TurnPlan {
     std::optional<double> temperature;
     std::optional<std::int64_t> max_tokens;
     StreamIdentity identity;
+    /// Who asked (59f), and what the server would have used that its scope
+    /// keeps from it (`rag:<collection>`).
+    Caller caller;
+    std::vector<std::string> withheld;
+    /// The schema the answer is held to (59h); empty for prose.
+    std::string response_schema;
 };
 
 struct Handler::TurnOutcome {
@@ -239,7 +304,22 @@ struct Handler::TurnOutcome {
     harness::FinishReason finish_reason = harness::FinishReason::Stop;
     bool hit_iteration_limit = false;
     std::string session_id;
+    /// A turn held to a schema (59h): its verdict. `answer` is then the
+    /// conforming JSON, compact.
+    std::optional<agentloop::StructuredResult> structured;
 };
+
+std::shared_ptr<std::mutex> Handler::session_lock(const std::string& id) {
+    const std::lock_guard lock{session_locks_mutex_};
+    std::erase_if(session_locks_, [](const auto& entry) { return entry.second.expired(); });
+    std::weak_ptr<std::mutex>& slot = session_locks_[id];
+    std::shared_ptr<std::mutex> held = slot.lock();
+    if (held == nullptr) {
+        held = std::make_shared<std::mutex>();
+        slot = held;
+    }
+    return held;
+}
 
 Handler::Handler(const harness::Harness& harness, HandlerOptions options,
                  const agent::ToolRegistry* tools)
@@ -296,6 +376,36 @@ std::string Handler::resolve_served(std::string_view model) const {
     return key;
 }
 
+std::string Handler::resolve_for(std::string_view model, const Caller& caller) const {
+    const secrets::AppScope* scope = app_scope_of(caller);
+    if (scope == nullptr) {
+        return resolve_served(model);
+    }
+    if (model.empty()) {
+        if (scope::has_backend(*scope, options_.default_backend)) {
+            return resolve_served(model);
+        }
+        // The default re-pointed, as `narrow_config` re-points it.
+        for (const std::string& backend : scope->backends) {
+            if (std::ranges::find(options_.served, backend) != options_.served.end()) {
+                return resolve_served(backend);
+            }
+        }
+        throw HttpError{.status = kForbidden,
+                        .message = "none of app '" + caller->name +
+                                   "''s backends is served here -- name one with \"model\"",
+                        .type = std::string{kScopeRefused}};
+    }
+    const std::string key = commands::configured_backend_key(harness_->config(), model);
+    if (key.empty() || !scope::has_backend(*scope, key)) {
+        // The same words whether or not it exists: a refusal tells an app
+        // nothing about what else the server holds.
+        throw scope_error(*caller, "backend '" + std::string{model} + "'",
+                          "backend:" + std::string{model});
+    }
+    return resolve_served(key);
+}
+
 // ---------------------------------------------------------------------------
 // POST /v1/chat/completions
 // ---------------------------------------------------------------------------
@@ -316,14 +426,77 @@ namespace {
     }
 }
 
+/// `response_format` read (59h): honored for `json_schema` and
+/// `json_object`, a no-op for `text`, and anything else a 400 that says
+/// why -- never ignored. The schema's text is read from the body as written,
+/// so its order rides the request (26f).
+[[nodiscard]] std::string response_format_schema(const std::string& body_text) {
+    const nlohmann::ordered_json body = nlohmann::ordered_json::parse(body_text, nullptr, false);
+    const auto format = body.find("response_format");
+    if (format == body.end() || format->is_null()) {
+        return {};
+    }
+    constexpr std::string_view kAccepted = "(accepted: text, json_object, json_schema)";
+    if (!format->is_object() || !format->contains("type") || !format->at("type").is_string()) {
+        throw HttpError{.message = "response_format must be an object with a type " +
+                                   std::string{kAccepted}};
+    }
+    const std::string type = format->at("type").get<std::string>();
+    std::string text;
+    if (type == "text") {
+        return {};
+    }
+    if (type == "json_object") {
+        text = R"({"type":"object"})";
+    } else if (type == "json_schema") {
+        // `name`, `description` and `strict` are accepted; `strict` is moot,
+        // since every answer is checked, and is not passed on.
+        const auto wrapper = format->find("json_schema");
+        if (wrapper == format->end() || !wrapper->is_object() || !wrapper->contains("schema")) {
+            throw HttpError{.message =
+                                "response_format json_schema needs json_schema.schema: the JSON "
+                                "Schema the answer must satisfy"};
+        }
+        text = wrapper->at("schema").dump(-1, ' ', false,
+                                          nlohmann::ordered_json::error_handler_t::replace);
+    } else {
+        throw HttpError{.message = "response_format: unknown type '" + harness::valid_utf8(type) +
+                                   "' " + std::string{kAccepted}};
+    }
+    agentloop::RequestSchema parsed = agentloop::parse_request_schema(text);
+    if (!parsed.refusal.empty()) {
+        throw HttpError{.message = "response_format: " + parsed.refusal};
+    }
+    return std::move(parsed.text);
+}
+
+/// The 502 for an answer that did not conform after its correction (59h),
+/// as the knowledge clerk's empty record is one: what the validator said,
+/// and the raw answer, so a client can see what came back.
+[[nodiscard]] HttpError not_conforming(const agentloop::StructuredResult& structured) {
+    std::string why;
+    for (std::size_t i = 0; i < structured.errors.size() && i < 3; ++i) {
+        why += (i == 0 ? "" : "; ") + structured.errors[i];
+    }
+    return HttpError{.status = kBadGateway,
+                     .message = "the answer does not conform to response_format's schema after " +
+                                std::to_string(structured.attempts) + " attempts: " + why,
+                     .type = std::string{kBackendError},
+                     .extra = nlohmann::json{{"apogee_errors", structured.errors},
+                                             {"apogee_raw", structured.answer}}};
+}
+
 }  // namespace
 
 Handler::TurnPlan Handler::plan_turn(const ChatCall& call) {
     TurnPlan plan;
-    plan.backend = resolve_served(call.model);
+    plan.caller = call.caller;
+    plan.backend = resolve_for(call.model, call.caller);
+    const secrets::AppScope* scope = app_scope_of(call.caller);
     plan.stream = call.stream;
     plan.events = call.events;
     plan.tool_mode = call.tool_mode;
+    plan.response_schema = call.response_schema;
 
     const harness::Config& config = harness_->config();
     plan.temperature = call.temperature.has_value()
@@ -337,23 +510,33 @@ Handler::TurnPlan Handler::plan_turn(const ChatCall& call) {
     // pin -- inside the one resolver, which is handed the raw spelling.
     plan.retriever = call.retriever.empty() ? options_.retriever : call.retriever;
     plan.rerank = call.rerank.empty() ? options_.rerank : call.rerank;
+    if (scope != nullptr && call.rerank.empty() && !plan.rerank.empty() &&
+        !scope::has_backend(*scope, plan.rerank)) {
+        // The server's own reranker outside the scope is not used for it.
+        plan.rerank.clear();
+    }
     plan.explicit_retriever = !plan.retriever.empty();
+    if (scope != nullptr && !options_.rag_collection.empty() &&
+        !scope::has_collection(*scope, options_.rag_collection)) {
+        // Withheld, not refused: the app did not ask for it, and refusing
+        // would lock a default-scope app out of every request on a --rag
+        // server. Said in the response.
+        plan.withheld.push_back("rag:" + options_.rag_collection);
+    }
 
     if (call.session_id == kNewSession) {
         logger::InferenceParams params;
         params.temperature = plan.temperature;
         params.max_tokens = plan.max_tokens;
         params.system_prompt = call.system;
-        plan.session = sessions_.get(sessions_.create(plan.backend, params));
+        plan.session = sessions_.get(sessions_.create(plan.backend, params, owner_of(call.caller)));
     } else if (!call.session_id.empty()) {
         // Read here so an unknown id is a 404 before a stream's first byte;
-        // the turn reads it again under the lock, and builds on that.
+        // the turn reads it again under the lock, and builds on that. A
+        // session another caller minted is the same 404 (59f).
         plan.session = sessions_.get(call.session_id);
-        if (!plan.session.has_value()) {
-            throw HttpError{.status = kNotFound,
-                            .message = "session not found",
-                            .type = std::string{kSessionNotFound},
-                            .extra = nlohmann::json{{"session_id", call.session_id}}};
+        if (!plan.session.has_value() || !may_see(sessions_.owner(call.session_id), call.caller)) {
+            throw session_not_found(call.session_id);
         }
     }
 
@@ -374,8 +557,26 @@ Handler::TurnPlan Handler::plan_turn(const ChatCall& call) {
 Handler::TurnOutcome Handler::run_turn(TurnPlan& plan, agentloop::Reporter& reporter,
                                        SseReporter* sse,
                                        const harness::CancellationToken& cancellation) {
-    // One turn at a time, from the first model call to the persisted result.
-    const std::lock_guard<std::mutex> lock{turn_mutex_};
+    // One session's turns in arrival order (59c): its lock, from the first
+    // model call to the persisted result. The model calls themselves take
+    // their lanes in the Harness, for this session or this request alone,
+    // and a call that waits is told through the reporter.
+    std::shared_ptr<std::mutex> ordered;
+    std::unique_lock<std::mutex> lock;
+    if (plan.session.has_value()) {
+        ordered = session_lock(plan.session->chat_id);
+        lock = std::unique_lock{*ordered};
+    }
+    const harness::CallerScope caller{
+        plan.session.has_value() ? "session:" + plan.session->chat_id
+                                 : "request:" + plan.identity.id,
+        [&reporter](const harness::StatusEvent& event) {
+            if (event.type == harness::StatusEvent::Type::Queued) {
+                reporter.on_queued(event);
+            } else if (event.type == harness::StatusEvent::Type::Notice && !event.detail.empty()) {
+                reporter.on_notice(event.detail);
+            }
+        }};
     // The session as it stands NOW, under the lock (57n): the copy the plan
     // took predates any turn this request waited behind, and building on it
     // dropped that turn's exchange from context and from the commit. Turns
@@ -469,19 +670,39 @@ Handler::TurnOutcome Handler::run_turn(TurnPlan& plan, agentloop::Reporter& repo
         offered = pinned->second.registry.get();
         ranker = pinned->second.ranker;
     }
+    // An app is offered its scope's classes alone (59f): the registry
+    // narrowed, a tool outside never registered, and a granted class a
+    // standing grant the config's deny still beats.
+    const secrets::AppScope* scope = app_scope_of(plan.caller);
+    std::optional<agent::ToolRegistry> narrowed;
+    if (scope != nullptr && offered != nullptr) {
+        narrowed = scope::narrow_tools(*offered, *scope);
+        offered = &*narrowed;
+        // The server's ranker ranks the whole registry; the narrowed one is
+        // offered whole.
+        ranker = nullptr;
+    }
     if (offered != nullptr && plan.tool_mode == ToolMode::All && !offered->empty()) {
         loop_options.tools = offered;
         if (ranker != nullptr) {
             selection.emplace(ranker, offered->size());
             loop_options.tool_selection = &*selection;
         }
-        loop_options.permission = options_.permission;
+        loop_options.permission = scope != nullptr
+                                      ? scope::scoped_permission(options_.permission, *scope)
+                                      : options_.permission;
         // No AskFn, ever: nobody is attached to a served request, so the
         // loop's rule leaves ask_user out of the request entirely. And no
         // confirm function, so a destructive tool that asks resolves to deny.
     }
 
-    if (!options_.rag_collection.empty()) {
+    const bool rag_withheld =
+        std::ranges::find(plan.withheld, "rag:" + options_.rag_collection) != plan.withheld.end();
+    if (rag_withheld) {
+        reporter.on_notice("retrieval over '" + options_.rag_collection +
+                           "' withheld: it is outside this app's scope");
+    }
+    if (!options_.rag_collection.empty() && !rag_withheld) {
         if (sse != nullptr) {
             sse->emit_meta(simple_event(harness::StatusEvent::Type::RagSearch,
                                         harness::StatusEvent::Phase::Start,
@@ -547,9 +768,26 @@ Handler::TurnOutcome Handler::run_turn(TurnPlan& plan, agentloop::Reporter& repo
     const tools::TodoScope todo_scope{tools::TodoBoard{
         .list = plan.session.has_value() ? &plan.session->todo : &unsaved,
         .changed = [&reporter](const harness::TodoList& todo) { reporter.on_todo(todo); }}};
+    // A turn held to a schema (59h): its OUTPUT FORMAT block rides this
+    // turn's requests -- a backend with no native mode reads it there -- and
+    // never the session's history.
+    if (!plan.response_schema.empty()) {
+        loop_options.transient_prefix.insert(
+            loop_options.transient_prefix.begin(),
+            agentloop::Injected{
+                .message = harness::ChatMessage::system(
+                    agentloop::schema_instruction({plan.response_schema}, /*markdown=*/false)),
+                .source = agentloop::InjectedSource::Format});
+    }
     agentloop::RunResult result;
     try {
-        result = agentloop::run(*harness_, history, loop_options, reporter);
+        if (plan.response_schema.empty()) {
+            result = agentloop::run(*harness_, history, loop_options, reporter);
+        } else {
+            outcome.structured = agentloop::run_structured(
+                *harness_, history, loop_options, reporter, std::string_view{plan.response_schema});
+            result = outcome.structured->run;
+        }
     } catch (...) {
         events::emit(events::kAgentRunCompleted,
                      nlohmann::json{{"model", plan.backend}, {"ok", false}});
@@ -557,6 +795,12 @@ Handler::TurnOutcome Handler::run_turn(TurnPlan& plan, agentloop::Reporter& repo
     }
     events::emit(events::kAgentRunCompleted, nlohmann::json{{"model", plan.backend}, {"ok", true}});
     outcome.answer = result.answer;
+    if (outcome.structured.has_value() && outcome.structured->conforms &&
+        outcome.structured->json.has_value()) {
+        // The parsed object, compact: no fence and no prose (59h).
+        outcome.answer = outcome.structured->json->dump(-1, ' ', false,
+                                                        nlohmann::json::error_handler_t::replace);
+    }
     outcome.usage = result.usage;
     outcome.finish_reason = result.finish_reason;
     outcome.hit_iteration_limit = result.hit_iteration_limit;
@@ -596,9 +840,10 @@ void Handler::stream_turn(TurnPlan& plan, const WriteFn& write) {
     const std::optional<harness::StatusEvent> status = harness_->model_status(plan.backend);
     const bool loading =
         status.has_value() && status->type == harness::StatusEvent::Type::ModelLoading;
-    SseReporter reporter{
-        writer, plan.identity,
-        SseReporter::Options{.emit_events = plan.events, .model_loading_pending = loading}};
+    SseReporter reporter{writer, plan.identity,
+                         SseReporter::Options{.emit_events = plan.events,
+                                              .model_loading_pending = loading,
+                                              .hold_answer = !plan.response_schema.empty()}};
     if (loading) {
         reporter.emit_meta(simple_event(harness::StatusEvent::Type::ModelLoading,
                                         harness::StatusEvent::Phase::Start, plan.backend));
@@ -610,6 +855,14 @@ void Handler::stream_turn(TurnPlan& plan, const WriteFn& write) {
 
     try {
         const TurnOutcome outcome = run_turn(plan, reporter, &reporter, cancellation);
+        if (outcome.structured.has_value()) {
+            // Held until its verdict (59h): the conforming JSON as content,
+            // or the stream's error frame -- never an attempt's text.
+            if (!outcome.structured->conforms) {
+                throw not_conforming(*outcome.structured);
+            }
+            reporter.send_content(outcome.answer);
+        }
 
         if (plan.events) {
             harness::StatusEvent count = simple_event(harness::StatusEvent::Type::TokenCount,
@@ -642,6 +895,9 @@ void Handler::stream_turn(TurnPlan& plan, const WriteFn& write) {
         (void)writer.send(last);
     } catch (const HttpError& e) {
         (void)writer.send(error_json(e));
+    } catch (const harness::ServerBusyError& e) {
+        // Turned away at a lane's bound, or by memory (59c).
+        (void)writer.send(error_body(e.what(), kServerBusy));
     } catch (const harness::CancelledError&) {
         // The client went away mid-turn. There is nobody to tell, but the
         // operator may want to know the slot was spent on nothing.
@@ -684,6 +940,9 @@ HttpResponse Handler::chat_completions(const HttpRequest& request) {
         call.tool_mode = *parsed_mode;
         call.events = optional_bool(body, "apogee_events");
         call.session_id = optional_string(body, "session_id");
+        // Honored, a no-op, or refused (59h); independent of `tools`, so an
+        // app's own tools (60c) compose with it: it governs the final answer.
+        call.response_schema = response_format_schema(request.body);
 
         call.retriever = request.query_value("retriever");
         if (!call.retriever.empty() && !agentloop::valid_retriever(call.retriever)) {
@@ -691,14 +950,29 @@ HttpResponse Handler::chat_completions(const HttpRequest& request) {
                                 agentloop::retriever_values_message("retriever", call.retriever)};
         }
         call.rerank = request.query_value("rerank");
+        call.caller = request.caller;
+        if (const secrets::AppScope* scope = app_scope_of(call.caller);
+            scope != nullptr && !call.rerank.empty() && !scope::has_backend(*scope, call.rerank)) {
+            throw scope_error(*call.caller, "backend '" + call.rerank + "' (as ?rerank=)",
+                              "backend:" + call.rerank);
+        }
 
         TurnPlan plan = plan_turn(call);
+        // A lane already at its bound turns the request away before anything
+        // runs (59c): an OpenAI error a stock client reads, streamed or not.
+        if (const std::string busy = harness_->lane_refusal(plan.backend); !busy.empty()) {
+            throw HttpError{
+                .status = kUnavailable, .message = busy, .type = std::string{kServerBusy}};
+        }
 
         if (!plan.stream) {
             agentloop::NullReporter quiet;
             TurnOutcome outcome;
             try {
                 outcome = run_turn(plan, quiet, nullptr, {});
+            } catch (const harness::ServerBusyError& e) {
+                throw HttpError{
+                    .status = kUnavailable, .message = e.what(), .type = std::string{kServerBusy}};
             } catch (const harness::NoAvailableBackendError& e) {
                 throw HttpError{.message = e.what()};
             } catch (const harness::HarnessError& e) {
@@ -707,6 +981,9 @@ HttpResponse Handler::chat_completions(const HttpRequest& request) {
                     .status = kBadGateway, .message = e.what(), .type = std::string{kBackendError}};
             }
 
+            if (outcome.structured.has_value() && !outcome.structured->conforms) {
+                throw not_conforming(*outcome.structured);
+            }
             nlohmann::json message{{"role", "assistant"}, {"content", outcome.answer}};
             nlohmann::json choice{
                 {"index", 0},
@@ -730,6 +1007,9 @@ HttpResponse Handler::chat_completions(const HttpRequest& request) {
             }
 
             HttpResponse out = json_response(200, response);
+            if (!plan.withheld.empty()) {
+                out.headers[std::string{kWithheldHeader}] = join(plan.withheld, ", ");
+            }
             if (!outcome.session_id.empty()) {
                 out.headers[std::string{kSessionHeader}] = outcome.session_id;
             }
@@ -743,6 +1023,9 @@ HttpResponse Handler::chat_completions(const HttpRequest& request) {
         out.status = 200;
         out.content_type = "text/event-stream";
         out.headers["Cache-Control"] = "no-cache";
+        if (!plan.withheld.empty()) {
+            out.headers[std::string{kWithheldHeader}] = join(plan.withheld, ", ");
+        }
         if (plan.session.has_value()) {
             // Known before the first byte, so it can ride a header. It rides
             // the final chunk too, for a client that only reads the body.
@@ -773,8 +1056,20 @@ HttpResponse Handler::completions(const HttpRequest& request) {
         if (prompt.empty()) {
             throw HttpError{.message = "prompt is required"};
         }
-        const std::string backend = resolve_served(optional_string(body, "model"));
+        // Refused, never ignored (59h): the legacy door holds no answer to a
+        // schema.
+        if (const auto format = body.find("response_format");
+            format != body.end() && !format->is_null()) {
+            throw HttpError{.message =
+                                "response_format is not taken by /v1/completions -- send it to "
+                                "/v1/chat/completions, which holds the answer to it"};
+        }
+        const std::string backend = resolve_for(optional_string(body, "model"), request.caller);
         const bool stream = optional_bool(body, "stream");
+        if (const std::string busy = harness_->lane_refusal(backend); !busy.empty()) {
+            throw HttpError{
+                .status = kUnavailable, .message = busy, .type = std::string{kServerBusy}};
+        }
 
         harness::ChatRequest chat_request;
         chat_request.model = backend;
@@ -801,8 +1096,12 @@ HttpResponse Handler::completions(const HttpRequest& request) {
         if (!stream) {
             harness::ChatResponse response;
             try {
-                const std::lock_guard<std::mutex> lock{turn_mutex_};
+                // Its own caller (59c): it waits for nobody but its lane.
+                const harness::CallerScope caller{"request:" + identity.id};
                 response = harness_->chat(chat_request, {});
+            } catch (const harness::ServerBusyError& e) {
+                throw HttpError{
+                    .status = kUnavailable, .message = e.what(), .type = std::string{kServerBusy}};
             } catch (const harness::NoAvailableBackendError& e) {
                 throw HttpError{.message = e.what()};
             } catch (const harness::HarnessError& e) {
@@ -832,7 +1131,7 @@ HttpResponse Handler::completions(const HttpRequest& request) {
             const harness::CancellationToken cancellation = harness::CancellationToken::create();
             SseWriter writer{write, cancellation};
             try {
-                const std::lock_guard<std::mutex> lock{turn_mutex_};
+                const harness::CallerScope caller{"request:" + identity.id};
                 harness::StreamOptions stream_options;
                 stream_options.cancellation = cancellation;
                 stream_options.on_token = [&](std::string_view chunk) {
@@ -846,6 +1145,8 @@ HttpResponse Handler::completions(const HttpRequest& request) {
                     harness_->stream_chat(chat_request, stream_options);
                 (void)writer.send(completion_chunk(
                     identity, "", std::string{openai_finish_reason(response.finish_reason)}));
+            } catch (const harness::ServerBusyError& e) {
+                (void)writer.send(error_body(e.what(), kServerBusy));
             } catch (const harness::CancelledError&) {
                 logger::log(logger::Level::Info, "serve",
                             "client disconnected mid-completion; turn cancelled");
@@ -868,10 +1169,15 @@ HttpResponse Handler::completions(const HttpRequest& request) {
 // GET /v1/models, /v1/model/status, /health
 // ---------------------------------------------------------------------------
 
-HttpResponse Handler::list_models(const HttpRequest& /*request*/) {
+HttpResponse Handler::list_models(const HttpRequest& request) {
+    const secrets::AppScope* scope = app_scope_of(request.caller);
     nlohmann::json data = nlohmann::json::array();
     for (const harness::ModelInfo& info : harness_->list_all_models()) {
         if (std::ranges::find(options_.served, info.backend) == options_.served.end()) {
+            continue;
+        }
+        // An app lists its scope's backends alone (59f).
+        if (scope != nullptr && !scope::has_backend(*scope, info.backend)) {
             continue;
         }
         data.push_back(nlohmann::json{{"id", info.id},
@@ -886,9 +1192,23 @@ HttpResponse Handler::list_models(const HttpRequest& /*request*/) {
     return json_response(200, nlohmann::json{{"object", "list"}, {"data", std::move(data)}});
 }
 
+void Handler::add_lane_load(nlohmann::json& entry, const std::string& backend) const {
+    // What its lane runs and holds waiting (59c): new fields, so a client
+    // that reads the old ones reads them unchanged.
+    if (const std::optional<harness::LaneLoad> load = harness_->lane_load(backend)) {
+        entry["running"] = load->running;
+        entry["waiting"] = load->waiting;
+    }
+}
+
 HttpResponse Handler::model_status(const HttpRequest& request) {
+    const secrets::AppScope* scope = app_scope_of(request.caller);
     if (request.has_query("backend")) {
         const std::string name = request.query_value("backend");
+        if (scope != nullptr && !scope::has_backend(*scope, name)) {
+            return to_response(
+                scope_error(*request.caller, "backend '" + name + "'", "backend:" + name));
+        }
         const std::optional<harness::StatusEvent> status = harness_->model_status(name);
         if (!status.has_value()) {
             return error_response(
@@ -897,12 +1217,17 @@ HttpResponse Handler::model_status(const HttpRequest& request) {
         }
         nlohmann::json out = status_event_json(*status);
         out["backend"] = name;
+        add_lane_load(out, name);
         return json_response(200, out);
     }
     nlohmann::json backends = nlohmann::json::object();
     for (const std::string& name : options_.served) {
+        if (scope != nullptr && !scope::has_backend(*scope, name)) {
+            continue;
+        }
         if (const std::optional<harness::StatusEvent> status = harness_->model_status(name)) {
             backends[name] = status_event_json(*status);
+            add_lane_load(backends[name], name);
         }
     }
     return json_response(200, nlohmann::json{{"backends", std::move(backends)}});
@@ -916,9 +1241,13 @@ HttpResponse Handler::health(const HttpRequest& /*request*/) {
 // The session plane
 // ---------------------------------------------------------------------------
 
-HttpResponse Handler::list_sessions(const HttpRequest& /*request*/) {
+HttpResponse Handler::list_sessions(const HttpRequest& request) {
     nlohmann::json data = nlohmann::json::array();
     for (const SessionSummary& summary : sessions_.list()) {
+        // Each caller lists what it may see (59f).
+        if (!may_see(summary.owner, request.caller)) {
+            continue;
+        }
         data.push_back(nlohmann::json{{"session_id", summary.id},
                                       {"model", summary.backend},
                                       {"turn_count", summary.turns},
@@ -927,14 +1256,10 @@ HttpResponse Handler::list_sessions(const HttpRequest& /*request*/) {
     return json_response(200, nlohmann::json{{"object", "list"}, {"data", std::move(data)}});
 }
 
-HttpResponse Handler::get_session(const HttpRequest& /*request*/, std::string_view id) {
+HttpResponse Handler::get_session(const HttpRequest& request, std::string_view id) {
     const std::optional<logger::Session> session = sessions_.get(id);
-    if (!session.has_value()) {
-        const HttpError error{.status = kNotFound,
-                              .message = "session not found",
-                              .type = std::string{kSessionNotFound},
-                              .extra = nlohmann::json{{"session_id", std::string{id}}}};
-        return to_response(error);
+    if (!session.has_value() || !may_see(sessions_.owner(id), request.caller)) {
+        return to_response(session_not_found(id));
     }
     return json_response(200, nlohmann::json{{"session_id", session->chat_id},
                                              {"model", session->backend},
@@ -943,13 +1268,9 @@ HttpResponse Handler::get_session(const HttpRequest& /*request*/, std::string_vi
                                              {"messages", session->messages}});
 }
 
-HttpResponse Handler::delete_session(const HttpRequest& /*request*/, std::string_view id) {
-    if (!sessions_.erase(id)) {
-        const HttpError error{.status = kNotFound,
-                              .message = "session not found",
-                              .type = std::string{kSessionNotFound},
-                              .extra = nlohmann::json{{"session_id", std::string{id}}}};
-        return to_response(error);
+HttpResponse Handler::delete_session(const HttpRequest& request, std::string_view id) {
+    if (!may_see(sessions_.owner(id), request.caller) || !sessions_.erase(id)) {
+        return to_response(session_not_found(id));
     }
     HttpResponse out;
     out.status = 204;

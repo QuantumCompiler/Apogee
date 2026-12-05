@@ -1,5 +1,6 @@
 #include "httpserver/mux.h"
 
+#include <algorithm>
 #include <array>
 #include <cctype>
 #include <cstddef>
@@ -28,7 +29,7 @@ constexpr std::string_view kAdminPrefix = "/v1/admin";
 /// `documentation/reference/cli/http-api.md`, and each documented route to be
 /// here -- so the reference a client author trusts cannot drift from the
 /// routes that exist. Admin rows are only reachable through the gate.
-constexpr std::array<Route, 97> kRoutes{{
+constexpr std::array<Route, 102> kRoutes{{
     {"POST", "/v1/chat/completions", false,
      +[](Handler& h, AdminHandler*, const HttpRequest& r, const std::string&) {
          return h.chat_completions(r);
@@ -439,6 +440,140 @@ constexpr std::array<Route, 97> kRoutes{{
      +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string& id) {
          return a->cancel_job(r, id);
      }},
+    // The device slice (59a): views only, a name in the body, never the path.
+    {"GET", "/v1/admin/devices", true,
+     +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
+         return a->list_devices(r);
+     }},
+    {"POST", "/v1/admin/devices/revoke", true,
+     +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
+         return a->revoke_device(r);
+     }},
+    // The app slice (59f), shaped as the device slice: a name in the body.
+    {"GET", "/v1/admin/apps", true,
+     +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
+         return a->list_apps(r);
+     }},
+    {"POST", "/v1/admin/apps/scope", true,
+     +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
+         return a->scope_app(r);
+     }},
+    {"POST", "/v1/admin/apps/revoke", true,
+     +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
+         return a->revoke_app(r);
+     }},
+}};
+
+/// The harness plane (59a): every row behind the device gate unless it is
+/// the exchange that admits a device. A sibling's route on the plane is a
+/// row here, wherever its path lies (59b's `GET /v1/machine`), so the gate
+/// cannot be left off it. `cli.http_api_conformance` reads these rows too.
+/// What a harness row is handed: the gate, and each mounted part of the
+/// plane (null when not mounted).
+struct HarnessPlane {
+    const DeviceGate* gate;
+    MachineSessions* machine;
+    CommandDoor* door;
+    const CapabilityRoute* capabilities;
+};
+
+using HarnessFn = HttpResponse (*)(const HarnessPlane&, const secrets::DeviceView&,
+                                   const HttpRequest&, const std::string&);
+
+/// The machine mode over the network (59b): the WebSocket's path.
+constexpr std::string_view kMachinePath = "/v1/harness/machine";
+
+HttpResponse door_not_mounted() {
+    return error_response(404, "the command door is not served here", kNotFoundError);
+}
+
+HttpResponse machine_not_mounted() {
+    return error_response(404, "the machine mode over the network is not served here",
+                          kNotFoundError);
+}
+
+struct HarnessRoute {
+    const char* method;
+    const char* pattern;
+    /// Whether the device gate admits the caller first.
+    bool gated;
+    HarnessFn call;
+};
+
+constexpr std::array<HarnessRoute, 12> kHarnessRoutes{{
+    {"POST", "/v1/pair", false,
+     +[](const HarnessPlane& p, const secrets::DeviceView&, const HttpRequest& r,
+         const std::string&) { return p.gate->pair(r); }},
+    {"GET", "/v1/harness/device", true,
+     +[](const HarnessPlane&, const secrets::DeviceView& d, const HttpRequest&,
+         const std::string&) { return DeviceGate::own_view(d); }},
+    // The machine mode over the network (59b). The WebSocket itself is
+    // upgraded by serve.cpp once `upgrade_refusal` admits it; a request that
+    // reaches this row asked for no upgrade.
+    {"GET", "/v1/harness/machine", true,
+     +[](const HarnessPlane& p, const secrets::DeviceView&, const HttpRequest&,
+         const std::string&) {
+         if (p.machine == nullptr) {
+             return machine_not_mounted();
+         }
+         HttpResponse out = error_response(
+             426,
+             "/v1/harness/machine speaks the machine mode over a WebSocket: ask for the "
+             "upgrade (Upgrade: websocket)");
+         out.headers["Upgrade"] = "websocket";
+         return out;
+     }},
+    {"GET", "/v1/harness/machine/sessions", true,
+     +[](const HarnessPlane& p, const secrets::DeviceView& d, const HttpRequest&,
+         const std::string&) {
+         return p.machine == nullptr ? machine_not_mounted()
+                                     : json_response(200, p.machine->listing(d));
+     }},
+    // The command door (59d): the commands a person types, run on the server.
+    {"POST", "/v1/harness/run", true,
+     +[](const HarnessPlane& p, const secrets::DeviceView& d, const HttpRequest& r,
+         const std::string&) {
+         return p.door == nullptr ? door_not_mounted() : p.door->run(r, d);
+     }},
+    {"POST", "/v1/harness/jobs", true,
+     +[](const HarnessPlane& p, const secrets::DeviceView& d, const HttpRequest& r,
+         const std::string&) {
+         return p.door == nullptr ? door_not_mounted() : p.door->start_job(r, d);
+     }},
+    {"GET", "/v1/harness/jobs", true,
+     +[](const HarnessPlane& p, const secrets::DeviceView& d, const HttpRequest&,
+         const std::string&) {
+         return p.door == nullptr ? door_not_mounted() : p.door->list_jobs(d);
+     }},
+    {"GET", "/v1/harness/jobs/{id}", true,
+     +[](const HarnessPlane& p, const secrets::DeviceView& d, const HttpRequest&,
+         const std::string& id) {
+         return p.door == nullptr ? door_not_mounted() : p.door->get_job(id, d);
+     }},
+    {"GET", "/v1/harness/jobs/{id}/events", true,
+     +[](const HarnessPlane& p, const secrets::DeviceView& d, const HttpRequest& r,
+         const std::string& id) {
+         return p.door == nullptr ? door_not_mounted() : p.door->job_events(r, id, d);
+     }},
+    {"DELETE", "/v1/harness/jobs/{id}", true,
+     +[](const HarnessPlane& p, const secrets::DeviceView& d, const HttpRequest&,
+         const std::string& id) {
+         return p.door == nullptr ? door_not_mounted() : p.door->cancel_job(id, d);
+     }},
+    {"GET", "/v1/harness/commands", true,
+     +[](const HarnessPlane& p, const secrets::DeviceView& d, const HttpRequest&,
+         const std::string&) {
+         return p.door == nullptr ? door_not_mounted() : p.door->commands(d);
+     }},
+    // What may I use (59g): the caller's capability document.
+    {"GET", "/v1/harness/capabilities", true,
+     +[](const HarnessPlane& p, const secrets::DeviceView& d, const HttpRequest&,
+         const std::string&) {
+         return p.capabilities == nullptr
+                    ? error_response(404, "the capability document is not served here",
+                                     kNotFoundError)
+                    : p.capabilities->read(d);
+     }},
 }};
 
 constexpr std::string_view kForbidden = "forbidden";
@@ -615,11 +750,39 @@ Mux::Mux(Handler& handler, AdminHandler& admin, std::string admin_token)
 
 std::vector<RouteSpec> Mux::routes() {
     std::vector<RouteSpec> out;
-    out.reserve(kRoutes.size());
+    out.reserve(kRoutes.size() + kHarnessRoutes.size());
     for (const Route& route : kRoutes) {
         out.push_back(RouteSpec{route.method, route.pattern, route.admin});
     }
+    for (const HarnessRoute& route : kHarnessRoutes) {
+        out.push_back(RouteSpec{.method = route.method,
+                                .pattern = route.pattern,
+                                .admin = false,
+                                .harness = route.gated});
+    }
     return out;
+}
+
+std::optional<HttpResponse> Mux::upgrade_refusal(const HttpRequest& request) const {
+    if (const std::string refusal = request_refusal(request, host_check_); !refusal.empty()) {
+        return error_response(403, refusal, kForbidden);
+    }
+    if (devices_ == nullptr) {
+        return error_response(404, "the harness plane is not mounted on this server",
+                              kNotFoundError);
+    }
+    // The harness gate first, for every harness path: an unpaired probe
+    // learns nothing, and nothing is upgraded for it.
+    if (!devices_->admit(request).has_value()) {
+        return device_unauthorized_response();
+    }
+    if (request.path != kMachinePath) {
+        return error_response(404, "no WebSocket at " + request.path, kNotFoundError);
+    }
+    if (machine_ == nullptr) {
+        return machine_not_mounted();
+    }
+    return std::nullopt;
 }
 
 HttpResponse Mux::dispatch(const HttpRequest& request) const {
@@ -640,6 +803,80 @@ HttpResponse Mux::dispatch(const HttpRequest& request) const {
         }
     }
 
+    // The harness plane (59a): its prefix gated before routing, as the admin
+    // prefix is, so a probe without a device learns nothing about its routes.
+    std::optional<secrets::DeviceView> device;
+    const bool harness_row =
+        std::any_of(kHarnessRoutes.begin(), kHarnessRoutes.end(), [&](const HarnessRoute& route) {
+            return match_route(route.pattern, request.path).has_value();
+        });
+    if (is_harness_path(request.path) || harness_row) {
+        if (devices_ == nullptr) {
+            return error_response(404, "the harness plane is not mounted on this server",
+                                  kNotFoundError);
+        }
+        if (is_harness_path(request.path)) {
+            device = devices_->admit(request);
+            if (!device.has_value()) {
+                return device_unauthorized_response();
+            }
+        }
+        std::string allowed;
+        for (const HarnessRoute& route : kHarnessRoutes) {
+            const std::optional<std::string> captured = match_route(route.pattern, request.path);
+            if (!captured.has_value()) {
+                continue;
+            }
+            if (request.method != route.method) {
+                allowed += allowed.empty() ? "" : ", ";
+                allowed += route.method;
+                continue;
+            }
+            if (route.gated && !device.has_value()) {
+                device = devices_->admit(request);
+                if (!device.has_value()) {
+                    return device_unauthorized_response();
+                }
+            }
+            return route.call(HarnessPlane{.gate = devices_,
+                                           .machine = machine_,
+                                           .door = door_,
+                                           .capabilities = capabilities_},
+                              device.value_or(secrets::DeviceView{}), request, *captured);
+        }
+        if (!allowed.empty()) {
+            HttpResponse out =
+                error_response(405, request.method + " is not allowed on " + request.path +
+                                        " (allowed: " + allowed + ")");
+            out.headers["Allow"] = allowed;
+            return out;
+        }
+        return error_response(404, "no route for " + request.method + " " + request.path,
+                              kNotFoundError);
+    }
+
+    // Who is calling the inference plane (59f). A bearer with an Apogee
+    // prefix is resolved wherever the gate is mounted, so an app is held to
+    // its scope on an open plane as on a gated one, and an unknown or
+    // revoked one is `401` -- never quietly served as anonymous. Any other
+    // bearer (a stock client's dummy key) stays anonymous, as before.
+    HttpRequest routed = request;
+    if (!is_admin_path(request.path) && devices_ != nullptr) {
+        const std::string bearer = bearer_of(request);
+        if (bearer.starts_with(secrets::kDeviceTokenPrefix) ||
+            bearer.starts_with(secrets::kAppTokenPrefix)) {
+            routed.caller = devices_->admit(request);
+            if (!routed.caller.has_value()) {
+                return device_unauthorized_response();
+            }
+        }
+    }
+    // `--devices-only` (59a): the inference plane admits a paired device or
+    // app alone -- a stock OpenAI client sends its token as its API key.
+    if (devices_only_ && !is_admin_path(request.path) && !routed.caller.has_value()) {
+        return device_unauthorized_response();
+    }
+
     std::string allowed;
     for (const Route& route : kRoutes) {
         const std::optional<std::string> captured = match_route(route.pattern, request.path);
@@ -651,7 +888,7 @@ HttpResponse Mux::dispatch(const HttpRequest& request) const {
             allowed += route.method;
             continue;
         }
-        return route.call(*handler_, admin_, request, *captured);
+        return route.call(*handler_, admin_, routed, *captured);
     }
     if (!allowed.empty()) {
         HttpResponse out = error_response(405, request.method + " is not allowed on " +

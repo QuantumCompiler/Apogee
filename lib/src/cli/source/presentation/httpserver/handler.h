@@ -1,8 +1,11 @@
 #pragma once
 
+#include <nlohmann/json_fwd.hpp>
+
 #include <chrono>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -28,13 +31,15 @@
 /// second loop for HTTP, so a tool, a retriever, a reasoning filter or a
 /// compaction rule reaches a remote client the day it reaches the terminal.
 ///
-/// **One turn at a time.** Inference requests serialise behind one mutex; the
-/// read-only routes answer concurrently. A local model has one context, and
-/// the cloud clients were never audited for concurrent use -- a second request
-/// waiting beats a first one corrupted. A turn on a session reads the session
-/// once it holds the lock (57n), so a request that waited builds on the turn
-/// it waited behind: one session's turns run in arrival order, each on the
-/// last one's history.
+/// **Many sessions at once** (59c, superseding Milestone T's one turn at a
+/// time). Every model call takes its backend's lane in the Harness `serve`
+/// composes -- a local model's calls take turns on it, round robin by
+/// session, cloud backends side by side -- so the plane holds no lock of its
+/// own around a turn. A lock per session keeps one session's turns in
+/// arrival order: a turn reads the session once it holds that lock (57n), so
+/// a request that waited builds on the turn it waited behind. A stateless
+/// request is its own caller and waits for nobody but its lane. A call turned
+/// away at a lane's bound is `503 server_busy`.
 namespace apogee::httpserver {
 
 /// Which tools a request may use: its `tool_mode` field.
@@ -149,6 +154,14 @@ public:
     /// configured but unbuilt → 503 with the backend's own reason.
     [[nodiscard]] std::string resolve_served(std::string_view model) const;
 
+    /// `resolve_served` for `caller` (59f): an app names only its scope's
+    /// backends -- anything else, whether or not it exists, is `403
+    /// scope_refused` naming the `apps scope` line -- and a request naming
+    /// none lands on the default, or the first of its backends served when
+    /// the default is outside it. Anyone else resolves as before.
+    [[nodiscard]] std::string resolve_for(std::string_view model,
+                                          const std::optional<secrets::DeviceView>& caller) const;
+
 private:
     struct ChatCall;
     struct TurnPlan;
@@ -163,8 +176,16 @@ private:
     const harness::Harness* harness_;
     HandlerOptions options_;
     const agent::ToolRegistry* tools_;
+    /// The lock one session's turns take, by its id (59c): held weakly, so a
+    /// lock goes with the last turn through it.
+    [[nodiscard]] std::shared_ptr<std::mutex> session_lock(const std::string& id);
+
+    /// `running` and `waiting` on a model status entry, from its lane.
+    void add_lane_load(nlohmann::json& entry, const std::string& backend) const;
+
     SessionStore sessions_;
-    std::mutex turn_mutex_;
+    std::mutex session_locks_mutex_;
+    std::map<std::string, std::weak_ptr<std::mutex>, std::less<>> session_locks_;
 };
 
 }  // namespace apogee::httpserver

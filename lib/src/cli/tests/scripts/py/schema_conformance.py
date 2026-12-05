@@ -19,6 +19,16 @@ code and the document, its tolerance and its strictness checked with a stock
 validator when one is installed (said when not). Since M27 the binary's reads
 too: every command it names as printing a JSON document is described.
 
+Since 59c `kChannelOutbound` too: the events only a served session's emitter
+writes, held to the emitter beside kOutbound and to the schema.
+
+Since 59e `kAttachOutbound` too: `task_attached`, the line only `task attach`
+writes, held to the emitter and to the schema like the channel's.
+
+Since 59b the network transport's own lines too: `kNetworkOutbound` and
+`kNetworkInbound`, held to what serve's relay (`httpserver/machine_sessions.cpp`)
+writes and reads, to the document, and to the schema.
+
 Usage: schema_conformance.py <json_reporter.cpp> <machine-mode.md> [<apogee>]
 """
 
@@ -74,10 +84,45 @@ def main():
 
     declared_out = declared("kOutbound")
     declared_in = declared("kInbound")
-    for kind in sorted(emitted - declared_out):
-        failures.append(f"the emitter produces '{kind}' but kOutbound never declares it")
+    # The events only a served session writes (59c): written by the same
+    # emitter, declared apart so a standalone session announces none of them.
+    declared_channel = declared("kChannelOutbound")
+    # The line only `task attach` writes (59e): declared apart, so no
+    # session announces it.
+    declared_attach = declared("kAttachOutbound")
+    declared_channel = declared_channel | declared_attach
+
+    # The network transport's own lines (59b): declared beside the stdio
+    # vocabulary, written and read by serve's relay, never by the child.
+    relay_path = os.path.join(os.path.dirname(os.path.dirname(source)), "httpserver",
+                              "machine_sessions.cpp")
+    with open(relay_path, encoding="utf-8") as handle:
+        relay = handle.read()
+    net_emitted = set(re.findall(r'net_event\("(net_[a-z_]+)"\)', relay))
+    net_accepted = set(re.findall(r'type == "(net_[a-z_]+)"', relay))
+    if not net_emitted or not net_accepted:
+        failures.append(f"{relay_path} writes or reads no net_ line -- the relay changed "
+                        f"shape; this check is now blind to it")
+    declared_net_out = declared("kNetworkOutbound")
+    declared_net_in = declared("kNetworkInbound")
+    for kind in sorted(net_emitted ^ declared_net_out):
+        failures.append(f"'{kind}' is in one of kNetworkOutbound and the relay's writes but not "
+                        f"the other")
+    for kind in sorted(net_accepted ^ declared_net_in):
+        failures.append(f"'{kind}' is in one of kNetworkInbound and the relay's reads but not "
+                        f"the other")
+    for field in ("seq", "line_id"):
+        if f"`{field}`" not in prose:
+            failures.append(f"the network's '{field}' is never named in {document}")
+    for kind in sorted(emitted - declared_out - declared_channel):
+        failures.append(f"the emitter produces '{kind}' but neither kOutbound nor "
+                        f"kChannelOutbound declares it")
     for kind in sorted(declared_out - emitted):
         failures.append(f"kOutbound declares '{kind}' but nothing emits it")
+    for kind in sorted(declared_channel - emitted):
+        failures.append(f"kChannelOutbound declares '{kind}' but nothing emits it")
+    for kind in sorted(declared_channel & declared_out):
+        failures.append(f"'{kind}' is declared in both kOutbound and kChannelOutbound")
     for kind in sorted(accepted ^ declared_in):
         failures.append(f"'{kind}' is in one of kInbound and the parser but not the other")
 
@@ -94,9 +139,9 @@ def main():
             defs = schema.get("$defs", {})
             schema_out = {k[len("event_"):] for k in defs if k.startswith("event_")}
             schema_in = {k[len("line_"):] for k in defs if k.startswith("line_")}
-            for kind in sorted(schema_out ^ emitted):
-                failures.append(f"the schema and the emitter disagree on '{kind}'")
-            for kind in sorted(schema_in ^ accepted):
+            for kind in sorted(schema_out ^ (emitted | net_emitted)):
+                failures.append(f"the schema and the emitters disagree on '{kind}'")
+            for kind in sorted(schema_in ^ (accepted | net_accepted)):
                 failures.append(f"the schema and the parser disagree on inbound '{kind}'")
             for kind in sorted((schema_out | schema_in) - documented):
                 failures.append(f"the schema names '{kind}' but {document} never describes it")
@@ -168,6 +213,12 @@ def main():
         failures.append(f'{document} never names finish_reason "cancelled", which a cancelled '
                         f"turn's result carries")
 
+    for kind in sorted(net_emitted - documented):
+        failures.append(f"the relay writes '{kind}' but {document} never describes it")
+    for kind in sorted(net_accepted - documented):
+        failures.append(f"the relay reads '{kind}' but {document} never documents how to send "
+                        f"it")
+
     for kind in sorted(emitted - documented):
         failures.append(
             f"the emitter produces '{kind}' but {document} never describes it -- "
@@ -179,7 +230,7 @@ def main():
             f"how to send it")
 
     # The other direction: prose promising something the code cannot deliver.
-    known = emitted | accepted
+    known = emitted | accepted | net_emitted | net_accepted
     for kind in sorted(documented - known):
         failures.append(
             f"{document} describes '{kind}' but nothing emits or accepts it -- "

@@ -46,9 +46,29 @@
 #                                  another. Every optional feature is switched
 #                                  off explicitly, so the binary's dependency
 #                                  set is the same on all five targets. Plain
-#                                  HTTP only: a deployment terminates TLS in
-#                                  front of it, which is where certificates
-#                                  belong.
+#                                  HTTP only until 59a (2026-11-29): a
+#                                  deployment terminated TLS in front of it.
+#                                  Revised then, for the person's own paired
+#                                  devices (SPEC Core surfaces 4): a
+#                                  non-loopback bind speaks TLS by default,
+#                                  through httplib's mbedTLS backend and the
+#                                  one mbedTLS below -- the same TLS stack on
+#                                  all five targets -- and `--tls off` keeps
+#                                  the old shape for a proxy in front.
+#   TLS         mbedTLS 3.6 LTS -- wired below (arrived with paired devices,
+#                                  59a). FETCHED NEVER FOUND, the release
+#                                  archive at an exact tag with its hash, for
+#                                  the reason httplib is: a system copy is
+#                                  built with whatever its packager enabled,
+#                                  and its socket module (MBEDTLS_NET_C, whose
+#                                  net_sockets.c calls listen and accept) must
+#                                  be compiled out, never allow-listed --
+#                                  cmake/mbedtls_user_config.h. Linked by the
+#                                  `tls` module and serve.cpp's httplib alone.
+#   QR code     Nayuki's QR Code generator -- wired below (59a): its C++
+#                                  version's one file, MIT, at an exact commit
+#                                  with its hash, linked by the `cli` module
+#                                  alone for `devices pair`'s terminal QR.
 #   Code parsing tree-sitter    -- third_party/tree-sitter/ (arrived with the
 #                                  code graph, 27k). The runtime and each
 #                                  grammar fetched at its own exact commit and
@@ -320,6 +340,50 @@ set(HTTPLIB_TEST OFF CACHE BOOL "" FORCE)
 # targets, which is the stance of everything else in this block.
 set(HTTPLIB_USE_NON_BLOCKING_GETADDRINFO OFF CACHE BOOL "" FORCE)
 apogee_make_available(httplib)
+
+# mbedTLS 3.6 LTS (Apache-2.0): the TLS behind `apogee serve` on a
+# non-loopback bind and the self-signed identity it pins (59a). The release
+# archive, not the git tag: it carries the generated sources, so nothing runs
+# Python at configure time (GEN_FILES off). Fetched never found -- see the
+# note at the top of this file -- and built static, with its programs, tests,
+# install rules and fatal warnings off. Its user config file compiles the
+# socket module out: httplib's mbedTLS backend wires its own send and receive
+# callbacks (`mbedtls_ssl_set_bio`), so `net_sockets.c` -- which calls
+# listen() and accept() -- is never needed, and `cli.no_listen_symbols`
+# scans these libraries like every other the binary links.
+FetchContent_Declare(mbedtls
+    URL      https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.8/mbedtls-3.6.8.tar.bz2
+    URL_HASH SHA256=bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b
+    SYSTEM
+)
+set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
+set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)
+set(GEN_FILES OFF CACHE BOOL "" FORCE)
+set(MBEDTLS_FATAL_WARNINGS OFF CACHE BOOL "" FORCE)
+set(USE_STATIC_MBEDTLS_LIBRARY ON CACHE BOOL "" FORCE)
+set(USE_SHARED_MBEDTLS_LIBRARY OFF CACHE BOOL "" FORCE)
+set(DISABLE_PACKAGE_CONFIG_AND_INSTALL ON CACHE BOOL "" FORCE)
+set(MBEDTLS_USER_CONFIG_FILE "${CMAKE_CURRENT_LIST_DIR}/mbedtls_user_config.h"
+    CACHE FILEPATH "" FORCE)
+apogee_make_available(mbedtls)
+
+# Nayuki's QR Code generator v1.8.0 (MIT): the C++ version's one source file,
+# compiled here as a static library -- upstream ships no CMake project -- at
+# the tag's commit with its hash. `devices pair` draws the pairing payload
+# with it on a terminal (59a).
+FetchContent_Declare(qrcodegen
+    URL           https://github.com/nayuki/QR-Code-generator/archive/720f62bddb7226106071d4728c292cb1df519ceb.tar.gz
+    URL_HASH      SHA256=d80795686f3e58448c7b76830bb5c40847b7eaae1996c28f0422a029b66c2bb0
+    SOURCE_SUBDIR apogee-populate-only
+)
+FetchContent_MakeAvailable(qrcodegen)
+add_library(apogee_qrcodegen STATIC "${qrcodegen_SOURCE_DIR}/cpp/qrcodegen.cpp")
+target_include_directories(apogee_qrcodegen SYSTEM PUBLIC "${qrcodegen_SOURCE_DIR}/cpp")
+if(MSVC)
+    target_compile_options(apogee_qrcodegen PRIVATE /w)
+else()
+    target_compile_options(apogee_qrcodegen PRIVATE -w)
+endif()
 
 # yaml-cpp 0.8.0 (the newest release; tagged 2023) opens with
 # cmake_minimum_required(VERSION 3.4), which CMake >= 4.0 refuses outright --

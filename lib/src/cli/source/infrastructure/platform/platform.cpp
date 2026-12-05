@@ -884,6 +884,42 @@ std::filesystem::path path_from_utf8(std::string_view utf8) {
 #endif
 }
 
+PathLimits native_path_limits() noexcept {
+#if defined(_WIN32)
+    return kWindowsPathLimits;
+#else
+    return {};
+#endif
+}
+
+std::size_t utf16_length(const std::filesystem::path& path) {
+#if defined(_WIN32)
+    return path.native().size();
+#else
+    // A four-byte sequence is a surrogate pair; any other lead byte, or a
+    // stray one, is one unit; continuation bytes add nothing.
+    std::size_t units = 0;
+    for (const char c : path.native()) {
+        const auto byte = static_cast<unsigned char>(c);
+        if ((byte & 0xC0U) == 0x80U) {
+            continue;
+        }
+        units += (byte & 0xF8U) == 0xF0U ? 2 : 1;
+    }
+    return units;
+#endif
+}
+
+std::size_t path_length_excess(const std::filesystem::path& path, bool is_directory,
+                               const PathLimits& limits, std::size_t appended) {
+    const std::size_t limit = is_directory ? limits.directory : limits.file;
+    const std::size_t length = utf16_length(path);
+    if (length > limit || appended > limit - length) {
+        return length + appended - limit;
+    }
+    return 0;
+}
+
 std::string text_encoding_gap() {
 #if defined(_WIN32)
     const UINT page = GetACP();

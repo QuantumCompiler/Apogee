@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "backends/mlx_local.h"
+#include "cli/apps_cmd.h"
 #include "cli/complete.h"
 #include "cli/config_cmd.h"
 #include "cli/embed.h"
@@ -28,6 +29,7 @@
 #include "cli/permissions.h"
 #include "cli/provider_offer.h"
 #include "cli/providers_cmd.h"
+#include "cli/remote_parity.h"
 #include "cli/task_cmd.h"
 #include "contracts/assets.h"
 #include "contracts/cancellation.h"
@@ -53,6 +55,8 @@
 #include "operations/knowledge_core.h"
 #include "operations/renames.h"
 #include "platform/child_process.h"
+#include "scope/scope.h"
+#include "secrets/devices.h"
 #include "symphony/definition.h"
 #include "tasks/ledger.h"
 #include "tasks/recipe.h"
@@ -844,6 +848,66 @@ NameList list_names(std::string_view kind, const CompletionContext& context) {
             list.names.push_back(entry.skill.name);
         }
         list.none = "no review skills -- 'apogee check --fix' seeds the shipped ones";
+    } else if (kind == kDeviceValue) {
+        // The registry beside the config, read as `devices list` reads it:
+        // names only, never a hash (59a).
+        if (!context.config_path.empty()) {
+            const secrets::DeviceRegistry registry{secrets::devices_path(context.config_path)};
+            for (const secrets::DeviceView& device : registry.list()) {
+                // A name with a space cannot be one word on a command line.
+                if (!has_space(device.name)) {
+                    list.names.push_back(device.name);
+                }
+            }
+        }
+        list.none = "no paired devices -- 'apogee devices pair' pairs one";
+    } else if (kind == kAppValue) {
+        // The registry's apps (59f), by name, as `apps list` reads them.
+        if (!context.config_path.empty()) {
+            const secrets::DeviceRegistry registry{secrets::devices_path(context.config_path)};
+            for (const secrets::DeviceView& app : registry.list()) {
+                if (app.is_app() && !has_space(app.name)) {
+                    list.names.push_back(app.name);
+                }
+            }
+        }
+        list.none = "no paired apps -- 'apogee apps pair --name NAME' pairs one";
+    } else if (kind == kScopeItemValue) {
+        // Each part of a scope from live state (59f): the backends serve
+        // could serve, the collections, the classes, the command families
+        // an app may be granted, and the kinds of task.
+        for (const auto& [name, entry] : config.backends) {
+            if (!harness::is_vendor_cli(entry.type)) {
+                list.names.push_back("backend:" + name);
+            }
+        }
+        for (const auto& [name, embedding] : config.embeddings) {
+            list.names.push_back("collection:" + name);
+        }
+        for (const std::string& tool_class : scope::tool_classes()) {
+            list.names.push_back("tools:" + tool_class);
+        }
+        std::vector<std::string> families;
+        for (const RemoteRow& row : remote_rows()) {
+            const std::string words{row.words};
+            const std::string family = words.substr(0, words.find(' '));
+            if (row.kind != httpserver::DoorKind::Refused &&
+                std::ranges::find(scope::never_an_apps_families(), family) ==
+                    scope::never_an_apps_families().end() &&
+                std::ranges::find(families, family) == families.end()) {
+                families.push_back(family);
+            }
+        }
+        for (const std::string& family : families) {
+            list.names.push_back("command:" + family);
+        }
+        list.names.emplace_back("task:goal");
+        for (const tasks::RecipeEntry& entry : tasks::recipe_book(harness::recipes_dir()).recipes) {
+            list.names.push_back("task:recipe:" + entry.recipe.name);
+        }
+        for (const auto& [name, agent] : config.agents) {
+            list.names.push_back("task:agent:" + name);
+        }
     } else if (kind == kReviewTargetValue) {
         for (const auto& [name, target] : config.review_targets) {
             list.names.push_back(name);

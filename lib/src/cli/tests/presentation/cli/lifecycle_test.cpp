@@ -1258,6 +1258,11 @@ TEST_CASE("every argument in the real tree can say what it is", "[commands][comp
             CHECK_FALSE(value.hint.empty());
             if (value.kind == apogee::commands::ValueKind::Choice) {
                 CHECK_FALSE(value.choices.empty());
+                // A set declared twice (`words_value` and `CLI::IsMember` on
+                // one option) is offered twice and printed twice in help.
+                std::vector<std::string> sorted = value.choices;
+                std::ranges::sort(sorted);
+                CHECK(std::ranges::adjacent_find(sorted) == sorted.end());
             }
             ++values;
         }
@@ -1432,6 +1437,12 @@ const std::vector<std::string> kFreeText{
     "knowledge capture --source", "knowledge query TEXT", "mcp create name", "mcp create --args",
     "mcp test tool", "mcp test arguments", "models convert --base-name", "models pull --base-name",
     "serve --bind",
+    // A device's name being made, and an address it reaches this server at
+    // in place of this machine's own -- a VPN name, a proxy (59a).
+    "devices pair --name", "devices pair --address",
+    // An app's name is the operator's to give, and the address the app
+    // reaches the server at (59f), as a device's are.
+    "apps pair --name", "apps pair --address",
     // A merge request on a remote forge (48c):
     // a URL or owner/repo#12, nothing local to offer.
     "review mr ref",

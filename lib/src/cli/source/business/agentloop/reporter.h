@@ -98,6 +98,16 @@ public:
     /// than quietly.
     virtual void on_notice(std::string_view) {}
 
+    /// The model call waits for its lane on a server (59c), or runs now
+    /// after waiting: a `StatusEvent::Type::Queued` -- the backend, the
+    /// calls ahead of it, and why (`busy` or `memory`). Only a server's
+    /// lanes ever say it, so no standalone surface hears one. A served
+    /// stream says it as a meta-frame, a served session's child as a
+    /// `queued` event; everything else ignores it. Names no other caller.
+    virtual void on_queued(const harness::StatusEvent& event) {
+        (void)event;
+    }
+
     /// A progress note from the provider that is not worth keeping in the
     /// ordinary run -- what a local model's cache reused of the prompt, say.
     /// The terminal prints it under `--verbose`; everything else drops it.

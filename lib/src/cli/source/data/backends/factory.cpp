@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "backends/anthropic.h"
+#include "backends/channel_provider.h"
 #include "backends/claude_cli.h"
 #include "backends/codex_cli.h"
 #include "backends/gemini_cli.h"
@@ -92,6 +93,16 @@ std::shared_ptr<harness::LLMProvider> make_provider(const std::string& name,
                                                     const harness::BackendConfig& config,
                                                     std::string& reason,
                                                     const BuildOptions& options) {
+    if (options.channel != nullptr) {
+        // Over the model channel (59c): the server's provider or none.
+        for (const channel::Described& described : options.channel->described()) {
+            if (described.name == name) {
+                return make_channel_provider(options.channel, described);
+            }
+        }
+        reason = name + ": not served by the server this session runs on";
+        return nullptr;
+    }
     switch (config.type) {
         case harness::BackendType::Anthropic: {
             const std::optional<std::string> key = resolve_key(name, config, options, reason);
@@ -143,6 +154,7 @@ std::shared_ptr<harness::LLMProvider> make_provider(const std::string& name,
                 try {
                     mock_options.turns = load_mock_script(config.model_path);
                     mock_options.metered = load_mock_script_metered(config.model_path);
+                    mock_options.parallel = load_mock_script_parallel(config.model_path);
                     mock_options.behavior.base_model =
                         load_mock_script_base_model(config.model_path);
                 } catch (const std::exception& e) {
@@ -298,7 +310,10 @@ BuildResult build_providers(harness::ProviderRegistry& harness, const BuildOptio
     }
 
     harness.use_default_router();
-    observe_verified_turns(harness, options);
+    if (options.channel == nullptr) {
+        // A session child's turns are the server's to record (59c).
+        observe_verified_turns(harness, options);
+    }
     return result;
 }
 

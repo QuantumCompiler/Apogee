@@ -2,12 +2,15 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <optional>
 #include <random>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include "agentloop/attachments.h"
@@ -149,4 +152,75 @@ TEST_CASE("the graph build lock: a build holds it, a delete is refused at once w
     CHECK_FALSE(std::filesystem::exists(db.string() + "-wal"));
     // The next build takes the lock as if nothing had happened.
     CHECK(lock_graph_build(db, "work", refusal).has_value());
+}
+
+TEST_CASE("a listed tree is found however it is spelled: by its normal form, then by the folder",
+          "[operations][graph][sources][M66]") {
+    // CLI-M66: `graph build <graph> --source <dir>` compared the folder's
+    // normal form with the config's text byte for byte, so a tree written by
+    // hand in another spelling was added twice and refused as two trees of
+    // one name. The match reads the normal form every writer records, then
+    // the folder itself where both paths exist.
+    using apogee::commands::absolute_source_path;
+    using apogee::commands::listed_source_tree;
+    const apogee::testing::TempDir dir{"graph-listed-" + std::to_string(std::random_device{}())};
+    const std::filesystem::path parent = dir.path() / "home";
+    const std::filesystem::path project = parent / "project";
+    std::filesystem::create_directories(project);
+    std::filesystem::create_directories(parent / "x");
+    const std::string absolute = absolute_source_path(project.string());
+    const std::string native = project.string();
+    const std::string sep{std::filesystem::path::preferred_separator};
+
+    // The CLI's own spelling, and each a person writes by hand.
+    for (const std::string& spelled :
+         {absolute, native, native + sep, native + sep + ".",
+          parent.string() + sep + "." + sep + "project",
+          parent.string() + sep + "x" + sep + ".." + sep + "project"}) {
+        INFO(spelled);
+        CHECK(listed_source_tree({"/elsewhere/other", spelled}, absolute) ==
+              std::optional<std::size_t>{1});
+    }
+#ifdef _WIN32
+    // Windows' natural spelling: backslashes, as a JSONC config writes them.
+    std::string backslashed = absolute;
+    std::ranges::replace(backslashed, '/', '\\');
+    CHECK(listed_source_tree({backslashed}, absolute) == std::optional<std::size_t>{0});
+#endif
+
+    CHECK(listed_source_tree({}, absolute) == std::nullopt);
+
+    // A link to the folder is the folder (where the system lets a test make one).
+    const std::filesystem::path link = dir.path() / "link";
+    std::error_code code;
+    std::filesystem::create_directory_symlink(project, link, code);
+    if (!code) {
+        CHECK(listed_source_tree({link.string()}, absolute) == std::optional<std::size_t>{0});
+        // The normal form first: the tree as listed wins over an earlier link.
+        CHECK(listed_source_tree({link.string(), native}, absolute) ==
+              std::optional<std::size_t>{1});
+    } else {
+        WARN("no directory symlink here: " << code.message());
+    }
+
+    // Another case names the folder only where the filesystem folds case
+    // (macOS's default APFS, NTFS): found by the folder itself.
+    const std::filesystem::path shouted = parent / "PROJECT";
+    if (std::filesystem::exists(shouted, code)) {
+        CHECK(listed_source_tree({shouted.string()}, absolute) == std::optional<std::size_t>{0});
+    } else {
+        CHECK(listed_source_tree({shouted.string()}, absolute) == std::nullopt);
+    }
+
+    // Another folder of the same name is another tree.
+    const std::filesystem::path other = dir.path() / "else" / "project";
+    std::filesystem::create_directories(other);
+    CHECK(listed_source_tree({other.string()}, absolute) == std::nullopt);
+    // A tree that is gone matches by its spelling alone: the normal form
+    // still finds it, and another case of it is not asked of the disk.
+    const std::filesystem::path gone = parent / "gone";
+    const std::string gone_absolute = absolute_source_path(gone.string());
+    CHECK(listed_source_tree({gone.string() + sep}, gone_absolute) ==
+          std::optional<std::size_t>{0});
+    CHECK(listed_source_tree({(parent / "GONE").string()}, gone_absolute) == std::nullopt);
 }

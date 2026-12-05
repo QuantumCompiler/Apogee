@@ -122,9 +122,16 @@ TEST_CASE("the table is today's truth: the views, no backfill left, the exec lin
         refused.push_back(refusal.words);
         CHECK_FALSE(refusal.reason.empty());
     }
-    CHECK(refused == std::vector<std::string_view>{"chat", "execute", "tui", "agents edit",
-                                                   "symphonies edit", "reset", "uninstall",
-                                                   "update", "serve", "acp"});
+    CHECK(refused == std::vector<std::string_view>{
+                         "chat", "execute", "tui", "agents edit", "symphonies edit", "reset",
+                         "uninstall", "update", "devices pair", "apps pair", "serve", "acp"});
+    // A pairing code is said at a prompt, never into the shell (59a), and an
+    // app's token likewise (59f).
+    CHECK(apogee::commands::exec_refusal({"apps", "pair", "--name", "portfolio"})
+              .starts_with("refused: 'apps pair' -- mints a live pairing code"));
+    CHECK(apogee::commands::exec_refusal({"devices", "pair", "--name", "phone"})
+              .starts_with("refused: 'devices pair' -- mints a live pairing code"));
+    CHECK(apogee::commands::exec_refusal({"devices", "list"}).empty());
 }
 
 TEST_CASE("every view names its door; a door missing, unsaid or misplaced is named",

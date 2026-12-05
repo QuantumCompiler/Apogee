@@ -39,6 +39,15 @@
 #     carries; `task list --output-format json` naming the same tasks as the
 #     human list; and a halted task resumed in machine mode opening with
 #     `task_started`, `resumed: true` and its whole history.
+#   * the event log and the served task (59e): the log beside the ledger equal
+#     to the machine-mode stream byte for byte, and `task attach` replaying it
+#     from a cursor with `seq` into the same reconstruction; a local driver
+#     that closes its pipe mid-run still ending the run, interrupted, as
+#     today; and under `serve`, a task a paired device starts through the
+#     command door running on after the device's connection follows three
+#     lines and drops, a second connection attaching from its cursor to
+#     exactly the rest, ending at `task_finished` with the status's view; a
+#     halt sent through the door taken, and the resume run to done.
 #
 # Recall is off in the config so no summary spends a scripted turn. POSIX
 # only, like the other .sh checks here (CLAUDE.md -> Platforms).
@@ -62,13 +71,13 @@ script() {  # script <backend> <json turns>
     printf '{"turns": [%s]}\n' "$2" > "$WORK_DIR/scripts/$1.json"
 }
 
-for name in cycle denied granted asked machine stalled killed cancelled halted; do
+for name in cycle denied granted asked machine stalled killed cancelled halted served; do
     script "$name" '{"text": "placeholder"}'
 done
 mkdir -p "$APOGEE_HOME/config"
 {
     echo "backends:"
-    for name in cycle denied granted asked machine stalled killed cancelled halted; do
+    for name in cycle denied granted asked machine stalled killed cancelled halted served; do
         echo "  $name:"
         echo "    type: mock"
         echo "    model_path: $WORK_DIR/scripts/$name.json"
@@ -321,6 +330,33 @@ ended = next(i for i, e in enumerate(events) if e["type"] == "task_round"
              and e["transition"]["event"] == "round_ended")
 assert kinds.index("task_grant") < ended
 EOF
+# --- 59e: the event log is the stream, and task attach replays it -------------
+cmp -s "$WORK_DIR/machine.jsonl" "$APOGEE_HOME/tasks/$MACHINE/events.jsonl" \
+    || fail "the event log is not the stream, byte for byte"
+grep -q '"seq"' "$WORK_DIR/machine.jsonl" && fail "the run's stdout carries seq"
+"$APOGEE_BIN" task attach "$MACHINE" --after 2 </dev/null >"$WORK_DIR/attach.jsonl" 2>"$WORK_DIR/attach.err" \
+    || fail "task attach: $(cat "$WORK_DIR/attach.err")"
+python3 - "$WORK_DIR/attach.jsonl" "$WORK_DIR/machine.jsonl" "$MACHINE" <<'EOF' || fail "task attach's replay"
+import json, sys
+attached = [json.loads(line) for line in open(sys.argv[1])]
+stream = [json.loads(line) for line in open(sys.argv[2])]
+first = attached[0]
+assert first["type"] == "task_attached" and first["task_id"] == sys.argv[3], first
+assert first["after"] == 2 and first["live"] is False and first["last_seq"] == len(stream), first
+rest = attached[1:]
+assert [e.pop("seq") for e in rest] == list(range(3, len(stream) + 1))
+assert rest == stream[2:], "the replay after 2 is not the stream's lines from 3"
+EOF
+"$APOGEE_BIN" task attach "$MACHINE" </dev/null | python3 -c '
+import json, sys
+for line in list(sys.stdin)[1:]:
+    event = json.loads(line); event.pop("seq"); print(json.dumps(event))' >"$WORK_DIR/attach-stream.jsonl"
+stream_check "$WORK_DIR/attach-stream.jsonl" "$(ledger "$MACHINE")" "$WORK_DIR/machine-status.json" 0 \
+    || fail "task attach's stream does not rebuild the task"
+"$APOGEE_BIN" task attach "$MACHINE" --after 999 </dev/null >/dev/null 2>"$WORK_DIR/attach.err" \
+    && fail "a cursor past the end was taken"
+grep -q "its last seq is" "$WORK_DIR/attach.err" || fail "the past-the-end refusal: $(cat "$WORK_DIR/attach.err")"
+
 # The listing as a document: the human list's rows, newest first.
 "$APOGEE_BIN" task list --output-format json </dev/null >"$WORK_DIR/list.json" 2>/dev/null \
     || fail "task list --output-format json"
@@ -598,6 +634,115 @@ for recipe in digest-folder changelog-draft capture-decisions; do
 done
 OFFERED=$("$APOGEE_BIN" __complete task recipes show "" </dev/null 2>/dev/null)
 echo "$OFFERED" | grep -qx changelog-draft || fail "completion: recipes show offers nothing: $OFFERED"
+
+# --- 59e: a local driver that closes its pipe still ends the run, as today --------
+script served '{"text": "1. Think.", "delay_ms": 600},
+               {"text": "Still.\nTASK STATUS: NOT DONE", "delay_ms": 600},
+               {"text": "It is 42.\nTASK STATUS: DONE", "delay_ms": 600},
+               {"text": "1. Think again.", "delay_ms": 600},
+               {"text": "It is 42.\nTASK STATUS: DONE", "delay_ms": 600},
+               {"text": "It is 42.\nTASK STATUS: DONE", "delay_ms": 600},
+               {"text": "It is 42.\nTASK STATUS: DONE", "delay_ms": 600}'
+BEFORE=$(newest)
+"$APOGEE_BIN" task run "Close the pipe" -m served --require 42 --output-format stream-json </dev/null \
+    2>/dev/null | head -n 3 >/dev/null
+PIPED=$(started_after "$BEFORE") || fail "the piped run made no task"
+interrupted() {
+    "$APOGEE_BIN" task status "$1" --output-format json </dev/null 2>/dev/null \
+        | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d["interrupted"] and d["status"] in ("planning","running") else 1)'
+}
+for _ in $(seq 1 100); do
+    interrupted "$PIPED" && break
+    sleep 0.1
+done
+interrupted "$PIPED" || fail "a local run whose driver closed its pipe did not end interrupted"
+
+# --- 59e: the served task, under serve, outlives the device's connection ---------
+TOKEN="$("$APOGEE_BIN" devices pair --print-token --name probe </dev/null 2>/dev/null)"
+case "$TOKEN" in apd_*) ;; *) fail "devices pair --print-token gave no token" ;; esac
+( cd "$WORK_DIR/project" && exec "$APOGEE_BIN" serve --port 0 -v ) </dev/null >/dev/null 2>"$WORK_DIR/serve.err" &
+SERVER=$!
+trap 'kill -KILL "$SERVER" 2>/dev/null; rm -rf "$WORK_DIR"' EXIT
+PORT=""
+for _ in $(seq 1 200); do
+    PORT="$(grep -o 'listening on http://127.0.0.1:[0-9]*' "$WORK_DIR/serve.err" 2>/dev/null | grep -o '[0-9]*$' || true)"
+    [ -n "$PORT" ] && break
+    kill -0 "$SERVER" 2>/dev/null || fail "serve exited: $(cat "$WORK_DIR/serve.err")"
+    sleep 0.05
+done
+[ -n "$PORT" ] || fail "serve never listened: $(cat "$WORK_DIR/serve.err")"
+python3 - "$(dirname "$0")/../py" "$PORT" "$TOKEN" "$APOGEE_HOME/tasks" <<'EOF' || fail "the served task: $(tail -5 "$WORK_DIR/serve.err")"
+import json, os, sys, time, urllib.request
+sys.path.insert(0, sys.argv[1])
+import ws_client
+port, token, tasks = int(sys.argv[2]), sys.argv[3], sys.argv[4]
+def door(argv):
+    request = urllib.request.Request(f"http://127.0.0.1:{port}/v1/harness/run", method="POST",
+                                     data=json.dumps({"argv": argv}).encode())
+    request.add_header("Authorization", "Bearer " + token)
+    with urllib.request.urlopen(request, timeout=60) as response:
+        return response.status, json.loads(response.read())
+def ledger(task):
+    return json.load(open(os.path.join(tasks, task, "task.json")))
+def wait_status(task, statuses, seconds=30):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if ledger(task)["status"] in statuses:
+            return ledger(task)["status"]
+        time.sleep(0.1)
+    raise AssertionError(f"{task} never reached {statuses}: {ledger(task)['status']}")
+# Started from a device: the answer is the id, the run on the server.
+status, body = door(["task", "run", "Served goal", "-m", "served", "--require", "42"])
+assert status == 202 and body["object"] == "harness.task", (status, body)
+task = body["task_id"]
+assert body["attach"] == {"type": "net_attach", "task_id": task, "after": 0}, body
+# The device follows three lines, then drops mid-run, as a phone leaving the network.
+first = ws_client.Connection("127.0.0.1", port, token)
+first.send({"type": "net_attach", "task_id": task, "after": 0})
+held = [first.recv() for _ in range(3)]
+assert held[0]["type"] == "task_attached" and held[0]["live"] is True, held[0]
+first.drop()
+assert ledger(task)["status"] != "done", "the run finished before the drop"
+# The run goes on and finishes on the server.
+assert wait_status(task, ("done", "exhausted", "stalled", "failed")) == "done"
+# A second connection from the cursor: exactly the rest, ending at task_finished.
+cursor = held[-1]["seq"]
+second = ws_client.Connection("127.0.0.1", port, token)
+second.send({"type": "net_attach", "task_id": task, "after": cursor})
+rest = second.until_type("task_finished")
+try:
+    second.recv(timeout=5)
+    raise AssertionError("the connection stayed open after task_finished")
+except ws_client.Closed as closed:
+    assert closed.reason == "the task's stream ended", closed.reason
+assert rest[0]["type"] == "task_attached" and rest[0]["after"] == cursor, rest[0]
+lines = held[1:] + rest[1:]
+assert [e["seq"] for e in lines] == list(range(1, len(lines) + 1)), [e["seq"] for e in lines]
+logged = [json.loads(line) for line in open(os.path.join(tasks, task, "events.jsonl"))]
+assert [{k: v for k, v in e.items() if k != "seq"} for e in lines] == logged
+assert lines[-1]["type"] == "task_finished"
+print(json.dumps(lines[-1]["task"]), file=open(os.path.join(tasks, "..", "served-final.json"), "w"))
+print(task, file=open(os.path.join(tasks, "..", "served-id"), "w"))
+# Halted through the door from another connection, then resumed to done.
+status, body = door(["task", "run", "Served again", "-m", "served", "--require", "42"])
+assert status == 202, body
+again = body["task_id"]
+status, halted = door(["task", "halt", again])
+assert status == 200 and halted["exit"] == 0, halted
+assert halted["stdout"].startswith("asked task " + again + " to halt"), halted
+assert wait_status(again, ("halted", "done")) == "halted"
+status, body = door(["task", "resume", again])
+assert status == 202 and body["task_id"] == again, body
+assert wait_status(again, ("done", "failed")) == "done"
+EOF
+SERVED=$(cat "$APOGEE_HOME/served-id")
+"$APOGEE_BIN" task status "$SERVED" --output-format json </dev/null 2>/dev/null \
+    | python3 -c 'import json,sys; assert json.load(sys.stdin) == json.load(open(sys.argv[1]))' "$APOGEE_HOME/served-final.json" \
+    || fail "the attach's task_finished is not the served task's final view"
+grep -q "device probe started task" "$WORK_DIR/serve.err" || fail "serve -v did not log the start"
+grep -q "$TOKEN" "$WORK_DIR/serve.err" && fail "the device's token reached serve's log"
+kill -TERM "$SERVER" 2>/dev/null
+wait "$SERVER" 2>/dev/null
 
 "$APOGEE_BIN" check </dev/null >"$WORK_DIR/check.txt" 2>&1 || fail "check after the tasks: $(cat "$WORK_DIR/check.txt")"
 echo "task lifecycle OK"

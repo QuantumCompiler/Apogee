@@ -28,9 +28,11 @@
 #include "agentloop/rerank.h"
 #include "agentloop/retriever.h"
 #include "agentloop/review_context.h"
+#include "agentloop/structured.h"
 #include "agentloop/validate.h"
 #include "ansi/ansi.h"
 #include "ansi/inert.h"
+#include "backends/channel_provider.h"
 #include "backends/factory.h"
 #include "backends/model_roster.h"
 #include "backends/provider_cache.h"
@@ -69,6 +71,7 @@
 #include "operations/backend_names.h"
 #include "operations/knowledge_core.h"
 #include "operations/suites.h"
+#include "platform/child_process.h"
 #include "platform/platform.h"
 #include "platform/termination.h"
 #include "symphony/tools.h"
@@ -192,6 +195,26 @@ private:
 /// it: its backend, and the roster model pinned on it (33).
 [[nodiscard]] std::string model_label(const logger::Session& session) {
     return session.model.empty() ? session.backend : session.backend + " (" + session.model + ")";
+}
+
+/// The model channel `serve` started this process with (59c), described:
+/// the client every provider is built over, or null with `error` saying why
+/// -- no channel at all, or a server that described nothing in time.
+[[nodiscard]] std::shared_ptr<backends::ChannelClient> open_model_channel(std::string& error) {
+    std::shared_ptr<platform::InheritedChannel> ends =
+        platform::open_inherited_channel(backends::channel::kVariable, error);
+    if (ends == nullptr) {
+        error += " -- it is serve's own, for a session it starts";
+        return nullptr;
+    }
+    auto client = std::make_shared<backends::ChannelClient>(backends::channel::Pipe{
+        .write = [ends](std::string_view bytes) { return ends->write(bytes); },
+        .read = [ends](std::string& out,
+                       std::chrono::milliseconds timeout) { return ends->read(out, timeout); }});
+    if (!client->wait_described(std::chrono::seconds{30}, error)) {
+        return nullptr;
+    }
+    return client;
 }
 
 /// Moves the conversation's roster pin (33) to `pinned` on `backend` -- ""
@@ -1053,6 +1076,20 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
     backends::BuildOptions build_options;
     build_options.web_search = flags->search;
     build_options.config_path = config_path;
+    if (flags->model_channel) {
+        // A session `serve` started (59c): every model call is the server's,
+        // through its providers and lanes -- no key read, no model loaded.
+        if (!launched.pinned.empty()) {
+            fail_user(mode,
+                      "a roster model is not pinned over the server's model channel -- "
+                      "name a backend the server serves");
+        }
+        std::string error;
+        build_options.channel = open_model_channel(error);
+        if (build_options.channel == nullptr) {
+            fail_user(mode, "--model-channel: " + error);
+        }
+    }
     const backends::BuildResult built = backends::build_providers(harness, build_options);
 
     // A backend named by `-m` answers under its own name or not at all
@@ -1815,7 +1852,10 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
             MachineCapabilities{
                 .accepts = {machine_inbound_types().begin(), machine_inbound_types().end()},
                 .tools = tools_on(),
-                .ask = flags->tools},
+                .ask = flags->tools,
+                .served = flags->model_channel,
+                // A user line may carry a schema for its turn (59h).
+                .structured_output = true},
             next_turn, flags->private_chat, session.chat_id, config.models.default_suite,
             mode == SessionMode::Execute ? std::optional<bool>{orchestrates()} : std::nullopt);
         // A chat deleted outside while this session runs stays deleted
@@ -2049,6 +2089,23 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
             const std::optional<SlashCommand> command = parse_slash(message.text);
             const ChatCommandSpec* spec =
                 command.has_value() ? find_chat_command(command->name, mode) : nullptr;
+            // The line's schema (59h), read by the one entry every door uses:
+            // one that cannot be honored ends the turn in an `error` naming
+            // why, before any model call -- never dropped.
+            agentloop::RequestSchema schema;
+            if (message.schema.has_value()) {
+                schema = agentloop::parse_request_schema(*message.schema);
+                if (schema.refusal.empty() && spec != nullptr && spec->id == ChatVerb::Play) {
+                    schema.refusal =
+                        "a /play line plays a symphony, whose stages keep their own output; a "
+                        "schema goes with a prompt";
+                }
+                if (!schema.refusal.empty()) {
+                    machine_reporter.emit_error("schema: " + schema.refusal);
+                    close_turn();
+                    continue;
+                }
+            }
             if (spec != nullptr && spec->id == ChatVerb::Play) {
                 attached.settle();
                 const PlayTurnResult played =
@@ -2095,7 +2152,7 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
                                       : agent::ConfirmFn{},
                          approvals},
                 machine_reporter, machine_notice, rag_settings, review_note, &attached, &recall,
-                got->turn, /*summarize_reasoning=*/false, standing);
+                got->turn, /*summarize_reasoning=*/false, standing, schema.text);
             say_deleted();
             if (outcome.cancelled) {
                 cancelled_result();
@@ -2120,7 +2177,8 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
             response.message = session.messages.empty() ? harness::ChatMessage::assistant("")
                                                         : session.messages.back();
             response.model = session.backend;
-            machine_reporter.emit_result(response);
+            machine_reporter.emit_result(
+                response, outcome.structured.has_value() ? &*outcome.structured : nullptr);
             close_turn();
         }
 

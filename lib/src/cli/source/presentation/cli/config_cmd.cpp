@@ -202,6 +202,8 @@ const std::vector<FixedRead>& fixed_reads() {
         // What `config set` moves (52e), each read back as it is written.
         {"memory.recall", [](const Config& c) { return flag_word(c.memory.recall); }},
         {"update.check", [](const Config& c) { return flag_word(c.update.check); }},
+        {"serve.tls_cert", [](const Config& c) { return render(c.serve.tls_cert); }},
+        {"serve.tls_key", [](const Config& c) { return render(c.serve.tls_key); }},
         {"knowledge.auto_capture",
          [](const Config& c) { return flag_word(c.knowledge.auto_capture); }},
         {"ui.markdown", [](const Config& c) { return flag_word(c.ui.markdown); }},

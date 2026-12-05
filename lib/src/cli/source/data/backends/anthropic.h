@@ -25,7 +25,8 @@ namespace apogee::backends {
 
 class AnthropicProvider final : public harness::LLMProvider,
                                 public harness::CatalogListing,
-                                public harness::ModelBehaviorReporting {
+                                public harness::ModelBehaviorReporting,
+                                public harness::ConcurrentCalls {
 public:
     struct Options {
         std::string backend_name = "anthropic";
@@ -77,6 +78,13 @@ public:
     [[nodiscard]] std::string_view backend_name() const noexcept override;
     /// Its reasoning is the vendor's own summary (43): shown as it is.
     [[nodiscard]] harness::ModelBehavior model_behavior() const override;
+
+    /// Its entry's lane, a cloud lane as wide as the server lets one be
+    /// (`serve --cloud-parallel`, 59c): the vendor runs the calls.
+    [[nodiscard]] harness::Lane lane() const override {
+        return harness::Lane{
+            .key = "api:" + std::string{backend_name()}, .width = 0, .cloud = true};
+    }
 
     /// Every call is billed. Said explicitly rather than inherited.
     [[nodiscard]] bool generation_is_metered() const noexcept override {

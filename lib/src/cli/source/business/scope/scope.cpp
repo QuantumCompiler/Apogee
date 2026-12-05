@@ -1,0 +1,514 @@
+#include "scope/scope.h"
+
+#include <algorithm>
+#include <cctype>
+#include <optional>
+#include <sstream>
+#include <utility>
+
+#include "contracts/suggested_command.h"
+#include "harness/roles.h"
+
+namespace apogee::scope {
+namespace {
+
+std::string lower(std::string_view text) {
+    std::string out{text};
+    for (char& c : out) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return out;
+}
+
+bool same(std::string_view lhs, std::string_view rhs) {
+    return lower(lhs) == lower(rhs);
+}
+
+bool contains(const std::vector<std::string>& list, std::string_view item) {
+    return std::any_of(list.begin(), list.end(),
+                       [&](const std::string& entry) { return same(entry, item); });
+}
+
+std::vector<std::string> words_of(std::string_view text) {
+    std::vector<std::string> out;
+    std::istringstream in{std::string{text}};
+    std::string word;
+    while (in >> word) {
+        out.push_back(word);
+    }
+    return out;
+}
+
+std::string joined(const std::vector<std::string>& words, std::size_t count) {
+    std::string out;
+    for (std::size_t i = 0; i < std::min(count, words.size()); ++i) {
+        out += (out.empty() ? "" : " ") + words[i];
+    }
+    return out;
+}
+
+/// The words of `argv` that name a command: up to the first that is a flag.
+std::vector<std::string> command_words(const std::vector<std::string>& argv) {
+    std::vector<std::string> out;
+    for (const std::string& word : argv) {
+        if (word.starts_with("-")) {
+            break;
+        }
+        out.push_back(word);
+    }
+    return out;
+}
+
+bool starts_with_words(const std::vector<std::string>& words,
+                       const std::vector<std::string>& prefix) {
+    if (prefix.empty() || prefix.size() > words.size()) {
+        return false;
+    }
+    for (std::size_t i = 0; i < prefix.size(); ++i) {
+        if (words[i] != prefix[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool is_never_an_apps(std::string_view family) {
+    return contains(never_an_apps_families(), family);
+}
+
+std::string list_words(const std::vector<std::string>& items) {
+    std::string out;
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        if (i > 0) {
+            out += i + 1 == items.size() ? (items.size() > 2 ? ", and " : " and ") : ", ";
+        }
+        out += items[i];
+    }
+    return out;
+}
+
+std::string quoted_list(const std::vector<std::string>& items, std::string_view noun,
+                        std::string_view plural) {
+    std::vector<std::string> quoted;
+    quoted.reserve(items.size());
+    for (const std::string& item : items) {
+        quoted.push_back("'" + item + "'");
+    }
+    return std::string{items.size() == 1 ? noun : plural} + " " + list_words(quoted);
+}
+
+std::string or_list(const std::vector<std::string>& items) {
+    std::string out;
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        if (i > 0) {
+            out += i + 1 == items.size() ? " or " : ", ";
+        }
+        out += items[i];
+    }
+    return out;
+}
+
+}  // namespace
+
+const std::vector<std::string>& tool_classes() {
+    static const std::vector<std::string> classes{"read", "edit", "write", "outbound", "listed"};
+    return classes;
+}
+
+const std::vector<std::string>& never_an_apps_families() {
+    // Who may do what (`apps`, `devices`, `auth`, `config`): an app that
+    // could edit them could widen its own ceiling. And the verbs that reset,
+    // remove or run the server itself.
+    static const std::vector<std::string> families{"apps",  "devices",   "auth", "config",
+                                                   "reset", "uninstall", "serve"};
+    return families;
+}
+
+AppScope default_scope(const harness::Config& config) {
+    AppScope scope;
+    // Written out by name: changing `models.default` later never widens
+    // what an app reaches.
+    const std::string key = harness::resolve_chat_backend(config, {});
+    if (!key.empty()) {
+        scope.backends.push_back(key);
+    }
+    return scope;
+}
+
+std::string apply_scope_items(AppScope& scope, const std::vector<std::string>& allow,
+                              const std::vector<std::string>& deny) {
+    AppScope next = scope;
+    const auto part = [&](std::string_view kind) -> std::vector<std::string>* {
+        if (kind == "backend") {
+            return &next.backends;
+        }
+        if (kind == "collection") {
+            return &next.collections;
+        }
+        if (kind == "tools") {
+            return &next.tools;
+        }
+        if (kind == "command") {
+            return &next.commands;
+        }
+        if (kind == "task") {
+            return &next.tasks;
+        }
+        return nullptr;
+    };
+    const auto split = [&](const std::string& item, std::vector<std::string>*& into,
+                           std::string& name) -> std::string {
+        const std::size_t colon = item.find(':');
+        const std::string kind = colon == std::string::npos ? item : item.substr(0, colon);
+        into = part(kind);
+        if (into == nullptr || colon == std::string::npos) {
+            return "'" + item +
+                   "' is not a scope item -- write backend:NAME, collection:NAME, tools:CLASS, "
+                   "command:WORDS or task:goal|recipe:NAME|agent:NAME";
+        }
+        name = item.substr(colon + 1);
+        if (kind == "command") {
+            name = joined(words_of(name), words_of(name).size());
+        }
+        if (name.empty()) {
+            return "'" + item + "' names nothing after '" + kind + ":'";
+        }
+        return {};
+    };
+    for (const std::string& item : allow) {
+        std::vector<std::string>* into = nullptr;
+        std::string name;
+        if (std::string error = split(item, into, name); !error.empty()) {
+            return error;
+        }
+        if (!contains(*into, name)) {
+            into->push_back(name);
+        }
+    }
+    for (const std::string& item : deny) {
+        std::vector<std::string>* into = nullptr;
+        std::string name;
+        if (std::string error = split(item, into, name); !error.empty()) {
+            return error;
+        }
+        std::erase_if(*into, [&](const std::string& entry) { return same(entry, name); });
+    }
+    scope = std::move(next);
+    return {};
+}
+
+std::string scope_refusal_on_approve(const AppScope& scope, const ApproveContext& context) {
+    const harness::Config* config = context.config;
+    for (const std::string& backend : scope.backends) {
+        const harness::BackendConfig* entry =
+            config == nullptr ? nullptr : config->find_backend(backend);
+        if (entry == nullptr) {
+            return "backend:" + backend + " -- the config has no backend named '" + backend + "'";
+        }
+        if (harness::is_vendor_cli(entry->type)) {
+            return "backend:" + backend + " -- '" + backend +
+                   "' runs through a vendor CLI on a personal subscription, which serve never "
+                   "serves";
+        }
+    }
+    for (const std::string& tool_class : scope.tools) {
+        if (!contains(tool_classes(), tool_class)) {
+            return "tools:" + tool_class +
+                   " -- not a tool class (read, edit, write, outbound, "
+                   "listed)";
+        }
+    }
+    for (const std::string& command : scope.commands) {
+        const std::vector<std::string> words = words_of(command);
+        if (!words.empty() && is_never_an_apps(words.front())) {
+            return "command:" + command + " -- '" + words.front() +
+                   "' decides who may do what on this server, or runs the server itself: never "
+                   "an app's";
+        }
+        if (context.is_command && !context.is_command(command)) {
+            return "command:" + command + " -- no command family '" + command + "'";
+        }
+    }
+    for (const std::string& task : scope.tasks) {
+        if (task == "goal") {
+            continue;
+        }
+        if (task.starts_with("recipe:")) {
+            const std::string name = task.substr(7);
+            if (name.empty() || (context.recipe_exists && !context.recipe_exists(name))) {
+                return "task:" + task + " -- no recipe named '" + name + "'";
+            }
+            continue;
+        }
+        if (task.starts_with("agent:")) {
+            const std::string name = task.substr(6);
+            if (name.empty() || config == nullptr || !config->agents.contains(name)) {
+                return "task:" + task + " -- the config has no agent named '" + name + "'";
+            }
+            continue;
+        }
+        return "task:" + task + " -- not a kind of task (goal, recipe:NAME, agent:NAME)";
+    }
+    return {};
+}
+
+bool has_backend(const AppScope& scope, std::string_view key) {
+    return contains(scope.backends, key);
+}
+
+bool has_collection(const AppScope& scope, std::string_view name) {
+    return contains(scope.collections, name);
+}
+
+bool has_tool_class(const AppScope& scope, std::string_view tool_class) {
+    return contains(scope.tools, tool_class);
+}
+
+bool still_covers(const AppScope& now, const AppScope& granted) {
+    const auto all_in = [](const std::vector<std::string>& wanted,
+                           const std::vector<std::string>& held) {
+        return std::all_of(wanted.begin(), wanted.end(),
+                           [&](const std::string& item) { return contains(held, item); });
+    };
+    return all_in(granted.backends, now.backends) && all_in(granted.collections, now.collections) &&
+           all_in(granted.tools, now.tools) && all_in(granted.commands, now.commands) &&
+           all_in(granted.tasks, now.tasks);
+}
+
+harness::Config narrow_config(const harness::Config& config, const AppScope& scope) {
+    harness::Config out = config;
+    std::erase_if(out.backends,
+                  [&](const auto& entry) { return !has_backend(scope, entry.first); });
+    const auto in_scope = [&](const std::string& key) {
+        return !key.empty() && out.find_backend(key) != nullptr;
+    };
+    if (!in_scope(out.models.default_backend)) {
+        // The default re-pointed to the first of the scope's backends the
+        // config holds.
+        out.models.default_backend.clear();
+        for (const std::string& backend : scope.backends) {
+            if (const harness::BackendConfig* entry = out.find_backend(backend); entry != nullptr) {
+                out.models.default_backend = out.backends.find(backend)->first;
+                break;
+            }
+        }
+    }
+    for (std::string* role : {&out.models.default_embedding, &out.models.default_extraction,
+                              &out.models.default_vision, &out.models.default_transcription,
+                              &out.models.default_utility, &out.models.default_video}) {
+        if (!in_scope(*role)) {
+            role->clear();
+        }
+    }
+    std::erase_if(out.embeddings,
+                  [&](const auto& entry) { return !has_collection(scope, entry.first); });
+    for (auto& [name, embedding] : out.embeddings) {
+        if (!embedding.backend.empty() && !in_scope(embedding.backend)) {
+            embedding.backend.clear();
+        }
+        if (!embedding.rerank.empty() && !in_scope(embedding.rerank)) {
+            embedding.rerank.clear();
+        }
+    }
+    std::erase_if(out.graphs, [&](const auto& entry) {
+        const std::vector<std::string>& over = entry.second.collections;
+        return over.empty() || !std::all_of(over.begin(), over.end(), [&](const std::string& name) {
+                   return has_collection(scope, name);
+               });
+    });
+    if (!has_collection(scope, out.auto_rag)) {
+        out.auto_rag.clear();
+    }
+    std::erase_if(out.agents, [&](const auto& entry) {
+        return !contains(scope.tasks, "agent:" + entry.first);
+    });
+    std::erase_if(out.suites, [&](const auto& entry) {
+        return std::any_of(entry.second.members.begin(), entry.second.members.end(),
+                           [&](const auto& member) { return !in_scope(member.second.backend); });
+    });
+    if (!out.models.default_suite.empty() && !out.suites.contains(out.models.default_suite)) {
+        out.models.default_suite.clear();
+    }
+    // A symphony plays member calls on backends a scope does not name.
+    out.symphonies.clear();
+    // The person's earlier chats never enter an app's context.
+    out.memory.recall = false;
+    return out;
+}
+
+std::string tool_class(const agent::Tool& tool) {
+    if (tool.outbound) {
+        return "outbound";
+    }
+    if (tool.edits) {
+        return "edit";
+    }
+    if (tool.writes) {
+        return "write";
+    }
+    return "read";
+}
+
+agent::ToolRegistry narrow_tools(const agent::ToolRegistry& registry, const AppScope& scope) {
+    agent::ToolRegistry out;
+    for (const std::string& name : registry.names()) {
+        const agent::Tool* tool = registry.find(name);
+        if (tool != nullptr && has_tool_class(scope, tool_class(*tool))) {
+            out.add(*tool);
+        }
+    }
+    if (registry.environment_source()) {
+        out.set_environment(registry.environment_source());
+    }
+    return out;
+}
+
+agent::PermissionChecker scoped_permission(agent::PermissionChecker base, const AppScope& scope) {
+    const bool outbound = has_tool_class(scope, "outbound");
+    return [base = std::move(base), outbound](const agent::GateRequest& request) {
+        const agent::Permission level = base ? base(request) : agent::Permission::Ask;
+        if (level == agent::Permission::Deny) {
+            return agent::Permission::Deny;
+        }
+        if (request.outbound) {
+            // A host the config already lists; nobody can be asked.
+            return outbound && level == agent::Permission::Allow ? agent::Permission::Allow
+                                                                 : agent::Permission::Deny;
+        }
+        // Offered at all means its class is granted: a standing grant.
+        return agent::Permission::Allow;
+    };
+}
+
+std::string grant_line(std::string_view app, std::string_view item) {
+    return harness::render(harness::SuggestedCommand{
+        .verbs = {"apps", "scope"},
+        .parts = {harness::operand(app.empty() ? std::string_view{"NAME"} : app),
+                  harness::option("--allow", std::string{item})}});
+}
+
+std::string scope_refused(std::string_view what, std::string_view app, std::string_view item) {
+    return std::string{what} + " is outside " +
+           (app.empty() ? std::string{"this app's"} : "app '" + std::string{app} + "''s") +
+           " scope -- the person grants it on the server: " + grant_line(app, item);
+}
+
+std::string command_refusal(const std::vector<std::string>& words, const AppScope& scope,
+                            std::string_view app) {
+    const std::vector<std::string> named = command_words(words);
+    if (named.empty()) {
+        return "a command is required";
+    }
+    if (is_never_an_apps(named.front())) {
+        return "'" + named.front() +
+               "' decides who may do what on this server, or runs the server itself: it is never "
+               "an app's, whatever its scope";
+    }
+    for (const std::string& family : scope.commands) {
+        if (starts_with_words(named, words_of(family))) {
+            return {};
+        }
+    }
+    const std::string family = joined(named, 2);
+    return scope_refused("the command '" + family + "'", app, "command:" + family);
+}
+
+std::string task_refusal(const TaskAsk& asked, const AppScope& scope,
+                         const tasks::GrantScope* ceiling, std::string_view app) {
+    if (!asked.recipe.empty()) {
+        if (!contains(scope.tasks, "recipe:" + asked.recipe)) {
+            return scope_refused("the recipe '" + asked.recipe + "'", app,
+                                 "task:recipe:" + asked.recipe);
+        }
+    } else if (!contains(scope.tasks, "goal") && asked.agent.empty()) {
+        return scope_refused("a task", app, "task:goal");
+    }
+    if (!asked.agent.empty() && !contains(scope.tasks, "agent:" + asked.agent)) {
+        return scope_refused("the agent '" + asked.agent + "'", app, "task:agent:" + asked.agent);
+    }
+    if (!asked.model.empty() && !has_backend(scope, asked.model)) {
+        return scope_refused("backend '" + asked.model + "'", app, "backend:" + asked.model);
+    }
+    if (ceiling == nullptr) {
+        return {};
+    }
+    // Each grant's class must be the scope's: said by the class, so the
+    // refusal names the line that would grant it.
+    if (ceiling->available != nullptr) {
+        for (const std::string& grant : asked.grants) {
+            if (const agent::Tool* tool = ceiling->available->find(grant);
+                tool != nullptr && !has_tool_class(scope, tool_class(*tool))) {
+                const std::string granted = tool_class(*tool);
+                return scope_refused("the tool '" + grant + "' (class " + granted + ")", app,
+                                     "tools:" + granted);
+            }
+        }
+    }
+    // Then the grants held to the config and the agent by the task's own
+    // ceiling, over the registries the scope leaves.
+    std::optional<agent::ToolRegistry> available;
+    std::optional<agent::ToolRegistry> offered;
+    tasks::GrantScope narrowed = *ceiling;
+    if (ceiling->available != nullptr) {
+        available = narrow_tools(*ceiling->available, scope);
+        narrowed.available = &*available;
+    }
+    if (ceiling->offered != nullptr) {
+        offered = narrow_tools(*ceiling->offered, scope);
+        narrowed.offered = &*offered;
+    }
+    return tasks::grant_refusal(asked.grants, narrowed);
+}
+
+std::string describe_scope(std::string_view app, std::string_view device, const AppScope& scope,
+                           std::string_view folder) {
+    std::vector<std::string> may;
+    std::vector<std::string> may_not;
+    if (!scope.backends.empty()) {
+        may.push_back(quoted_list(scope.backends, "backend", "backends") + " for completions");
+    }
+    if (scope.tools.empty()) {
+        may_not.emplace_back("use tools");
+    } else {
+        std::vector<std::string> classes;
+        for (const std::string& tool_class : scope.tools) {
+            if (tool_class == "read") {
+                classes.push_back("read files under " + std::string{folder});
+            } else if (tool_class == "edit") {
+                classes.push_back("edit files and notes under " + std::string{folder});
+            } else if (tool_class == "write") {
+                classes.push_back("write files and run shell commands under " +
+                                  std::string{folder});
+            } else if (tool_class == "outbound") {
+                classes.emplace_back("reach the hosts in tools.allowed_hosts");
+            } else {
+                classes.push_back("use '" + tool_class + "' tools");
+            }
+        }
+        may.push_back("tools that " + list_words(classes) + ", without asking");
+    }
+    if (scope.collections.empty()) {
+        may_not.emplace_back("read collections");
+    } else {
+        may.push_back("retrieval over " +
+                      quoted_list(scope.collections, "collection", "collections"));
+    }
+    if (scope.commands.empty()) {
+        may_not.emplace_back("run commands");
+    } else {
+        may.push_back("the commands " + quoted_list(scope.commands, "", "").substr(1));
+    }
+    if (scope.tasks.empty()) {
+        may_not.emplace_back("start tasks");
+    } else {
+        may.push_back("tasks of kind " + list_words(scope.tasks));
+    }
+    std::string out = std::string{app} + " on " + std::string{device};
+    out += may.empty() ? " may use nothing." : " may use " + list_words(may) + ".";
+    if (!may_not.empty()) {
+        out += " It may not " + or_list(may_not) + ".";
+    }
+    return out;
+}
+
+}  // namespace apogee::scope

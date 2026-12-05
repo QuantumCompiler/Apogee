@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -574,6 +575,16 @@ struct LaterDocument {
 
 /// Reads a file whole. Throws ConfigError when it cannot be read.
 [[nodiscard]] std::string read_config_file(const std::filesystem::path& path);
+
+/// What `write_file_atomically` adds to a file's name for its temporary
+/// sibling: this infix, then one `std::random_device` draw in decimal.
+inline constexpr std::string_view kAtomicTempInfix = ".tmp.";
+
+/// The widest that addition can be, in characters -- the infix and every
+/// digit of the largest draw, 15 -- so a caller can measure, before any file,
+/// the longest path the writer will open (CLI-M65: Windows' path limit).
+inline constexpr std::size_t kAtomicTempSuffixMax =
+    kAtomicTempInfix.size() + std::numeric_limits<unsigned int>::digits10 + 1;
 
 /// Writes `content` to `path` via a temporary file in the same directory,
 /// then renames it into place.

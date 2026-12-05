@@ -386,6 +386,13 @@ struct StatusEvent {
         /// was ended there (26i), so an answer that suffered for it can be
         /// understood. Only a backend that can tell sends it.
         ThinkingBudget,
+        /// A model call waits for its lane (59c): `position` is how many
+        /// calls are ahead of it, `name` the backend, `detail` why -- `busy`
+        /// (the lane is in use) or `memory` (a load waits for room). Phase
+        /// `Start` while it waits, said again when its place moves; `Done`
+        /// with position 0 when it runs. Only a server composes lanes, so no
+        /// standalone call ever hears one. Names no other caller.
+        Queued,
     };
     enum class Phase : std::uint8_t { Start, Done, Error };
 
@@ -400,6 +407,8 @@ struct StatusEvent {
     std::optional<std::int64_t> used_tokens;
     std::optional<std::int64_t> context_size;
     std::optional<double> usage_percent;
+    /// `Queued`'s place in line: the calls ahead of it (59c).
+    std::optional<std::int64_t> position;
 };
 
 [[nodiscard]] std::string_view to_string(StatusEvent::Type type) noexcept;

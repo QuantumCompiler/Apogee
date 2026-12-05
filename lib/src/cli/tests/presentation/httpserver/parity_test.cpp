@@ -38,7 +38,7 @@ using apogee::httpserver::HttpResponse;
 using apogee::httpserver::Mux;
 using apogee::httpserver::RouteSpec;
 
-enum class Kind { Twin, Backfill, CarveOut, Served, ReadOnly };
+enum class Kind { Twin, Backfill, CarveOut, Served, HarnessServed, ReadOnly };
 
 struct Classification {
     Kind kind;
@@ -65,6 +65,13 @@ Classification carve_out(std::string reason) {
 /// same facts from -- a GET, checked as a twin's route is.
 Classification served(std::string path) {
     return Classification{Kind::Served, "GET", std::move(path), {}};
+}
+
+/// A read the harness plane serves to a paired caller (59g), behind the
+/// device gate rather than the admin bearer -- a GET, checked as registered
+/// on that plane.
+Classification harness_served(std::string path) {
+    return Classification{Kind::HarnessServed, "GET", std::move(path), {}};
 }
 
 Classification read_only() {
@@ -209,14 +216,23 @@ const std::map<std::string, Classification>& table() {
          carve_out("the hidden alias of mcp serve, kept for hosts registered with it: this "
                    "process's own stdio, spawned by another MCP host")},
         {"task run",
-         carve_out("an unattended run of the host's own session and tools, under its lock; task "
-                   "control is CLI-only -- the reads are served under /v1/admin/tasks*")},
+         carve_out("an unattended run of the host's own session and tools, under its lock; the "
+                   "admin plane stays read-only for tasks (/v1/admin/tasks*) -- a paired device "
+                   "starts one as the served task, through the command door (59e)")},
         {"task resume",
-         carve_out("continues a task on the host, in the folder it was started in; task control "
-                   "is CLI-only")},
-        {"task halt", carve_out("steers the task running on the host; task control is CLI-only")},
+         carve_out("continues a task on the host, in the folder it was started in; the admin "
+                   "plane stays read-only for tasks -- a paired device resumes one through the "
+                   "command door (59e)")},
+        {"task halt",
+         carve_out("steers the task running on the host; the admin plane stays read-only for "
+                   "tasks -- a paired device halts one through the command door (59e)")},
         {"task cancel",
-         carve_out("ends the turn of the task running on the host; task control is CLI-only")},
+         carve_out("ends the turn of the task running on the host; the admin plane stays "
+                   "read-only for tasks -- a paired device cancels one through the command door "
+                   "(59e)")},
+        {"task attach",
+         carve_out("follows a task's event log; a paired device follows it with net_attach on "
+                   "/v1/harness/machine (59e), and the admin plane serves the reads")},
         {"review sweep",
          carve_out("the scheduler-invoked pass over the host's own watermarks and lock, posting "
                    "through the host's own gh or glab login; review control is CLI-only, the "
@@ -287,6 +303,9 @@ const std::map<std::string, Classification>& table() {
         {"tui", read_only()},
         {"__complete", read_only()},
         {"__machine-schema", read_only()},
+        // What may I use (59g): one core, the caller's scope applied on the
+        // harness plane; the local verb is unscoped.
+        {"__capabilities", harness_served("/v1/harness/capabilities")},
         {"__quantize",
          carve_out("a quantization run as a child of models quantize (57i), its progress a "
                    "protocol on this process's own stdout for the apogee that started it")},
@@ -308,6 +327,23 @@ const std::map<std::string, Classification>& table() {
         {"review skills list", read_only()},
         {"review skills show", read_only()},
         {"auth list", read_only()},
+        // The paired devices (59a): list and revoke have their twins on the
+        // control plane, views only; a pairing code is never minted over
+        // HTTP, so pair is carved out.
+        {"devices list", served("/v1/admin/devices")},
+        {"devices revoke", twin("POST", "/v1/admin/devices/revoke")},
+        {"devices pair",
+         carve_out("a pairing code is a live credential, said only on the server's own terminal "
+                   "or to a local front end over pipes")},
+        // The paired apps (59f): list, scope and revoke have their twins,
+        // shaped as the devices' -- a name in the body; pair is carved out
+        // as the devices' is, its scope approved on the server's terminal.
+        {"apps list", served("/v1/admin/apps")},
+        {"apps scope", twin("POST", "/v1/admin/apps/scope")},
+        {"apps revoke", twin("POST", "/v1/admin/apps/revoke")},
+        {"apps pair",
+         carve_out("a pairing code or an app's token is a live credential, and its scope is "
+                   "approved on the server's own terminal")},
         {"embed query", read_only()},
         {"embed list", read_only()},
         {"embed info", read_only()},
@@ -401,6 +437,15 @@ TEST_CASE("every CLI subcommand is classified, and every twin's route is registe
     const std::vector<RouteSpec> routes = Mux::routes();
 
     for (const auto& [name, classification] : table()) {
+        if (classification.kind == Kind::HarnessServed) {
+            // On the harness plane, behind the device gate (59a).
+            INFO("read served on the harness plane for " << name << ": " << classification.path);
+            CHECK(std::any_of(routes.begin(), routes.end(), [&](const RouteSpec& route) {
+                return route.method == classification.method &&
+                       route.pattern == classification.path && route.harness;
+            }));
+            continue;
+        }
         if (classification.kind != Kind::Twin && classification.kind != Kind::Served) {
             continue;
         }
@@ -484,7 +529,7 @@ TEST_CASE(
             verbs.push_back(name.substr(5));
         }
     }
-    CHECK(verbs == std::vector<std::string>{"cancel", "halt", "resume", "run"});
+    CHECK(verbs == std::vector<std::string>{"attach", "cancel", "halt", "resume", "run"});
     for (const char* method : {"POST", "PUT", "PATCH", "DELETE"}) {
         std::vector<std::string> paths{"/v1/admin/tasks", "/v1/admin/tasks/task-1"};
         for (const std::string& verb : verbs) {

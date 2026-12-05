@@ -10,6 +10,7 @@
 #include "agentloop/query_rewrite.h"
 #include "agentloop/rag.h"
 #include "agentloop/side_call.h"
+#include "agentloop/structured.h"
 #include "cli/chat_attachments.h"
 #include "cli/chat_history.h"
 #include "cli/chat_recall.h"
@@ -30,16 +31,14 @@ harness::StatusSink progress_sink(agentloop::Reporter& reporter) {
     };
 }
 
-ChatTurnResult run_chat_turn(const harness::Harness& harness, logger::Session& session,
-                             const std::string& input, const agent::ToolRegistry* tools,
-                             agentloop::ToolSelection* selection,
-                             agentloop::MemberCalls* member_calls, const agentloop::AskFn& ask,
-                             const ToolGate& gate, agentloop::Reporter& reporter,
-                             const std::function<void(const std::string&)>& notice,
-                             const RagSettings& rag, const std::string& review_note,
-                             ChatAttachments* attached, ChatRecall* recall,
-                             const harness::CancellationToken& cancellation,
-                             bool summarize_reasoning, const std::vector<std::string>& standing) {
+ChatTurnResult run_chat_turn(
+    const harness::Harness& harness, logger::Session& session, const std::string& input,
+    const agent::ToolRegistry* tools, agentloop::ToolSelection* selection,
+    agentloop::MemberCalls* member_calls, const agentloop::AskFn& ask, const ToolGate& gate,
+    agentloop::Reporter& reporter, const std::function<void(const std::string&)>& notice,
+    const RagSettings& rag, const std::string& review_note, ChatAttachments* attached,
+    ChatRecall* recall, const harness::CancellationToken& cancellation, bool summarize_reasoning,
+    const std::vector<std::string>& standing, std::string_view response_schema) {
     ChatTurnResult outcome;
     const std::vector<harness::ChatMessage> incoming = build_messages({}, {}, input, {});
     // The turn's model calls besides the chat model's own, said where the
@@ -316,6 +315,16 @@ ChatTurnResult run_chat_turn(const harness::Harness& harness, logger::Session& s
         }
         loop_options.transient_prefix.insert(loop_options.transient_prefix.begin(), head.begin(),
                                              head.end());
+        // A turn held to a schema (59h): its OUTPUT FORMAT block rides this
+        // turn's requests, both attempts, and never the transcript.
+        if (!response_schema.empty()) {
+            loop_options.transient_prefix.insert(
+                loop_options.transient_prefix.begin(),
+                agentloop::Injected{
+                    .message = harness::ChatMessage::system(agentloop::schema_instruction(
+                        {std::string{response_schema}}, /*markdown=*/false)),
+                    .source = agentloop::InjectedSource::Format});
+        }
     } catch (const harness::CancelledError&) {
         // Stop or Ctrl-C while compaction, a rewrite, an embedding, the
         // rerank judge or recall runs (57r): each call is abandoned with the
@@ -349,8 +358,14 @@ ChatTurnResult run_chat_turn(const harness::Harness& harness, logger::Session& s
                                                                      .reporter = &reporter,
                                                                      .notes = delegate_notes}};
     try {
-        agentloop::RunResult result =
-            agentloop::run(harness, session.messages, loop_options, reporter);
+        agentloop::RunResult result;
+        if (response_schema.empty()) {
+            result = agentloop::run(harness, session.messages, loop_options, reporter);
+        } else {
+            outcome.structured = agentloop::run_structured(harness, session.messages, loop_options,
+                                                           reporter, response_schema);
+            result = outcome.structured->run;
+        }
         ++session.turns;
         if (recall != nullptr) {
             recall->after_turn();

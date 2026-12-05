@@ -214,6 +214,23 @@ bool load_mock_script_base_model(const std::filesystem::path& path) {
     return script.is_object() && script.value("base_model", false);
 }
 
+std::size_t load_mock_script_parallel(const std::filesystem::path& path) {
+    std::ifstream in{path, std::ios::binary};
+    if (!in) {
+        return 1;
+    }
+    const nlohmann::json script = nlohmann::json::parse(in, nullptr, false);
+    if (!script.is_object()) {
+        return 1;
+    }
+    const auto parallel = script.find("parallel");
+    if (parallel == script.end() || !parallel->is_number_integer() ||
+        parallel->get<std::int64_t>() < 1) {
+        return 1;
+    }
+    return static_cast<std::size_t>(parallel->get<std::int64_t>());
+}
+
 // ---------------------------------------------------------------------------
 // MockProvider
 // ---------------------------------------------------------------------------
@@ -228,11 +245,23 @@ std::string_view MockProvider::backend_name() const noexcept {
     return options_.backend_name;
 }
 
-void MockProvider::record(const harness::ChatRequest& request) {
-    requests_.push_back(request);
+MockTurn MockProvider::take_turn(const harness::ChatRequest& request) {
+    {
+        const std::lock_guard lock{mutex_};
+        requests_.push_back(request);
+    }
+    // The test's hook runs outside the lock, so one that holds a call never
+    // holds another's.
     if (options_.on_request) {
         options_.on_request(request);
     }
+    const std::lock_guard lock{mutex_};
+    return next_turn();
+}
+
+harness::Lane MockProvider::lane() const {
+    return harness::Lane{
+        .key = "mock:" + options_.backend_name, .width = options_.parallel, .cloud = true};
 }
 
 const MockTurn& MockProvider::next_turn() {
@@ -262,8 +291,7 @@ harness::ChatResponse MockProvider::build_response(const MockTurn& turn,
 harness::ChatResponse MockProvider::chat(const harness::ChatRequest& request,
                                          const harness::CancellationToken& cancellation) {
     cancellation.throw_if_cancelled();
-    record(request);
-    const MockTurn& turn = next_turn();
+    const MockTurn turn = take_turn(request);
     hold(turn, cancellation);
     std::string text = expand_mock_text(turn.text, request);
     replace_all(text, "{{conversation}}", conversation_id_);
@@ -274,8 +302,7 @@ harness::ChatResponse MockProvider::chat(const harness::ChatRequest& request,
 harness::ChatResponse MockProvider::stream_chat(const harness::ChatRequest& request,
                                                 const harness::StreamOptions& options) {
     options.cancellation.throw_if_cancelled();
-    record(request);
-    const MockTurn& turn = next_turn();
+    const MockTurn turn = take_turn(request);
     hold(turn, options.cancellation);
 
     if (options.on_status) {

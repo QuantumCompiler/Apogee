@@ -137,6 +137,10 @@ nlohmann::json policy_to_json(const AutonomyPolicy& policy) {
     if (!policy.agent.empty()) {
         out["agent"] = policy.agent;
     }
+    // Additive (59f): absent for the person, so their ledgers read as before.
+    if (!policy.started_by.empty()) {
+        out["started_by"] = policy.started_by;
+    }
     return out;
 }
 
@@ -167,6 +171,7 @@ AutonomyPolicy policy_from_json(const nlohmann::json& json) {
     }
     policy.grants = normalized_grants(std::move(policy.grants));
     policy.agent = json.value("agent", std::string{});
+    policy.started_by = json.value("started_by", std::string{});
     return policy;
 }
 

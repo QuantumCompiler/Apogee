@@ -2,7 +2,9 @@
 
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "agent/tool.h"
@@ -10,6 +12,7 @@
 #include "agentloop/member_call.h"
 #include "agentloop/question.h"
 #include "agentloop/reporter.h"
+#include "agentloop/structured.h"
 #include "agentloop/tool_selection.h"
 #include "cli/permissions.h"
 #include "contracts/cancellation.h"
@@ -65,6 +68,8 @@ struct ChatTurnResult {
     std::string error;
     /// The loop's own result, when it completed.
     agentloop::RunResult run;
+    /// A turn held to a schema (59h): its verdict, when it completed.
+    std::optional<agentloop::StructuredResult> structured;
 };
 
 /// One turn of `session` on `input`.
@@ -88,7 +93,11 @@ struct ChatTurnResult {
 /// written by the utility model (43) -- for a surface that draws it; machine
 /// mode and a task's rounds never ask. `standing` is the session's standing
 /// context (41b), each a system message ridden ahead of everything else the
-/// turn injects -- never history, so never saved.
+/// turn injects -- never history, so never saved. `response_schema`, when
+/// given (59h), is a schema this turn alone answers to: checked by
+/// `parse_request_schema` already, its OUTPUT FORMAT block injected for this
+/// turn only, and the loop run through `run_structured` -- the correction,
+/// when one is needed, durable history.
 ChatTurnResult run_chat_turn(
     const harness::Harness& harness, logger::Session& session, const std::string& input,
     const agent::ToolRegistry* tools, agentloop::ToolSelection* selection,
@@ -96,6 +105,7 @@ ChatTurnResult run_chat_turn(
     agentloop::Reporter& reporter, const std::function<void(const std::string&)>& notice,
     const RagSettings& rag, const std::string& review_note, ChatAttachments* attached,
     ChatRecall* recall, const harness::CancellationToken& cancellation = {},
-    bool summarize_reasoning = false, const std::vector<std::string>& standing = {});
+    bool summarize_reasoning = false, const std::vector<std::string>& standing = {},
+    std::string_view response_schema = {});
 
 }  // namespace apogee::commands

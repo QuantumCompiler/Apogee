@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstddef>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -50,12 +51,23 @@ struct BindOptions {
 /// The largest request body accepted: images arrive as data URIs.
 inline constexpr std::size_t kMaxPayloadBytes = std::size_t{64} * 1024 * 1024;
 
+/// What the listener speaks TLS with (59a): the identity's certificate and
+/// private key, PEM. The key is handed to the TLS library and nowhere else.
+struct TlsMaterial {
+    std::string certificate_pem{};
+    std::string private_key_pem{};
+};
+
 struct ServeOptions {
     BindOptions bind;
     std::chrono::minutes session_ttl{60};
     std::chrono::seconds sweep_interval{60};
-    /// Called once the port is bound, with the actual port.
-    std::function<void(const std::string& host, int port)> on_listening;
+    /// Set, the listener is httplib's TLS server over mbedTLS; unset, plain
+    /// HTTP (a loopback bind under `--tls auto`, or `--tls off`).
+    std::optional<TlsMaterial> tls;
+    /// Called once the port is bound, with the scheme (`http` or `https`)
+    /// and the actual port.
+    std::function<void(std::string_view scheme, const std::string& host, int port)> on_listening;
     /// One line per request, when set.
     std::function<void(std::string_view line)> on_log;
 };

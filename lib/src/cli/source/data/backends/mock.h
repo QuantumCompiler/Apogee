@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -97,13 +98,20 @@ inline constexpr std::chrono::seconds kMockHoldBound{10};
 /// true`, 26r): one with no chat template, so the surfaces offer it no tools.
 [[nodiscard]] bool load_mock_script_base_model(const std::filesystem::path& path);
 
+/// How many calls a script file's mock runs at once (`"parallel": N` at the
+/// top level, 59c): the lane width a server gives it. 1 for a bare list of
+/// turns, an absent key or anything below 1, so every existing script runs
+/// one call at a time.
+[[nodiscard]] std::size_t load_mock_script_parallel(const std::filesystem::path& path);
+
 /// `text` with its placeholders expanded against `request`.
 [[nodiscard]] std::string expand_mock_text(std::string_view text,
                                            const harness::ChatRequest& request);
 
 class MockProvider final : public harness::LLMProvider,
                            public harness::ModelBehaviorReporting,
-                           public harness::ConversationCaching {
+                           public harness::ConversationCaching,
+                           public harness::ConcurrentCalls {
 public:
     struct Options {
         std::string backend_name = "mock";
@@ -133,6 +141,10 @@ public:
         /// so the spend policies are testable end to end with nothing
         /// installed and no network.
         bool metered = false;
+        /// How many calls a server runs on it at once (59c): a stand-in for
+        /// a cloud API, so its lane is a cloud lane this wide, capped by
+        /// `serve --cloud-parallel`. Thread-safe at any width.
+        std::size_t parallel = 1;
     };
 
     explicit MockProvider(Options options);
@@ -155,6 +167,9 @@ public:
         const harness::CancellationToken& cancellation) override;
 
     [[nodiscard]] harness::ModelBehavior model_behavior() const override;
+
+    /// Its own entry's lane, a cloud lane `parallel` wide (59c).
+    [[nodiscard]] harness::Lane lane() const override;
 
     /// Requests seen so far, in order. The other assertion point.
     [[nodiscard]] const std::vector<harness::ChatRequest>& requests() const noexcept {
@@ -196,9 +211,13 @@ private:
     [[nodiscard]] const MockTurn& next_turn();
     [[nodiscard]] harness::ChatResponse build_response(const MockTurn& turn,
                                                        const std::string& text) const;
-    void record(const harness::ChatRequest& request);
+
+    /// What a call takes of the script, under the lock: its request recorded
+    /// and its turn copied, so calls on a wide lane never race (59c).
+    [[nodiscard]] MockTurn take_turn(const harness::ChatRequest& request);
 
     Options options_;
+    std::mutex mutex_;
     std::vector<harness::ChatRequest> requests_;
     std::size_t turn_index_ = 0;
     std::string conversation_id_;

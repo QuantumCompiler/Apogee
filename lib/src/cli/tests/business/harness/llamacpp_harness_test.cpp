@@ -397,3 +397,30 @@ suites:
         CHECK(harness.context_window_for_model("helper") == (active ? 4096 : 32768));
     }
 }
+
+TEST_CASE("two entries on one base share a lane; another base is a lane of its own, and frees",
+          "[harness][lanes][llamacpp]") {
+    // 59c: a local model's lane is its base's, one context at a time.
+    const auto provider = [](const std::string& name, const std::string& path) {
+        auto owned = std::make_unique<FakeLlamaRuntime>();
+        owned->eog_token = -1;
+        owned->script_text = {"answered"};
+        LlamaCppProvider::Options options;
+        options.backend_name = name;
+        options.model = "test-model";
+        options.model_path = path;
+        return std::make_shared<LlamaCppProvider>(std::move(options), std::move(owned));
+    };
+    apogee::harness::Harness harness{apogee::harness::Config{}};
+    auto root = provider("root", "/models/base.gguf");
+    harness.register_provider("root", root);
+    harness.register_provider("helper", provider("helper", "/models/./base.gguf"));
+    harness.register_provider("apart", provider("apart", "/models/other.gguf"));
+    harness.use_default_router();
+    CHECK(harness.lane_for("root").key == harness.lane_for("helper").key);
+    CHECK(harness.lane_for("root").key != harness.lane_for("apart").key);
+    CHECK(harness.lane_for("root").width == 1);
+    CHECK_FALSE(harness.lane_for("root").cloud);
+    // Nothing loaded: nothing to free.
+    CHECK_FALSE(root->release_now());
+}

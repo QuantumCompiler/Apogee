@@ -4,12 +4,14 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <filesystem>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <random>
 #include <string>
 #include <string_view>
@@ -31,6 +33,7 @@
 #include "contracts/errors.h"
 #include "embedstore/store.h"
 #include "harness/harness.h"
+#include "harness/lanes.h"
 #include "httpserver/mux.h"
 #include "logger/session.h"
 #include "support/env_guard.h"
@@ -1782,4 +1785,373 @@ TEST_CASE("a served session keeps a todo: a meta-frame on the stream, saved with
     const apogee::logger::Session saved = apogee::logger::load(id, {}).session;
     CHECK(saved.todo == apogee::harness::TodoList{
                             {.text = "Fix it", .state = apogee::harness::TodoState::Active}});
+}
+
+// ---------------------------------------------------------------------------
+// Many sessions at once (59c)
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/// A gate a provider's call holds at, with a bounded wait so a server that
+/// still serialises fails the case rather than hanging it.
+struct Hold {
+    std::mutex mutex;
+    std::condition_variable changed;
+    int entered = 0;
+    bool released = false;
+
+    void hold() {
+        std::unique_lock<std::mutex> lock{mutex};
+        ++entered;
+        changed.notify_all();
+        changed.wait_for(lock, std::chrono::seconds{10}, [this] { return released; });
+    }
+
+    [[nodiscard]] bool wait_entered(int count) {
+        std::unique_lock<std::mutex> lock{mutex};
+        return changed.wait_for(lock, std::chrono::seconds{3},
+                                [this, count] { return entered >= count; });
+    }
+
+    void release() {
+        const std::lock_guard<std::mutex> lock{mutex};
+        released = true;
+        changed.notify_all();
+    }
+};
+
+/// A mock named `name` whose every call holds at `gate`.
+std::shared_ptr<MockProvider> held_mock(Hold& gate, const std::string& name) {
+    MockProvider::Options options;
+    options.backend_name = name;
+    options.turns = {text_turn("A<{{last_user}}>")};
+    options.on_request = [&gate](const apogee::harness::ChatRequest&) { gate.hold(); };
+    return std::make_shared<MockProvider>(std::move(options));
+}
+
+}  // namespace
+
+TEST_CASE("two requests on two backends run at once; a server without lanes still answers",
+          "[httpserver][lanes][concurrency]") {
+    Hold first;
+    Hold second;
+    Fixture fixture{{text_turn("unused")}, served_default(), false, held_mock(first, "mock")};
+    fixture.harness->register_provider("second", held_mock(second, "second"));
+    fixture.harness->use_default_router();
+    apogee::harness::Lanes lanes;
+    fixture.harness->set_lanes(&lanes);
+
+    HttpResponse a;
+    HttpResponse b;
+    std::thread one{[&] { a = fixture.send(post("/v1/chat/completions", chat_body("one"))); }};
+    std::thread two{[&] {
+        nlohmann::json body = chat_body("two");
+        body["model"] = "second";
+        b = fixture.send(post("/v1/chat/completions", body));
+    }};
+    // Both are inside their model calls at once: no server-wide lock.
+    const bool both = first.wait_entered(1) && second.wait_entered(1);
+    first.release();
+    second.release();
+    one.join();
+    two.join();
+    CHECK(both);
+    CHECK(parsed(a)["choices"][0]["message"]["content"] == "A<one>");
+    CHECK(parsed(b)["choices"][0]["message"]["content"] == "A<two>");
+}
+
+TEST_CASE("two sessions on one lane alternate; one session's requests stay in order",
+          "[httpserver][lanes][concurrency]") {
+    Hold gate;
+    Fixture fixture{{text_turn("unused")}, served_default(), false, held_mock(gate, "mock")};
+    apogee::harness::Lanes lanes;
+    fixture.harness->set_lanes(&lanes);
+
+    HttpResponse a;
+    HttpResponse b;
+    std::thread one{[&] { a = fixture.send(post("/v1/chat/completions", chat_body("one"))); }};
+    REQUIRE(gate.wait_entered(1));
+    std::thread two{[&] { b = fixture.send(post("/v1/chat/completions", chat_body("two"))); }};
+    // The second waits on the lane, never inside the model.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{3};
+    while (lanes.load("mock:mock").waiting == 0 && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds{2});
+    }
+    CHECK(lanes.load("mock:mock").waiting == 1);
+    CHECK(lanes.load("mock:mock").running == 1);
+    gate.release();
+    one.join();
+    two.join();
+    CHECK(parsed(b)["choices"][0]["message"]["content"] == "A<two>");
+    CHECK(lanes.load("mock:mock").running == 0);
+}
+
+TEST_CASE("a lane at its bound is a 503 server_busy in the OpenAI envelope, streamed or not",
+          "[httpserver][lanes][errors]") {
+    Hold gate;
+    Fixture fixture{{text_turn("unused")}, served_default(), false, held_mock(gate, "mock")};
+    apogee::harness::Lanes lanes{apogee::harness::LanesOptions{.queue_limit = 0}};
+    fixture.harness->set_lanes(&lanes);
+
+    std::thread one{[&] { (void)fixture.send(post("/v1/chat/completions", chat_body("one"))); }};
+    REQUIRE(gate.wait_entered(1));
+    for (const bool stream : {false, true}) {
+        nlohmann::json body = chat_body("two");
+        body["stream"] = stream;
+        const HttpResponse busy = fixture.send(post("/v1/chat/completions", body));
+        CHECK(busy.status == 503);
+        const nlohmann::json error = parsed(busy)["error"];
+        CHECK(error["type"] == "server_busy");
+        CHECK(error["message"] == "mock: 0 calls are waiting (the queue limit) -- try again");
+    }
+    const HttpResponse completion =
+        fixture.send(post("/v1/completions", nlohmann::json{{"prompt", "hi"}}));
+    CHECK(completion.status == 503);
+    gate.release();
+    one.join();
+}
+
+TEST_CASE("a waiting streamed request hears queued only with apogee_events",
+          "[httpserver][lanes][events]") {
+    for (const bool events : {true, false}) {
+        Hold gate;
+        Fixture fixture{{text_turn("unused")}, served_default(), false, nullptr};
+        // A held mock under the default's name, and the plain one behind it.
+        fixture.harness->register_provider("mock", held_mock(gate, "mock"));
+        fixture.harness->use_default_router();
+        apogee::harness::Lanes lanes;
+        fixture.harness->set_lanes(&lanes);
+
+        std::thread one{
+            [&] { (void)fixture.send(post("/v1/chat/completions", chat_body("one"))); }};
+        REQUIRE(gate.wait_entered(1));
+        nlohmann::json body = chat_body("two");
+        body["stream"] = true;
+        body["apogee_events"] = events;
+        const HttpResponse reply = fixture.send(post("/v1/chat/completions", body));
+        std::string sse;
+        std::thread two{[&] { sse = collect(reply); }};
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{3};
+        while (lanes.load("mock:mock").waiting == 0 &&
+               std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds{2});
+        }
+        gate.release();
+        one.join();
+        two.join();
+        const Frames parsed_frames = frames(sse);
+        CHECK(content_of(parsed_frames) == "A<two>");
+        const std::vector<nlohmann::json> meta_frames = metas(parsed_frames);
+        if (!events) {
+            // A stock client sees no new frame.
+            CHECK(meta_frames.empty());
+            continue;
+        }
+        std::vector<nlohmann::json> queued;
+        std::size_t first_content = parsed_frames.data.size();
+        for (std::size_t i = 0; i < parsed_frames.data.size(); ++i) {
+            const nlohmann::json& frame = parsed_frames.data[i];
+            if (frame.contains("meta") && frame["meta"]["type"] == "queued") {
+                queued.push_back(frame["meta"]);
+                CHECK(i < first_content);
+            }
+            const nlohmann::json& delta = frame["choices"][0]["delta"];
+            if (first_content == parsed_frames.data.size() && delta.contains("content") &&
+                delta["content"].is_string() && !delta["content"].get<std::string>().empty()) {
+                first_content = i;
+            }
+        }
+        REQUIRE(queued.size() >= 2);
+        CHECK(queued.front()["phase"] == "start");
+        CHECK(queued.front()["position"] == 0);
+        CHECK(queued.front()["name"] == "mock");
+        CHECK(queued.front()["detail"] == "busy");
+        CHECK(queued.back()["phase"] == "done");
+        CHECK(queued.back()["position"] == 0);
+        // Its place and its backend, never another request's.
+        for (const nlohmann::json& meta : queued) {
+            CHECK(meta.dump().find("\"one\"") == std::string::npos);
+            CHECK(meta.size() == 5);  // type, phase, name, detail, position
+        }
+    }
+}
+
+TEST_CASE("model status names what each lane runs and holds waiting", "[httpserver][lanes]") {
+    // The mock reports no load state, so a local entry is stood in for by
+    // asking the harness directly: the new fields ride the status a local
+    // backend reports.
+    Fixture fixture;
+    apogee::harness::Lanes lanes;
+    fixture.harness->set_lanes(&lanes);
+    const std::optional<apogee::harness::LaneLoad> load = fixture.harness->lane_load("mock");
+    REQUIRE(load.has_value());
+    CHECK(load->running == 0);
+    CHECK(load->waiting == 0);
+    CHECK_FALSE(fixture.harness->lane_load("ghost").has_value());
+}
+
+// --- response_format: honored, a no-op, or refused, never ignored (59h) ---------
+
+namespace {
+
+nlohmann::json with_format(nlohmann::json body, const nlohmann::json& format) {
+    body["response_format"] = format;
+    return body;
+}
+
+nlohmann::json person_format() {
+    return nlohmann::json::parse(R"({"type": "json_schema", "json_schema": {"name": "person",
+        "strict": true, "schema": {"type": "object", "properties": {"name": {"type": "string"}},
+        "required": ["name"]}}})");
+}
+
+/// A body without the fields a run mints afresh: what "byte-identical" means
+/// between two requests.
+nlohmann::json without_identity(nlohmann::json body) {
+    body.erase("id");
+    body.erase("created");
+    return body;
+}
+
+}  // namespace
+
+TEST_CASE("response_format json_schema answers the conforming JSON, compact (59h)",
+          "[serve][handler][structured][59h]") {
+    const Fixture fixture{{text_turn("{ \"name\" : \"Ada\" }")}};
+    // The body as a client writes it, its schema's keys in the author's order.
+    HttpRequest request = post("/v1/chat/completions", chat_body("who?"));
+    request.body =
+        R"({"messages": [{"role": "user", "content": "who?"}], "response_format": {"type":
+        "json_schema", "json_schema": {"name": "person", "strict": true, "schema": {"type":
+        "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}}}})";
+    const HttpResponse response = fixture.send(request);
+    REQUIRE(response.status == 200);
+    const nlohmann::json body = parsed(response);
+    CHECK(body.at("choices")[0].at("message").at("content") == R"({"name":"Ada"})");
+    // The schema reached the backend: natively, as its author wrote it...
+    const apogee::harness::ChatRequest& sent = fixture.provider->requests().front();
+    CHECK(sent.transient.response_schema ==
+          R"({"type":"object","properties":{"name":{"type":"string"}},"required":["name"]})");
+    // ...and in words, for a backend with no native mode.
+    bool instructed = false;
+    for (const ChatMessage& message : sent.messages) {
+        instructed =
+            instructed || (message.role == Role::System &&
+                           message.content.plain_text().find("OUTPUT FORMAT") != std::string::npos);
+    }
+    CHECK(instructed);
+}
+
+TEST_CASE("response_format json_object holds the answer to an object (59h)",
+          "[serve][handler][structured][59h]") {
+    const Fixture fixture{{text_turn("Here: {\"ok\": true} -- done.")}};
+    const HttpResponse response = fixture.send(
+        post("/v1/chat/completions", with_format(chat_body("go"), {{"type", "json_object"}})));
+    REQUIRE(response.status == 200);
+    CHECK(parsed(response).at("choices")[0].at("message").at("content") == R"({"ok":true})");
+    CHECK(fixture.provider->requests().front().transient.response_schema == R"({"type":"object"})");
+}
+
+TEST_CASE("response_format text, or none, answers byte for byte as before (59h)",
+          "[serve][handler][structured][59h]") {
+    const Fixture plain{{text_turn("prose answer")}};
+    const Fixture texted{{text_turn("prose answer")}};
+    const HttpResponse before = plain.send(post("/v1/chat/completions", chat_body("hi")));
+    const HttpResponse after =
+        texted.send(post("/v1/chat/completions", with_format(chat_body("hi"), {{"type", "text"}})));
+    REQUIRE(before.status == 200);
+    REQUIRE(after.status == 200);
+    CHECK(without_identity(parsed(before)) == without_identity(parsed(after)));
+    CHECK(before.headers == after.headers);
+    CHECK(texted.provider->requests().front().transient.response_schema.empty());
+    CHECK(plain.provider->requests().front().messages.size() ==
+          texted.provider->requests().front().messages.size());
+}
+
+TEST_CASE("response_format conforming after one correction, and a 502 after two misses (59h)",
+          "[serve][handler][structured][59h]") {
+    SECTION("corrected") {
+        const Fixture fixture{{text_turn("Ada, I think."), text_turn(R"({"name": "Ada"})")}};
+        const HttpResponse response = fixture.send(
+            post("/v1/chat/completions", with_format(chat_body("who?"), person_format())));
+        REQUIRE(response.status == 200);
+        CHECK(parsed(response).at("choices")[0].at("message").at("content") == R"({"name":"Ada"})");
+        CHECK(fixture.provider->requests().size() == 2);
+    }
+    SECTION("never conforming") {
+        const Fixture fixture{{text_turn("Ada, I think."), text_turn("Still Ada.")}};
+        const HttpResponse response = fixture.send(
+            post("/v1/chat/completions", with_format(chat_body("who?"), person_format())));
+        CHECK(response.status == 502);
+        const nlohmann::json error = parsed(response).at("error");
+        CHECK(error.at("type") == "backend_error");
+        CHECK(error.at("message").get<std::string>().find("does not conform") != std::string::npos);
+        CHECK(error.at("apogee_errors") ==
+              nlohmann::json::array({"/: the answer is not a JSON object"}));
+        CHECK(error.at("apogee_raw") == "Still Ada.");
+    }
+}
+
+TEST_CASE("a response_format the door cannot honor is a 400 that says why (59h)",
+          "[serve][handler][structured][59h]") {
+    const Fixture fixture;
+    const auto refused = [&fixture](const nlohmann::json& format) {
+        const HttpResponse response =
+            fixture.send(post("/v1/chat/completions", with_format(chat_body("hi"), format)));
+        CHECK(response.status == 400);
+        return parsed(response).at("error").at("message").get<std::string>();
+    };
+    const std::string unknown = refused({{"type", "nonsense"}});
+    CHECK(unknown.find("json_schema") != std::string::npos);
+    CHECK(unknown.find("json_object") != std::string::npos);
+    CHECK(refused(nlohmann::json::parse(R"({"type": "json_schema", "json_schema": {"name": "x",
+        "schema": {"type": 7}}})"))
+              .find("not a valid JSON Schema") != std::string::npos);
+    CHECK(refused(nlohmann::json::parse(R"({"type": "json_schema", "json_schema": {"name": "x"}})"))
+              .find("json_schema.schema") != std::string::npos);
+    CHECK_FALSE(refused("json").empty());
+    CHECK_FALSE(refused(nlohmann::json::object()).empty());
+    // Nothing was asked of the model.
+    CHECK(fixture.provider->requests().empty());
+
+    // The legacy completions door has no response_format to honor.
+    nlohmann::json legacy{{"prompt", "hi"}, {"response_format", {{"type", "json_object"}}}};
+    const HttpResponse completions = fixture.send(post("/v1/completions", legacy));
+    CHECK(completions.status == 400);
+    CHECK(parsed(completions)
+              .at("error")
+              .at("message")
+              .get<std::string>()
+              .find("/v1/chat/completions") != std::string::npos);
+    CHECK(fixture.provider->requests().empty());
+}
+
+TEST_CASE("a streamed response_format holds the answer until its verdict (59h)",
+          "[serve][handler][structured][59h]") {
+    SECTION("corrected: no chunk carries the discarded attempt") {
+        const Fixture fixture{{text_turn("Ada, I think."), text_turn(R"({"name": "Ada"})")}};
+        nlohmann::json body = with_format(chat_body("who?"), person_format());
+        body["stream"] = true;
+        const std::string sse = collect(fixture.send(post("/v1/chat/completions", body)));
+        CHECK(sse.find("I think") == std::string::npos);
+        const Frames parsed_frames = frames(sse);
+        CHECK(parsed_frames.done);
+        CHECK(content_of(parsed_frames) == R"({"name":"Ada"})");
+        CHECK(parsed_frames.data.back().at("choices")[0].at("finish_reason") == "stop");
+    }
+    SECTION("never conforming: the error frame, and no attempt's text") {
+        const Fixture fixture{{text_turn("Ada, I think."), text_turn("Still Ada.")}};
+        nlohmann::json body = with_format(chat_body("who?"), person_format());
+        body["stream"] = true;
+        const std::string sse = collect(fixture.send(post("/v1/chat/completions", body)));
+        CHECK(sse.find("I think") == std::string::npos);
+        const Frames parsed_frames = frames(sse);
+        CHECK(content_of(parsed_frames).empty());
+        REQUIRE_FALSE(parsed_frames.data.empty());
+        const nlohmann::json& last = parsed_frames.data.back();
+        REQUIRE(last.contains("error"));
+        CHECK(last.at("error").at("type") == "backend_error");
+        CHECK(last.at("error").at("apogee_raw") == "Still Ada.");
+    }
 }

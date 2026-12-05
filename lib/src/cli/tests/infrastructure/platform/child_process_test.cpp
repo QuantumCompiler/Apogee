@@ -357,3 +357,84 @@ TEST_CASE("a child starts in the folder it is given, and where this process stan
 
     std::filesystem::remove_all(folder, code);
 }
+
+TEST_CASE("a child's channel is a pipe pair of its own on 3 and 4, named by its variable",
+          "[platform][child][channel]") {
+    // 59c: the model channel between serve and a session child.
+#if defined(_WIN32)
+    std::string error;
+    CHECK(apogee::platform::open_inherited_channel("APOGEE_TEST_CHANNEL", error) == nullptr);
+    CHECK_FALSE(error.empty());
+#else
+    if (!apogee::platform::supports_child_processes()) {
+        SUCCEED("no child-process support on this platform");
+        return;
+    }
+    ChildCommand command;
+    command.program = "sh";
+    command.arguments = {"-c",
+                         "echo \"$APOGEE_TEST_CHANNEL\"; read line <&3; "
+                         "echo \"got:$line\" >&4; [ -e /dev/fd/5 ] || echo nothing-else"};
+    command.channel_variable = "APOGEE_TEST_CHANNEL";
+    std::string error;
+    auto child = apogee::platform::start_child(command, error);
+    INFO(error);
+    REQUIRE(child != nullptr);
+    REQUIRE(child->write_channel("hello\n"));
+    std::string answer;
+    std::string chunk;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{3};
+    while (answer.find('\n') == std::string::npos && std::chrono::steady_clock::now() < deadline) {
+        if (child->read_channel(chunk, std::chrono::milliseconds{50}) == ReadStatus::Data) {
+            answer += chunk;
+        }
+    }
+    CHECK(answer == "got:hello\n");
+    child->close_stdin();
+    CHECK(drain(*child, std::chrono::seconds{3}) == "3,4\nnothing-else\n");
+    // A child started without one has none.
+    ChildCommand plain;
+    plain.program = "true";
+    auto bare = apogee::platform::start_child(plain, error);
+    REQUIRE(bare != nullptr);
+    CHECK_FALSE(bare->write_channel("x"));
+#endif
+}
+
+TEST_CASE("an inherited channel opens from its variable, close-on-exec, and refuses a bad one",
+          "[platform][child][channel]") {
+#if defined(_WIN32)
+    SUCCEED("no channel on Windows yet");
+#else
+    std::array<int, 2> down{-1, -1};
+    std::array<int, 2> up{-1, -1};
+    REQUIRE(::pipe(down.data()) == 0);
+    REQUIRE(::pipe(up.data()) == 0);
+    {
+        const apogee::testing::EnvGuard guard{
+            "APOGEE_TEST_CHANNEL", std::to_string(down[0]) + "," + std::to_string(up[1])};
+        std::string error;
+        auto channel = apogee::platform::open_inherited_channel("APOGEE_TEST_CHANNEL", error);
+        INFO(error);
+        REQUIRE(channel != nullptr);
+        CHECK((::fcntl(down[0], F_GETFD) & FD_CLOEXEC) != 0);
+        CHECK((::fcntl(up[1], F_GETFD) & FD_CLOEXEC) != 0);
+        REQUIRE(::write(down[1], "ping", 4) == 4);
+        std::string got;
+        CHECK(channel->read(got, std::chrono::seconds{1}) == ReadStatus::Data);
+        CHECK(got == "ping");
+        CHECK(channel->write("pong"));
+        std::array<char, 8> buffer{};
+        CHECK(::read(up[0], buffer.data(), buffer.size()) == 4);
+        channel->close();
+    }
+    ::close(down[1]);
+    ::close(up[0]);
+    for (const std::string bad : {"", "7", "x,y", "900,901"}) {
+        const apogee::testing::EnvGuard guard{"APOGEE_TEST_CHANNEL", bad};
+        std::string error;
+        CHECK(apogee::platform::open_inherited_channel("APOGEE_TEST_CHANNEL", error) == nullptr);
+        CHECK_FALSE(error.empty());
+    }
+#endif
+}

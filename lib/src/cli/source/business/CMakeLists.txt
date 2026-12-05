@@ -13,6 +13,10 @@ apogee_add_module(harness
     harness/context_windows.cpp
     harness/harness.h
     harness/harness.cpp
+    harness/lanes.h
+    harness/lanes.cpp
+    harness/admission.h
+    harness/admission.cpp
 )
 
 apogee_add_module(agent
@@ -283,6 +287,8 @@ apogee_add_module(tasks
     tasks/task.cpp
     tasks/ledger.h
     tasks/ledger.cpp
+    tasks/event_log.h
+    tasks/event_log.cpp
     tasks/policy.h
     tasks/policy.cpp
     tasks/unattended.h
@@ -296,6 +302,14 @@ apogee_add_module(tasks
 )
 target_link_libraries(apogee_business_tasks PUBLIC nlohmann_json::nlohmann_json
                       PRIVATE yaml-cpp::yaml-cpp)
+
+# An app's scope (59f): the one narrowing every door of `serve` asks --
+# the config an app sees, the tools it is offered, the commands and tasks it
+# may start -- over the registry row's plain data.
+apogee_add_module(scope
+    scope/scope.h
+    scope/scope.cpp
+)
 
 # Symphonies (27q): a definition's sources and its validation, the stage
 # walk over the one member call, and the view every surface renders -- a
@@ -357,6 +371,8 @@ apogee_add_module(scaffold
     scaffold/mcp_server.cpp
     scaffold/agent.h
     scaffold/agent.cpp
+    scaffold/path_fit.h
+    scaffold/path_fit.cpp
     scaffold/symphony.h
     scaffold/symphony.cpp
 )

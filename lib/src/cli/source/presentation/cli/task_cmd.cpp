@@ -13,6 +13,7 @@
 #include <optional>
 #include <sstream>
 #include <stdexcept>
+#include <streambuf>
 #include <string>
 #include <utility>
 #include <vector>
@@ -22,6 +23,7 @@
 #include "ansi/ansi.h"
 #include "ansi/inert.h"
 #include "backends/factory.h"
+#include "cli/app_view.h"
 #include "cli/chat_history.h"
 #include "cli/chat_recall.h"
 #include "cli/chat_turn.h"
@@ -37,7 +39,10 @@
 #include "contracts/suggested_command.h"
 #include "contracts/utf8.h"
 #include "harness/harness.h"
+#include "harness/lanes.h"
 #include "harness/roles.h"
+#include "httpserver/handler.h"
+#include "httpserver/machine_sessions.h"
 #include "logger/operational.h"
 #include "logger/session.h"
 #include "machine/json_reporter.h"
@@ -45,6 +50,8 @@
 #include "modelstore/footprint.h"
 #include "operations/suites.h"
 #include "platform/platform.h"
+#include "scope/scope.h"
+#include "tasks/event_log.h"
 #include "tasks/ledger.h"
 #include "tasks/policy.h"
 #include "tasks/recipe.h"
@@ -68,10 +75,191 @@ namespace fs = std::filesystem;
     return harness::render({.verbs = {"task", std::string{verb}}, .parts = {harness::operand(id)}});
 }
 
+/// Where this thread's run says its diagnostics: stderr, or the stream a
+/// served task (59e) hands in -- `serve`'s stderr is its daemon log, and a
+/// device is told a refusal in the words the command would say.
+thread_local std::ostream* t_diagnostics = nullptr;
+
+[[nodiscard]] std::ostream& diag() {
+    return t_diagnostics != nullptr ? *t_diagnostics : std::cerr;
+}
+
+/// Points this thread's diagnostics at `stream` while it lives.
+class DiagnosticsScope {
+public:
+    explicit DiagnosticsScope(std::ostream* stream) : previous_{t_diagnostics} {
+        if (stream != nullptr) {
+            t_diagnostics = stream;
+        }
+    }
+
+    ~DiagnosticsScope() {
+        t_diagnostics = previous_;
+    }
+
+    DiagnosticsScope(const DiagnosticsScope&) = delete;
+    DiagnosticsScope& operator=(const DiagnosticsScope&) = delete;
+    DiagnosticsScope(DiagnosticsScope&&) = delete;
+    DiagnosticsScope& operator=(DiagnosticsScope&&) = delete;
+
+private:
+    std::ostream* previous_;
+};
+
 [[noreturn]] void fail_user(const std::string& message) {
-    std::cerr << "apogee task: " << message << "\n";
+    diag() << "apogee task: " << message << "\n";
     throw CLI::RuntimeError(kUserError);
 }
+
+/// The event log's writer as a stream (59e): every byte forwarded to
+/// `forward` (stdout, in machine mode; nothing, in text mode) as it comes,
+/// and each whole line appended to the log -- so the log equals the stream,
+/// line for line, and the stream is byte for byte what it was.
+class LogTeeBuf final : public std::streambuf {
+public:
+    LogTeeBuf(tasks::EventLogWriter& log, std::ostream* forward) : log_{log}, forward_{forward} {}
+
+protected:
+    int_type overflow(int_type c) override {
+        if (traits_type::eq_int_type(c, traits_type::eof())) {
+            return traits_type::not_eof(c);
+        }
+        const char byte = traits_type::to_char_type(c);
+        (void)xsputn(&byte, 1);
+        return c;
+    }
+
+    std::streamsize xsputn(const char* data, std::streamsize count) override {
+        if (forward_ != nullptr) {
+            forward_->write(data, count);
+        }
+        for (std::streamsize i = 0; i < count; ++i) {
+            const char byte = data[i];
+            if (byte == '\n') {
+                (void)log_.append(pending_);
+                pending_.clear();
+            } else {
+                pending_ += byte;
+            }
+        }
+        return count;
+    }
+
+    int sync() override {
+        if (forward_ != nullptr) {
+            forward_->flush();
+        }
+        return 0;
+    }
+
+private:
+    tasks::EventLogWriter& log_;
+    std::ostream* forward_;
+    std::string pending_;
+};
+
+/// One turn's events to two reporters (59e): the person's rendering and the
+/// event log's, in text mode, so a run at a terminal keeps the stream a
+/// `task attach` follows, exactly as `--output-format stream-json` prints it.
+class FanOutReporter final : public agentloop::Reporter {
+public:
+    FanOutReporter(agentloop::Reporter& first, agentloop::Reporter& second)
+        : first_{first}, second_{second} {}
+
+    void on_thinking() override {
+        first_.on_thinking();
+        second_.on_thinking();
+    }
+
+    void on_thinking_budget_reached() override {
+        first_.on_thinking_budget_reached();
+        second_.on_thinking_budget_reached();
+    }
+
+    void on_thinking_token(std::string_view text) override {
+        first_.on_thinking_token(text);
+        second_.on_thinking_token(text);
+    }
+
+    void on_thinking_summary(std::string_view line) override {
+        first_.on_thinking_summary(line);
+        second_.on_thinking_summary(line);
+    }
+
+    void on_thinking_raw(std::string_view why) override {
+        first_.on_thinking_raw(why);
+        second_.on_thinking_raw(why);
+    }
+
+    void on_tool_status(std::string_view text) override {
+        first_.on_tool_status(text);
+        second_.on_tool_status(text);
+    }
+
+    void on_tool_call(const agent::ToolCallReport& report) override {
+        first_.on_tool_call(report);
+        second_.on_tool_call(report);
+    }
+
+    void on_notice(std::string_view text) override {
+        first_.on_notice(text);
+        second_.on_notice(text);
+    }
+
+    void on_queued(const harness::StatusEvent& event) override {
+        first_.on_queued(event);
+        second_.on_queued(event);
+    }
+
+    void on_progress(std::string_view text) override {
+        first_.on_progress(text);
+        second_.on_progress(text);
+    }
+
+    void on_side_call(const agentloop::SideCall& call) override {
+        first_.on_side_call(call);
+        second_.on_side_call(call);
+    }
+
+    void on_recall(const std::vector<agentloop::RecalledChat>& chats, int decisions) override {
+        first_.on_recall(chats, decisions);
+        second_.on_recall(chats, decisions);
+    }
+
+    void on_sources(const std::vector<harness::ExcerptSource>& sources) override {
+        first_.on_sources(sources);
+        second_.on_sources(sources);
+    }
+
+    void on_todo(const harness::TodoList& todo) override {
+        first_.on_todo(todo);
+        second_.on_todo(todo);
+    }
+
+    void on_clear_status() override {
+        first_.on_clear_status();
+        second_.on_clear_status();
+    }
+
+    void on_answer_start() override {
+        first_.on_answer_start();
+        second_.on_answer_start();
+    }
+
+    void on_answer_token(std::string_view text) override {
+        first_.on_answer_token(text);
+        second_.on_answer_token(text);
+    }
+
+    void on_answer_end() override {
+        first_.on_answer_end();
+        second_.on_answer_end();
+    }
+
+private:
+    agentloop::Reporter& first_;
+    agentloop::Reporter& second_;
+};
 
 struct TaskFlags {
     std::string goal;
@@ -104,6 +292,8 @@ struct TaskFlags {
     /// `run --recipe` (40c): the recipe the goal and checks expand from --
     /// the ledger's provenance once expanded. `recipes show`'s name too.
     std::string recipe;
+    /// `attach --after` (59e): the last seq the reader holds.
+    std::int64_t after = 0;
     /// `--input`: the recipe's `{{input}}`; unset when not given.
     std::optional<std::string> input;
     /// `--rounds`, so a recipe's own budget yields only to a typed one.
@@ -353,14 +543,32 @@ void print_status(std::ostream& out, const tasks::Task& task, const tasks::TaskV
 
 /// The task a command names, or the running one, or the newest one; the
 /// reason there is none thrown in the command's words (37e).
+/// Whether `task` is one `starter` may reach (59f): every task for the
+/// person (empty), else those it started.
+[[nodiscard]] bool reachable(const tasks::Task& task, std::string_view starter) {
+    return starter.empty() || task.policy.started_by == starter;
+}
+
+/// The task `id` names -- or, unnamed, the running one or the newest -- among
+/// those `starter` may reach (59f; unset, this process's own: the app its
+/// `--scope-file` names, else the person). Another's is said as a task that
+/// is not there.
 [[nodiscard]] tasks::Task find_task(const fs::path& root, const std::string& id,
-                                    bool prefer_running) {
+                                    bool prefer_running,
+                                    const std::optional<std::string>& starter = std::nullopt) {
+    const std::string who = starter.value_or(task_starter());
     std::string chosen = id;
     if (chosen.empty() && prefer_running) {
         chosen = tasks::running_task(root).value_or(std::string{});
+        std::string error;
+        if (const std::optional<tasks::Task> running = tasks::load_task(root, chosen, error);
+            !chosen.empty() && (!running.has_value() || !reachable(*running, who))) {
+            chosen.clear();
+        }
     }
     if (chosen.empty()) {
-        const std::vector<tasks::Task> all = tasks::list_tasks(root);
+        std::vector<tasks::Task> all = tasks::list_tasks(root);
+        std::erase_if(all, [&](const tasks::Task& task) { return !reachable(task, who); });
         if (all.empty()) {
             throw std::runtime_error{"no tasks yet -- '" + harness::printed_program() +
                                      " task run \"<goal>\"' starts one"};
@@ -371,6 +579,9 @@ void print_status(std::ostream& out, const tasks::Task& task, const tasks::TaskV
     std::optional<tasks::Task> task = tasks::load_task(root, chosen, error);
     if (!task.has_value()) {
         throw std::runtime_error{error};
+    }
+    if (!reachable(*task, who)) {
+        throw std::runtime_error{"no task '" + chosen + "'"};
     }
     return std::move(*task);
 }
@@ -497,6 +708,16 @@ void print_status(std::ostream& out, const tasks::Task& task, const tasks::TaskV
 /// What a run or a resume needs to know, beyond the flags.
 struct Drive {
     std::optional<tasks::Task> existing;
+    /// The folder the task works in; empty, the working folder (59e).
+    fs::path folder{};
+    /// A served task's server (59e), or null.
+    const ServedTaskServer* server = nullptr;
+    /// The run's cancellation in place of Ctrl-C's (59e).
+    std::optional<harness::CancellationToken> stop{};
+    /// Told the task's id once the run begins (59e).
+    std::function<void(const std::string&)> on_started{};
+    /// A paired app's grant for a served task (59f).
+    std::optional<httpserver::ScopeGrant> grant{};
 };
 
 /// From the lock to the run (57u): a refusal in between -- a grant, a
@@ -545,15 +766,25 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
 
     harness::Config config;
     fs::path config_path;
-    try {
-        config_path = harness::resolve_config_path(context.config_path);
-        config = harness::load_config(config_path);
-    } catch (const harness::ConfigError& e) {
-        fail_user(e.what());
+    if (what.server != nullptr) {
+        // A served task (59e) runs on the config the server runs on, as
+        // every other caller of its Harness does -- an app's narrowed to
+        // its scope (59f), recall off with it.
+        config = what.grant.has_value()
+                     ? scope::narrow_config(*what.server->config, what.grant->scope)
+                     : *what.server->config;
+        config_path = what.server->config_path;
+    } else {
+        try {
+            config_path = harness::resolve_config_path(context.config_path);
+            config = harness::load_config(config_path);
+        } catch (const harness::ConfigError& e) {
+            fail_user(e.what());
+        }
     }
 
     // --- the task: a new one, or the one named -----------------------------
-    const fs::path here = working_folder();
+    const fs::path here = what.folder.empty() ? working_folder() : real_folder(what.folder);
     std::string task_id;
     // One reading of the clock names a new task and dates it: `list_tasks`
     // orders a second's tasks by their ids.
@@ -584,6 +815,8 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
             }
         }
         policy = policy_from_flags(flags);
+        // Who started it (59f): an app's own, which it alone reaches.
+        policy.started_by = what.grant.has_value() ? "app:" + what.grant->app : task_starter();
         task_id = tasks::new_task_id(root, minted);
     }
     // The agent whose policy the task runs under, read as the config has it
@@ -624,7 +857,7 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
             logger::LoadedSession loaded_session = logger::load(task.session_id, known);
             session = std::move(loaded_session.session);
             for (const logger::ResumeWarning& warning : loaded_session.warnings) {
-                std::cerr << "[resume] " << warning.message << "\n";
+                diag() << "[resume] " << warning.message << "\n";
                 if (warning.kind == logger::WarningKind::BackendMissing) {
                     session.backend.clear();
                 }
@@ -663,10 +896,19 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
     }
 
     // --- the session's providers, as `chat` builds them ------------------------
-    harness::Harness harness{config};
+    // A served task (59e) runs on the server's own Harness and providers:
+    // its model calls are one more caller on the server's lanes, and a local
+    // model the server holds is never loaded a second time.
     backends::BuildOptions build_options;
     build_options.config_path = config_path;
-    const backends::BuildResult built = backends::build_providers(harness, build_options);
+    std::optional<harness::Harness> own_harness;
+    std::optional<backends::BuildResult> own_built;
+    if (what.server == nullptr) {
+        own_harness.emplace(config);
+        own_built.emplace(backends::build_providers(*own_harness, build_options));
+    }
+    harness::Harness& harness = what.server != nullptr ? *what.server->harness : *own_harness;
+    const backends::BuildResult& built = what.server != nullptr ? *what.server->built : *own_built;
     // The backend a task names answers it under its own name or not at all
     // (M29), as chat's opening holds it: `-m` on a new task, and on a resume
     // the backend its conversation was left on. One that did not start, or a
@@ -686,7 +928,7 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
         fail_user(message);
     }
 
-    TerminalWriter status_writer{std::cerr};
+    TerminalWriter status_writer{diag()};
     CliReporter::Options reporter_options;
     reporter_options.answer_stream = &std::cout;
     reporter_options.decorate = decorate;
@@ -737,6 +979,14 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
         }
     }
     if (chosen_suite.has_value() && *chosen_suite != config.models.default_suite) {
+        if (what.server != nullptr) {
+            // Switching suites rebuilds providers: on the server's Harness
+            // that would move every other caller's models under them.
+            fail_user("a task on the server runs under the server's suite (" +
+                      (config.models.default_suite.empty() ? std::string{"none"}
+                                                           : config.models.default_suite) +
+                      ") -- '" + *chosen_suite + "' is not the one it serves");
+        }
         for (const std::string& line :
              activate_suite(harness, config, *chosen_suite, build_options)) {
             reporter.status().print_line(style.tag(ansi::Role::Warning) + " " + line);
@@ -766,6 +1016,15 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
                                 config, harness::RoleRequest{.role = harness::ModelRole::Chat,
                                                              .entry_backend = session.backend})
                           : task_chat_backend(config, flags.model, flags.suite);
+    if (what.server != nullptr) {
+        // As `serve` serves no vendor-CLI backend over HTTP: one runs on the
+        // person's own subscription, at the terminal.
+        if (const harness::BackendConfig* entry = config.find_backend(session.backend);
+            entry != nullptr && httpserver::is_vendor_cli(entry->type)) {
+            fail_user("a task on the server never runs on " + session.backend +
+                      ": a vendor-CLI backend runs on a personal subscription and is not served");
+        }
+    }
     harness.resume_conversation(session.backend, session.chat_id);
     int saved_compactions = session.compactions;
 
@@ -806,8 +1065,15 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
             .mcp_server_log = flags.verbose ? mcp::StderrTail::Sink{[](std::string_view bytes) {
                 std::cerr << bytes << std::flush;
             }}
-                                            : mcp::StderrTail::Sink{}};
+                                            : mcp::StderrTail::Sink{},
+            // A served task's tools act in its folder (59e), as a network
+            // session's child does in its own.
+            .working_directory = what.server != nullptr ? here : fs::path{}};
         agent::ToolRegistry assembled = make_native_tools(tool_options);
+        if (what.grant.has_value()) {
+            // An app's served task (59f): its classes alone.
+            assembled = scope::narrow_tools(assembled, what.grant->scope);
+        }
         // A fixed pin that leaves out `mcp` dials nothing: its tools would
         // be pinned away unoffered.
         const bool dials = pin_keeps_mcp(config, session.backend);
@@ -834,6 +1100,9 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
         }
         if (dials) {
             connect_mcp_tools(assembled, tool_options);
+            if (what.grant.has_value()) {
+                assembled = scope::narrow_tools(assembled, what.grant->scope);
+            }
         }
         available = pin_toolset(assembled, config, session.backend);
     }
@@ -853,6 +1122,13 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
         config, available, task.policy, agent_entry.has_value() ? &*agent_entry : nullptr, person);
     if (!composed.refusal.empty()) {
         refuse_grants(composed.refusal);
+    }
+    if (what.grant.has_value()) {
+        // A granted class is a standing grant; the config's deny still wins.
+        composed.gate.permission =
+            scope::scoped_permission(std::move(composed.gate.permission), what.grant->scope);
+        composed.standing =
+            scope::scoped_permission(std::move(composed.standing), what.grant->scope);
     }
     agent::ToolRegistry registry = std::move(composed.tools);
     agent::ToolRegistry observed;
@@ -924,17 +1200,44 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
 
     const RagSettings rag{
         .flag_given = false, .flag_value = {}, .limit = 4, .config_path = config_path};
+    // The task's event log (59e): the machine-mode stream, kept beside the
+    // ledger by the lock's holder alone, line for line -- in machine mode
+    // what stdout carries, unchanged; in text mode the same stream, kept for
+    // a `task attach` beside the person's rendering. A log that cannot be
+    // opened is said and the run goes on without it.
+    std::optional<tasks::EventLogWriter> event_log;
+    {
+        std::string log_error;
+        event_log = tasks::EventLogWriter::open(root, task.id, log_error);
+        if (!event_log.has_value()) {
+            diag() << "apogee task: the event log is not kept: " << log_error << "\n";
+        }
+    }
+    std::unique_ptr<LogTeeBuf> log_buf;
+    std::unique_ptr<std::ostream> log_stream;
+    if (event_log.has_value()) {
+        log_buf = std::make_unique<LogTeeBuf>(*event_log, machine_mode ? &events : nullptr);
+        log_stream = std::make_unique<std::ostream>(log_buf.get());
+    }
+    std::ostream* const stream_out =
+        log_stream != nullptr ? log_stream.get() : (machine_mode ? &events : nullptr);
     // The task's events and the turns' events on stdout, in machine mode; a
-    // person's rendering otherwise.
+    // person's rendering otherwise, the stream then going to the log alone.
     const std::unique_ptr<JsonReporter> machine_reporter =
-        machine_mode ? std::make_unique<JsonReporter>(events) : nullptr;
-    agentloop::Reporter& turn_reporter =
-        machine_mode ? static_cast<agentloop::Reporter&>(*machine_reporter) : reporter;
+        stream_out != nullptr ? std::make_unique<JsonReporter>(*stream_out) : nullptr;
+    std::unique_ptr<FanOutReporter> fan_out;
+    if (!machine_mode && machine_reporter != nullptr) {
+        fan_out = std::make_unique<FanOutReporter>(reporter, *machine_reporter);
+    }
+    agentloop::Reporter& turn_reporter = machine_mode
+                                             ? static_cast<agentloop::Reporter&>(*machine_reporter)
+                                         : fan_out ? static_cast<agentloop::Reporter&>(*fan_out)
+                                                   : static_cast<agentloop::Reporter&>(reporter);
     const auto notice = [&reporter, &style, machine_mode](const std::string& message) {
         if (machine_mode) {
             // stdout carries only protocol events, so a diagnostic goes to
             // stderr -- machine mode's rule, as `chat`'s.
-            std::cerr << "apogee: " << message << "\n";
+            diag() << "apogee: " << message << "\n";
             return;
         }
         reporter.keep_line(style.tag(ansi::Role::Warning) + " " + message);
@@ -973,7 +1276,7 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
         result.denied = recorder.take_denials();
         result.allowed = recorder.take_allowed();
         result.answered = recorder.take_answered();
-        if (machine_mode) {
+        if (machine_reporter != nullptr) {
             // The turn ends as a machine-mode turn ends: its `result`, or the
             // machine-readable half of why it did not finish.
             if (result.completed) {
@@ -1007,7 +1310,7 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
         return result;
     };
 
-    if (machine_mode) {
+    if (machine_reporter != nullptr) {
         // Once, first -- the protocol's rule -- then the task's lifecycle.
         // A task reads nothing from its driver, so it accepts no line and
         // nobody is asked over the protocol (28d). It names the chat it
@@ -1021,7 +1324,7 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
     // machine mode's view of the run.
     std::function<void(const tasks::Task&, std::size_t)> on_transition;
     std::function<void(const tasks::Task&, int, const tasks::Permit&)> on_grant;
-    if (machine_mode) {
+    if (machine_reporter != nullptr) {
         on_transition = [&machine_reporter, &root](const tasks::Task& written, std::size_t index) {
             machine_reporter->emit_task_transition(written, index, tasks::lock_holder(root));
         };
@@ -1031,8 +1334,16 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
         };
     }
 
-    const InterruptScope interrupt;
+    // Ctrl-C, at a terminal; a served task's own stop (59e), which must
+    // never take the server's signals.
+    std::optional<InterruptScope> interrupt;
+    if (!what.stop.has_value()) {
+        interrupt.emplace();
+    }
     starting.started();
+    if (what.on_started) {
+        what.on_started(task.id);
+    }
     const tasks::RunOutcome outcome = tasks::run_task(
         tasks::RunRequest{.root = root,
                           .task = task,
@@ -1044,7 +1355,7 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
                                   // question: a line, before it is styled (57p).
                                   reporter.status().print_line(style.dim(ansi::inert_line(line)));
                               },
-                          .interrupt = InterruptScope::token(),
+                          .interrupt = what.stop.has_value() ? *what.stop : InterruptScope::token(),
                           .poll = std::chrono::milliseconds{200},
                           .on_transition = on_transition,
                           .on_grant = on_grant});
@@ -1061,7 +1372,7 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
     lock->release();
 
     if (!outcome.error.empty()) {
-        if (machine_mode) {
+        if (machine_reporter != nullptr) {
             machine_reporter->emit_error(outcome.error);
         }
         fail_user(outcome.error);
@@ -1069,7 +1380,7 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
     const tasks::Task& ended = outcome.task;
     // The outcome, for a person; in machine mode `task_finished` says it on
     // stdout, and this goes to stderr with the other diagnostics.
-    std::ostream& told = machine_mode ? std::cerr : std::cout;
+    std::ostream& told = machine_mode ? diag() : std::cout;
     told << "task " << ended.id << " " << ended.status << " -- " << ended.reason << "\n"
          << "  conversation: " << ended.session_id << "\n";
     if (ended.status != tasks::kDone) {
@@ -1212,6 +1523,93 @@ void add_read_format(CLI::App* command, const std::shared_ptr<TaskFlags>& flags)
         ->type_name(words_value(read_format_names()));
 }
 
+/// `task run`'s flags, bound to `flags`: the verb's table, which a served
+/// task's words (59e) are read by too.
+void add_run_options(CLI::App* command, const std::shared_ptr<TaskFlags>& flags) {
+    command->add_option("goal", flags->goal, "What the task is to achieve (or --recipe)");
+    command
+        ->add_option("--recipe", flags->recipe,
+                     "Run a recipe: its goal, checks and tools, and its suggested grants asked "
+                     "for at the terminal, never assumed ('task recipes' lists them)")
+        ->type_name(kRecipeValue);
+    command
+        ->add_option_function<std::string>(
+            "--input", [flags](const std::string& value) { flags->input = value; },
+            "The recipe's input, read into its goal where it says {{input}}")
+        ->type_name("TEXT");
+    command
+        ->add_option("--require", flags->require,
+                     "Text the answer must contain for the task to be done (repeatable)")
+        ->expected(1)
+        ->allow_extra_args(false)
+        ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
+    command
+        ->add_option("--require-file", flags->require_files,
+                     "A file that must exist, not empty, for the task to be done (repeatable)")
+        ->type_name(kPathValue)
+        ->expected(1)
+        ->allow_extra_args(false)
+        ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
+    flags->rounds_option =
+        command
+            ->add_option("--rounds", flags->rounds,
+                         "The round budget: at most this many rounds after the plan (default " +
+                             std::to_string(tasks::kDefaultRounds) + ", at most " +
+                             std::to_string(tasks::kMaxRounds) + ")")
+            ->check(CLI::Range(1, tasks::kMaxRounds));
+    command->add_option("-m,--model", flags->model, "Backend or model to use")
+        ->type_name(kBackendValue);
+    command
+        ->add_option("--suite", flags->suite,
+                     "Run under this suite -- its members answer for the roles it names -- or off "
+                     "for none")
+        ->type_name(kModelSuiteOrOffValue);
+    command->add_flag("--tools", flags->tools, "Let the model call tools");
+    command
+        ->add_option("--allow", flags->allow,
+                     "Grant a tool that writes for this task's life, so it runs without asking -- "
+                     "each tool named, every use recorded, never wider than the config or the "
+                     "agent allows (repeatable, with --tools)")
+        ->type_name(kTaskGrantToolValue)
+        ->expected(1)
+        ->allow_extra_args(false)
+        ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
+    command
+        ->add_option("--on-question", flags->on_question,
+                     "What a question gets with nobody at the terminal: fail (the default) ends "
+                     "the task, answer:\"<text>\" gives every question that one answer -- "
+                     "kept in the task's ledger and shown by 'task status', so never a "
+                     "credential (with --tools)")
+        ->type_name(words_value(tasks::on_question_forms()));
+    command
+        ->add_option("--agent", flags->agent,
+                     "Run under this agent's policy: only the tools it allows, and its MCP "
+                     "servers (with --tools)")
+        ->type_name(kAgentValue);
+    command->add_flag("--no-recall", flags->no_recall, "Recall no earlier chats in this task");
+    command->add_flag("--force", flags->force,
+                      "Run the suite even when what it takes is over this machine's memory");
+    command->add_flag("-v,--verbose", flags->verbose, "Print progress notes");
+    command->add_flag("--no-color", flags->no_color, "Disable ANSI colour output");
+    command->add_flag("--raw", flags->raw,
+                      "Show answers' Markdown as written instead of rendering it on the terminal");
+    add_run_format(command, flags);
+}
+
+/// `task resume`'s flags, bound to `flags`.
+void add_resume_options(CLI::App* command, const std::shared_ptr<TaskFlags>& flags) {
+    command->add_option("task", flags->id, "The task (default: the newest)")
+        ->type_name(kResumableTaskValue);
+    command->add_flag("--no-recall", flags->no_recall, "Recall no earlier chats in this task");
+    command->add_flag("--force", flags->force,
+                      "Run the suite even when what it takes is over this machine's memory");
+    command->add_flag("-v,--verbose", flags->verbose, "Print progress notes");
+    command->add_flag("--no-color", flags->no_color, "Disable ANSI colour output");
+    command->add_flag("--raw", flags->raw,
+                      "Show answers' Markdown as written instead of rendering it on the terminal");
+    add_run_format(command, flags);
+}
+
 }  // namespace
 
 std::vector<std::string> consent_to_recipe_grants(const tasks::Recipe& recipe,
@@ -1268,65 +1666,7 @@ void TaskCommand::bind(CLI::App& root, const RootContext& context) {
         "the budget is spent. With nobody at the terminal a tool that would ask is denied "
         "unless granted (--allow), and a question ends the task unless an answer is declared "
         "(--on-question); at a terminal, the person there is asked");
-    run->add_option("goal", run_flags->goal, "What the task is to achieve (or --recipe)");
-    run->add_option("--recipe", run_flags->recipe,
-                    "Run a recipe: its goal, checks and tools, and its suggested grants asked "
-                    "for at the terminal, never assumed ('task recipes' lists them)")
-        ->type_name(kRecipeValue);
-    run->add_option_function<std::string>(
-           "--input", [run_flags](const std::string& value) { run_flags->input = value; },
-           "The recipe's input, read into its goal where it says {{input}}")
-        ->type_name("TEXT");
-    run->add_option("--require", run_flags->require,
-                    "Text the answer must contain for the task to be done (repeatable)")
-        ->expected(1)
-        ->allow_extra_args(false)
-        ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
-    run->add_option("--require-file", run_flags->require_files,
-                    "A file that must exist, not empty, for the task to be done (repeatable)")
-        ->type_name(kPathValue)
-        ->expected(1)
-        ->allow_extra_args(false)
-        ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
-    run_flags->rounds_option =
-        run->add_option("--rounds", run_flags->rounds,
-                        "The round budget: at most this many rounds after the plan (default " +
-                            std::to_string(tasks::kDefaultRounds) + ", at most " +
-                            std::to_string(tasks::kMaxRounds) + ")")
-            ->check(CLI::Range(1, tasks::kMaxRounds));
-    run->add_option("-m,--model", run_flags->model, "Backend or model to use")
-        ->type_name(kBackendValue);
-    run->add_option("--suite", run_flags->suite,
-                    "Run under this suite -- its members answer for the roles it names -- or off "
-                    "for none")
-        ->type_name(kModelSuiteOrOffValue);
-    run->add_flag("--tools", run_flags->tools, "Let the model call tools");
-    run->add_option("--allow", run_flags->allow,
-                    "Grant a tool that writes for this task's life, so it runs without asking -- "
-                    "each tool named, every use recorded, never wider than the config or the "
-                    "agent allows (repeatable, with --tools)")
-        ->type_name(kTaskGrantToolValue)
-        ->expected(1)
-        ->allow_extra_args(false)
-        ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
-    run->add_option("--on-question", run_flags->on_question,
-                    "What a question gets with nobody at the terminal: fail (the default) ends "
-                    "the task, answer:\"<text>\" gives every question that one answer -- "
-                    "kept in the task's ledger and shown by 'task status', so never a "
-                    "credential (with --tools)")
-        ->type_name(words_value(tasks::on_question_forms()));
-    run->add_option("--agent", run_flags->agent,
-                    "Run under this agent's policy: only the tools it allows, and its MCP "
-                    "servers (with --tools)")
-        ->type_name(kAgentValue);
-    run->add_flag("--no-recall", run_flags->no_recall, "Recall no earlier chats in this task");
-    run->add_flag("--force", run_flags->force,
-                  "Run the suite even when what it takes is over this machine's memory");
-    run->add_flag("-v,--verbose", run_flags->verbose, "Print progress notes");
-    run->add_flag("--no-color", run_flags->no_color, "Disable ANSI colour output");
-    run->add_flag("--raw", run_flags->raw,
-                  "Show answers' Markdown as written instead of rendering it on the terminal");
-    add_run_format(run, run_flags);
+    add_run_options(run, run_flags);
     run->callback([&context, run_flags, machine = machine_]() {
         if (run_flags->recipe.empty()) {
             if (run_flags->input.has_value()) {
@@ -1351,17 +1691,7 @@ void TaskCommand::bind(CLI::App& root, const RootContext& context) {
         "resume",
         "Continue a stopped task from its ledger -- halted, cancelled, stalled, failed, or "
         "killed mid-round -- in the folder it was started in");
-    resume->add_option("task", resume_flags->id, "The task (default: the newest)")
-        ->type_name(kResumableTaskValue);
-    resume->add_flag("--no-recall", resume_flags->no_recall,
-                     "Recall no earlier chats in this task");
-    resume->add_flag("--force", resume_flags->force,
-                     "Run the suite even when what it takes is over this machine's memory");
-    resume->add_flag("-v,--verbose", resume_flags->verbose, "Print progress notes");
-    resume->add_flag("--no-color", resume_flags->no_color, "Disable ANSI colour output");
-    resume->add_flag("--raw", resume_flags->raw,
-                     "Show answers' Markdown as written instead of rendering it on the terminal");
-    add_run_format(resume, resume_flags);
+    add_resume_options(resume, resume_flags);
     resume->callback([&context, resume_flags, machine = machine_]() {
         const fs::path tasks_root = harness::tasks_dir();
         const tasks::Task task =
@@ -1400,10 +1730,13 @@ void TaskCommand::bind(CLI::App& root, const RootContext& context) {
     list->callback([list_flags]() {
         const fs::path tasks_root = harness::tasks_dir();
         std::vector<std::string> problems;
-        const std::vector<tasks::Task> all = tasks::list_tasks(tasks_root, &problems);
+        std::vector<tasks::Task> all = tasks::list_tasks(tasks_root, &problems);
         for (const std::string& problem : problems) {
             std::cerr << "[task] skipped: " << problem << "\n";
         }
+        // Under an app's grant (59f), the tasks it started alone.
+        std::erase_if(all,
+                      [](const tasks::Task& task) { return !reachable(task, task_starter()); });
         // One listing, for a person or as the document a host reads -- the
         // body `GET /v1/admin/tasks` serves.
         const tasks::TaskListView listed =
@@ -1463,31 +1796,245 @@ void TaskCommand::bind(CLI::App& root, const RootContext& context) {
         "resume' may still continue it (default: the running one)");
     cancel->add_option("task", cancel_flags->id, "The task")->type_name(kCancellableTaskValue);
     cancel->callback([cancel_flags]() { stop_task(*cancel_flags, tasks::Request::Cancel); });
+
+    // ---- attach (59e) -----------------------------------------------------------------
+    auto attach_flags = std::make_shared<TaskFlags>();
+    CLI::App* attach = cmd->add_subcommand(
+        "attach",
+        "Follow a task's events from its log: what came after --after, then the live ones "
+        "while it runs, ending when it finishes (default: the running one, else the newest)");
+    attach->add_option("task", attach_flags->id, "The task")->type_name(kTaskValue);
+    attach
+        ->add_option("--after", attach_flags->after,
+                     "The last seq you hold: the lines after it are sent (default 0, all)")
+        ->type_name("UINT")
+        ->check(CLI::NonNegativeNumber);
+    attach
+        ->add_option_function<std::string>(
+            "--output-format",
+            [](const std::string& value) {
+                if (value != "stream-json") {
+                    throw CLI::ValidationError(
+                        "--output-format",
+                        "expected 'stream-json' -- attach prints the task's event stream");
+                }
+            },
+            "Output format: stream-json (the default and the only one) -- task_attached, then "
+            "the task's events, each with its seq")
+        ->type_name(words_value(std::vector<std::string>{"stream-json"}));
+    attach->callback([attach_flags]() {
+        const InterruptScope interrupt;
+        const std::string refused = attach_task_stream(
+            attach_flags->id, attach_flags->after,
+            [](std::string_view line) {
+                std::cout << line << "\n";
+                std::cout.flush();
+                return static_cast<bool>(std::cout);
+            },
+            []() { return InterruptScope::token().stop_requested(); });
+        if (!refused.empty()) {
+            fail_user(refused);
+        }
+        if (InterruptScope::token().stop_requested()) {
+            throw CLI::RuntimeError(InterruptScope::exit_code(kCancelled));
+        }
+    });
 }
+
+namespace {
+
+/// A request's flags, as `task run` or `task resume` would have parsed them.
+[[nodiscard]] TaskFlags flags_of(const TaskRunRequest& request) {
+    TaskFlags flags;
+    flags.output_format = OutputFormat::StreamJson;
+    flags.goal = request.goal;
+    flags.require = request.require;
+    flags.require_files = request.require_files;
+    flags.rounds = request.rounds;
+    flags.model = request.model;
+    flags.suite = request.suite;
+    flags.tools = request.tools;
+    flags.allow = request.allow;
+    flags.on_question = request.on_question;
+    flags.agent = request.agent;
+    flags.recipe = request.recipe;
+    flags.input = request.input;
+    flags.no_recall = request.no_recall;
+    flags.force = request.force;
+    return flags;
+}
+
+}  // namespace
 
 int run_task_events(const RootContext& context, const MachineBudgetSource& machine,
                     const TaskRunRequest& request, std::ostream& events) {
     // `task run "<goal>" --tools --output-format stream-json`, or `task resume
     // <id> --output-format stream-json`: machine mode's run, nobody asked.
-    TaskFlags flags;
-    flags.output_format = OutputFormat::StreamJson;
+    const DiagnosticsScope said{request.diagnostics};
+    TaskFlags flags = flags_of(request);
     Drive what;
+    what.folder = request.folder;
+    what.server = request.server;
+    what.stop = request.stop;
+    what.on_started = request.on_started;
+    what.grant = request.grant;
     try {
-        if (!request.resume.empty()) {
-            what.existing = find_task(harness::tasks_dir(), request.resume, false);
-        } else {
-            flags.goal = request.goal;
-            flags.tools = true;
+        if (request.resuming || !request.resume.empty()) {
+            // An app resumes the tasks it started alone (59f).
+            what.existing = find_task(harness::tasks_dir(), request.resume, false,
+                                      request.grant.has_value()
+                                          ? std::optional<std::string>{"app:" + request.grant->app}
+                                          : std::nullopt);
+            if (what.folder.empty() && request.server != nullptr) {
+                // A served resume works where the task was started.
+                what.folder = what.existing->working_directory;
+            }
+        } else if (!flags.recipe.empty()) {
+            // Nobody is there to say yes to a suggested grant (40c).
+            flags = expand_recipe(flags,
+                                  RecipeConsent{.can_ask = false, .in = nullptr, .out = &diag()});
+            if (request.rounds_given) {
+                flags.rounds = request.rounds;  // a typed budget wins, as at the terminal
+            }
+        } else if (flags.input.has_value()) {
+            fail_user("--input is a recipe's input -- give --recipe <name> with it");
         }
         drive(context, machine, flags, what, events);
     } catch (const CLI::RuntimeError& e) {
         // Said on stderr already, as the command says it.
         return e.get_exit_code();
     } catch (const std::exception& e) {
-        std::cerr << "apogee task: " << e.what() << "\n";
+        diag() << "apogee task: " << e.what() << "\n";
         return kUserError;
     }
     return kSuccess;
+}
+
+int run_served_task(const RootContext& context, const MachineBudgetSource& machine,
+                    const ServedTaskServer& server, const httpserver::ServedTaskRequest& asked,
+                    const httpserver::ServedTaskHooks& hooks) {
+    TaskRunRequest request;
+    if (const std::string refused = parse_task_request(asked.argv, request); !refused.empty()) {
+        if (hooks.diagnostics != nullptr) {
+            *hooks.diagnostics << "apogee task: " << refused << "\n";
+        }
+        return kUserError;
+    }
+    // A paired app's task (59f): held to its kinds, its agent, its recipe
+    // and its backend before anything runs; its grants then by the narrowed
+    // registry's own ceiling.
+    if (asked.grant.has_value() && !request.resuming && request.resume.empty()) {
+        if (const std::string refused =
+                scope::task_refusal(scope::TaskAsk{.model = request.model,
+                                                   .agent = request.agent,
+                                                   .recipe = request.recipe,
+                                                   .grants = request.allow},
+                                    asked.grant->scope, nullptr, asked.grant->app);
+            !refused.empty()) {
+            if (hooks.diagnostics != nullptr) {
+                *hooks.diagnostics << "apogee task: " << refused << "\n";
+            }
+            return kUserError;
+        }
+    }
+    request.grant = asked.grant;
+    request.folder = asked.cwd;
+    request.server = &server;
+    request.stop = hooks.stop;
+    request.on_started = hooks.started;
+    request.diagnostics = hooks.diagnostics;
+    const harness::CallerScope caller{"task"};
+    std::ostream none{nullptr};  // the stream is the task's log alone
+    return run_task_events(context, machine, request, none);
+}
+
+std::string parse_task_request(const std::vector<std::string>& argv, TaskRunRequest& request) {
+    if (argv.size() < 2 || argv.front() != "task" || (argv[1] != "run" && argv[1] != "resume")) {
+        return "a served task is 'task run' or 'task resume'";
+    }
+    CLI::App app{"task"};
+    auto flags = std::make_shared<TaskFlags>();
+    CLI::App* command = app.add_subcommand(argv[1]);
+    if (argv[1] == "run") {
+        add_run_options(command, flags);
+    } else {
+        add_resume_options(command, flags);
+    }
+    std::vector<std::string> words(argv.begin() + 1, argv.end());
+    std::ranges::reverse(words);
+    try {
+        app.parse(words);
+    } catch (const CLI::ParseError& e) {
+        return e.what();
+    }
+    request = TaskRunRequest{};
+    request.resuming = argv[1] == "resume";
+    request.resume = flags->id;
+    request.goal = flags->goal;
+    request.require = flags->require;
+    request.require_files = flags->require_files;
+    request.rounds = flags->rounds;
+    request.rounds_given = flags->rounds_option != nullptr && flags->rounds_option->count() > 0;
+    request.model = flags->model;
+    request.suite = flags->suite;
+    request.tools = flags->tools;
+    request.allow = flags->allow;
+    request.on_question = flags->on_question;
+    request.agent = flags->agent;
+    request.recipe = flags->recipe;
+    request.input = flags->input;
+    request.no_recall = flags->no_recall;
+    request.force = flags->force;
+    return {};
+}
+
+std::string attach_task_stream(const std::string& id, std::int64_t after,
+                               const std::function<bool(std::string_view)>& emit,
+                               const std::function<bool()>& stop) {
+    const fs::path root = harness::tasks_dir();
+    tasks::Task task;
+    try {
+        task = find_task(root, id, /*prefer_running=*/true);
+    } catch (const std::runtime_error& e) {
+        return e.what();
+    }
+    if (after < 0) {
+        return "--after is a seq, 0 or more";
+    }
+    // Asked before the log is read: a run that ends after this answer left
+    // its lines for the follow below.
+    const std::optional<tasks::LockHolder> holder = tasks::lock_holder(root);
+    const bool live = holder.has_value() && holder->running && holder->task_id == task.id;
+    const tasks::LogRead log = tasks::read_after(root, task.id, after);
+    if (after > log.last_seq) {
+        return "--after " + std::to_string(after) + " is past the end of task " + task.id +
+               "'s event log: its last seq is " + std::to_string(log.last_seq);
+    }
+    std::ostringstream first;
+    {
+        JsonReporter writer{first};
+        writer.emit_task_attached(task, after, log.exists, log.last_seq, holder);
+    }
+    std::string opening = first.str();
+    if (!opening.empty() && opening.back() == '\n') {
+        opening.pop_back();
+    }
+    if (!emit(opening) || !log.exists) {
+        return {};
+    }
+    // The lines after the cursor, each with its seq, then the live ones.
+    (void)tasks::follow_log(tasks::FollowRequest{
+        .root = root,
+        .id = task.id,
+        .after = after,
+        .emit =
+            [&emit](const tasks::LoggedLine& line) {
+                return emit(httpserver::with_seq(line.line, line.seq));
+            },
+        .running = live ? std::function<bool()>{} : std::function<bool()>{[] { return false; }},
+        .stop = stop,
+        .poll = std::chrono::milliseconds{100}});
+    return {};
 }
 
 std::string task_status_text(const std::string& id) {

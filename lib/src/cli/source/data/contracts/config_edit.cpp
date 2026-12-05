@@ -6,6 +6,7 @@
 #include <array>
 #include <cctype>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -16,6 +17,8 @@
 #include <span>
 #include <sstream>
 #include <system_error>
+#include <thread>
+#include <type_traits>
 #include <utility>
 
 #include "contracts/config_yaml.h"
@@ -4063,6 +4066,12 @@ std::vector<SettableScalar> settable_scalars() {
         {.key = "update.check",
          .kind = ScalarKind::Boolean,
          .about = "say once a day, at a terminal, when a newer release is out (64a)"},
+        {.key = "serve.tls_cert",
+         .kind = ScalarKind::Text,
+         .about = "the certificate serve presents in place of its self-signed one (59a)"},
+        {.key = "serve.tls_key",
+         .kind = ScalarKind::Text,
+         .about = "that certificate's private key, readable by its owner alone (59a)"},
     };
 }
 
@@ -4460,10 +4469,13 @@ void write_file_atomically(const std::filesystem::path& path, std::string_view c
         throw ConfigEditError(directory.string() + ": cannot create directory: " + ec.message());
     }
 
-    // A unique sibling name, so two concurrent writers cannot collide on it.
+    // A unique sibling name, so two concurrent writers cannot collide on it,
+    // no wider than `kAtomicTempSuffixMax` says (CLI-M65).
+    static_assert(std::is_same_v<std::random_device::result_type, unsigned int>);
     std::random_device entropy;
     const fs::path temp_path =
-        directory / (path.filename().string() + ".tmp." + std::to_string(entropy()));
+        directory /
+        (path.filename().string() + std::string{kAtomicTempInfix} + std::to_string(entropy()));
 
     // The mode the file ends with (57e): private, or the mode the file it
     // replaces has -- a config chmodded 0600 for the key it holds stays 0600
@@ -4501,6 +4513,17 @@ void write_file_atomically(const std::filesystem::path& path, std::string_view c
     }
 
     fs::rename(temp_path, path, ec);
+#if defined(_WIN32)
+    // Windows refuses a rename over a file another handle holds open without
+    // FILE_SHARE_DELETE -- a virus scanner or indexer opening the new file, or
+    // a runtime's own attribute read -- for a moment only. Retried for up to 2
+    // seconds, then said as before (v0.2.3's pull-request run).
+    for (int attempt = 0; ec == std::errc::permission_denied && attempt < 200; ++attempt) {
+        std::this_thread::sleep_for(std::chrono::milliseconds{10});
+        ec.clear();
+        fs::rename(temp_path, path, ec);
+    }
+#endif
     if (ec) {
         std::error_code cleanup;
         fs::remove(temp_path, cleanup);

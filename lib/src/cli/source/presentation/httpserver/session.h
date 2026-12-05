@@ -38,6 +38,9 @@ struct SessionSummary {
     std::string backend;
     int turns = 0;
     std::chrono::system_clock::time_point last_active;
+    /// Who minted it (59f): `app:<name>`, `device:<name>`, or empty for an
+    /// anonymous caller.
+    std::string owner{};
 };
 
 class SessionStore {
@@ -52,7 +55,11 @@ public:
     /// Mints a session bound to `backend`, persists it, and returns its id.
     /// The id is a chat id: `apogee chat --resume <id>` finds the file.
     [[nodiscard]] std::string create(const std::string& backend,
-                                     const logger::InferenceParams& params);
+                                     const logger::InferenceParams& params, std::string owner = {});
+
+    /// Who minted the live session `id` (59f), or empty -- anonymous, or no
+    /// such session.
+    [[nodiscard]] std::string owner(std::string_view id) const;
 
     /// A copy of the live session, or nullopt when there is none by that id.
     [[nodiscard]] std::optional<logger::Session> get(std::string_view id) const;
@@ -84,6 +91,9 @@ private:
     events::Bus* bus_;
     mutable std::mutex mutex_;
     std::map<std::string, Live, std::less<>> live_;
+    /// Who minted each session, by id (59f): kept apart from `Live`, which
+    /// a commit replaces whole.
+    std::map<std::string, std::string, std::less<>> owners_;
 };
 
 /// `when` as an RFC 3339 UTC timestamp, `2026-09-13T10:04:11Z`.

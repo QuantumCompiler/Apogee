@@ -1,0 +1,128 @@
+#pragma once
+
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+/// A task's event log (59e): every line of its machine-mode stream, kept
+/// beside its ledger so a late reader can follow it from a cursor.
+///
+/// **`tasks/<id>/events.jsonl`**, one stream line per line, in the order the
+/// run wrote them -- the line's bytes exactly as the stream carried them,
+/// never re-serialised, so the log equals the stream line for line. A line's
+/// number, its `seq`, is its place in the file from 1: a resumed run appends
+/// after the lines the earlier runs left, so one cursor runs across every
+/// run of the task. The numbering is the file's own and no field is added to
+/// a line here; `task attach` adds `seq` as it serves one.
+///
+/// **One writer.** The log is written only by the process holding the task
+/// lock (`ledger.h`'s `TaskLock`), so it has one writer and needs no lock of
+/// its own. A line is written whole, with its newline, and a reader serves
+/// only lines that end in one: a `kill -9` mid-write leaves a torn last line
+/// that is never served, and the next writer cuts it off before it appends.
+///
+/// The log keeps exactly what the stream carries. A declared answer is in
+/// no event, so it is in no line here.
+namespace apogee::tasks {
+
+inline constexpr std::string_view kEventLogFileName = "events.jsonl";
+
+/// `tasks/<id>/events.jsonl`.
+[[nodiscard]] std::filesystem::path event_log_path(const std::filesystem::path& root,
+                                                   std::string_view id);
+
+/// One line of the log and its number.
+struct LoggedLine {
+    std::int64_t seq = 0;
+    std::string line{};
+};
+
+/// The log's writer, for the lock's holder.
+class EventLogWriter {
+public:
+    /// Opens task `id`'s log for appending, creating it when there is none:
+    /// a torn last line is cut off, and the lines kept are counted, so the
+    /// next line's `seq` follows them. nullopt with `error` set when the file
+    /// cannot be opened.
+    [[nodiscard]] static std::optional<EventLogWriter> open(const std::filesystem::path& root,
+                                                            std::string_view id,
+                                                            std::string& error);
+
+    /// Appends `line` (no newline in it; one is added) as one write, and
+    /// returns its `seq`; 0 when the write failed, which is said once in
+    /// `failure()` and never ends the run.
+    std::int64_t append(std::string_view line);
+
+    /// The last `seq` written, or 0.
+    [[nodiscard]] std::int64_t last_seq() const noexcept {
+        return last_seq_;
+    }
+
+    /// Why a write failed, or empty.
+    [[nodiscard]] const std::string& failure() const noexcept {
+        return failure_;
+    }
+
+private:
+    EventLogWriter(std::filesystem::path path, std::int64_t last_seq);
+    std::filesystem::path path_;
+    std::int64_t last_seq_ = 0;
+    std::string failure_{};
+};
+
+/// What a read of the log found.
+struct LogRead {
+    /// Whether the task has a log at all: a task run before 59e has none.
+    bool exists = false;
+    /// The complete lines after the cursor, in order.
+    std::vector<LoggedLine> lines{};
+    /// The `seq` of the last complete line, or 0.
+    std::int64_t last_seq = 0;
+};
+
+/// The complete lines of task `id`'s log after `after`: every line from
+/// `after + 1` on, a torn last line left out.
+[[nodiscard]] LogRead read_after(const std::filesystem::path& root, std::string_view id,
+                                 std::int64_t after);
+
+/// Whether a log line is a task's last event, `task_finished`.
+[[nodiscard]] bool is_task_finished(std::string_view line);
+
+/// How a follow ended.
+enum class FollowEnd : std::uint8_t {
+    /// The stream reached `task_finished`.
+    Finished,
+    /// The task no longer runs, and every line it left was served.
+    NotRunning,
+    /// The caller stopped it: `stop` said so, or `emit` refused a line.
+    Stopped,
+};
+
+struct FollowRequest {
+    std::filesystem::path root{};
+    std::string id{};
+    /// The last `seq` the reader holds.
+    std::int64_t after = 0;
+    /// One line; false stops the follow.
+    std::function<bool(const LoggedLine&)> emit{};
+    /// Whether a process runs the task now. Unset, the lock's live holder
+    /// names it (`running_task`).
+    std::function<bool()> running{};
+    /// Polled between reads: true stops the follow. Unset, never.
+    std::function<bool()> stop{};
+    /// How often the log is looked at for new lines.
+    std::chrono::milliseconds poll{100};
+};
+
+/// Serves the log's lines after `request.after` as they are written: the
+/// ones already there, then each new one, until a `task_finished` line,
+/// until the task no longer runs and its last line was served, or until the
+/// caller stops it.
+FollowEnd follow_log(const FollowRequest& request);
+
+}  // namespace apogee::tasks

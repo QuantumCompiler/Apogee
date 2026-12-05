@@ -2,6 +2,7 @@
 
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 /// Typed errors for the harness layer.
 ///
@@ -92,6 +93,23 @@ private:
 class CancelledError : public HarnessError {
 public:
     CancelledError();
+};
+
+/// A model call was turned away because its lane's line is full, or because
+/// the memory it needs did not come free in time (59c): the server is busy,
+/// and the call may be tried again. Only a server composes lanes, so a
+/// standalone surface never sees one. `backend` is the lane's backend.
+class ServerBusyError : public HarnessError {
+public:
+    ServerBusyError(std::string backend, const std::string& message)
+        : HarnessError(message), backend_{std::move(backend)} {}
+
+    [[nodiscard]] const std::string& backend() const noexcept {
+        return backend_;
+    }
+
+private:
+    std::string backend_;
 };
 
 /// The IR could not be built from the given input (bad role, malformed JSON

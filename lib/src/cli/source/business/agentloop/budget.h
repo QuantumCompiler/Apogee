@@ -130,6 +130,8 @@ enum class InjectedSource : std::uint8_t {
     Standing,
     /// The notes a delegate's sub-session runs under (41e).
     Delegate,
+    /// The OUTPUT FORMAT block of a turn held to a schema (59h).
+    Format,
 };
 
 /// A message a turn injects into its requests, never into its history, and
