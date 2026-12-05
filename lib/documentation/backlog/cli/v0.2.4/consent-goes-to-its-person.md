@@ -137,7 +137,7 @@ All hermetic: a temp `APOGEE_HOME`, the mock backend with a script that calls `w
 | Does a `session` answer change? | `[default]` | No: a `session` answer is unchanged, in memory for the run, since a session belongs to one person. |
 | What happens to an `always` from a person whose access keeps nothing? | `[default]` | A person whose access keeps nothing (63a's `keeps: false`, the Limited preset, the guest) never gets a grants file. An `always` from them is held as `session`, and the `notice` says so ("remembered for this session only"). |
 | How does a credential resolve to a person, who is the owner, and how does a served child learn its person? | `(consumed decision)` | [63a](people-on-one-server.md)'s. |
-| Which person is stamped on a saved session and a task on disk, and who may list, read and attach? | `(consumed decision)` | [63b](personal-data-has-an-owner.md)'s. |
+| Which person is stamped on a saved session and a task on disk, and who may list, read and attach? | `(consumed decision)` | [63b](sessions-and-tasks-have-a-person.md)'s. |
 | Which tool classes and hosts is a person offered at all? | `(consumed decision)` | [63c](allowances-keys-and-usage.md)'s. A grant never widens it. |
 | What are the audit's file, retention (90 days) and format? | `(consumed decision)` | [62f](audit-log.md)'s. This item supplies its entries. |
 
@@ -167,7 +167,7 @@ All hermetic: a temp `APOGEE_HOME`, the mock backend with a script that calls `w
 
 - **Blocked by:** [63a](people-on-one-server.md), people on one server: the person behind each credential, and the child's handoff · **Blocks:** —
 - **Relates to:**
-  - [63b](personal-data-has-an-owner.md), personal data at every door: the session's and task's person on disk, and who may list and attach.
+  - [63b](sessions-and-tasks-have-a-person.md), personal data at every door: the session's and task's person on disk, and who may list and attach.
   - [63c](allowances-keys-and-usage.md), allowances: the tool classes a person is offered, which bound every grant.
   - [63e](task-slots-per-person.md), a task queue per person: a queued task's cancel follows the same rule as a running one's.
   - [59b](../../../assistant/cli/MILESTONES.md#2026-11-29--machine-mode-over-the-network-backlog-item-59b-one-protocol-two-transports), the relay whose first-answer default this narrows to one person's devices.
