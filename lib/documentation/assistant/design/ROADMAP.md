@@ -40,6 +40,12 @@ Opened 2026-11-14 (the user's idea): the design rebuilt in React and TypeScript 
 
 *(Nothing planned for the design in v0.2.3 yet.)*
 
+## Up next
+
+### v0.2.4 — Track 2, the browser UI's screens
+
+- [ ] **The browser UI's screens** *(2a — [backlog](../../backlog/design/v0.2.4/browser-ui-screens.md))* — the mod's browser UI (its track 3, from the 2026-12-05 spike) drawn here first, the user's call: every page it builds, the confirmation dialog and the pane's new glance, over the CLI's recorded documents. The mod's 3b waits on it.
+
 ## Unspecced ideas
 
 - **Names after `--` in the prototype's own lines** — the Apple apps' M21 and M23 ([their MILESTONES](../darwin/MILESTONES.md#2026-11-27--every-name-the-app-passes-is-read-as-a-name-maintenance-item-m23-every-name-the-app-passes-is-read-as-a-name)) build every line a name, path or id reaches as its command, then its options, then `--` and every positional (`Argv.line`), so a listed `-x` is read as a name. The prototype's mirrors still build them the old way: Collections' lines (`CollectionsViewModel.ts`), the Graph place's, and `ClipForm.ts` with its test. Each Mac record leaves them a design follow-up (noted at v0.2.2's pre-merge docs pass, 2026-11-28).

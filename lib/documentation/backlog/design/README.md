@@ -30,3 +30,11 @@ The ticket format ([the Apple apps' README → Document format](../darwin/README
 Build order: the topmost item whose gate is satisfied is the next one to build.
 
 **Track 1, the design prototype in React** (1a–1v) has shipped, complete in [v0.2.1](https://github.com/QuantumCompiler/Apogee/releases/tag/v0.2.1), released 2026-11-26. Opened 2026-11-14 from that day's brainstorm (the user's idea and calls), it rebuilt the design in React and TypeScript with the production GUIs' layers, reading the CLI's own recorded output, built into one `lib/design/main.html` that opens with a double-click, and retired the old one-file prototype (frozen at `b375fac9`); its law is the design's [ADR 0001](../../adrs/design/react-design-prototype.md). Its story is [ROADMAP.md](../../assistant/design/ROADMAP.md), and each item's record is in [Milestone A](../../assistant/design/MILESTONES.md#milestone-a--the-design-prototype-in-react). No version table is open: nothing is planned after v0.2.1 yet.
+
+### v0.2.4
+
+**Track 2, the browser UI's screens** (2a), opened 2026-12-05 from the mod's browser-UI spike ([the mod's track 3](../mod/README.md#v024)). The user's call that day: the browser UI the mod launches is drawn in the design app before the mod builds it, as every GUI screen is, so the mod's 3b waits on 2a.
+
+| # | Item | Version | File | Status |
+|---|---|---|---|---|
+| 2a | The browser UI's screens — the pages the mod's 3b and 3e build (header, jobs, models, training with its live chart, ledger timeline, graphs with the embedded graph, knowledge with search), the confirmation dialog and the pane's new glance, drawn over the CLI's recorded documents | v0.2.4 | [`browser-ui-screens.md`](v0.2.4/browser-ui-screens.md) | 🟢 |

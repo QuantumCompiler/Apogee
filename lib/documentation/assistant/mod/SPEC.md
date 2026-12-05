@@ -6,7 +6,7 @@ The product spec for the Apogee mod. The board is [ROADMAP.md](ROADMAP.md); the 
 
 ## One-liner
 
-**The Apogee mod** brings Apogee into Claude: a TypeScript plugin that offers the user's local models to Claude as tools, runs Apogee's commands as `/apogee` slash commands, and shows backends, models and training in a pane and status line — by driving the `apogee` binary on the user's own machine, never a port.
+**The Apogee mod** brings Apogee into Claude: a TypeScript plugin that offers the user's local models to Claude as tools, runs Apogee's commands as `/apogee` slash commands, and shows backends, models and training in a pane and status line — by driving the `apogee` binary on the user's own machine, never a port. *Revised 2026-12-05 (the user's call, from the browser-UI spike):* the mod also launches **a browser UI**: its own small web server (stdlib Python, shipped in the mod's `web/` folder), bound to `127.0.0.1` only, gated by a per-launch token and a fixed table of allowed commands, which drives the binary over pipes like the rest of the mod. That server is the one exception: `apogee` itself still opens no port for local use, and the mod's TypeScript still makes no HTTP call ([track 3](../../backlog/mod/README.md#v024)).
 
 ## Background
 
@@ -23,7 +23,7 @@ Apogee's capabilities reach people through its own front ends (CLI, TUI, the mac
 ## Non-goals
 
 - **Not Claude's chat model.** A plugin cannot replace the model Claude runs on; chatting *with* a local model stays in Apogee's own front ends. The mod offers local models as tools.
-- **No ports, no cloud sessions.** The mod drives the binary over pipes on the machine it runs on; it is not installed into cloud sessions, where the binary and models do not exist.
+- **No ports, no cloud sessions.** The mod drives the binary over pipes on the machine it runs on; it is not installed into cloud sessions, where the binary and models do not exist. *Revised 2026-12-05 (the user's call, from the browser-UI spike):* one narrow exception, the browser UI's web server: `127.0.0.1` only, token-gated, allowlisted commands, the binary still driven over pipes, and nothing of it reachable from another machine.
 - **No capability of its own.** The repo's parity law: a wanted capability is built in the CLI first, then surfaced.
 
 ## Principles

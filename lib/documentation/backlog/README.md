@@ -52,13 +52,13 @@ One row per release, with each track linked. Follow a link to see the items and 
 
 | Release | CLI | Apple apps | Mod |
 |---|---|---|---|
-| v0.2.4 | [Track 60, one tool definition and device tools](cli/README.md#v024) (60a–60e); [track 62, the server console](cli/README.md#v024) (62a–62h); [track 63, people and access](cli/README.md#v024) (63a–63e) | [Track 7, the Mac as a client](darwin/README.md#v024) (7a–7e); [track 10, the server window and its People place](darwin/README.md#v024) (10a–10c, macOS) | — |
+| v0.2.4 | [Track 60, one tool definition and device tools](cli/README.md#v024) (60a–60e); [track 62, the server console](cli/README.md#v024) (62a–62h); [track 63, people and access](cli/README.md#v024) (63a–63e); [track 65, the browser UI's CLI siblings](cli/README.md#v024) (65a–65d) | [Track 7, the Mac as a client](darwin/README.md#v024) (7a–7e); [track 10, the server window and its People place](darwin/README.md#v024) (10a–10c, macOS) | [Track 3, Apogee in the browser](mod/README.md#v024) (3a–3e) |
 | v0.2.5 | — | [Track 8, iPad](darwin/README.md#v025) (8a–8c); [track 9, iPhone, the foldable and the three platforms whole](darwin/README.md#v025) (9a–9c) | — |
 | v0.2.6 | [Track 61, Apogee-tuned training](cli/README.md#v026) (61a–61b) | — | — |
 
 On 2026-11-18 (the user's call), v0.2.4 took in v0.2.6 and v0.2.7, v0.2.5 took in v0.3.0, and v0.3.1 became v0.2.6. The items kept their ids.
 
-The design has nothing planned in a later release yet.
+The design's next is v0.2.4: [track 2, the browser UI's screens](design/README.md#v024) (2a), which the mod's 3b waits on.
 
 ## The queues
 

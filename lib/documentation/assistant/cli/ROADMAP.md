@@ -440,7 +440,7 @@ The standing upkeep queue *(created 2026-10-03, the user's call)* — release-ag
 
 ## Up next
 
-### v0.2.4 — One tool definition and device tools (track 60), the server console (track 62), and people and access (track 63)
+### v0.2.4 — One tool definition and device tools (track 60), the server console (track 62), people and access (track 63), and the browser UI's CLI siblings (track 65)
 
 Merged 2026-11-18 (the user's call): v0.2.4 took in v0.2.6 (track 62) and v0.2.7 (track 63), and v0.3.1 (track 61) became v0.2.6. The items kept their ids; nothing had shipped under those versions.
 
@@ -476,6 +476,15 @@ The same spike's second half: an owner and members on one server, for a househol
 - [ ] **What each person may use: allowances, whose keys pay, and usage** *(63c — [backlog](../../backlog/cli/v0.2.4/allowances-keys-and-usage.md), gated on 63a)* — a household cloud key granted per member with a required limit, refused past it while local models keep working; one meter at the harness; per-person files and notes roots; usage per person as JSON for the server window.
 - [ ] **Consent goes to the session's person** *(63d — [backlog](../../backlog/cli/v0.2.4/consent-goes-to-its-person.md), gated on 63a)* — permission questions and task controls reach only the devices of the session's or task's person, answers are recorded with the person, and a member's "always" lands in their own grants under the owner's ceiling.
 - [ ] **Tasks per person: a queue, not a refusal** *(63e — [backlog](../../backlog/cli/v0.2.4/task-slots-per-person.md), gated on 63a)* — the one-task lock becomes slots: the owner keeps a reserved slot, members share a pool the owner sizes, a task with no free slot is queued and told its place, and with no members behavior is unchanged.
+
+#### The browser UI's CLI siblings (track 65)
+
+From the mod's browser-UI spike, 2026-12-05: four gaps in the documents the mod's new browser UI reads. None gates the mod; the UI works around each until it ships.
+
+- [ ] **An empty store is a document** *(65a — [backlog](../../backlog/cli/v0.2.4/empty-stores-are-documents.md))* — `knowledge list` and `train cycle status` answer a fresh install with an empty document.
+- [ ] **`models status` states its roles as data** *(65b — [backlog](../../backlog/cli/v0.2.4/models-status-roles-as-data.md))*.
+- [ ] **A pipeline writes its events beside its manifest** *(65c — [backlog](../../backlog/cli/v0.2.4/pipeline-events-file.md))* — so a run started elsewhere can be watched live.
+- [ ] **Promote and rollback answer in JSON** *(65d — [backlog](../../backlog/cli/v0.2.4/promote-and-rollback-answer-in-json.md))*.
 
 ### v0.2.6 — Apogee-tuned training (track 61)
 
