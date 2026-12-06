@@ -5,7 +5,9 @@
 #include <string_view>
 #include <vector>
 
+#include "httpserver/activity.h"
 #include "httpserver/admin.h"
+#include "httpserver/caller.h"
 #include "httpserver/capabilities_route.h"
 #include "httpserver/command_door.h"
 #include "httpserver/device_auth.h"
@@ -64,6 +66,11 @@ public:
     Mux(Handler& handler, AdminHandler& admin, std::string admin_token);
 
     /// Dispatches `request`: the request gate (`request_refusal`, a `403`),
+    /// then -- with an activity table mounted (62e) -- one entry opened
+    /// against the caller the gates resolved, counted by the response's
+    /// outcome when it ends (a streamed body holding it to its last byte);
+    /// `GET /v1/admin/activity` and `/v1/admin/status` only touch the admin
+    /// row. Then
     /// the bearer gate for the admin prefix, then the matching
     /// handler's response, a 405 with an `Allow` header when the path exists
     /// but the method does not, or a 404 -- every one of them in the OpenAI
@@ -157,7 +164,28 @@ public:
         return host_check_;
     }
 
+    /// Mounts the activity table (62e): every routed request is an entry of
+    /// the caller it resolved to, and its handlers report to it through
+    /// `HttpRequest::activity`. `table` outlives the mux. Before the first
+    /// request.
+    void mount_activity(ActivityTable& table) noexcept {
+        activity_ = &table;
+    }
+
 private:
+    /// What the gates resolved a request to, once (62e): the admin token's
+    /// pass, the device or app its Apogee bearer names, and the caller view
+    /// the table and the events key it by.
+    struct Resolved {
+        CallerView caller{};
+        bool admin = false;
+        std::optional<secrets::DeviceView> device{};
+    };
+
+    [[nodiscard]] Resolved resolve(const HttpRequest& request) const;
+    /// The gates past the request gate, then the route.
+    [[nodiscard]] HttpResponse route(const HttpRequest& request, const Resolved& resolved) const;
+
     Handler* handler_;
     AdminHandler* admin_ = nullptr;
     std::string admin_token_;
@@ -168,6 +196,7 @@ private:
     bool devices_only_ = false;
     bool openai_door_ = true;
     bool host_check_ = true;
+    ActivityTable* activity_ = nullptr;
 };
 
 /// Why `request` is refused before any route runs (57n), or empty when it
@@ -198,6 +227,10 @@ private:
 /// (empty when the pattern has none), or nullopt when the path does not match.
 [[nodiscard]] std::optional<std::string> match_route(std::string_view pattern,
                                                      std::string_view path);
+
+/// The route pattern `method` and `path` match (`/v1/sessions/{id}`), or
+/// `(no route)`: what an in-flight entry names, never the raw path (62e).
+[[nodiscard]] std::string route_pattern(std::string_view method, std::string_view path);
 
 /// Whether `path` is under the control plane's prefix.
 [[nodiscard]] bool is_admin_path(std::string_view path) noexcept;

@@ -168,6 +168,12 @@ apogee_add_module(httpserver
     httpserver/admin_served.cpp
     httpserver/admin_status.h
     httpserver/admin_status.cpp
+    httpserver/admin_activity.h
+    httpserver/admin_activity.cpp
+    httpserver/activity.h
+    httpserver/activity.cpp
+    httpserver/caller.h
+    httpserver/caller.cpp
     httpserver/served.h
     httpserver/served.cpp
     httpserver/serve_counters.h
@@ -314,6 +320,8 @@ apogee_add_module(cli
     cli/served_notice.cpp
     cli/serve_status.h
     cli/serve_status.cpp
+    cli/serve_activity.h
+    cli/serve_activity.cpp
     cli/serve_service_cmd.h
     cli/serve_service_cmd.cpp
     cli/mcp_cmd.h

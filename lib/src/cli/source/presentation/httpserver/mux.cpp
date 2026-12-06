@@ -8,6 +8,8 @@
 #include <utility>
 
 #include "contracts/utf8.h"
+#include "httpserver/activity.h"
+#include "httpserver/admin_activity.h"
 #include "httpserver/admin_auth.h"
 #include "httpserver/admin_served.h"
 
@@ -30,7 +32,7 @@ constexpr std::string_view kAdminPrefix = "/v1/admin";
 /// `documentation/reference/cli/http-api.md`, and each documented route to be
 /// here -- so the reference a client author trusts cannot drift from the
 /// routes that exist. Admin rows are only reachable through the gate.
-constexpr std::array<Route, 106> kRoutes{{
+constexpr std::array<Route, 107> kRoutes{{
     {"POST", "/v1/chat/completions", false,
      +[](Handler& h, AdminHandler*, const HttpRequest& r, const std::string&) {
          return h.chat_completions(r);
@@ -439,6 +441,12 @@ constexpr std::array<Route, 106> kRoutes{{
      +[](Handler& h, AdminHandler* a, const HttpRequest&, const std::string&) {
          return admin_status(a->options().server, h, a->jobs());
      }},
+    // Who is connected and what each credential is doing (62e): metadata,
+    // never contents.
+    {"GET", "/v1/admin/activity", true,
+     +[](Handler& h, AdminHandler* a, const HttpRequest&, const std::string&) {
+         return admin_activity(a->options().activity, a->options().devices, h.sessions());
+     }},
     // Reload the running server, and what it serves against the file (62b).
     {"POST", "/v1/admin/reload", true,
      +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
@@ -805,12 +813,98 @@ std::optional<HttpResponse> Mux::upgrade_refusal(const HttpRequest& request) con
     return std::nullopt;
 }
 
+namespace {
+
+/// The reads of the table itself and of 62a's status (62e): they move the
+/// admin row's `last_seen` and are never counted or listed in flight, so
+/// the server window can poll without filling its own table.
+[[nodiscard]] bool is_activity_read(const HttpRequest& request) {
+    return request.method == "GET" &&
+           (request.path == "/v1/admin/activity" || request.path == "/v1/admin/status");
+}
+
+}  // namespace
+
+std::string route_pattern(std::string_view method, std::string_view path) {
+    for (const Route& route : kRoutes) {
+        if (method == route.method && match_route(route.pattern, path).has_value()) {
+            return route.pattern;
+        }
+    }
+    for (const HarnessRoute& route : kHarnessRoutes) {
+        if (method == route.method && match_route(route.pattern, path).has_value()) {
+            return route.pattern;
+        }
+    }
+    return "(no route)";
+}
+
+Mux::Resolved Mux::resolve(const HttpRequest& request) const {
+    Resolved out;
+    if (is_admin_path(request.path)) {
+        out.admin = admin_ != nullptr && bearer_valid(request, admin_token_);
+        out.caller = out.admin ? admin_caller(request.remote_address)
+                               : caller_view(std::nullopt, request.remote_address);
+        return out;
+    }
+    if (devices_ != nullptr) {
+        const bool harness_row = std::any_of(
+            kHarnessRoutes.begin(), kHarnessRoutes.end(), [&](const HarnessRoute& route) {
+                return match_route(route.pattern, request.path).has_value();
+            });
+        const std::string bearer = bearer_of(request);
+        const bool apogee_bearer = bearer.starts_with(secrets::kDeviceTokenPrefix) ||
+                                   bearer.starts_with(secrets::kAppTokenPrefix);
+        if ((is_harness_path(request.path) || harness_row || apogee_bearer) && !bearer.empty()) {
+            out.device = devices_->admit(request);
+        }
+    }
+    out.caller = caller_view(out.device, request.remote_address);
+    return out;
+}
+
 HttpResponse Mux::dispatch(const HttpRequest& request) const {
     // Who may reach the server at all, ahead of every route and the admin
-    // gate (57n): a page's forged request learns nothing about either.
-    if (const std::string refusal = request_refusal(request, host_check_); !refusal.empty()) {
-        return error_response(403, refusal, kForbidden);
+    // gate (57n): a page's forged request learns nothing about either. Its
+    // refusal is counted against the peer, as anonymous (62e).
+    const std::string refusal = request_refusal(request, host_check_);
+    const Resolved resolved =
+        refusal.empty() ? resolve(request)
+                        : Resolved{.caller = caller_view(std::nullopt, request.remote_address)};
+    if (activity_ == nullptr) {
+        return refusal.empty() ? route(request, resolved)
+                               : error_response(403, refusal, kForbidden);
     }
+    if (refusal.empty() && resolved.admin && is_activity_read(request)) {
+        activity_->touch(resolved.caller);
+        return route(request, resolved);
+    }
+    // Every other request is one entry, opened before its route runs and
+    // counted by its outcome when it ends -- a streamed one when its body
+    // closes, the stream holding the entry.
+    std::shared_ptr<ActivityEntry> entry = activity_->begin(
+        resolved.caller, request.method, route_pattern(request.method, request.path));
+    if (const std::optional<std::string> id = match_route("/v1/sessions/{id}", request.path);
+        id.has_value()) {
+        entry->session(*id);
+    }
+    HttpResponse response;
+    if (!refusal.empty()) {
+        response = error_response(403, refusal, kForbidden);
+    } else {
+        HttpRequest held = request;
+        held.activity = entry;
+        response = route(held, resolved);
+    }
+    entry->status(response.status);
+    if (response.streamed()) {
+        response.stream = [held = std::move(entry), body = std::move(response.stream)](
+                              const WriteFn& write) { body(write); };
+    }
+    return response;
+}
+
+HttpResponse Mux::route(const HttpRequest& request, const Resolved& resolved) const {
     if (is_admin_path(request.path)) {
         if (admin_ == nullptr) {
             return error_response(404, "the admin plane is not mounted on this server",
@@ -818,7 +912,7 @@ HttpResponse Mux::dispatch(const HttpRequest& request) const {
         }
         // The gate runs BEFORE routing: an unauthenticated probe learns
         // nothing about which routes exist.
-        if (!bearer_valid(request, admin_token_)) {
+        if (!resolved.admin) {
             return unauthorized_response();
         }
     }
@@ -826,6 +920,7 @@ HttpResponse Mux::dispatch(const HttpRequest& request) const {
     // The harness plane (59a): its prefix gated before routing, as the admin
     // prefix is, so a probe without a device learns nothing about its routes.
     std::optional<secrets::DeviceView> device;
+    const std::optional<secrets::DeviceView>& admitted = resolved.device;
     const bool harness_row =
         std::any_of(kHarnessRoutes.begin(), kHarnessRoutes.end(), [&](const HarnessRoute& route) {
             return match_route(route.pattern, request.path).has_value();
@@ -836,7 +931,7 @@ HttpResponse Mux::dispatch(const HttpRequest& request) const {
                                   kNotFoundError);
         }
         if (is_harness_path(request.path)) {
-            device = devices_->admit(request);
+            device = admitted;
             if (!device.has_value()) {
                 return device_unauthorized_response();
             }
@@ -853,7 +948,7 @@ HttpResponse Mux::dispatch(const HttpRequest& request) const {
                 continue;
             }
             if (route.gated && !device.has_value()) {
-                device = devices_->admit(request);
+                device = admitted;
                 if (!device.has_value()) {
                     return device_unauthorized_response();
                 }
@@ -896,7 +991,7 @@ HttpResponse Mux::dispatch(const HttpRequest& request) const {
         const std::string bearer = bearer_of(request);
         if (bearer.starts_with(secrets::kDeviceTokenPrefix) ||
             bearer.starts_with(secrets::kAppTokenPrefix)) {
-            routed.caller = devices_->admit(request);
+            routed.caller = admitted;
             if (!routed.caller.has_value()) {
                 return device_unauthorized_response();
             }

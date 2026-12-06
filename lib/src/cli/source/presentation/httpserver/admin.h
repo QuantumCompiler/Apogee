@@ -6,6 +6,7 @@
 
 #include "contracts/config.h"
 #include "events/bus.h"
+#include "httpserver/activity.h"
 #include "httpserver/admin_agents.h"
 #include "httpserver/admin_auth_routes.h"
 #include "httpserver/admin_config.h"
@@ -65,6 +66,9 @@ struct AdminOptions {
     /// Who this server is and its listener's counters (62a): what
     /// `GET /v1/admin/status` answers.
     ServerFacts server{};
+    /// The activity table `GET /v1/admin/activity` reads (62e); null on a
+    /// plane with none, where the route answers `501`.
+    const ActivityTable* activity = nullptr;
 };
 
 class AdminHandler {

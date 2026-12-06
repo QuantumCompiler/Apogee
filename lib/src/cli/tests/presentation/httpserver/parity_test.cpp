@@ -186,6 +186,9 @@ const std::map<std::string, Classification>& table() {
         // server's own machine.
         {"serve status", Classification{Kind::Served, "GET", "/v1/admin/status",
                                         "the record half (pid, paths) is host-local by nature"}},
+        // Who is connected to it (62e): the document `GET /v1/admin/activity`
+        // returns, printed unchanged by --output-format json.
+        {"serve activity", twin("GET", "/v1/admin/activity")},
         // Its reload (62b) is the same document `POST /v1/admin/reload` returns.
         {"serve reload", twin("POST", "/v1/admin/reload")},
         // The background service (62d): this Mac's launchd, the server's own

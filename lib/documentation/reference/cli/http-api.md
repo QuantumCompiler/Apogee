@@ -130,6 +130,11 @@ next `serve`, removes the record), or `unresponsive` (no answer within 5
 seconds, a refused token, or another server answering on that port). It
 creates nothing -- no token, no directory -- and never listens. A server that
 cannot write its record says so on stderr and serves on.
+`apogee serve activity [NAME] [--output-format json]` (62e) reads the same
+records and asks each live server [`GET /v1/admin/activity`](#get-v1adminactivity)
+the same way; its JSON is the route's document as it came, `NAME` narrows it
+to one row (a device's or app's name, or a row's key), and with no server
+running it exits 1: "no server is running for this install".
 
 **One listener per port** (62d, 2026-12-05). `serve` sets `SO_REUSEADDR`
 on its listening socket (`SO_EXCLUSIVEADDRUSE` on Windows), so a second
@@ -1098,6 +1103,69 @@ What the running server is doing now (62a, 2026-12-05) -- the live half of
   `jobs.running` the admin jobs not yet ended.
 - It names no path, pid or config value: those are the record's, read on the
   host.
+
+### `GET /v1/admin/activity`
+
+Who is connected to the running server, from where, doing what, and how much
+each credential has used since it started (62e, 2026-12-05) -- the route under
+`apogee serve activity`. Held in memory for the server's run: a reload keeps
+it, a restart starts it again.
+
+```json
+{"object": "activity", "since": "2026-12-05T14:02:11Z", "window_seconds": 300,
+ "rows": [{"key": "device:phone", "kind": "device", "name": "phone", "revoked": false,
+           "addresses": ["10.0.0.7"], "connected": true,
+           "connected_since": "2026-12-05T14:10:02Z", "last_seen": "2026-12-05T14:12:40Z",
+           "in_flight": [{"method": "POST", "route": "/v1/chat/completions", "backend": "local",
+                          "session_id": "20261205-141002-0001", "state": "running",
+                          "started": "2026-12-05T14:12:41Z"}],
+           "sessions": [{"session_id": "20261205-141002-0001", "backend": "local", "turns": 2,
+                         "last_active": "2026-12-05T14:12:40Z", "state": "running"}],
+           "requests": {"ok": 2, "refused": 0, "failed": 0, "cancelled": 0},
+           "backends": [{"name": "local", "requests": 2, "prompt_tokens": 812,
+                         "completion_tokens": 140,
+                         "estimated": {"prompt_tokens": 0, "completion_tokens": 0},
+                         "last_used": "2026-12-05T14:12:40Z"}],
+           "tools": {"read_file": 3}}]}
+```
+
+- **A row per credential**, keyed `device:<name>`, `app:<name>`, `admin` (the
+  one admin token; its `addresses` list where it was used from) and
+  `anonymous:<address>`, one per peer address, capped at 256: past that the
+  oldest idle one is folded into `anonymous (others)`, which carries `folded`,
+  the number of addresses it holds. A row stays until the server stops; a
+  revoked device's or app's is marked `revoked` and keeps its counts, and its
+  next request is a `401` counted at `anonymous:<address>`.
+- **Connected** while the row holds a request or stream open (a streamed
+  answer, an events subscriber, a [machine session](#get-v1harnessmachine)'s
+  link) or finished one within `window_seconds`; `connected_since` is when
+  that spell began, `last_seen` when its last request ended.
+- **`in_flight`**: the method, the matched route pattern
+  (`/v1/sessions/{id}`, the id in `session_id`), the backend, the state --
+  `running`, `queued` with its `place` in a busy lane, `attached` for a
+  machine-session link, `waiting` with `question: {kind, tool}` -- and when
+  it started.
+- **`sessions`**: the live server-side sessions the credential minted, with
+  backend, turns, last activity and `running` or `idle`.
+- **`requests`** by outcome: `ok`, `refused` (a 4xx), `failed` (a 5xx or a
+  turn that failed) and `cancelled` (the client went away).
+- **`backends`**: requests and tokens per backend -- the backend's reported
+  `prompt_tokens` and `completion_tokens`, and, where it reports none, the
+  server's estimate in `estimated`, never mixed into the reported numbers.
+- **`tools`**: the tools the row's turns ran, counted by name.
+- **Metadata, never contents.** The document has no field that can hold a
+  message, a prompt, an answer, a session's title or the name its person gave
+  it, a tool's arguments, or a question's target or text; no token, hash or
+  pairing code either. The honest limit: whoever controls the server's
+  machine can still read its disk, where served transcripts are saved as
+  `chat` saves them.
+- **The address is the socket's peer**, never a forwarded header a client can
+  set. Behind a reverse proxy every remote row shows the proxy's address.
+- **Reading does not fill it.** This route and `GET /v1/admin/status` are left
+  out of the counts and the in-flight list; only the admin row's `last_seen`
+  moves.
+- `501` (`not_implemented`) on a plane composed without a table; `serve`
+  always composes one.
 
 ### `POST /v1/admin/reload`
 
@@ -2620,15 +2688,23 @@ data: {"type":"session.created","time":"2026-09-13T10:04:11Z","data":{"session_i
 
 | Event | Fires when | `data` |
 |---|---|---|
-| `session.created` | a server-side session is minted | `session_id`, `model` |
-| `session.evicted` | a session leaves memory | `session_id`, `model`, `turns`, `reason` (`ttl` or `deleted`) |
+| `session.created` | a server-side session is minted | `session_id`, `model`, `caller` (the minter; 62e) |
+| `session.evicted` | a session leaves memory | `session_id`, `model`, `turns`, `reason` (`ttl` or `deleted`), `caller` (the minter; 62e) |
 | `model.load.started` / `model.load.completed` | a local model loads | `backend`, `model` |
-| `agent.run.started` / `agent.run.completed` | a chat turn begins / ends | `model`, `tools`, `stream`, `session_id` / `model`, `ok` |
-| `admin.job.started` / `progress` / `completed` / `failed` / `cancelled` | an async admin job moves | `job_id`, `kind`, plus the job's own fields |
+| `agent.run.started` / `agent.run.completed` | a chat turn begins / ends | `model`, `tools`, `stream`, `session_id`, `caller` / `model`, `ok`, `caller`, `usage` (62e) |
+| `admin.job.started` / `progress` / `completed` / `failed` / `cancelled` | an async admin job moves | `job_id`, `kind`, plus the job's own fields; `caller` who started it (62e) |
 | `server.reloaded` | a reload ran (62b) -- applied, refused or changing nothing | `trigger`, `applied`, `needs_restart`, `held_by_flag` (field names), `refused` (bool) |
 
 Delivery is advisory: a client that falls 256 events behind drops the next one
 rather than stalling the server.
+
+*Since 62e (2026-12-05)* `caller` is `{kind, name, address}` -- `kind` one of
+`device`, `app`, `admin`, `anonymous`; `name` the credential's name or `null`;
+`address` the socket's peer or `null` -- and `usage` is `{prompt_tokens,
+completion_tokens, estimated}`, `estimated` true when the backend reported no
+counts and the server's estimate stands in. Both are additive; every earlier
+field is unchanged. `model.load.*` carries no `caller`: a load is started
+below the request that needed it and does not know it.
 
 ### `GET /v1/admin/jobs`
 

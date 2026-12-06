@@ -18,6 +18,9 @@ nlohmann::json with_identity(const JobRecord& record, nlohmann::json fields) {
     }
     out["job_id"] = record.id;
     out["kind"] = record.kind;
+    if (!record.caller.is_null()) {
+        out["caller"] = record.caller;
+    }
     return out;
 }
 
@@ -67,12 +70,14 @@ std::string new_job_id() {
 
 JobRegistry::JobRegistry(events::Bus& bus) : bus_{&bus} {}
 
-JobRegistry::Started JobRegistry::start(std::string kind, nlohmann::json fields) {
+JobRegistry::Started JobRegistry::start(std::string kind, nlohmann::json fields,
+                                        nlohmann::json caller) {
     Entry entry;
     entry.record.id = new_job_id();
     entry.record.kind = std::move(kind);
     entry.record.status = JobStatus::Running;
     entry.record.started = events::utc_now();
+    entry.record.caller = std::move(caller);
     entry.cancellation = harness::CancellationToken::create();
 
     Started started{entry.record.id, entry.cancellation};

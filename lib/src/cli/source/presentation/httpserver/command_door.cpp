@@ -11,6 +11,7 @@
 #include "contracts/cancellation.h"
 #include "contracts/utf8.h"
 #include "events/bus.h"
+#include "httpserver/caller.h"
 #include "httpserver/shutdown.h"
 #include "scope/scope.h"
 
@@ -891,7 +892,8 @@ HttpResponse CommandDoor::start_job(const HttpRequest& request, const secrets::D
         harness::CancellationToken cancellation;
         if (options_.registry != nullptr) {
             JobRegistry::Started started = options_.registry->start(
-                "command", nlohmann::json{{"argv", argv}, {"device", device.name}});
+                "command", nlohmann::json{{"argv", argv}, {"device", device.name}},
+                caller_json(caller_view(device, request.remote_address)));
             id = started.id;
             cancellation = started.cancellation;
         } else {

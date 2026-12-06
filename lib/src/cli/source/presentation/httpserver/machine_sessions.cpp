@@ -1103,6 +1103,18 @@ private:
 }  // namespace
 
 void MachineSessions::serve(MachineLink& link) {
+    // The link as one entry of its credential's row (62e), held to its
+    // close. The relay knows no peer address: the link names its device.
+    std::shared_ptr<ActivityEntry> entry;
+    if (options_.activity != nullptr) {
+        std::optional<secrets::DeviceView> credential = link.credential();
+        if (!credential.has_value()) {
+            credential = secrets::DeviceView{.name = link.device(), .kind = "device"};
+        }
+        entry = options_.activity->begin(caller_view(credential, {}), "GET", "/v1/harness/machine");
+        entry->attached();
+        entry->status(101);
+    }
     std::shared_ptr<NetworkSession> attached;
     TaskFollow follow;
     std::string text;

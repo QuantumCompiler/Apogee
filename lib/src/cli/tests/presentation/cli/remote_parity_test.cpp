@@ -236,3 +236,12 @@ TEST_CASE("serve status is refused on the network door, as serve is",
     CHECK(serve.kind == apogee::httpserver::DoorKind::Refused);
     CHECK(serve.words == "serve");
 }
+
+TEST_CASE("serve activity is refused on the network door, with serve",
+          "[cli][remote][parity][62e]") {
+    const apogee::httpserver::DoorVerdict activity =
+        apogee::commands::remote_door({"serve", "activity", "phone"});
+    CHECK(activity.kind == apogee::httpserver::DoorKind::Refused);
+    CHECK(activity.words == "serve activity");
+    CHECK(activity.reason.find("this machine's own server") != std::string::npos);
+}

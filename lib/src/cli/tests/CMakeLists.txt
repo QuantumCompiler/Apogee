@@ -333,6 +333,7 @@ add_library(apogee_tests_presentation OBJECT
     presentation/cli/serve_build_test.cpp
     presentation/cli/serve_cmd_test.cpp
     presentation/cli/serve_status_test.cpp
+    presentation/cli/serve_activity_cmd_test.cpp
     presentation/cli/serve_service_cmd_test.cpp
     presentation/cli/served_notice_test.cpp
     presentation/cli/host_mcp_servers_test.cpp
@@ -445,6 +446,9 @@ add_library(apogee_tests_presentation OBJECT
     presentation/httpserver/admin_auth_test.cpp
     presentation/httpserver/admin_served_test.cpp
     presentation/httpserver/admin_status_test.cpp
+    presentation/httpserver/activity_test.cpp
+    presentation/httpserver/admin_activity_test.cpp
+    presentation/httpserver/activity_contents_test.cpp
     presentation/httpserver/admin_devices_test.cpp
     presentation/httpserver/app_scope_test.cpp
     presentation/httpserver/capabilities_route_test.cpp
@@ -1088,6 +1092,22 @@ if(UNIX)
             ${CMAKE_CURRENT_BINARY_DIR}/serve-status-home
     )
     set_tests_properties(cli.serve_status PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
+
+    # Who is connected and what each credential is doing (62e) on the real
+    # binary, the admin-mode spike's probe (wall A3) as its fixture: a paired
+    # device and app and an anonymous caller chatting under a loopback serve,
+    # serve activity's rows, sessions, outcomes and estimated tokens and the
+    # route's own document, NAME and an unknown name, a revoked app's row
+    # kept, caller on every request-caused event and usage on
+    # agent.run.completed, a planted prompt and every token in no output,
+    # event or log, and no server running said in 62a's words with chat and
+    # complete unchanged. Skips (77) without curl or python3.
+    add_test(NAME cli.serve_activity
+        COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sh/serve_activity.sh"
+            $<TARGET_FILE:apogee>
+            ${CMAKE_CURRENT_BINARY_DIR}/serve-activity-home
+    )
+    set_tests_properties(cli.serve_activity PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
 
     # Reloading a running server (62b) on the real binary, the spike's probe
     # as its fixture: the four config changes each applied on the spot with

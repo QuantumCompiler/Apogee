@@ -15,6 +15,7 @@
 #include <string_view>
 #include <vector>
 
+#include "httpserver/activity.h"
 #include "httpserver/machine_link.h"
 #include "platform/child_process.h"
 
@@ -118,6 +119,10 @@ struct MachineSessionsOptions {
         app_tools_declare{};
     std::function<bool(const std::string& app, const nlohmann::json& line)> app_tools_deliver{};
     std::function<void(const void* connection)> app_tools_drop{};
+    /// The activity table (62e): an attached link is one entry of its
+    /// device's or app's row, state `attached`, for as long as it is open.
+    /// Null keeps none. Outlives the sessions.
+    ActivityTable* activity = nullptr;
 };
 
 class NetworkSession;

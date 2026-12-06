@@ -102,9 +102,11 @@ TEST_CASE("the route table is the documented one", "[httpserver][mux]") {
     // machine mode's WebSocket and its listing; since 59d the command door's
     // seven; since 59f the app slice's three; since 59g the capability
     // document's one; since 65c a pipeline's event log; since 62a the
-    // running server's status; since 62b its reload and its served set.
+    // running server's status; since 62b its reload and its served set;
+    // since 62e its activity.
     CHECK(public_rows == 20);
-    CHECK(admin_rows == 98);
+    CHECK(admin_rows == 99);
+    CHECK(has("GET", "/v1/admin/activity"));
     CHECK(has("GET", "/v1/admin/status"));
     CHECK(has("POST", "/v1/admin/reload"));
     CHECK(has("GET", "/v1/admin/served"));

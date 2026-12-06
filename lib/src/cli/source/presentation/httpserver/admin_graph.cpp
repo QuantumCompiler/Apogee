@@ -21,6 +21,7 @@
 #include "graph/communities.h"
 #include "graph/extract.h"
 #include "harness/roles.h"
+#include "httpserver/caller.h"
 #include "httpserver/handler.h"
 #include "httpserver/served.h"
 #include "operations/collections.h"
@@ -378,7 +379,8 @@ HttpResponse admin_build_graph(const AdminConfigContext& context, Handler& plane
     // lines for it.
     const auto start_code_only = [&](const Target& target, std::vector<std::string> warnings) {
         const JobRegistry::Started started =
-            jobs.start(std::string{kBuildJobKind}, nlohmann::json{{"graph", target.name}});
+            jobs.start(std::string{kBuildJobKind}, nlohmann::json{{"graph", target.name}},
+                       caller_json(admin_caller(request.remote_address)));
         const std::string job_id = started.id;
         workers.run(started.cancellation, [&jobs, job_id, target, force,
                                            warnings = std::move(warnings),
@@ -522,7 +524,8 @@ HttpResponse admin_build_graph(const AdminConfigContext& context, Handler& plane
     write.config = nullptr;  // the job outlives the request's config
 
     const JobRegistry::Started started =
-        jobs.start(std::string{kBuildJobKind}, target.job_fields(generation->key));
+        jobs.start(std::string{kBuildJobKind}, target.job_fields(generation->key),
+                   caller_json(admin_caller(request.remote_address)));
     const std::string job_id = started.id;
     const std::string backend = generation->key;
     const std::string kg_model = generation->kg_model;
@@ -934,7 +937,8 @@ HttpResponse admin_build_communities(const AdminConfigContext& context, Handler&
 
     const JobRegistry::Started started =
         jobs.start(std::string{kCommunitiesJobKind},
-                   target.job_fields(generation.has_value() ? generation->key : std::string{}));
+                   target.job_fields(generation.has_value() ? generation->key : std::string{}),
+                   caller_json(admin_caller(request.remote_address)));
     const std::string job_id = started.id;
     const std::string backend = generation.has_value() ? generation->key : std::string{};
     const std::string kg_model = generation.has_value() ? generation->kg_model : std::string{};

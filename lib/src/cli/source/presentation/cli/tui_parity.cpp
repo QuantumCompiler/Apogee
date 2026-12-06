@@ -113,9 +113,10 @@ constexpr std::array kSurfaces{
                  "is models quantize"},
     // --- carved out: no surface, refused by the exec line ----------------------
     ShellSurface{"serve", CarvedOut,
-                 "a server deployment's daemon -- serve status, a read of a running server, "
-                 "serve reload, which applies the config to it, and serve service, which runs "
-                 "it as a background service on a Mac, run on the exec line (62a, 62b, 62d)"},
+                 "a server deployment's daemon -- serve status and serve activity, reads of a "
+                 "running server, serve reload, which applies the config to it, and serve "
+                 "service, which runs it as a background service on a Mac, run on the exec "
+                 "line (62a, 62e, 62b, 62d)"},
     // `acp` (56a) is the agent an ACP host runs over its own stdio; its
     // registration (56d) is the fields pasted into that host, refused with it.
     ShellSurface{"acp", CarvedOut,

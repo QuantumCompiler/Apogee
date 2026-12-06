@@ -22,6 +22,8 @@
 #include "events/bus.h"
 #include "harness/lanes.h"
 #include "harness/roles.h"
+#include "httpserver/activity.h"
+#include "httpserver/caller.h"
 #include "httpserver/served.h"
 #include "httpserver/sse_reporter.h"
 #include "httpserver/sse_writer.h"
@@ -200,6 +202,31 @@ void apply_system_shorthand(std::vector<harness::ChatMessage>& messages,
     messages.insert(messages.begin(), harness::ChatMessage::system(system));
 }
 
+/// A completion's tokens for the activity table (62e): reported, else
+/// estimated from the prompt and the text.
+[[nodiscard]] TurnTokens completion_tokens(const harness::Usage& usage, std::string_view prompt,
+                                           std::string_view text) {
+    if (usage.reported()) {
+        return TurnTokens{.prompt_tokens = usage.prompt_tokens,
+                          .completion_tokens = usage.completion_tokens};
+    }
+    return TurnTokens{.prompt_tokens = agentloop::estimate_tokens(prompt).tokens,
+                      .completion_tokens = agentloop::estimate_tokens(text).tokens,
+                      .estimated = true};
+}
+
+/// A stream that ended in an error frame, or with its client gone (62e).
+void ended(const std::shared_ptr<ActivityEntry>& activity, bool cancelled) {
+    if (activity == nullptr) {
+        return;
+    }
+    if (cancelled) {
+        activity->cancelled();
+    } else {
+        activity->failed();
+    }
+}
+
 [[nodiscard]] nlohmann::json usage_json(const harness::Usage& usage) {
     return nlohmann::json{{"prompt_tokens", usage.prompt_tokens},
                           {"completion_tokens", usage.completion_tokens},
@@ -269,6 +296,10 @@ struct Handler::ChatCall {
     std::string rerank;
     /// Who asked (59f).
     Caller caller;
+    /// The socket's peer, for the events' `caller` (62e).
+    std::string address;
+    /// The activity table's entry for this request (62e), or null.
+    std::shared_ptr<ActivityEntry> activity;
     /// `response_format`'s schema as its author wrote it (59h); empty for
     /// prose -- no `response_format`, or `text`.
     std::string response_schema;
@@ -304,6 +335,11 @@ struct Handler::TurnPlan {
     /// Who asked (59f), and what the server would have used that its scope
     /// keeps from it (`rag:<collection>`).
     Caller caller;
+    /// The socket's peer, and the request's activity entry (62e): what the
+    /// turn reports its backend, session, tokens and tools to. Held by a
+    /// streamed body, so the entry ends when the stream does.
+    std::string address;
+    std::shared_ptr<ActivityEntry> activity;
     std::vector<std::string> withheld;
     /// The schema the answer is held to (59h); empty for prose.
     std::string response_schema;
@@ -764,7 +800,12 @@ Handler::TurnPlan Handler::plan_turn(const ChatCall& call) {
     plan.served = holder_->current();
     const ServedSnapshot& snap = *plan.served;
     plan.caller = call.caller;
+    plan.address = call.address;
+    plan.activity = call.activity;
     plan.backend = resolve_for(snap, call.model, call.caller);
+    if (plan.activity != nullptr) {
+        plan.activity->backend(plan.backend);
+    }
     const secrets::AppScope* scope = app_scope_of(call.caller);
     plan.stream = call.stream;
     plan.events = call.events;
@@ -828,7 +869,11 @@ Handler::TurnPlan Handler::plan_turn(const ChatCall& call) {
         params.temperature = plan.temperature;
         params.max_tokens = plan.max_tokens;
         params.system_prompt = call.system;
-        plan.session = sessions_.get(sessions_.create(plan.backend, params, owner_of(call.caller)));
+        plan.session = sessions_.get(sessions_.create(plan.backend, params, owner_of(call.caller),
+                                                      caller_view(call.caller, call.address)));
+        if (plan.activity != nullptr && plan.session.has_value()) {
+            plan.activity->session_minted(plan.session->chat_id, plan.backend);
+        }
     } else if (!call.session_id.empty()) {
         // Read here so an unknown id is a 404 before a stream's first byte;
         // the turn reads it again under the lock, and builds on that. A
@@ -836,6 +881,9 @@ Handler::TurnPlan Handler::plan_turn(const ChatCall& call) {
         plan.session = sessions_.get(call.session_id);
         if (!plan.session.has_value() || !may_see(sessions_.owner(call.session_id), call.caller)) {
             throw session_not_found(call.session_id);
+        }
+        if (plan.activity != nullptr) {
+            plan.activity->session(call.session_id);
         }
     }
 
@@ -870,8 +918,16 @@ Handler::TurnOutcome Handler::run_turn(TurnPlan& plan, agentloop::Reporter& repo
     const harness::CallerScope caller{
         plan.session.has_value() ? "session:" + plan.session->chat_id
                                  : "request:" + plan.identity.id,
-        [&reporter](const harness::StatusEvent& event) {
+        [&reporter, &plan](const harness::StatusEvent& event) {
             if (event.type == harness::StatusEvent::Type::Queued) {
+                if (plan.activity != nullptr) {
+                    // 59c's place in line, and running once the lane is taken.
+                    if (event.phase == harness::StatusEvent::Phase::Done) {
+                        plan.activity->running();
+                    } else {
+                        plan.activity->queued(event.position.value_or(0));
+                    }
+                }
                 reporter.on_queued(event);
             } else if (event.type == harness::StatusEvent::Type::Notice && !event.detail.empty()) {
                 reporter.on_notice(event.detail);
@@ -1091,7 +1147,8 @@ Handler::TurnOutcome Handler::run_turn(TurnPlan& plan, agentloop::Reporter& repo
         nlohmann::json{{"model", plan.backend},
                        {"tools", loop_options.tools == nullptr ? 0 : loop_options.tools->size()},
                        {"stream", plan.stream},
-                       {"session_id", plan.session.has_value() ? plan.session->chat_id : ""}});
+                       {"session_id", plan.session.has_value() ? plan.session->chat_id : ""},
+                       {"caller", caller_json(caller_view(plan.caller, plan.address))}});
     // The session's todo (41d): `todo_write` writes to the conversation's own
     // list, saved with it -- a stateless request's dies with it -- and each
     // change crosses the reporter: a meta-frame on a stream that asked for
@@ -1122,11 +1179,30 @@ Handler::TurnOutcome Handler::run_turn(TurnPlan& plan, agentloop::Reporter& repo
             result = outcome.structured->run;
         }
     } catch (...) {
-        events::emit(events::kAgentRunCompleted,
-                     nlohmann::json{{"model", plan.backend}, {"ok", false}});
+        events::emit(
+            events::kAgentRunCompleted,
+            nlohmann::json{{"model", plan.backend},
+                           {"ok", false},
+                           {"caller", caller_json(caller_view(plan.caller, plan.address))}});
         throw;
     }
-    events::emit(events::kAgentRunCompleted, nlohmann::json{{"model", plan.backend}, {"ok", true}});
+    // The turn's tokens (62e): the backend's own where it reports them, else
+    // the estimate the token-count meta-frame makes, said as such.
+    const TurnTokens tokens =
+        result.usage.reported()
+            ? TurnTokens{.prompt_tokens = result.usage.prompt_tokens,
+                         .completion_tokens = result.usage.completion_tokens}
+            : TurnTokens{.prompt_tokens = usage.used_tokens,
+                         .completion_tokens = agentloop::estimate_tokens(result.answer).tokens,
+                         .estimated = true};
+    events::emit(events::kAgentRunCompleted,
+                 nlohmann::json{{"model", plan.backend},
+                                {"ok", true},
+                                {"caller", caller_json(caller_view(plan.caller, plan.address))},
+                                {"usage",
+                                 {{"prompt_tokens", tokens.prompt_tokens},
+                                  {"completion_tokens", tokens.completion_tokens},
+                                  {"estimated", tokens.estimated}}}});
     outcome.answer = result.answer;
     if (outcome.structured.has_value() && outcome.structured->conforms &&
         outcome.structured->json.has_value()) {
@@ -1149,6 +1225,13 @@ Handler::TurnOutcome Handler::run_turn(TurnPlan& plan, agentloop::Reporter& repo
             if (!clients(call.name)) {
                 outcome.tools_used.push_back(call.name);
             }
+        }
+    }
+
+    if (plan.activity != nullptr) {
+        plan.activity->turn(plan.backend, tokens);
+        for (const std::string& name : outcome.tools_used) {
+            plan.activity->tool(name);
         }
     }
 
@@ -1196,6 +1279,14 @@ void Handler::stream_turn(TurnPlan& plan, const WriteFn& write) {
         reporter.emit_meta(simple_event(harness::StatusEvent::Type::ModelLoading,
                                         harness::StatusEvent::Phase::Start, plan.backend));
     }
+
+    // A stream that ends in an error frame was a failed request (62e),
+    // whatever status its headers said.
+    const auto failed = [&plan] {
+        if (plan.activity != nullptr) {
+            plan.activity->failed();
+        }
+    };
 
     // The first chunk names the role, as the vendors' own streams do.
     (void)writer.send(chat_chunk(
@@ -1253,20 +1344,28 @@ void Handler::stream_turn(TurnPlan& plan, const WriteFn& write) {
         }
         (void)writer.send(last);
     } catch (const HttpError& e) {
+        failed();
         (void)writer.send(error_json(e));
     } catch (const harness::ServerBusyError& e) {
         // Turned away at a lane's bound, or by memory (59c).
+        failed();
         (void)writer.send(error_body(e.what(), kServerBusy));
     } catch (const harness::CancelledError&) {
         // The client went away mid-turn. There is nobody to tell, but the
         // operator may want to know the slot was spent on nothing.
+        if (plan.activity != nullptr) {
+            plan.activity->cancelled();
+        }
         logger::log(logger::Level::Info, "serve", "client disconnected mid-turn; turn cancelled");
     } catch (const harness::NoAvailableBackendError& e) {
+        failed();
         (void)writer.send(error_body(e.what(), kInvalidRequestError));
     } catch (const harness::HarnessError& e) {
+        failed();
         logger::log(logger::Level::Error, "serve", e.what());
         (void)writer.send(error_body(e.what(), kBackendError));
     } catch (const std::exception& e) {
+        failed();
         logger::log(logger::Level::Error, "serve", e.what());
         (void)writer.send(error_body(e.what(), kServerError));
     }
@@ -1315,6 +1414,8 @@ HttpResponse Handler::chat_completions(const HttpRequest& request) {
         }
         call.rerank = request.query_value("rerank");
         call.caller = request.caller;
+        call.address = request.remote_address;
+        call.activity = request.activity;
         if (const secrets::AppScope* scope = app_scope_of(call.caller);
             scope != nullptr && !call.rerank.empty() && !scope::has_backend(*scope, call.rerank)) {
             throw scope_error(*call.caller, "backend '" + call.rerank + "' (as ?rerank=)",
@@ -1446,6 +1547,10 @@ HttpResponse Handler::completions(const HttpRequest& request) {
         const std::string backend =
             resolve_for(snap, optional_string(body, "model"), request.caller);
         const bool stream = optional_bool(body, "stream");
+        const std::shared_ptr<ActivityEntry> activity = request.activity;
+        if (activity != nullptr) {
+            activity->backend(backend);
+        }
         if (const std::string busy = snap.engine->lane_refusal(backend); !busy.empty()) {
             throw HttpError{
                 .status = kUnavailable, .message = busy, .type = std::string{kServerBusy}};
@@ -1488,6 +1593,10 @@ HttpResponse Handler::completions(const HttpRequest& request) {
                 throw HttpError{
                     .status = kBadGateway, .message = e.what(), .type = std::string{kBackendError}};
             }
+            if (activity != nullptr) {
+                activity->turn(backend, completion_tokens(response.usage, prompt,
+                                                          response.message.content.plain_text()));
+            }
             nlohmann::json choice{
                 {"index", 0},
                 {"text", response.message.content.plain_text()},
@@ -1507,7 +1616,8 @@ HttpResponse Handler::completions(const HttpRequest& request) {
         out.status = 200;
         out.content_type = "text/event-stream";
         out.headers["Cache-Control"] = "no-cache";
-        out.stream = [held, chat_request, identity](const WriteFn& write) {
+        out.stream = [held, chat_request, identity, activity, backend,
+                      prompt](const WriteFn& write) {
             const ServedSnapshot& streamed = *held;
             const harness::CancellationToken cancellation = harness::CancellationToken::create();
             SseWriter writer{write, cancellation};
@@ -1524,18 +1634,28 @@ HttpResponse Handler::completions(const HttpRequest& request) {
                 };
                 const harness::ChatResponse response =
                     streamed.engine->stream_chat(chat_request, stream_options);
+                if (activity != nullptr) {
+                    activity->turn(backend,
+                                   completion_tokens(response.usage, prompt,
+                                                     response.message.content.plain_text()));
+                }
                 (void)writer.send(completion_chunk(
                     identity, "", std::string{openai_finish_reason(response.finish_reason)}));
             } catch (const harness::ServerBusyError& e) {
+                ended(activity, false);
                 (void)writer.send(error_body(e.what(), kServerBusy));
             } catch (const harness::CancelledError&) {
+                ended(activity, true);
                 logger::log(logger::Level::Info, "serve",
                             "client disconnected mid-completion; turn cancelled");
             } catch (const harness::NoAvailableBackendError& e) {
+                ended(activity, false);
                 (void)writer.send(error_body(e.what(), kInvalidRequestError));
             } catch (const harness::HarnessError& e) {
+                ended(activity, false);
                 (void)writer.send(error_body(e.what(), kBackendError));
             } catch (const std::exception& e) {
+                ended(activity, false);
                 (void)writer.send(error_body(e.what(), kServerError));
             }
             writer.done();

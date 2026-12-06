@@ -44,6 +44,11 @@ constexpr std::array kRows{
     RemoteRow{"serve status", Refused,
               "asks this machine's own server about itself over loopback -- a device reads a "
               "server's state through the routes it is granted, never this verb"},
+    // Who is connected to it (62e): this machine's own server, asked over
+    // loopback -- who may read it from off the Mac is 62g's to decide.
+    RemoteRow{"serve activity", Refused,
+              "reads this machine's own server's activity over loopback -- reading it from "
+              "another machine is not opened"},
     // Its reload (62b): this machine's own server, asked over loopback.
     RemoteRow{"serve reload", Refused,
               "reloads this machine's own server over loopback -- a device changes its config "

@@ -4,6 +4,7 @@
 
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -22,6 +23,8 @@
 /// package is as socket-free as the rest of the library.
 namespace apogee::httpserver {
 
+class ActivityEntry;
+
 struct HttpRequest {
     /// Upper-case, as received: `GET`, `POST`, `DELETE`.
     std::string method;
@@ -36,6 +39,10 @@ struct HttpRequest {
     /// mux's gate resolved it, or nullopt for an anonymous caller. Set by
     /// the mux alone, never read off the wire.
     std::optional<secrets::DeviceView> caller{};
+    /// The activity table's entry for this request (62e), set by the mux
+    /// alone when a table is mounted; null otherwise. A handler reports its
+    /// backend, session, turn and tools to it, and a streamed body holds it.
+    std::shared_ptr<ActivityEntry> activity{};
 
     [[nodiscard]] bool has_query(std::string_view key) const;
     /// The query value, or empty when absent.

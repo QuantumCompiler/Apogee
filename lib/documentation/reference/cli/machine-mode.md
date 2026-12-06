@@ -2102,6 +2102,7 @@ apogee providers scan --output-format json  # {"object":"list","data":[{"provide
 apogee providers register <id> --output-format json  # {"object":"provider.registration","provider",…,"registration":[…],"rosters":[…]}
 apogee system --output-format json          # {"cpu":{…},"memory":{…},"apogee":{…},"gpu":{…},"disk":{…}}
 apogee serve status --output-format json    # {"schema":1,"running":…,"servers":[{"state","record":{…},"live":{…}|null,"served":{…}|null,"drift":[…]|null,"problem"|null}],"unreadable":[{"file","reason"}]}
+apogee serve activity --output-format json  # {"object":"activity","since","window_seconds","rows":[{"key","kind","name","revoked","addresses":[…],"connected","connected_since","last_seen","in_flight":[…],"sessions":[…],"requests":{…},"backends":[…],"tools":{…}}]}
 apogee serve reload --output-format json    # {"object":"reload","reloaded","trigger","at","applied":[…],"needs_restart":[…],"held_by_flag":[…],"refused":null|{"why"}}
 apogee serve service status --output-format json   # {"object":"serve.service","schema":1,"label","channel","root","binary","plist","log","supported","installed","enabled","loaded","running","pid","last_exit","state","address","started","started_by_service","version_running","version_installed","problems":[…],"log_tail":[…],"starts"}
 apogee serve service install --output-format json   # the serve.service document after the act, plus "act":{"verb","changed","exit","said","warnings":[…]}
@@ -2702,6 +2703,19 @@ text, never a document here ([tools.md](tools.md#refreshing-what-you-list-graph_
   -- or, with several servers, a list of them. It exits non-zero when no
   server runs, a server refused the file (its document says why, and it
   keeps serving what it had), or one did not answer.
+- **`serve activity`** (since 62e, 2026-12-05): who is connected to this
+  install's running server and how much each credential has used since it
+  started -- the body of [`GET /v1/admin/activity`](http-api.md#get-v1adminactivity),
+  asked over loopback as `serve status` asks, printed as it came: `since`,
+  `window_seconds`, and `rows`, one per credential (`device:<name>`,
+  `app:<name>`, `admin`, `anonymous:<address>`) with its addresses, whether
+  it is connected, its requests in flight, its live sessions, its requests
+  by outcome, its tokens per backend (reported, and `estimated` apart) and
+  its tools by name. `serve activity NAME` prints the same document with
+  only that row; with several servers the output is a list of documents.
+  Metadata only: no field holds a message, an answer, a title or a tool's
+  arguments. No server running, an unknown `NAME`, or a server that did not
+  answer exits 1.
 - **`serve service`** (since 62d, 2026-12-05; macOS): the server as a
   launchd user agent. `status` answers the `serve.service` document --
   `schema` 1; `label` (`com.quantumcompiler.apogee.serve`, `apogee-dev.serve`

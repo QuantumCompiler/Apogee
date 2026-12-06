@@ -10,6 +10,7 @@
 
 #include "contracts/config.h"
 #include "contracts/layout.h"
+#include "httpserver/caller.h"
 #include "httpserver/handler.h"
 #include "httpserver/served.h"
 #include "operations/dataset_core.h"
@@ -278,7 +279,8 @@ HttpResponse admin_synth_dataset(const AdminConfigContext& context, Handler& pla
 
     const JobRegistry::Started started =
         jobs.start(std::string{kSynthJobKind},
-                   nlohmann::json{{"name", name}, {"teacher", backend}, {"kit", kit.name}});
+                   nlohmann::json{{"name", name}, {"teacher", backend}, {"kit", kit.name}},
+                   caller_json(admin_caller(request.remote_address)));
     const std::string job_id = started.id;
     options.cancellation = started.cancellation;
     options.on_progress = [&jobs, job_id](int produced, int target) {

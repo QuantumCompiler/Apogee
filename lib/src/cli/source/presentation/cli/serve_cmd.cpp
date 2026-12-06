@@ -30,6 +30,7 @@
 #include "cli/helpers.h"
 #include "cli/permissions.h"
 #include "cli/remote_parity.h"
+#include "cli/serve_activity.h"
 #include "cli/serve_build.h"
 #include "cli/serve_reload.h"
 #include "cli/serve_service_cmd.h"
@@ -49,6 +50,7 @@
 #include "harness/harness.h"
 #include "harness/lanes.h"
 #include "harness/roles.h"
+#include "httpserver/activity.h"
 #include "httpserver/admin.h"
 #include "httpserver/admin_auth.h"
 #include "httpserver/admin_config.h"
@@ -610,6 +612,7 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
     // What the running server is doing (62a): a verb of its own, so bare
     // `serve` serves exactly as it always has.
     add_serve_status(*cmd, context);
+    add_serve_activity(*cmd, context);
     // A hand edit's way in (62b).
     add_serve_reload(*cmd, context);
     // The server as a background service on the Mac (62d).
@@ -757,6 +760,12 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         const harness::Config& config = initial->config;
 
         httpserver::Handler handler{*holder};
+        // Who is connected and what each credential is doing (62e): memory
+        // for this server's run, kept across a reload, fed by the mux and
+        // the handlers directly. A session leaving memory leaves its row.
+        httpserver::ActivityTable activity;
+        handler.sessions().on_ended(
+            [&activity](const std::string& id) { activity.end_session(id); });
 
         // The control plane, on the same listener, behind the bearer. Its
         // startup snapshot is the config the providers were built from, which
@@ -768,6 +777,7 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         const auto started = std::chrono::system_clock::now();
         httpserver::ServeCounters counters;
         httpserver::AdminOptions admin_options;
+        admin_options.activity = &activity;
         admin_options.server = httpserver::ServerFacts{.instance = instance,
                                                        .started = started,
                                                        .version = std::string{version::semantic()},
@@ -791,6 +801,7 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         };
         httpserver::AdminHandler admin{std::move(admin_options), jobs, events::default_bus()};
         httpserver::Mux mux{handler, admin, admin_token};
+        mux.mount_activity(activity);
 
         // A refused bind writes nothing: asked before an identity is made.
         if (const std::string refusal = httpserver::bind_refusal(
@@ -935,6 +946,7 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         machine_options.app_tools_drop = [&app_tools](const void* connection) {
             app_tools.drop(connection);
         };
+        machine_options.activity = &activity;
         httpserver::MachineSessions machine{std::move(machine_options)};
         if (machine_served) {
             mux.mount_machine(machine);

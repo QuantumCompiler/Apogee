@@ -23,6 +23,7 @@
 #include "cli/devices_cmd.h"
 #include "cli/models.h"
 #include "cli/remote_parity.h"
+#include "cli/serve_activity.h"
 #include "cli/serve_build.h"
 #include "cli/serve_reload.h"
 #include "cli/serve_service_cmd.h"
@@ -43,6 +44,7 @@
 #include "embedstore/store.h"
 #include "events/bus.h"
 #include "harness/harness.h"
+#include "httpserver/activity.h"
 #include "httpserver/admin.h"
 #include "httpserver/admin_auth.h"
 #include "httpserver/admin_auth_routes.h"
@@ -1276,5 +1278,82 @@ TEST_CASE(
         for (const std::string& call : launchd.calls) {
             CHECK(call.find(probe) == std::string::npos);
         }
+    }
+}
+
+TEST_CASE("no device, app or admin token reaches the activity, its events or serve activity (62e)",
+          "[secrets][leak][62e]") {
+    const apogee::testing::TempDir home{"leak-activity-" + std::to_string(std::random_device{}())};
+    const apogee::testing::EnvGuard guard{"APOGEE_HOME", home.path().string()};
+    const std::filesystem::path config = home.path() / "config" / "config.json";
+    constexpr std::string_view kDevice =
+        "apd_5eed0000111122223333444455556666777788889999aaaabbbbccccddddeeee";
+    constexpr std::string_view kAppToken =
+        "apa_5eed1111222233334444555566667777888899990000aaaabbbbccccddddffff";
+    constexpr std::string_view kAdmin = "leak-activity-admin-token-5eed5eed5eed5eed";
+    apogee::secrets::DeviceRegistry registry{apogee::secrets::devices_path(config)};
+    const apogee::httpserver::DeviceGate gate{registry, "sha256//pin"};
+    (void)registry.add("phone", "phone", kDevice);
+    apogee::secrets::AppScope scope;
+    scope.backends = {"mock"};
+    (void)registry.add_app("portfolio", "this machine", scope, kAppToken);
+
+    apogee::harness::Harness harness{apogee::harness::parse_config(
+        "models:\n  default: mock\nbackends:\n  mock:\n    type: mock\n    model: m\n", "<t>")};
+    harness.register_provider("mock", std::make_shared<apogee::backends::MockProvider>(
+                                          apogee::backends::MockProvider::Options{}));
+    harness.use_default_router();
+    apogee::httpserver::HandlerOptions served;
+    served.served = {"mock"};
+    served.default_backend = "mock";
+    apogee::httpserver::Handler handler{harness, std::move(served), nullptr};
+    apogee::httpserver::ActivityTable activity;
+    apogee::events::Bus bus;
+    apogee::httpserver::JobRegistry jobs{bus};
+    apogee::httpserver::AdminOptions admin_options;
+    admin_options.config_path = config;
+    admin_options.devices = &registry;
+    admin_options.activity = &activity;
+    apogee::httpserver::AdminHandler admin{admin_options, jobs, bus};
+    apogee::httpserver::Mux mux{handler, admin, std::string{kAdmin}};
+    mux.mount_harness(gate);
+    mux.mount_activity(activity);
+    apogee::events::Subscription subscription =
+        apogee::events::subscribe(apogee::events::default_bus());
+
+    const auto send = [&mux](std::string path, std::string_view bearer, std::string body) {
+        apogee::httpserver::HttpRequest request;
+        request.method = body.empty() ? "GET" : "POST";
+        request.path = std::move(path);
+        request.remote_address = "127.0.0.1";
+        request.headers["authorization"] = "Bearer " + std::string{bearer};
+        request.body = std::move(body);
+        return mux.dispatch(request);
+    };
+    const std::string chat = R"({"session_id":"new","messages":[{"role":"user","content":"hi"}]})";
+    REQUIRE(send("/v1/chat/completions", kDevice, chat).status == 200);
+    REQUIRE(
+        send("/v1/chat/completions", kAppToken, R"({"messages":[{"role":"user","content":"hi"}]})")
+            .status == 200);
+    // A one-byte-off device token: refused, and still never said.
+    std::string almost{kDevice};
+    almost.back() = 'f';
+    CHECK(send("/v1/chat/completions", almost, chat).status == 401);
+    CHECK(send("/v1/admin/activity", kDevice, "").status == 401);
+    const apogee::httpserver::HttpResponse read = send("/v1/admin/activity", kAdmin, "");
+    REQUIRE(read.status == 200);
+
+    std::string surfaces = read.body + "\n";
+    while (const auto event = subscription.subscriber().wait_for(std::chrono::milliseconds{10})) {
+        surfaces += event->type + " " + event->data.dump() + "\n";
+    }
+    const nlohmann::json document = nlohmann::json::parse(read.body);
+    surfaces += apogee::commands::render_activity(document);
+    REQUIRE(surfaces.find("device:phone") != std::string::npos);
+    REQUIRE(surfaces.find("app:portfolio") != std::string::npos);
+    for (const std::string_view token : {kDevice, kAppToken, kAdmin, std::string_view{almost}}) {
+        INFO(surfaces);
+        CHECK(surfaces.find(token) == std::string::npos);
+        CHECK(surfaces.find(apogee::models::sha256_hex(token)) == std::string::npos);
     }
 }

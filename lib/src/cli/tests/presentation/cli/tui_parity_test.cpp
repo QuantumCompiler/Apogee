@@ -193,6 +193,9 @@ TEST_CASE("bare serve is refused on the exec line, and serve status runs there",
     CHECK(exec_refusal({"--config", "x.json", "serve"}).starts_with("refused: 'serve'"));
     // Its status is a read: it runs.
     CHECK(exec_refusal({"serve", "status"}).empty());
+    // Its activity (62e) is a read too.
+    CHECK(exec_refusal({"serve", "activity"}).empty());
+    CHECK(exec_refusal({"serve", "activity", "phone", "--output-format", "json"}).empty());
     CHECK(exec_refusal({"serve", "status", "--output-format", "json"}).empty());
     CHECK(exec_refusal({"--config", "x.json", "serve", "status"}).empty());
     // So is its reload (62b): it asks the running server and ends.
