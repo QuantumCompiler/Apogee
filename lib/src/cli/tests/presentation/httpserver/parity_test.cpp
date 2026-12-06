@@ -388,6 +388,13 @@ const std::map<std::string, Classification>& table() {
         {"apps scope", twin("POST", "/v1/admin/apps/scope")},
         {"apps revoke", twin("POST", "/v1/admin/apps/revoke")},
         {"apps rename", twin("POST", "/v1/admin/apps/rename")},
+        // The people (63a): views, add, rename and access, remove -- a
+        // person's name in the path, as the ticket's routes take it.
+        {"people list", served("/v1/admin/people")},
+        {"people add", twin("POST", "/v1/admin/people")},
+        {"people rename", twin("PATCH", "/v1/admin/people/{id}")},
+        {"people access", twin("PATCH", "/v1/admin/people/{id}")},
+        {"people remove", twin("DELETE", "/v1/admin/people/{id}")},
         {"apps pair",
          carve_out("a pairing code or an app's token is a live credential, and its scope is "
                    "approved on the server's own terminal")},

@@ -193,6 +193,8 @@ apogee_add_module(httpserver
     httpserver/admin_auth_routes.cpp
     httpserver/admin_devices.h
     httpserver/admin_devices.cpp
+    httpserver/admin_people.h
+    httpserver/admin_people.cpp
     httpserver/device_auth.h
     httpserver/device_auth.cpp
     httpserver/machine_link.h
@@ -410,6 +412,8 @@ apogee_add_module(cli
     cli/devices_cmd.cpp
     cli/apps_cmd.h
     cli/apps_cmd.cpp
+    cli/people_cmd.h
+    cli/people_cmd.cpp
     cli/app_view.h
     cli/app_view.cpp
     cli/train.h

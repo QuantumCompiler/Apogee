@@ -15,9 +15,10 @@
 
 namespace apogee::httpserver {
 
-HttpResponse admin_list_devices(const secrets::DeviceRegistry& registry) {
+HttpResponse admin_list_devices(const secrets::DeviceRegistry& registry,
+                                const secrets::PeopleRegistry* people) {
     // One builder with `devices list --output-format json` (62h).
-    return json_response(200, operations::devices_document(registry));
+    return json_response(200, operations::devices_document(registry, people));
 }
 
 HttpResponse admin_revoke_device(secrets::DeviceRegistry& registry, const HttpRequest& request) {
@@ -94,14 +95,15 @@ std::optional<secrets::DeviceView> find_app(const secrets::DeviceRegistry& regis
     return std::nullopt;
 }
 
-HttpResponse admin_list_apps(const secrets::DeviceRegistry& registry) {
+HttpResponse admin_list_apps(const secrets::DeviceRegistry& registry,
+                             const secrets::PeopleRegistry* people) {
     // One builder with `apps list --output-format json` (62h).
-    return json_response(200, operations::apps_document(registry));
+    return json_response(200, operations::apps_document(registry, people));
 }
 
 ScopeChangeResult change_app_scope(secrets::DeviceRegistry& registry, std::string_view name,
-                                   const ScopeChange& change,
-                                   const scope::ApproveContext& approve) {
+                                   const ScopeChange& change, const scope::ApproveContext& approve,
+                                   const secrets::PeopleRegistry* people) {
     std::optional<secrets::DeviceView> app = find_app(registry, name);
     if (!app.has_value()) {
         return ScopeChangeResult{.status = 404,
@@ -131,8 +133,32 @@ ScopeChangeResult change_app_scope(secrets::DeviceRegistry& registry, std::strin
     if (std::string error = scope::apply_scope_items(next, allow, change.deny); !error.empty()) {
         return ScopeChangeResult{.status = 400, .error = std::move(error)};
     }
-    if (std::string refused = scope::scope_refusal_on_approve(next, approve); !refused.empty()) {
+    // A member's app (63a): what the change adds is held to the person's
+    // access; the rest is approved against the config alone.
+    std::optional<secrets::Person> person;
+    if (!app->person.empty() && people != nullptr) {
+        person = people->by_id(app->person);
+        if (!person.has_value()) {
+            return ScopeChangeResult{.status = 400,
+                                     .error = "'" + app->name +
+                                              "' is bound to a person this server no longer "
+                                              "holds, and is refused until it is revoked"};
+        }
+    }
+    scope::ApproveContext plain = approve;
+    plain.ceiling = nullptr;
+    if (std::string refused = scope::scope_refusal_on_approve(next, plain); !refused.empty()) {
         return ScopeChangeResult{.status = 400, .error = "cannot grant " + refused};
+    }
+    if (person.has_value()) {
+        scope::ApproveContext held = plain;
+        held.ceiling = &person->access;
+        held.person = person->name;
+        const secrets::AppScope added =
+            scope::beyond(next, app->scope.value_or(secrets::AppScope{}));
+        if (std::string refused = scope::scope_refusal_on_approve(added, held); !refused.empty()) {
+            return ScopeChangeResult{.status = 400, .error = "cannot grant " + refused};
+        }
     }
     if (!registry.set_scope(app->name, next)) {
         return ScopeChangeResult{.status = 404,
@@ -157,7 +183,8 @@ ScopeChangeResult change_app_scope(secrets::DeviceRegistry& registry, std::strin
 }
 
 HttpResponse admin_scope_app(secrets::DeviceRegistry& registry,
-                             const scope::ApproveContext& approve, const HttpRequest& request) {
+                             const scope::ApproveContext& approve, const HttpRequest& request,
+                             const secrets::PeopleRegistry* people) {
     const nlohmann::json body = nlohmann::json::parse(request.body, nullptr, false);
     const std::string name = named_in(body);
     bool ok = !body.is_discarded() && body.is_object() && !name.empty();
@@ -177,7 +204,7 @@ HttpResponse admin_scope_app(secrets::DeviceRegistry& registry,
     }
     ScopeChangeResult result;
     try {
-        result = change_app_scope(registry, name, change, approve);
+        result = change_app_scope(registry, name, change, approve, people);
     } catch (const std::runtime_error& e) {
         return error_response(500, e.what(), kServerError);
     }

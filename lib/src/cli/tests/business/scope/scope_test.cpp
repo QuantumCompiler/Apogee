@@ -327,11 +327,11 @@ TEST_CASE("a scope that lost any part is narrowed", "[scope][59f]") {
 TEST_CASE("never an app's families are the administering families plus the server's ground",
           "[scope][62g]") {
     std::vector<std::string> expected = sc::administer_families();
-    for (const char* ground : {"reset", "uninstall", "serve"}) {
+    for (const char* ground : {"reset", "uninstall", "serve", "train"}) {
         expected.emplace_back(ground);
     }
     CHECK(sc::never_an_apps_families() == expected);
-    for (const char* family : {"apps", "audit", "auth", "config", "devices"}) {
+    for (const char* family : {"apps", "audit", "auth", "config", "devices", "people"}) {
         CHECK(std::ranges::find(sc::administer_families(), family) !=
               sc::administer_families().end());
     }
@@ -372,4 +372,166 @@ TEST_CASE("what an app asks for beyond its scope is the part not yet approved", 
     AppScope dropped;
     dropped.backends = {"gone"};
     CHECK(sc::asks_for(dropped, approved).backends == std::vector<std::string>{"gone"});
+}
+
+// ---- 63a: a person's access, the composed ceiling ----
+
+namespace {
+
+/// `mock` and `other` local, `cloud` metered, `cli` a vendor CLI.
+Config household() {
+    Config config = two_backends();
+    config.backends["cloud"].type = apogee::harness::BackendType::OpenAI;
+    return config;
+}
+
+sc::MeteredCheck metered_cloud() {
+    return [](std::string_view backend) { return backend == "cloud"; };
+}
+
+bool holds(const std::vector<std::string>& list, std::string_view item) {
+    return std::ranges::find(list, item) != list.end();
+}
+
+}  // namespace
+
+TEST_CASE("each preset expands against the config: local backends only, written out",
+          "[scope][63a]") {
+    const Config config = household();
+    const AppScope family = sc::preset_access("family", config, metered_cloud());
+    CHECK(family.backends == std::vector<std::string>{"mock", "other"});
+    CHECK(family.collections.size() == 2);
+    CHECK(family.tools == std::vector<std::string>{"read", "outbound"});
+    CHECK(family.tasks == std::vector<std::string>{"goal"});
+    CHECK(holds(family.commands, "models list"));
+    CHECK_FALSE(holds(family.commands, "chats"));
+
+    const AppScope full = sc::preset_access("full", config, metered_cloud(), {"tidy"});
+    CHECK(full.backends == family.backends);
+    CHECK(full.tools == std::vector<std::string>{"read", "edit", "write", "outbound"});
+    CHECK(holds(full.tasks, "recipe:tidy"));
+    CHECK(holds(full.tasks, "agent:writer"));
+    for (const std::string& command : full.commands) {
+        CHECK(sc::access_refusal(AppScope{.commands = {command}}, config, metered_cloud(), {})
+                  .empty());
+        // Nothing reading a person's records, and nothing in no preset.
+        CHECK_FALSE(command.starts_with("chats"));
+        CHECK_FALSE(command.starts_with("knowledge"));
+        CHECK_FALSE(command.starts_with("models pull"));
+        CHECK_FALSE(command.starts_with("review"));
+    }
+
+    const AppScope limited = sc::preset_access("limited", config, metered_cloud());
+    CHECK(limited.backends == std::vector<std::string>{"mock"});
+    CHECK(limited.collections.empty());
+    CHECK(limited.tools.empty());
+    CHECK(limited.commands.empty());
+    CHECK(limited.tasks.empty());
+    CHECK_FALSE(sc::preset_keeps("limited"));
+    CHECK(sc::preset_keeps("family"));
+
+    // Limited's default must be local: a metered default leaves it nothing.
+    Config cloudy = household();
+    cloudy.models.default_backend = "cloud";
+    CHECK(sc::preset_access("limited", cloudy, metered_cloud()).backends.empty());
+    // Unknown is metered: with no answer, nothing is local.
+    CHECK(sc::preset_access("family", config, {}).backends.empty());
+}
+
+TEST_CASE("an access refuses the never-a-member families and a metered backend", "[scope][63a]") {
+    const Config config = household();
+    for (const char* family :
+         {"people", "devices", "apps", "auth", "config", "reset", "uninstall", "serve", "train"}) {
+        const std::string refused = sc::access_refusal(
+            AppScope{.commands = {std::string{family} + " list"}}, config, metered_cloud(), {});
+        CHECK(has(refused, "never a member's"));
+    }
+    CHECK(has(sc::access_refusal(AppScope{.backends = {"cloud"}}, config, metered_cloud(), {}),
+              "local models"));
+    CHECK(has(sc::access_refusal(AppScope{.backends = {"cli"}}, config, metered_cloud(), {}),
+              "vendor CLI"));
+    CHECK(has(sc::access_refusal(AppScope{.backends = {"nope"}}, config, metered_cloud(), {}),
+              "no backend named"));
+    CHECK(sc::access_refusal(AppScope{.backends = {"other"}}, config, metered_cloud(), {}).empty());
+    // A family in no preset may still be granted by name.
+    CHECK(sc::access_refusal(AppScope{.commands = {"models pull"}}, config, metered_cloud(), {})
+              .empty());
+}
+
+TEST_CASE("the double narrowing is one composed scope", "[scope][63a]") {
+    const Config config = household();
+    const AppScope access{.backends = {"mock", "other"},
+                          .collections = {"resumes"},
+                          .tools = {"read"},
+                          .commands = {"models list", "graph"},
+                          .tasks = {"goal"}};
+    const AppScope scope{.backends = {"other", "cloud"},
+                         .collections = {"resumes", "private"},
+                         .tools = {"read", "write", "client"},
+                         .commands = {"models", "graph query"},
+                         .tasks = {"goal", "agent:writer"}};
+    const AppScope composed = sc::compose(access, scope);
+    CHECK(composed.backends == std::vector<std::string>{"other"});
+    CHECK(composed.collections == std::vector<std::string>{"resumes"});
+    CHECK(composed.tools == std::vector<std::string>{"read", "client"});
+    CHECK(composed.commands == std::vector<std::string>{"models list", "graph query"});
+    CHECK(composed.tasks == std::vector<std::string>{"goal"});
+
+    // Narrowing twice and narrowing once by the composition agree.
+    const Config twice = sc::effective(config, &access, &scope);
+    const Config once = sc::narrow_config(config, composed);
+    CHECK(twice.backends.size() == once.backends.size());
+    CHECK(twice.backends.contains("other"));
+    CHECK_FALSE(twice.backends.contains("mock"));
+    CHECK(twice.models.default_backend == once.models.default_backend);
+    CHECK(twice.embeddings.size() == once.embeddings.size());
+    CHECK_FALSE(twice.memory.recall);
+    // The owner: no narrowing at all.
+    CHECK(sc::effective(config, nullptr, nullptr).backends.size() == config.backends.size());
+    CHECK(sc::effective(config, nullptr, nullptr).memory.recall);
+    // A command the scope allows but the access does not is refused.
+    CHECK_FALSE(sc::command_refusal({"models", "pull"}, composed).empty());
+    CHECK(sc::command_refusal({"models", "list"}, composed).empty());
+}
+
+TEST_CASE("an app's scope beyond its person is refused at approval, naming the access line",
+          "[scope][63a]") {
+    const Config config = household();
+    const AppScope access{.backends = {"mock"}, .tools = {"read"}};
+    sc::ApproveContext context{.config = &config, .ceiling = &access, .person = "bob"};
+    CHECK(sc::scope_refusal_on_approve(AppScope{.backends = {"mock"}, .tools = {"client"}}, context)
+              .empty());
+    const std::string refused =
+        sc::scope_refusal_on_approve(AppScope{.backends = {"other"}}, context);
+    CHECK(has(refused, "beyond bob's access"));
+    CHECK(has(refused, "people access bob --allow backend:other"));
+    // The owner's app: no ceiling but the config.
+    context.ceiling = nullptr;
+    CHECK(sc::scope_refusal_on_approve(AppScope{.backends = {"other"}}, context).empty());
+}
+
+TEST_CASE("what an app's scope holds beyond a narrowed access is listed, its own tools never",
+          "[scope][63a]") {
+    const AppScope scope{.backends = {"mock", "other"},
+                         .tools = {"read", "client"},
+                         .commands = {"models list", "graph"}};
+    const AppScope access{.backends = {"mock"}, .tools = {"read"}, .commands = {"models"}};
+    const AppScope over = sc::beyond(scope, access);
+    CHECK(over.backends == std::vector<std::string>{"other"});
+    CHECK(over.tools.empty());
+    CHECK(over.commands == std::vector<std::string>{"graph"});
+    CHECK(sc::any(over));
+    CHECK_FALSE(sc::any(sc::beyond(sc::compose(access, scope), access)));
+}
+
+TEST_CASE("a person's access is said in plain words, Limited keeping nothing", "[scope][63a]") {
+    const Config config = household();
+    const std::string family = sc::describe_access(
+        "bob", sc::preset_access("family", config, metered_cloud()), true, "/srv");
+    CHECK(has(family, "bob may use backends 'mock' and 'other'"));
+    CHECK_FALSE(has(family, "cloud"));
+    CHECK_FALSE(has(family, "kept"));
+    const std::string limited = sc::describe_access(
+        "carol", sc::preset_access("limited", config, metered_cloud()), false, "/srv");
+    CHECK(has(limited, "Nothing of theirs is kept"));
 }

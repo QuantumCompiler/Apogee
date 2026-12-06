@@ -100,7 +100,7 @@ Evidence re-checked 2026-11-14 at HEAD (`4acf4a2b`), and the spike's central pro
 - Siblings:
   - [63b](sessions-and-tasks-have-a-person.md), the per-person store that makes `list_sessions()` the owner's; the training half is gated on it.
   - [63f](notes-knowledge-and-collections-per-person.md), which moves notes and analyses under the person's root.
-  - [63a](people-on-one-server.md), the people a `--person` names.
+  - [63a](../../../assistant/cli/MILESTONES.md#2026-12-06--people-on-one-server-backlog-item-63a-every-credential-belongs-to-a-person), the people a `--person` names.
   - [59d](../../../assistant/cli/MILESTONES.md#2026-11-30--reads-and-commands-over-the-network-backlog-item-59d-a-paired-device-runs-the-servers-own-commands), the door a member's `datasets consent` runs through.
   - [61a](../v0.2.6/sessions-as-training-data.md): exported sessions, held to this item's consent.
   - darwin [10c](../../darwin/macos/v0.2.4/people-screens.md): the people screen, which says the disk sentence.
@@ -153,5 +153,5 @@ No `[user]` call blocks this item.
 ## Links
 
 - **Blocked by:** [63b](sessions-and-tasks-have-a-person.md) (the training half only) · **Blocks:** —
-- **Relates to:** [63a](people-on-one-server.md), [63f](notes-knowledge-and-collections-per-person.md), [59d](../../../assistant/cli/MILESTONES.md#2026-11-30--reads-and-commands-over-the-network-backlog-item-59d-a-paired-device-runs-the-servers-own-commands), [61a](../v0.2.6/sessions-as-training-data.md), darwin [10c](../../darwin/macos/v0.2.4/people-screens.md); [SPEC.md](../../../assistant/cli/SPEC.md) → Core surfaces 4; ADRs [0001](../../../adrs/cli/layer-enforcement.md), [0002](../../../adrs/cli/mode-parity.md), [0006](../../../adrs/cli/backwards-compatibility.md), [0008](../../../adrs/cli/module-map.md), [0010](../../../adrs/cli/the-shell-is-a-mode.md).
+- **Relates to:** [63a](../../../assistant/cli/MILESTONES.md#2026-12-06--people-on-one-server-backlog-item-63a-every-credential-belongs-to-a-person), [63f](notes-knowledge-and-collections-per-person.md), [59d](../../../assistant/cli/MILESTONES.md#2026-11-30--reads-and-commands-over-the-network-backlog-item-59d-a-paired-device-runs-the-servers-own-commands), [61a](../v0.2.6/sessions-as-training-data.md), darwin [10c](../../darwin/macos/v0.2.4/people-screens.md); [SPEC.md](../../../assistant/cli/SPEC.md) → Core surfaces 4; ADRs [0001](../../../adrs/cli/layer-enforcement.md), [0002](../../../adrs/cli/mode-parity.md), [0006](../../../adrs/cli/backwards-compatibility.md), [0008](../../../adrs/cli/module-map.md), [0010](../../../adrs/cli/the-shell-is-a-mode.md).
 - **Closes:** wall P2.5 of the admin-mode and people spike (2026-11-14), except the task ledger's starter ([63b](sessions-and-tasks-have-a-person.md)); 63b and [63f](notes-knowledge-and-collections-per-person.md) close the rest of P2.

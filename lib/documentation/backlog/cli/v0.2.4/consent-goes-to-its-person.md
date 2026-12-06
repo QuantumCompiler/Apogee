@@ -4,12 +4,12 @@
 |---|---|
 | **Type** | ✨ Feature |
 | **Project** | CLI |
-| **Status** | 🔒 Blocked |
+| **Status** | 🟢 Ready |
 | **Fix version** | v0.2.4 |
 | **Component** | Consent: the permission gate and its answer path, `serve`'s machine-session relay, task controls, `people grants` |
 | **Labels** | `people-and-access` `permissions` `remote-mode` |
 | **Epic** | Track 63 · people and access |
-| **Blocked by** | [63a](people-on-one-server.md) |
+| **Blocked by** | — |
 | **Blocks** | — |
 | **Reporter** | The admin-mode and people spike (2026-11-14), finding P3 |
 | **Created** | 2026-11-14 |
@@ -30,7 +30,7 @@ On a server with more than one person, consent belongs to nobody: one person's `
 
 ### Background
 
-The user's calls, 2026-11-14: one Apogee server serves **people**, not just devices: an owner (the OS account that owns `APOGEE_HOME` on the server Mac) and members, in a household or a small team ([SPEC.md](../../../assistant/cli/SPEC.md) → Core surfaces 4, "Revised again 2026-11-14"). [63a](people-on-one-server.md) makes every credential belong to a person. This item makes **consent** belong to one.
+The user's calls, 2026-11-14: one Apogee server serves **people**, not just devices: an owner (the OS account that owns `APOGEE_HOME` on the server Mac) and members, in a household or a small team ([SPEC.md](../../../assistant/cli/SPEC.md) → Core surfaces 4, "Revised again 2026-11-14"). [63a](../../../assistant/cli/MILESTONES.md#2026-12-06--people-on-one-server-backlog-item-63a-every-credential-belongs-to-a-person) makes every credential belong to a person. This item makes **consent** belong to one.
 
 - A permission card or a model's question in a session goes only to devices of that session's person, and only they can answer it.
 - The controls of a task (halt, cancel, resume) are taken from that task's person, and the owner may also halt or cancel it.
@@ -136,7 +136,7 @@ All hermetic: a temp `APOGEE_HOME`, the mock backend with a script that calls `w
 | How does a driver learn where its `always` landed? | `[default]` | The `always` note becomes a `notice` on every machine-mode transport, stdio included. It is an additive event a tolerant driver already shows, and it is the only way a driver learns its answer outlived the session. The terminal and the shell keep printing the note as they do. |
 | Does a `session` answer change? | `[default]` | No: a `session` answer is unchanged, in memory for the run, since a session belongs to one person. |
 | What happens to an `always` from a person whose access keeps nothing? | `[default]` | A person whose access keeps nothing (63a's `keeps: false`, the Limited preset, the guest) never gets a grants file. An `always` from them is held as `session`, and the `notice` says so ("remembered for this session only"). |
-| How does a credential resolve to a person, who is the owner, and how does a served child learn its person? | `(consumed decision)` | [63a](people-on-one-server.md)'s. |
+| How does a credential resolve to a person, who is the owner, and how does a served child learn its person? | `(consumed decision)` | [63a](../../../assistant/cli/MILESTONES.md#2026-12-06--people-on-one-server-backlog-item-63a-every-credential-belongs-to-a-person)'s. |
 | Which person is stamped on a saved session and a task on disk, and who may list, read and attach? | `(consumed decision)` | [63b](sessions-and-tasks-have-a-person.md)'s. |
 | Which tool classes and hosts is a person offered at all? | `(consumed decision)` | [63c](allowances-keys-and-usage.md)'s. A grant never widens it. |
 | What are the audit's file, retention (90 days) and format? | `(consumed decision)` | [62f](../../../assistant/cli/MILESTONES.md#2026-12-05--audit-log-backlog-item-62f-who-changed-approved-or-used-what)'s. This item supplies its entries. |
@@ -165,7 +165,7 @@ All hermetic: a temp `APOGEE_HOME`, the mock backend with a script that calls `w
 
 ## Links
 
-- **Blocked by:** [63a](people-on-one-server.md), people on one server: the person behind each credential, and the child's handoff · **Blocks:** —
+- **Blocked by:** — (63a shipped 2026-12-06, [Milestone AY](../../../assistant/cli/MILESTONES.md#2026-12-06--people-on-one-server-backlog-item-63a-every-credential-belongs-to-a-person)): the person behind each credential, and the child's handoff · **Blocks:** —
 - **Relates to:**
   - [63b](sessions-and-tasks-have-a-person.md), personal data at every door: the session's and task's person on disk, and who may list and attach.
   - [63c](allowances-keys-and-usage.md), allowances: the tool classes a person is offered, which bound every grant.

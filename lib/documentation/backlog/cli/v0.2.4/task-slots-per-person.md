@@ -4,12 +4,12 @@
 |---|---|
 | **Type** | ✨ Feature |
 | **Project** | CLI |
-| **Status** | 🔒 Blocked |
+| **Status** | 🟢 Ready |
 | **Fix version** | v0.2.4 |
 | **Component** | `task` commands · `business/tasks` · `serve`'s served task |
 | **Labels** | `tasks` `people-and-access` `task-queue` `serve` |
 | **Epic** | Track 63 · people and access |
-| **Blocked by** | [63a](people-on-one-server.md) |
+| **Blocked by** | — |
 | **Blocks** | — |
 | **Reporter** | The admin-mode and people spike, 2026-11-14 (wall P6) |
 | **Created** | 2026-11-14 |
@@ -106,7 +106,7 @@ This item replaces the install-wide lock with **task slots**. The owner always h
   - 59c's round robin by caller ([`many-sessions-at-once.md`](../../../assistant/cli/MILESTONES.md#2026-11-29--many-sessions-at-once-backlog-item-59c-the-server-runs-many-sessions-at-once) (Open questions: fairness is round robin by caller)). The fair order here is the same idea one level up: by person, between tasks, where 59c's is by caller, between model calls. Running tasks remain callers on 59c's lanes.
   - 59f's `AppScope` `tasks` kinds and `task_refusal` ([`paired-apps-with-scopes.md`](../../../assistant/cli/MILESTONES.md#2026-11-30--paired-apps-with-scopes-backlog-item-59f-an-app-pairs-like-a-device-and-is-held-to-the-scope-the-person-approves) (Technical approach, `devices.h/.cpp`: `AppScope`'s `tasks` kinds), and (Technical approach: `task_refusal(request, scope)`)). Whether a person may start a kind at all is decided there, before a slot is asked for.
 - Siblings:
-  - [people-on-one-server.md](people-on-one-server.md) (63a): who the owner and members are, every credential bound to a person, the presets. This item's gate.
+  - [people-on-one-server.md](../../../assistant/cli/MILESTONES.md#2026-12-06--people-on-one-server-backlog-item-63a-every-credential-belongs-to-a-person) (63a): who the owner and members are, every credential bound to a person, the presets. It gated this item until it shipped.
   - [sessions-and-tasks-have-a-person.md](sessions-and-tasks-have-a-person.md) (63b): who may list, read, attach to, halt, cancel and resume a task, and where a member's ledgers live.
   - [allowances-keys-and-usage.md](allowances-keys-and-usage.md) (63c): what each person may use, and usage per person (a running task's tokens count to its `started_by`).
   - [consent-goes-to-its-person.md](consent-goes-to-its-person.md) (63d): the authority words gain the person. `answered_by` is 63d's.
@@ -154,7 +154,7 @@ Guardrails:
 | What do `task halt` and `task cancel` with no id do when several tasks run? | `[default]` | With several tasks running, they refuse and list the running tasks the caller may stop, in place of guessing. With one running, they act on it as today. |
 | Can a member's per-person cap differ by person? | `[default]` | No: a member's own cap per person is the config's `per_member` for everyone. A per-person override in the allowance is a later call. The presets (Full, Family, Limited) are 63a's and 63c's, and whether Limited may run tasks at all is the allowance's `tasks` kinds. |
 | Who may see and control a task, and do a member's ledgers live under a per-person root or carry an owner column? | `(consumed decision)` | [63b](sessions-and-tasks-have-a-person.md)'s. If they move under a per-person root, an older binary at the server's terminal never sees a member's task. If they stay in `tasks/`, the known limitation under Out of scope applies. |
-| What is a person id, and is the owner the local terminal and pipe? | `(consumed decision)` | [63a](people-on-one-server.md)'s. |
+| What is a person id, and is the owner the local terminal and pipe? | `(consumed decision)` | [63a](../../../assistant/cli/MILESTONES.md#2026-12-06--people-on-one-server-backlog-item-63a-every-credential-belongs-to-a-person)'s. |
 | Who answers a question raised inside a running task? | `(consumed decision)` | [63d](consent-goes-to-its-person.md)'s. A task's authority is still decided at start (59e). 63d takes halt and cancel from the task's person by `started_by`, which it reads as "a person since 63a". Neither 63a nor 63d writes that change; this item does. Whichever of 63d and this item builds first carries the `started_by` revision and its migration as decided in the Decision log, and the other reads it. |
 
 No `[user]` call blocks this item. The user's one call for it, "a queue, not a refusal", is recorded in the Decision log.
@@ -196,7 +196,7 @@ No `[user]` call blocks this item. The user's one call for it, "a queue, not a r
 
 ## Links
 
-- **Blocked by:** [63a](people-on-one-server.md) · **Blocks:** —
+- **Blocked by:** — (63a shipped 2026-12-06, [Milestone AY](../../../assistant/cli/MILESTONES.md#2026-12-06--people-on-one-server-backlog-item-63a-every-credential-belongs-to-a-person)) · **Blocks:** —
 - **Revises:** 59e's "one task at a time" ([tasks-outlive-the-connection.md](../../../assistant/cli/MILESTONES.md#2026-11-30--tasks-outlive-the-connection-backlog-item-59e-a-task-runs-on-the-server-whatever-becomes-of-the-connection)); 59f's `started_by`, credential to person ([paired-apps-with-scopes.md](../../../assistant/cli/MILESTONES.md#2026-11-30--paired-apps-with-scopes-backlog-item-59f-an-app-pairs-like-a-device-and-is-held-to-the-scope-the-person-approves))
 - **Relates to:** [63b](sessions-and-tasks-have-a-person.md), [63c](allowances-keys-and-usage.md), [63d](consent-goes-to-its-person.md), [62a](../../../assistant/cli/MILESTONES.md#2026-12-05--serve-status-and-runtime-record-backlog-item-62a-what-the-running-server-is-doing-readable-over-pipes), [62b](../../../assistant/cli/MILESTONES.md#2026-12-05--serve-reload-and-served-vs-disk-backlog-item-62b-a-config-change-reaches-the-running-server-and-what-it-serves-is-read-against-the-file), [62d](../../../assistant/cli/MILESTONES.md#2026-12-05--serve-as-a-background-service-backlog-item-62d-the-server-as-a-background-service-on-the-mac), [62f](../../../assistant/cli/MILESTONES.md#2026-12-05--audit-log-backlog-item-62f-who-changed-approved-or-used-what), 62g, 59c ([many-sessions-at-once.md](../../../assistant/cli/MILESTONES.md#2026-11-29--many-sessions-at-once-backlog-item-59c-the-server-runs-many-sessions-at-once)), 59d, 27h, 27i, 57u; GUI [7c](../../darwin/v0.2.4/every-place-against-a-server.md), darwin [10c](../../darwin/macos/v0.2.4/people-screens.md); [SPEC.md](../../../assistant/cli/SPEC.md) → Core surfaces, item 4; ADRs [0001](../../../adrs/cli/layer-enforcement.md), [0002](../../../adrs/cli/mode-parity.md), [0006](../../../adrs/cli/backwards-compatibility.md), [0008](../../../adrs/cli/module-map.md), [0010](../../../adrs/cli/the-shell-is-a-mode.md), [0011](../../../adrs/cli/one-session-opening.md)
 - **Follow-on:** a per-person override of `per_member` in the allowance (a later call)

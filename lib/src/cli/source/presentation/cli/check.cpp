@@ -79,6 +79,7 @@
 #include "platform/xcode.h"
 #include "scaffold/agent.h"
 #include "secrets/devices.h"
+#include "secrets/people.h"
 #include "secrets/resolve.h"
 #include "secrets/store.h"
 #include "symphony/definition.h"
@@ -1566,6 +1567,71 @@ bool private_secret_row(CheckReport& report, const std::filesystem::path& file,
     return true;
 }
 
+/// The people registry (63a): never seeded -- `people add` makes it -- and
+/// private when present; then, once there is one, that this account owns
+/// the home and the file (whoever does is the owner), and any device or app
+/// bound to a person the registry does not hold (refused on every door).
+void check_people(CheckReport& report, const CheckInputs& inputs) {
+    const std::filesystem::path file = secrets::people_path(inputs.config_path);
+    const std::string add_line = harness::render(
+        harness::SuggestedCommand{.verbs = {"people", "add"}, .parts = {harness::operand("NAME")}});
+    if (!private_secret_row(report, file, "People registry",
+                            "not created yet -- '" + add_line + "' creates it",
+                            "the members of this server and their access")) {
+        std::error_code code;
+        if (!std::filesystem::exists(file, code)) {
+            return;  // no members: nothing below can be bound to one
+        }
+    } else {
+        const secrets::PeopleRegistry people{file};
+        const std::size_t count = people.list().size();
+        if (const std::string warning = people.warning(); !warning.empty()) {
+            add(report, Status::Warn, "Secrets", "People registry",
+                warning + " -- every member's devices and apps are refused until it reads");
+        } else {
+            add(report, Status::Ok, "Secrets", "People registry",
+                "present, private (0600), " + std::to_string(count) + " member(s)");
+        }
+    }
+    // The owner is whoever owns this account's home and the registry.
+    if (platform::owned_by_this_user(inputs.home) && platform::owned_by_this_user(file)) {
+        add(report, Status::Ok, "Secrets", "Server owner",
+            "this account owns the home and the people registry -- it is the owner");
+    } else {
+        add(report, Status::Warn, "Secrets", "Server owner",
+            "the home or the people registry belongs to another account -- whoever owns them "
+            "is this server's owner, not the account running check");
+    }
+    const std::filesystem::path devices = secrets::devices_path(inputs.config_path);
+    std::error_code code;
+    if (!std::filesystem::exists(devices, code)) {
+        return;
+    }
+    const secrets::PeopleRegistry people{file};
+    const secrets::DeviceRegistry registry{devices};
+    std::vector<std::string> unknown;
+    for (const secrets::DeviceView& row : registry.list()) {
+        if (!row.person.empty() && !people.by_id(row.person).has_value()) {
+            unknown.push_back(row.name);
+        }
+    }
+    if (unknown.empty()) {
+        return;
+    }
+    std::string names;
+    for (const std::string& name : unknown) {
+        names += (names.empty() ? "" : ", ") + name;
+    }
+    add(report, Status::Warn, "Secrets", "Unknown person",
+        "bound to a person this server does not hold, and refused on every door: " + names,
+        harness::render(harness::SuggestedCommand{.verbs = {"devices", "revoke"},
+                                                  .parts = {harness::operand("NAME")}}) +
+            "   (an app: " +
+            harness::render(harness::SuggestedCommand{.verbs = {"apps", "revoke"},
+                                                      .parts = {harness::operand("NAME")}}) +
+            ")");
+}
+
 /// The device registry and the TLS identity's key (59a): never seeded --
 /// `devices pair` and a TLS `serve` make them -- and private when present.
 void check_device_secrets(CheckReport& report, const CheckInputs& inputs) {
@@ -1586,6 +1652,7 @@ void check_device_secrets(CheckReport& report, const CheckInputs& inputs) {
                 "present, private (0600), " + std::to_string(count) + " device(s) paired");
         }
     }
+    check_people(report, inputs);
     const std::filesystem::path key = tls::identity_key_path(inputs.config_path);
     if (private_secret_row(
             report, key, "TLS key",
@@ -3555,7 +3622,7 @@ std::vector<std::string> apply_fixes(const CheckInputs& inputs) {
         for (const std::filesystem::path& secret :
              {httpserver::admin_token_path(inputs.config_path),
               secrets::credentials_path(inputs.config_path),
-              secrets::devices_path(inputs.config_path),
+              secrets::devices_path(inputs.config_path), secrets::people_path(inputs.config_path),
               tls::identity_key_path(inputs.config_path)}) {
             if (const std::string fixed = fix_secret_mode(secret); !fixed.empty()) {
                 done.push_back(fixed);

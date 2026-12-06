@@ -12,6 +12,7 @@
 
 #include "cli/helpers.h"
 #include "cli/notes.h"
+#include "cli/people_cmd.h"
 #include "contracts/config_edit.h"
 #include "contracts/paths.h"
 #include "contracts/suggested_command.h"
@@ -244,13 +245,24 @@ std::string render_device_list(const std::vector<secrets::DeviceView>& devices) 
         kind_width = std::max(kind_width, device.kind.size());
     }
     std::ostringstream out;
-    out << column("NAME", name_width + 2) << column("KIND", kind_width + 2) << column("PAIRED", 22)
-        << column("LAST SEEN", 22) << "ADMIN\n";
+    std::size_t person_width = 6;
+    for (const secrets::DeviceView& device : devices) {
+        person_width = std::max(person_width, device.person_name.size());
+    }
+    out << column("NAME", name_width + 2) << column("KIND", kind_width + 2)
+        << column("PERSON", person_width + 2) << column("PAIRED", 22) << column("LAST SEEN", 22)
+        << "ADMIN\n";
     for (const secrets::DeviceView& device : devices) {
         // The owner's mark (62g): an app has none to have.
         const std::string admin = device.is_app() ? "-" : (device.admin ? "yes" : "no");
+        // Whose it is (63a): the owner's when the row names nobody.
+        const std::string person =
+            !device.person_name.empty()
+                ? device.person_name
+                : (device.person.empty() ? std::string{secrets::kOwnerShown} : device.person);
         out << column(device.name, name_width + 2) << column(device.kind, kind_width + 2)
-            << column(device.paired_at, 22) << column(device.last_seen, 22) << admin << "\n";
+            << column(person, person_width + 2) << column(device.paired_at, 22)
+            << column(device.last_seen, 22) << admin << "\n";
     }
     return out.str();
 }
@@ -332,6 +344,7 @@ void DevicesCommand::bind(CLI::App& root, const RootContext& context) {
         bool print_token = false;
         std::string tls_cert;
         std::string tls_key;
+        std::string person;
     };
 
     auto pair_flags = std::make_shared<PairFlags>();
@@ -357,6 +370,10 @@ void DevicesCommand::bind(CLI::App& root, const RootContext& context) {
     pair->add_flag("--print-token", pair_flags->print_token,
                    "Pair a script on this terminal: store a device under --name and print its "
                    "token once, with no code");
+    pair->add_option("--for", pair_flags->person,
+                     "The member the device is theirs, held to their access (default: the "
+                     "owner's own)")
+        ->type_name(kPersonValue);
     pair->add_option("--tls-cert", pair_flags->tls_cert,
                      "The certificate serve presents, when not its self-signed one (with "
                      "--tls-key)")
@@ -368,6 +385,13 @@ void DevicesCommand::bind(CLI::App& root, const RootContext& context) {
         const bool json = pair_flags->json || *pair_format == ReadFormat::Json;
         const std::filesystem::path config_path = config_path_for(context);
         secrets::DeviceRegistry registry{secrets::devices_path(config_path)};
+        // Whose the device is (63a): set here, at pairing, and never moved.
+        std::string person_error;
+        const std::optional<std::string> person =
+            person_for(config_path, pair_flags->person, person_error);
+        if (!person.has_value()) {
+            fail(person_error);
+        }
         if (pair_flags->print_token) {
             if (pair_flags->name.empty()) {
                 fail(
@@ -377,7 +401,7 @@ void DevicesCommand::bind(CLI::App& root, const RootContext& context) {
             const std::string token = httpserver::mint_device_token();
             secrets::DeviceView device;
             try {
-                device = registry.add(pair_flags->name, "script", token);
+                device = registry.add(pair_flags->name, "script", token, *person);
             } catch (const std::runtime_error& e) {
                 fail(e.what());
             }
@@ -418,7 +442,7 @@ void DevicesCommand::bind(CLI::App& root, const RootContext& context) {
         offer.pin = identity->pin;
         offer.name = secrets::clean_device_name(pair_flags->name);
         try {
-            offer.pending = registry.begin_pairing(offer.code, offer.secret, offer.name);
+            offer.pending = registry.begin_pairing(offer.code, offer.secret, offer.name, *person);
         } catch (const std::runtime_error& e) {
             fail(e.what());
         }
@@ -440,16 +464,19 @@ void DevicesCommand::bind(CLI::App& root, const RootContext& context) {
                    "json)");
     add_read_format(list, list_format);
     list->callback([&context, list_json, list_format]() {
-        const secrets::DeviceRegistry registry{secrets::devices_path(config_path_for(context))};
+        const std::filesystem::path config_path = config_path_for(context);
+        const secrets::DeviceRegistry registry{secrets::devices_path(config_path)};
+        const secrets::PeopleRegistry people{secrets::people_path(config_path)};
         if (const std::string warning = registry.warning(); !warning.empty()) {
             say_note(kVerb, warning);
         }
         if (*list_json || *list_format == ReadFormat::Json) {
             // The route's very body (62h): `data` as 59a's, `pending` beside.
-            write_document(std::cout, operations::devices_document(registry));
+            write_document(std::cout, operations::devices_document(registry, &people));
             return;
         }
-        std::cout << render_device_list(registry.list()) << render_waiting(registry.pairings());
+        std::cout << render_device_list(operations::named_people(registry.list(), people))
+                  << render_waiting(registry.pairings());
     });
 
     // --- pending (62h) -------------------------------------------------------
@@ -604,6 +631,11 @@ void DevicesCommand::bind(CLI::App& root, const RootContext& context) {
             fail("no paired device named '" + wanted + "' -- '" +
                  harness::render(harness::SuggestedCommand{.verbs = {"devices", "list"}}) +
                  "' shows them");
+        }
+        if (mark.member) {
+            fail("'" + mark.device.name +
+                 "' is a member's device, and a member never administers this server, whatever "
+                 "their access -- only the owner's devices may be marked");
         }
         if (mark.app) {
             fail("'" + mark.device.name +

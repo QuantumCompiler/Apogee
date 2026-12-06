@@ -39,6 +39,8 @@ struct StoredDevice {
     /// The stable id and the former names (62h).
     std::string id{};
     std::vector<std::string> aliases{};
+    /// The person it is bound to (63a); empty for the owner's.
+    std::string person{};
 };
 
 /// A pending pairing, as stored (59a; a list of rows with ids and states
@@ -59,6 +61,8 @@ struct StoredPending {
     /// `waiting` or how it ended, and what it paired as (62h).
     std::string state{};
     std::string paired_as{};
+    /// The person the row it mints is bound to (63a).
+    std::string person{};
 };
 
 struct DeviceRegistry::State {
@@ -149,7 +153,8 @@ DeviceView view_of(const StoredDevice& device) {
                       .admin = device.admin,
                       .admin_since = device.admin_since,
                       .id = device.id,
-                      .aliases = device.aliases};
+                      .aliases = device.aliases,
+                      .person = device.person};
 }
 
 /// 8 random hex characters (62h). Not a secret -- an id a listing shows and a
@@ -307,6 +312,11 @@ std::unique_ptr<DeviceRegistry::State> read_state(const std::filesystem::path& p
                             .token_sha256 = entry["token_sha256"].get<std::string>()};
         // The stable id and former names (62h); an older row has neither.
         device.id = entry.value("id", std::string{});
+        // Bound to a person (63a): absent is the owner's. A value that is
+        // not a string is kept as unreadable, so the row fails closed.
+        if (const auto person = entry.find("person"); person != entry.end()) {
+            device.person = person->is_string() ? person->get<std::string>() : std::string{"?"};
+        }
         if (const auto aliases = entry.find("aliases");
             aliases != entry.end() && aliases->is_array()) {
             for (const nlohmann::json& alias : *aliases) {
@@ -343,7 +353,8 @@ std::unique_ptr<DeviceRegistry::State> read_state(const std::filesystem::path& p
                               .device = entry.value("device", std::string{}),
                               .scope = std::nullopt,
                               .state = entry.value("state", std::string{kPairingWaiting}),
-                              .paired_as = entry.value("paired_as", std::string{})};
+                              .paired_as = entry.value("paired_as", std::string{}),
+                              .person = entry.value("person", std::string{})};
         if (pending.kind == kAppKind) {
             pending.scope = app_scope_from_json(entry.value("scope", nlohmann::json::object()));
         }
@@ -388,6 +399,11 @@ void write_state(const std::filesystem::path& path, const DeviceRegistry::State&
         if (!device.aliases.empty()) {
             row["aliases"] = device.aliases;
         }
+        if (!device.person.empty()) {
+            // Written only when bound, so an owner's registry is byte for
+            // byte what 62h wrote (63a).
+            row["person"] = device.person;
+        }
         if (is_app_row(device)) {
             row["device"] = device.device;
             row["scope"] = app_scope_to_json(device.scope.value_or(AppScope{}));
@@ -424,6 +440,9 @@ void write_state(const std::filesystem::path& path, const DeviceRegistry::State&
             }
             if (!pending.paired_as.empty()) {
                 row["paired_as"] = pending.paired_as;
+            }
+            if (!pending.person.empty()) {
+                row["person"] = pending.person;
             }
             pairings.push_back(std::move(row));
         }
@@ -586,7 +605,8 @@ PendingView pending_view_of(const StoredPending& pending, std::int64_t now) {
                        .device = pending.kind == kAppKind ? pending.device : std::string{},
                        .scope = pending.kind == kAppKind ? pending.scope : std::nullopt,
                        .state = state_at(pending, now),
-                       .paired_as = pending.paired_as};
+                       .paired_as = pending.paired_as,
+                       .person = pending.person};
 }
 
 }  // namespace
@@ -674,7 +694,7 @@ std::string secret_verifier(std::string_view secret) {
 }  // namespace
 
 PendingView DeviceRegistry::begin_pairing(std::string_view code, std::string_view secret,
-                                          std::string_view name) {
+                                          std::string_view name, std::string_view person) {
     const std::lock_guard<std::mutex> guard{mutex_};
     const std::string cleaned = clean_device_name(name);
     const auto created = unix_seconds(now());
@@ -694,7 +714,8 @@ PendingView DeviceRegistry::begin_pairing(std::string_view code, std::string_vie
                           .expires_unix = expires,
                           .attempts_left = kPairingAttempts,
                           .kind = std::string{kDefaultKind},
-                          .state = std::string{kPairingWaiting}};
+                          .state = std::string{kPairingWaiting},
+                          .person = std::string{person}};
         PendingView view = pending_view_of(row, created);
         state.pairings.push_back(std::move(row));
         return view;
@@ -703,7 +724,8 @@ PendingView DeviceRegistry::begin_pairing(std::string_view code, std::string_vie
         .act = "pairing minted",
         .id = minted.id,
         .kind = std::string{kDeviceKind},
-        .names = cleaned.empty() ? std::vector<std::string>{} : std::vector<std::string>{cleaned}});
+        .names = cleaned.empty() ? std::vector<std::string>{} : std::vector<std::string>{cleaned},
+        .person = std::string{person}});
     return minted;
 }
 
@@ -772,6 +794,8 @@ RedeemResult DeviceRegistry::redeem(const ProofCheck& proves, const RedeemOffer&
         device.id = new_id(state);
         device.paired_at = stamp;
         device.last_seen = stamp;
+        // The person the operator bound the pairing to (63a).
+        device.person = pending.person;
         if (app) {
             // The operator named the app at pairing; its name is never the
             // app's own offer, and its scope never what it asked for.
@@ -812,7 +836,7 @@ RedeemResult DeviceRegistry::redeem(const ProofCheck& proves, const RedeemOffer&
 
 PendingView DeviceRegistry::begin_app_pairing(std::string_view code, std::string_view secret,
                                               std::string_view name, std::string_view device,
-                                              const AppScope& scope) {
+                                              const AppScope& scope, std::string_view person) {
     const std::lock_guard<std::mutex> guard{mutex_};
     const std::string cleaned = clean_device_name(name);
     const std::string on = clean_device_name(device);
@@ -838,7 +862,8 @@ PendingView DeviceRegistry::begin_app_pairing(std::string_view code, std::string
                           .kind = std::string{kAppKind},
                           .device = on,
                           .scope = scope,
-                          .state = std::string{kPairingWaiting}};
+                          .state = std::string{kPairingWaiting},
+                          .person = std::string{person}};
         PendingView view = pending_view_of(row, created);
         state.pairings.push_back(std::move(row));
         return view;
@@ -846,12 +871,14 @@ PendingView DeviceRegistry::begin_app_pairing(std::string_view code, std::string
     tell(RegistryChange{.act = "pairing minted",
                         .id = minted.id,
                         .kind = std::string{kAppKind},
-                        .names = {cleaned}});
+                        .names = {cleaned},
+                        .person = std::string{person}});
     return minted;
 }
 
 DeviceView DeviceRegistry::add_app(std::string_view name, std::string_view device,
-                                   const AppScope& scope, std::string_view token) {
+                                   const AppScope& scope, std::string_view token,
+                                   std::string_view person) {
     const std::lock_guard<std::mutex> guard{mutex_};
     const std::string stamp = utc_text(now());
     const std::string cleaned = clean_device_name(name);
@@ -872,12 +899,16 @@ DeviceView DeviceRegistry::add_app(std::string_view name, std::string_view devic
                          .token_sha256 = models::sha256_hex(token),
                          .device = on,
                          .scope = scope,
-                         .id = new_id(state)};
+                         .id = new_id(state),
+                         .person = std::string{person}};
         DeviceView view = view_of(row);
         state.devices.push_back(std::move(row));
         return view;
     });
-    tell(RegistryChange{.act = "paired", .kind = std::string{kAppKind}, .names = {added.name}});
+    tell(RegistryChange{.act = "paired",
+                        .kind = std::string{kAppKind},
+                        .names = {added.name},
+                        .person = std::string{person}});
     return added;
 }
 
@@ -901,8 +932,8 @@ bool DeviceRegistry::set_scope(std::string_view name, const AppScope& scope) {
     return found;
 }
 
-DeviceView DeviceRegistry::add(std::string_view name, std::string_view kind,
-                               std::string_view token) {
+DeviceView DeviceRegistry::add(std::string_view name, std::string_view kind, std::string_view token,
+                               std::string_view person) {
     const std::lock_guard<std::mutex> guard{mutex_};
     const std::string stamp = utc_text(now());
     const std::string cleaned = clean_device_name(name);
@@ -912,12 +943,16 @@ DeviceView DeviceRegistry::add(std::string_view name, std::string_view kind,
                             .paired_at = stamp,
                             .last_seen = stamp,
                             .token_sha256 = models::sha256_hex(token),
-                            .id = new_id(state)};
+                            .id = new_id(state),
+                            .person = std::string{person}};
         DeviceView view = view_of(device);
         state.devices.push_back(std::move(device));
         return view;
     });
-    tell(RegistryChange{.act = "paired", .kind = std::string{kDeviceKind}, .names = {added.name}});
+    tell(RegistryChange{.act = "paired",
+                        .kind = std::string{kDeviceKind},
+                        .names = {added.name},
+                        .person = std::string{person}});
     return added;
 }
 
@@ -985,8 +1020,9 @@ AdminMark DeviceRegistry::set_admin(std::string_view name, bool on) {
         }
         mark.found = true;
         mark.app = is_app_row(*row);
+        mark.member = !row->person.empty();
         mark.device = view_of(*row);
-        if (mark.app || row->admin == on) {
+        if (mark.app || (mark.member && on) || row->admin == on) {
             return mark;
         }
     }
@@ -998,7 +1034,8 @@ AdminMark DeviceRegistry::set_admin(std::string_view name, bool on) {
             }
             made.found = true;
             made.app = is_app_row(device);
-            if (!made.app && device.admin != on) {
+            made.member = !device.person.empty();
+            if (!made.app && !(made.member && on) && device.admin != on) {
                 device.admin = on;
                 device.admin_since = on ? stamp : std::string{};
                 made.changed = true;
@@ -1063,6 +1100,42 @@ RevokeResult DeviceRegistry::revoke_named(std::string_view name) {
         }
     }
     return result;
+}
+
+std::vector<std::string> DeviceRegistry::revoke_person(std::string_view person) {
+    if (person.empty()) {
+        return {};  // the owner's rows are never revoked wholesale
+    }
+    const std::lock_guard<std::mutex> guard{mutex_};
+    std::vector<std::string> taken = mutate([&](State& state) {
+        std::vector<std::string> names;
+        for (const bool apps : {false, true}) {
+            for (const StoredDevice& row : state.devices) {
+                if (row.person == person && is_app_row(row) == apps) {
+                    names.push_back(row.name);
+                }
+            }
+        }
+        std::erase_if(state.devices, [&](const StoredDevice& row) { return row.person == person; });
+        for (StoredPending& pending : state.pairings) {
+            if (pending.person == person && pending.state == kPairingWaiting) {
+                end_pairing(pending, kPairingCancelled);
+            }
+        }
+        return names;
+    });
+    if (!taken.empty()) {
+        tell(RegistryChange{.act = "revoked",
+                            .kind = std::string{kDeviceKind},
+                            .names = taken,
+                            .person = std::string{person}});
+    }
+    for (const std::string& each : taken) {
+        std::erase_if(seen_, [&](const auto& entry) { return same_name(entry.first, each); });
+        std::erase_if(seen_written_,
+                      [&](const auto& entry) { return same_name(entry.first, each); });
+    }
+    return taken;
 }
 
 CancelResult DeviceRegistry::cancel_pending(std::string_view id) {

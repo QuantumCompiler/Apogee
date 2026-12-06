@@ -30,9 +30,14 @@ struct CallerView {
     /// `device`, `app`, `admin` or `anonymous`.
     std::string kind{};
     /// The credential's registry name for a device or an app; empty for the
-    /// admin token and an anonymous caller. Once 63a ships, the person
-    /// joins this view beside it.
+    /// admin token and an anonymous caller.
     std::string name{};
+    /// The credential's person (63a): a member's id (`p_…`), or `owner` for
+    /// the owner's devices, apps and the admin token; empty for an anonymous
+    /// caller.
+    std::string person{};
+    /// The person's name at that moment; empty when unknown.
+    std::string person_name{};
     /// The socket's peer address; empty where the transport gives none.
     std::string address{};
 
@@ -49,8 +54,9 @@ struct CallerView {
 /// The admin token's holder at `address`.
 [[nodiscard]] CallerView admin_caller(std::string_view address);
 
-/// `{"kind", "name", "address"}`: `name` null for the admin token and an
-/// anonymous caller, `address` null where there is none.
+/// `{"kind", "name", "address", "person"}`: `name` null for the admin token
+/// and an anonymous caller, `address` null where there is none, `person`
+/// `{"id", "name"}` or null for an anonymous caller (63a).
 [[nodiscard]] nlohmann::json caller_json(const CallerView& caller);
 
 /// The activity table's row key: `device:<name>`, `app:<name>`, `admin`, or

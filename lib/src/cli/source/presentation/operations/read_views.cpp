@@ -103,6 +103,12 @@ nlohmann::json device_json(const secrets::DeviceView& device) {
                        {"kind", device.kind},
                        {"paired_at", device.paired_at},
                        {"last_seen", device.last_seen}};
+    // Whose it is (63a), additive: the owner's when the row names nobody.
+    out["person"] = nlohmann::json{
+        {"id", device.person.empty() ? nlohmann::json(nullptr) : nlohmann::json(device.person)},
+        {"name",
+         device.person_name.empty() ? nlohmann::json(nullptr) : nlohmann::json(device.person_name)},
+        {"owner", device.person.empty()}};
     if (!device.is_app()) {
         // The owner's mark (62g), additive: whether this device may
         // administer the server through the command door, and since when.
@@ -152,7 +158,8 @@ nlohmann::json pending_json(const secrets::PendingView& pending) {
         {"expires", pending.expires_at},
         {"attempts_left", pending.attempts_left},
         {"state", pending.state},
-        {"paired_as", text_or_null(pending.paired_as)}};
+        {"paired_as", text_or_null(pending.paired_as)},
+        {"person", text_or_null(pending.person)}};
 }
 
 namespace {
@@ -171,9 +178,51 @@ nlohmann::json list_of(nlohmann::json data, nlohmann::json pending,
 
 }  // namespace
 
-nlohmann::json devices_document(const secrets::DeviceRegistry& registry) {
+std::vector<secrets::DeviceView> named_people(std::vector<secrets::DeviceView> rows,
+                                              const secrets::PeopleRegistry& people) {
+    const std::string owner = people.owner_name();
+    for (secrets::DeviceView& row : rows) {
+        if (row.person.empty()) {
+            row.person_name = owner;
+            continue;
+        }
+        if (const std::optional<secrets::Person> person = people.by_id(row.person)) {
+            row.person_name = person->name;
+            row.keeps = person->keeps;
+        } else {
+            row.person_name = std::string{kUnknownPerson};
+        }
+    }
+    return rows;
+}
+
+namespace {
+
+std::vector<secrets::DeviceView> rows_of(const secrets::DeviceRegistry& registry,
+                                         const secrets::PeopleRegistry* people) {
+    return people == nullptr ? registry.list() : named_people(registry.list(), *people);
+}
+
+/// An app's `beyond` (63a): what its stored scope holds that its person's
+/// access no longer allows; empty for the owner's and an unknown person's.
+nlohmann::json beyond_json(const secrets::DeviceView& app, const secrets::PeopleRegistry* people) {
+    if (people == nullptr || app.person.empty()) {
+        return secrets::app_scope_to_json(secrets::AppScope{});
+    }
+    const std::optional<secrets::Person> person = people->by_id(app.person);
+    if (!person.has_value()) {
+        return secrets::app_scope_to_json(secrets::AppScope{});
+    }
+    return secrets::app_scope_to_json(
+        scope::beyond(app.scope.value_or(secrets::AppScope{}), person->access));
+}
+
+}  // namespace
+
+nlohmann::json devices_document(const secrets::DeviceRegistry& registry,
+                                const secrets::PeopleRegistry* people) {
     nlohmann::json data = nlohmann::json::array();
-    for (const secrets::DeviceView& device : registry.list()) {
+    for (const secrets::DeviceView& device : rows_of(registry, people)) {
         data.push_back(device_json(device));
     }
     nlohmann::json pending = nlohmann::json::array();
@@ -183,11 +232,14 @@ nlohmann::json devices_document(const secrets::DeviceRegistry& registry) {
     return list_of(std::move(data), std::move(pending), registry);
 }
 
-nlohmann::json apps_document(const secrets::DeviceRegistry& registry) {
+nlohmann::json apps_document(const secrets::DeviceRegistry& registry,
+                             const secrets::PeopleRegistry* people) {
     nlohmann::json data = nlohmann::json::array();
-    for (const secrets::DeviceView& view : registry.list()) {
+    for (const secrets::DeviceView& view : rows_of(registry, people)) {
         if (view.is_app()) {
-            data.push_back(app_json(view));
+            nlohmann::json row = app_json(view);
+            row["beyond"] = beyond_json(view, people);
+            data.push_back(std::move(row));
         }
     }
     nlohmann::json pending = nlohmann::json::array();
@@ -197,6 +249,71 @@ nlohmann::json apps_document(const secrets::DeviceRegistry& registry) {
         }
     }
     return list_of(std::move(data), std::move(pending), registry);
+}
+
+nlohmann::json person_json(const secrets::Person& person,
+                           const std::vector<secrets::DeviceView>& rows,
+                           const secrets::AppScope* preset_now) {
+    nlohmann::json devices = nlohmann::json::array();
+    nlohmann::json apps = nlohmann::json::array();
+    for (const secrets::DeviceView& row : rows) {
+        if (row.person == person.id) {
+            (row.is_app() ? apps : devices).push_back(row.name);
+        }
+    }
+    nlohmann::json out{{"object", "person"},
+                       {"id", person.id},
+                       {"name", person.name},
+                       {"owner", false},
+                       {"preset", person.preset},
+                       {"edited", person.edited},
+                       {"access", secrets::app_scope_to_json(person.access)},
+                       {"keeps", person.keeps},
+                       {"added_at", person.added_at},
+                       {"devices", std::move(devices)},
+                       {"apps", std::move(apps)}};
+    if (preset_now != nullptr && !person.edited) {
+        out["preset_adds"] = secrets::app_scope_to_json(scope::beyond(*preset_now, person.access));
+    }
+    return out;
+}
+
+nlohmann::json people_document(
+    const secrets::PeopleRegistry& people, const secrets::DeviceRegistry& registry,
+    const std::function<secrets::AppScope(std::string_view preset)>& expand) {
+    const std::vector<secrets::DeviceView> rows = registry.list();
+    nlohmann::json owner_devices = nlohmann::json::array();
+    nlohmann::json owner_apps = nlohmann::json::array();
+    for (const secrets::DeviceView& row : rows) {
+        if (row.person.empty()) {
+            (row.is_app() ? owner_apps : owner_devices).push_back(row.name);
+        }
+    }
+    nlohmann::json data = nlohmann::json::array();
+    data.push_back(nlohmann::json{{"object", "person"},
+                                  {"id", std::string{secrets::kOwnerWord}},
+                                  {"name", people.owner_name()},
+                                  {"owner", true},
+                                  {"preset", nullptr},
+                                  {"edited", false},
+                                  {"access", nullptr},
+                                  {"keeps", true},
+                                  {"added_at", nullptr},
+                                  {"devices", std::move(owner_devices)},
+                                  {"apps", std::move(owner_apps)}});
+    for (const secrets::Person& person : people.list()) {
+        if (expand) {
+            const secrets::AppScope now = expand(person.preset);
+            data.push_back(person_json(person, rows, &now));
+        } else {
+            data.push_back(person_json(person, rows));
+        }
+    }
+    nlohmann::json out{{"object", "list"}, {"data", std::move(data)}};
+    if (const std::string warning = people.warning(); !warning.empty()) {
+        out["warning"] = warning;
+    }
+    return out;
 }
 
 nlohmann::json pairings_document(const secrets::DeviceRegistry& registry) {

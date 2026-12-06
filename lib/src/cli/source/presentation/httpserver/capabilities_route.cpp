@@ -39,6 +39,9 @@ HttpResponse CapabilityRoute::read(const secrets::DeviceView& caller) const {
     if (caller.is_app()) {
         // An app with no scope on its row reaches nothing (59f).
         inputs.scope = caller.scope.value_or(secrets::AppScope{});
+    } else if (caller.scope.has_value()) {
+        // A member's device: their access, as the gate composed it (63a).
+        inputs.scope = caller.scope;
     }
     if (tools != nullptr) {
         inputs.tools = capability_tools(

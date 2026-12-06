@@ -87,6 +87,15 @@ struct DeviceView {
     /// The row's former names, oldest first (62h): a record written by name
     /// before ids still resolves through one, and no other row may take one.
     std::vector<std::string> aliases{};
+    /// The person the row is bound to (63a): a member's id (`p_…`), or empty
+    /// for the owner's -- a 59a or 59f row has none, and is the owner's. Set
+    /// at pairing and never changed.
+    std::string person{};
+    /// Filled where the people registry is read (the gate, the listings):
+    /// the person's name at that moment, and whether anything of theirs is
+    /// kept (false for a Limited guest). Never stored in this registry.
+    std::string person_name{};
+    bool keeps = true;
 
     /// Whether the row is a paired app (59f).
     [[nodiscard]] bool is_app() const noexcept {
@@ -128,6 +137,8 @@ struct PendingView {
     std::string state{};
     /// The row's name once `redeemed`, else empty.
     std::string paired_as{};
+    /// The person the row it mints is bound to (63a): empty for the owner.
+    std::string person{};
 };
 
 /// What a cancel came to (62h).
@@ -199,6 +210,8 @@ struct AdminMark {
     bool found = false;
     /// The row is an app's: never marked, and nothing written.
     bool app = false;
+    /// The row is a member's device (63a): never marked, nothing written.
+    bool member = false;
     /// The mark moved: false when it already stood as asked.
     bool changed = false;
     /// The device as it now stands.
@@ -249,6 +262,9 @@ struct RegistryChange {
     /// `device` or `app`.
     std::string kind{};
     std::vector<std::string> names{};
+    /// The person a pairing binds the row to (63a), by id; empty for the
+    /// owner's.
+    std::string person{};
     bool ok = true;
     /// Why a refused act was refused, as a word: `wrong_code`, `expired`.
     std::string reason{};
@@ -314,8 +330,8 @@ public:
     /// completes it. Returns the pending row's view. Throws std::runtime_error
     /// when the file cannot be read (a corrupt registry is never overwritten),
     /// locked or written, or when `name` is already a paired device's.
-    PendingView begin_pairing(std::string_view code, std::string_view secret,
-                              std::string_view name);
+    PendingView begin_pairing(std::string_view code, std::string_view secret, std::string_view name,
+                              std::string_view person = {});
 
     /// The exchange: when `proves` accepts the waiting pairing's code or
     /// secret, the pairing is used up and a device is stored under `token`'s
@@ -339,13 +355,14 @@ public:
     /// ignoring case), on `device`, with `scope`.
     PendingView begin_app_pairing(std::string_view code, std::string_view secret,
                                   std::string_view name, std::string_view device,
-                                  const AppScope& scope);
+                                  const AppScope& scope, std::string_view person = {});
 
     /// Stores an app under `token`'s hash directly (`apps pair
     /// --print-token`). Throws std::runtime_error when `name` is empty or
     /// already any row's (case ignored), and as `begin_pairing` does.
     [[nodiscard]] DeviceView add_app(std::string_view name, std::string_view device,
-                                     const AppScope& scope, std::string_view token);
+                                     const AppScope& scope, std::string_view token,
+                                     std::string_view person = {});
 
     /// Replaces the app `name`'s scope whole. False when no app is named so.
     bool set_scope(std::string_view name, const AppScope& scope);
@@ -354,7 +371,7 @@ public:
     /// (`devices pair --print-token`), named `name` made unique. Returns the
     /// device. Throws as `begin_pairing` does.
     [[nodiscard]] DeviceView add(std::string_view name, std::string_view kind,
-                                 std::string_view token);
+                                 std::string_view token, std::string_view person = {});
 
     /// The device `token` belongs to, or nullopt -- compared in constant
     /// time against every stored hash. Marks it seen, written to the file at
@@ -376,6 +393,12 @@ public:
     /// Removes the row named `name` (case ignored) and, for a device, every
     /// app recorded on it, in the same locked write (59f).
     RevokeResult revoke_named(std::string_view name);
+
+    /// Removes every row bound to the person `person` (63a) -- their
+    /// devices, their apps and any waiting pairing for them -- in one locked
+    /// write; returns the rows' names, devices first. Throws as
+    /// `begin_pairing` does.
+    std::vector<std::string> revoke_person(std::string_view person);
 
     /// Why the last read treated the registry as empty, or empty.
     [[nodiscard]] std::string warning() const;

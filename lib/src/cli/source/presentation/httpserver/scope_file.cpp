@@ -29,11 +29,17 @@ std::string random_hex(std::size_t digits) {
 
 ScopeGrant grant_of(const secrets::DeviceView& caller, std::string_view door) {
     if (!caller.is_app()) {
+        // A member's device carries their access (63a); the owner's, none.
         return ScopeGrant{.app = {},
                           .device = caller.name,
-                          .scope = {},
+                          .scope = caller.scope.value_or(secrets::AppScope{}),
                           .kind = "device",
-                          .door = std::string{door}};
+                          .door = std::string{door},
+                          .id = caller.id,
+                          .aliases = caller.aliases,
+                          .person = caller.person,
+                          .held = caller.scope.has_value(),
+                          .keeps = caller.keeps};
     }
     return ScopeGrant{.app = caller.name,
                       .device = caller.device,
@@ -41,7 +47,10 @@ ScopeGrant grant_of(const secrets::DeviceView& caller, std::string_view door) {
                       .kind = "app",
                       .door = std::string{door},
                       .id = caller.id,
-                      .aliases = caller.aliases};
+                      .aliases = caller.aliases,
+                      .person = caller.person,
+                      .held = true,
+                      .keeps = caller.keeps};
 }
 
 secrets::DeviceView grant_row(const ScopeGrant& grant) {
@@ -79,6 +88,16 @@ std::unique_ptr<ScopeFile> ScopeFile::write(const ScopeGrant& grant,
     }
     nlohmann::json document{{"device", grant.device},
                             {"caller", {{"kind", grant.kind}, {"door", grant.door}}}};
+    if (!grant.person.empty()) {
+        document["person"] = grant.person;
+        document["keeps"] = grant.keeps;
+    }
+    if (grant.held && !grant.is_app()) {
+        document["scope"] = secrets::app_scope_to_json(grant.scope);
+        if (!grant.id.empty()) {
+            document["id"] = grant.id;
+        }
+    }
     if (grant.is_app()) {
         document["app"] = grant.app;
         document["scope"] = secrets::app_scope_to_json(grant.scope);
@@ -129,7 +148,16 @@ std::optional<ScopeGrant> read_scope_file(const std::filesystem::path& path, std
             error = path.string() + " is not a scope file";
             return std::nullopt;
         }
-        return ScopeGrant{.app = {}, .device = device, .scope = {}, .kind = kind, .door = door};
+        ScopeGrant grant{.app = {}, .device = device, .scope = {}, .kind = kind, .door = door};
+        grant.person = document.value("person", std::string{});
+        grant.keeps = document.value("keeps", true);
+        if (const auto scope = document.find("scope"); scope != document.end()) {
+            // A member's device (63a): held to the access it carries.
+            grant.held = true;
+            grant.scope = secrets::app_scope_from_json(*scope);
+            grant.id = document.value("id", std::string{});
+        }
+        return grant;
     }
     if (!document.contains("app") || !document["app"].is_string() ||
         document["app"].get<std::string>().empty()) {
@@ -143,7 +171,10 @@ std::optional<ScopeGrant> read_scope_file(const std::filesystem::path& path, std
         .kind = "app",
         .door = door,
         .id = document.value("id", std::string{}),
-        .aliases = {}};
+        .aliases = {},
+        .person = document.value("person", std::string{}),
+        .held = true,
+        .keeps = document.value("keeps", true)};
     if (const auto aliases = document.find("aliases");
         aliases != document.end() && aliases->is_array()) {
         for (const nlohmann::json& alias : *aliases) {

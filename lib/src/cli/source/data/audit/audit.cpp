@@ -385,6 +385,8 @@ nlohmann::json to_json(const AuditEntry& entry) {
     put(actor, "via", entry.actor.via);
     put(actor, "peer", entry.actor.peer);
     put(actor, "task", entry.actor.task);
+    put(actor, "person", entry.actor.person);
+    put(actor, "person_name", entry.actor.person_name);
 
     nlohmann::json out = nlohmann::json::object();
     out["v"] = entry.v;

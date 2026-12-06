@@ -81,6 +81,7 @@ public enum ParityTable {
         CommandPlace("complete", .console, "a one-shot completion for scripts; a session is the conversation's place"),
         CommandPlace("devices", .console, "the devices paired to this Mac's server (the CLI's 59a): list, revoke, admin on|off, the mark that lets a device administer through the door (the CLI's 62g), and pending, its cancel and rename (the CLI's 62h); pair is refused -- its code is a live credential, said once at a prompt"),
         CommandPlace("apps", .console, "the apps paired to this Mac's server, each with its scope (the CLI's 59f): list, scope, rename (the CLI's 62h) and revoke; pair is refused -- its code or token is a live credential, said once at a prompt"),
+        CommandPlace("people", .console, "the people this Mac's server serves and their access (the CLI's 63a): list, add, rename, remove and access, run as typed -- adding a person mints nothing; binding one is devices pair --for or apps pair --for, refused here as pair is. The People place is darwin 10c"),
         CommandPlace("audit", .console, "who changed, approved or used what on this install and its server (the CLI's 62f): audit list, read-only -- names and outcomes, never contents"),
         // --- carved out: no place, refused with the reason ----------------------
         CommandPlace("serve", .carvedOut(reason: "a daemon the app would orphan when it quits -- run it at a prompt, or under a service manager"), "a server deployment's daemon"),

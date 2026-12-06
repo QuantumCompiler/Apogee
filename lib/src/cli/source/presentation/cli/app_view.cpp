@@ -43,8 +43,9 @@ std::string adopt_scope_file(const std::filesystem::path& path) {
         return error;
     }
     held_caller() = grant;
-    if (!grant->is_app()) {
-        // A device's caller file (62f): named, held to nothing.
+    if (!grant->is_held()) {
+        // An owner's device's caller file (62f): named, held to nothing. A
+        // member's device is held to their access like an app (63a).
         return {};
     }
     held() = std::move(grant);

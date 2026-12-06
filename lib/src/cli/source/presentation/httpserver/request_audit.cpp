@@ -144,6 +144,8 @@ audit::Actor actor_of(const CallerView& caller, std::string_view app_device) {
         actor.device = app_device;
     }
     actor.peer = caller.address;
+    actor.person = caller.person;
+    actor.person_name = caller.person_name;
     return actor;
 }
 

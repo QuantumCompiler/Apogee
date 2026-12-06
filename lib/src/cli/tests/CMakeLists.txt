@@ -154,6 +154,7 @@ add_library(apogee_tests_data OBJECT
     data/logger/session_test.cpp
     data/secrets/store_test.cpp
     data/secrets/devices_test.cpp
+    data/secrets/people_test.cpp
     data/tls/identity_test.cpp
     data/runtime/serve_record_test.cpp
     data/audit/audit_test.cpp
@@ -415,6 +416,7 @@ add_library(apogee_tests_presentation OBJECT
     presentation/cli/apps_cmd_test.cpp
     presentation/cli/capabilities_cmd_test.cpp
     presentation/cli/devices_cmd_test.cpp
+    presentation/cli/people_cmd_test.cpp
     presentation/cli/lifecycle_test.cpp
     presentation/cli/reset_test.cpp
     presentation/cli/update_cmd_test.cpp
@@ -457,6 +459,7 @@ add_library(apogee_tests_presentation OBJECT
     presentation/httpserver/activity_contents_test.cpp
     presentation/httpserver/admin_devices_test.cpp
     presentation/httpserver/app_scope_test.cpp
+    presentation/httpserver/person_access_test.cpp
     presentation/httpserver/capabilities_route_test.cpp
     presentation/httpserver/device_auth_test.cpp
     presentation/httpserver/command_door_test.cpp
@@ -1187,6 +1190,20 @@ if(UNIX)
             ${CMAKE_CURRENT_BINARY_DIR}/apps-scope-home
     )
     set_tests_properties(cli.apps_scope PROPERTIES TIMEOUT 120)
+
+    # People on one server (63a) on the real binary: a member's device paired
+    # with `devices pair --for` held over the wire to their access and refused
+    # past it naming the `people access` line, a change seen at the next
+    # request, sessions their person's (the owner's and a member's each 404
+    # to the other), a Limited member's session never written, a row naming
+    # an unknown person 401 and named by `check`, `people remove` making the
+    # next request 401, and no token in -v's log. Needs curl and python3.
+    add_test(NAME cli.people_access
+        COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sh/people_access.sh"
+            $<TARGET_FILE:apogee>
+            ${CMAKE_CURRENT_BINARY_DIR}/people-access-home
+    )
+    set_tests_properties(cli.people_access PROPERTIES TIMEOUT 120)
 
     # What may I use (59g) on the real binary: __capabilities listing both
     # mock backends and the ingested collections on stdout alone, an app

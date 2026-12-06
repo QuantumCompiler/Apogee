@@ -36,8 +36,10 @@ void SessionStore::add_minter(nlohmann::json& data, std::string_view id) const {
 }
 
 std::string SessionStore::create(const std::string& backend, const logger::InferenceParams& params,
-                                 std::string owner, CallerView minter) {
+                                 std::string owner, CallerView minter, bool kept) {
     logger::Session session;
+    // A guest's (63a): never written, never recalled, never captured.
+    session.never_written = !kept;
     session.chat_id = logger::new_chat_id();
     session.backend = backend;
     session.params = params;
@@ -65,6 +67,12 @@ std::string SessionStore::create(const std::string& backend, const logger::Infer
     }
     bus_->publish(events::Event{std::string{events::kSessionCreated}, {}, std::move(data)});
     return id;
+}
+
+std::string SessionStore::person(std::string_view id) const {
+    const std::lock_guard<std::mutex> lock{mutex_};
+    const auto it = minters_.find(id);
+    return it == minters_.end() ? std::string{} : it->second.person;
 }
 
 std::string SessionStore::owner(std::string_view id) const {
@@ -136,6 +144,9 @@ std::vector<SessionSummary> SessionStore::list() const {
         summary.last_active = live.last_active;
         if (const auto owner = owners_.find(id); owner != owners_.end()) {
             summary.owner = owner->second;
+        }
+        if (const auto minter = minters_.find(id); minter != minters_.end()) {
+            summary.person = minter->second.person;
         }
         out.push_back(std::move(summary));
     }

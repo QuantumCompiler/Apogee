@@ -17,6 +17,7 @@
 #include "httpserver/admin_graph_navigate.h"
 #include "httpserver/admin_graphs.h"
 #include "httpserver/admin_knowledge.h"
+#include "httpserver/admin_people.h"
 #include "httpserver/admin_status.h"
 #include "httpserver/admin_suites.h"
 #include "httpserver/admin_symphonies.h"
@@ -58,6 +59,9 @@ struct AdminOptions {
     /// The device registry `serve` keeps (59a), whose in-memory last-seen
     /// times a listing includes; null reads the file beside the config.
     secrets::DeviceRegistry* devices = nullptr;
+    /// The people registry `serve` keeps (63a); null reads the file beside
+    /// the config.
+    const secrets::PeopleRegistry* people = nullptr;
     /// Whether words name a command family the network door classifies,
     /// and whether a task recipe exists: what an app's scope is approved
     /// against beyond the config (59f). `serve` hands down the CLI's.
@@ -207,6 +211,11 @@ public:
 
     /// The device slice (59a): views only, and revoke by name in the body.
     [[nodiscard]] HttpResponse list_devices(const HttpRequest& request);
+    /// The people slice (63a): views, add, rename and access, remove.
+    [[nodiscard]] HttpResponse list_people(const HttpRequest& request);
+    [[nodiscard]] HttpResponse add_person(const HttpRequest& request);
+    [[nodiscard]] HttpResponse patch_person(const HttpRequest& request, std::string_view name);
+    [[nodiscard]] HttpResponse delete_person(const HttpRequest& request, std::string_view name);
     [[nodiscard]] HttpResponse revoke_device(const HttpRequest& request);
 
     /// The app slice (59f): views, the scope edit `apps scope` makes, and

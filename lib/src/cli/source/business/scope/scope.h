@@ -40,9 +40,15 @@ using secrets::AppScope;
 [[nodiscard]] const std::vector<std::string>& administer_families();
 
 /// The command families that decide who may do what, and the ones that
-/// replace or stop the server: never an app's, whatever its scope --
-/// `administer_families()` and then `reset`, `uninstall` and `serve`.
+/// replace or stop the server or spend on it: never an app's, whatever its
+/// scope -- `administer_families()` (with `people` since 63a) and then
+/// `reset`, `uninstall`, `serve` and `train`.
 [[nodiscard]] const std::vector<std::string>& never_an_apps_families();
+
+/// The families never a member's (63a), whatever their access: the same
+/// list as an app's -- a member who could edit the config or the registry
+/// could widen their own access.
+[[nodiscard]] const std::vector<std::string>& never_a_members_families();
 
 /// The scope a new app gets: the backend `models.default` names now,
 /// written out, and nothing else.
@@ -61,11 +67,18 @@ struct ApproveContext {
     const harness::Config* config = nullptr;
     std::function<bool(std::string_view words)> is_command{};
     std::function<bool(std::string_view name)> recipe_exists{};
+    /// The person's access (63a): an app of a member's is approved within
+    /// it, and nothing beyond. Null for the owner's apps, held to the config
+    /// alone.
+    const AppScope* ceiling = nullptr;
+    /// The member's name, for the `people access` line a refusal names.
+    std::string person{};
 };
 
 /// Why `scope` cannot be approved, or empty: a backend, agent or recipe the
 /// config lacks (a collection may not exist yet), a vendor-CLI backend,
-/// an unknown class or family, or a family never an app's.
+/// an unknown class or family, a family never an app's, or (63a) anything
+/// beyond `context.ceiling`, naming the `people access` line that widens it.
 [[nodiscard]] std::string scope_refusal_on_approve(const AppScope& scope,
                                                    const ApproveContext& context);
 
@@ -84,6 +97,61 @@ struct ApproveContext {
 /// asked order -- empty when nothing more is asked. Every surface computes
 /// an app's "asks for" here, so `apps list` and `GET /v1/admin/apps` agree.
 [[nodiscard]] AppScope asks_for(const AppScope& requested, const AppScope& scope);
+
+/// Whether generation on a backend of the config is billed per call: the
+/// provider's own word (`Harness::generation_is_metered`'s, asked of a
+/// provider built from the entry), unknown read as metered.
+using MeteredCheck = std::function<bool(std::string_view backend)>;
+
+/// What a member's access starts from (63a): `preset` (`full`, `family`,
+/// `limited`) expanded against `config` now and written out by name, so a
+/// config that later gains a backend never widens anyone. A backend is
+/// local when it is not a vendor CLI and `metered` says it costs nothing.
+/// `recipes` are the recipe names Full's tasks cover. An unknown preset is
+/// empty.
+[[nodiscard]] AppScope preset_access(std::string_view preset, const harness::Config& config,
+                                     const MeteredCheck& metered,
+                                     const std::vector<std::string>& recipes = {});
+
+/// Whether `preset` keeps anything of its person's: false for Limited.
+[[nodiscard]] bool preset_keeps(std::string_view preset);
+
+/// Why `access` cannot be a member's, or empty: a family never a member's,
+/// a metered backend (a member uses this server's local models, until a
+/// household key), or anything 59f's approval refuses (`context`, whose
+/// ceiling is ignored here).
+[[nodiscard]] std::string access_refusal(const AppScope& access, const harness::Config& config,
+                                         const MeteredCheck& metered,
+                                         const ApproveContext& context);
+
+/// The one composition (63a): what a member's app may use is its scope
+/// within its person's access -- each part the items both name, a command
+/// family the narrower of two that nest. `client` (an app offering its own
+/// tools, which reach nothing of the server's) is the scope's alone. A
+/// member's device composes its access with nothing: its access.
+[[nodiscard]] AppScope compose(const AppScope& access, const AppScope& scope);
+
+/// The config a caller sees (63a): narrowed by its person's access, then by
+/// its app's scope -- `narrow_config` applied twice, each null to skip. The
+/// owner's credentials pass both null and see the config whole.
+[[nodiscard]] harness::Config effective(const harness::Config& config, const AppScope* access,
+                                        const AppScope* scope);
+
+/// What `scope` holds that `access` no longer allows (63a), for `apps list`:
+/// each part's items outside it, in the scope's order.
+[[nodiscard]] AppScope beyond(const AppScope& scope, const AppScope& access);
+
+/// Whether any part of `scope` is non-empty.
+[[nodiscard]] bool any(const AppScope& scope);
+
+/// The `people access` line that would grant `item` to `person`, rendered.
+[[nodiscard]] std::string access_line(std::string_view person, std::string_view item);
+
+/// A member's access in plain words, for the owner adding or changing it:
+/// `<person> may use … They may not …`, and, when `keeps` is false, that
+/// nothing of theirs is kept.
+[[nodiscard]] std::string describe_access(std::string_view person, const AppScope& access,
+                                          bool keeps, std::string_view folder);
 
 /// The config the app sees: only the scope's backends (the default
 /// re-pointed to the first of them when outside; a helper role outside
@@ -123,8 +191,17 @@ struct ApproveContext {
 /// Why `words` (a command's argv, root flags aside) is outside `scope`, or
 /// empty. Matched by word prefix, as the network door's classifier is; a
 /// family never an app's is refused whatever the scope.
+///
+/// For a member's device (63a) pass `person` and no `app`: the refusal then
+/// names the person's access and the `people access` line that widens it.
 [[nodiscard]] std::string command_refusal(const std::vector<std::string>& words,
-                                          const AppScope& scope, std::string_view app = {});
+                                          const AppScope& scope, std::string_view app = {},
+                                          std::string_view person = {});
+
+/// `<what> is outside <person>'s access -- the owner grants it on the
+/// server: <access line>` (63a), the words a member's device is refused in.
+[[nodiscard]] std::string access_refused(std::string_view what, std::string_view person,
+                                         std::string_view item);
 
 /// What a task asks for, as `task_refusal` reads it.
 struct TaskAsk {
@@ -139,7 +216,7 @@ struct TaskAsk {
 /// `ceiling` is given, the grants held to the config by `grant_refusal`.
 [[nodiscard]] std::string task_refusal(const TaskAsk& asked, const AppScope& scope,
                                        const tasks::GrantScope* ceiling = nullptr,
-                                       std::string_view app = {});
+                                       std::string_view app = {}, std::string_view person = {});
 
 /// The scope in plain words, for the person approving it: `<app> on
 /// <device> may use … It may not …`. `folder` is where served tools act.

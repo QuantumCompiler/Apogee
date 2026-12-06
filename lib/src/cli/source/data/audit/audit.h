@@ -93,6 +93,12 @@ struct Actor {
     std::string peer{};
     /// The task the act ran inside, by id.
     std::string task{};
+    /// The person who acted (63a): a member's id, or `owner` for the owner's
+    /// account, the admin token and the owner's devices and apps; empty for
+    /// an anonymous or unknown caller.
+    std::string person{};
+    /// The person's name at that moment, when known.
+    std::string person_name{};
 };
 
 /// A backend's reported usage on an inference request.

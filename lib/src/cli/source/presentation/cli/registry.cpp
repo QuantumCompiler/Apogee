@@ -29,6 +29,7 @@
 #include "cli/machine_schema_cmd.h"
 #include "cli/mcp_cmd.h"
 #include "cli/models.h"
+#include "cli/people_cmd.h"
 #include "cli/providers_cmd.h"
 #include "cli/quantize_child_cmd.h"
 #include "cli/reset.h"
@@ -93,6 +94,7 @@ CommandRegistry default_registry(ShellEntry shell) {
     registry.add(std::make_unique<AgentsCommand>());
     registry.add(std::make_unique<AnalyzeCommand>());
     registry.add(std::make_unique<AppsCommand>());
+    registry.add(std::make_unique<PeopleCommand>());
     registry.add(std::make_unique<AuditCommand>());
     registry.add(std::make_unique<AuthCommand>());
     registry.add(std::make_unique<ChatCommand>());

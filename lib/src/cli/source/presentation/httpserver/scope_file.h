@@ -43,9 +43,21 @@ struct ScopeGrant {
     /// recorded as `app:<id>`, and one recorded by an older name is still its.
     std::string id{};
     std::vector<std::string> aliases{};
+    /// The caller's person (63a): a member's id, or empty for the owner's.
+    std::string person{};
+    /// A member's device is held to `scope` -- their access -- as an app is
+    /// to its own; an owner's device is held to nothing.
+    bool held = false;
+    /// False for a Limited guest: the child keeps nothing of theirs.
+    bool keeps = true;
 
     [[nodiscard]] bool is_app() const noexcept {
         return kind == "app";
+    }
+
+    /// Whether the child is held to `scope`: an app's, or a member's device's.
+    [[nodiscard]] bool is_held() const noexcept {
+        return is_app() || held;
     }
 };
 

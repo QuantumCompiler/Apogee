@@ -184,7 +184,8 @@ for kind in ("session.created", "agent.run.started", "agent.run.completed"):
         if not caller or caller.get("address") != "127.0.0.1" or caller.get("kind") not in ("device", "app"):
             sys.exit(kind + " lacks its caller: " + json.dumps(data))
 created = seen["session.created"][0]
-if created["caller"] != {"kind": "device", "name": "phone", "address": "127.0.0.1"} or created["model"] != "mock":
+if created["caller"] != {"kind": "device", "name": "phone", "address": "127.0.0.1",
+                          "person": {"id": "owner", "name": "Owner"}} or created["model"] != "mock":
     sys.exit("session.created is not phone's: " + json.dumps(created))
 for data in seen["agent.run.completed"]:
     if data.get("ok") and "usage" not in data:

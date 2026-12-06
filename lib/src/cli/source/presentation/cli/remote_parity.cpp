@@ -164,6 +164,14 @@ constexpr std::array kRows{
     RemoteRow{"apps scope", Administer, kAdminister},
     RemoteRow{"apps rename", Administer, kAdminister},
     RemoteRow{"apps revoke", Administer, kAdminister},
+    // The people (63a): owner-only, as every administering row -- a member's
+    // device is never marked, so no member reaches them. None mints a
+    // credential: binding one is `devices pair --for` or `apps pair --for`.
+    RemoteRow{"people list", Administer, kAdminister},
+    RemoteRow{"people add", Administer, kAdminister},
+    RemoteRow{"people rename", Administer, kAdminister},
+    RemoteRow{"people remove", Administer, kAdminister},
+    RemoteRow{"people access", Administer, kAdminister},
     // --- their own doors -----------------------------------------------------
     RemoteRow{"chat", Session, kSession},
     RemoteRow{"execute", Session, kSession},

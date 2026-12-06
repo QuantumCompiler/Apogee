@@ -12,6 +12,7 @@
 #include "cli/devices_cmd.h"
 #include "cli/helpers.h"
 #include "cli/notes.h"
+#include "cli/people_cmd.h"
 #include "cli/remote_parity.h"
 #include "contracts/layout.h"
 #include "contracts/paths.h"
@@ -82,14 +83,18 @@ std::string column(std::string text, std::size_t width) {
 }
 
 /// The device an app is said to run on: `this machine`, or a paired
-/// device's own name.
-std::string device_for(const secrets::DeviceRegistry& registry, std::string_view on) {
+/// device's own name -- and, in `person`, that device's person (63a).
+std::string device_for(const secrets::DeviceRegistry& registry, std::string_view on,
+                       std::string* person = nullptr) {
     const std::string wanted = secrets::clean_device_name(on);
     if (wanted.empty() || lower(wanted) == secrets::kThisMachine) {
         return std::string{secrets::kThisMachine};
     }
     for (const secrets::DeviceView& device : registry.list()) {
         if (!device.is_app() && lower(device.name) == lower(wanted)) {
+            if (person != nullptr) {
+                *person = device.person;
+            }
             return device.name;
         }
     }
@@ -98,16 +103,60 @@ std::string device_for(const secrets::DeviceRegistry& registry, std::string_view
          "' shows them, or say --on \"this machine\"");
 }
 
+/// The person a new app is bound to (63a): its device's person, or, on
+/// `this machine`, whom `--for` names (the owner when it names nobody).
+/// `--for` naming someone other than the device's person is refused: an
+/// app's person is its device's. nullopt for the owner.
+std::optional<secrets::Person> app_person(const std::filesystem::path& config_path,
+                                          std::string_view device, std::string_view device_person,
+                                          std::string_view wanted) {
+    std::string error;
+    const std::optional<std::string> named = person_for(config_path, wanted, error);
+    if (!named.has_value()) {
+        fail(error);
+    }
+    std::string id = *named;
+    if (device != secrets::kThisMachine) {
+        if (!wanted.empty() && id != device_person) {
+            fail("'" + std::string{device} + "' is " +
+                 (device_person.empty() ? std::string{"the owner's"}
+                                        : std::string{"another person's"}) +
+                 " device, and an app's person is its device's -- leave out --for, or pair the "
+                 "app on a device of theirs");
+        }
+        id = std::string{device_person};
+    }
+    if (id.empty()) {
+        return std::nullopt;
+    }
+    const secrets::PeopleRegistry people{secrets::people_path(config_path)};
+    std::optional<secrets::Person> person = people.by_id(id);
+    if (!person.has_value()) {
+        fail("'" + std::string{device} +
+             "' is bound to a person this server no longer holds -- revoke it first");
+    }
+    return person;
+}
+
 /// The scope a new app is approved with: the default, widened by its flags,
-/// approved against the config.
+/// approved against the config -- and, for a member's app (63a), within the
+/// person's access (the default narrowed to it first).
 secrets::AppScope approved_scope(const harness::Config& config,
-                                 const std::vector<std::string>& allow) {
+                                 const std::vector<std::string>& allow,
+                                 const secrets::Person* person = nullptr) {
     secrets::AppScope scope = scope::default_scope(config);
+    if (person != nullptr) {
+        scope = scope::compose(person->access, scope);
+    }
     if (std::string error = scope::apply_scope_items(scope, allow, {}); !error.empty()) {
         fail(error);
     }
-    if (std::string refused = scope::scope_refusal_on_approve(scope, approve_context(config));
-        !refused.empty()) {
+    scope::ApproveContext context = approve_context(config);
+    if (person != nullptr) {
+        context.ceiling = &person->access;
+        context.person = person->name;
+    }
+    if (std::string refused = scope::scope_refusal_on_approve(scope, context); !refused.empty()) {
         fail("cannot grant " + refused);
     }
     return scope;
@@ -176,7 +225,7 @@ std::string scope_items(const secrets::AppScope& scope) {
 }
 
 std::string render_app_list(const std::vector<secrets::DeviceView>& apps,
-                            const harness::Config& config) {
+                            const harness::Config& config, const secrets::PeopleRegistry* people) {
     if (apps.empty()) {
         return "no paired apps -- '" +
                harness::render(harness::SuggestedCommand{
@@ -184,25 +233,49 @@ std::string render_app_list(const std::vector<secrets::DeviceView>& apps,
                    .parts = {harness::option_placeholder("--name", "NAME")}}) +
                "' pairs one\n";
     }
+    // Whose each app is (63a): the owner's when the row names nobody.
+    const auto person_of = [](const secrets::DeviceView& app) {
+        if (!app.person_name.empty()) {
+            return app.person_name;
+        }
+        return app.person.empty() ? std::string{secrets::kOwnerShown} : app.person;
+    };
     std::size_t name_width = 4;
     std::size_t device_width = 6;
+    std::size_t person_width = 6;
     for (const secrets::DeviceView& app : apps) {
         name_width = std::max(name_width, app.name.size());
         device_width = std::max(device_width, app.device.size());
+        person_width = std::max(person_width, person_of(app).size());
     }
+    const std::size_t indent = name_width + 2 + device_width + 2 + person_width + 2;
     std::ostringstream out;
-    out << column("NAME", name_width + 2) << column("DEVICE", device_width + 2) << "SCOPE\n";
+    out << column("NAME", name_width + 2) << column("DEVICE", device_width + 2)
+        << column("PERSON", person_width + 2) << "SCOPE\n";
     for (const secrets::DeviceView& app : apps) {
         const secrets::AppScope scope = app.scope.value_or(secrets::AppScope{});
         out << column(app.name, name_width + 2) << column(app.device, device_width + 2)
-            << scope_items(scope) << "\n";
+            << column(person_of(app), person_width + 2) << scope_items(scope) << "\n";
         if (const std::string missing = missing_note(scope, config); !missing.empty()) {
-            out << column("", name_width + 2) << column("", device_width + 2)
-                << "missing from the config, reaching nothing: " << missing << "\n";
+            out << column("", indent) << "missing from the config, reaching nothing: " << missing
+                << "\n";
+        }
+        // What the stored scope holds that its person's access no longer
+        // allows: kept, reaching nothing, back when the access widens.
+        if (people != nullptr && !app.person.empty()) {
+            if (const std::optional<secrets::Person> person = people->by_id(app.person)) {
+                if (const secrets::AppScope over = scope::beyond(scope, person->access);
+                    scope::any(over)) {
+                    out << column("", indent) << "beyond " << person->name
+                        << "'s access: " << scope_items(over) << "\n";
+                }
+            } else {
+                out << column("", indent)
+                    << "bound to a person this server no longer holds: refused\n";
+            }
         }
         if (app.requested.has_value()) {
-            out << column("", name_width + 2) << column("", device_width + 2)
-                << "asks for: " << scope_items(*app.requested) << "\n";
+            out << column("", indent) << "asks for: " << scope_items(*app.requested) << "\n";
         }
     }
     return out.str();
@@ -228,6 +301,7 @@ void AppsCommand::bind(CLI::App& root, const RootContext& context) {
     struct PairFlags {
         std::string name;
         std::string on;
+        std::string person;
         std::vector<std::string> allow;
         std::vector<std::string> addresses;
         int port = 8080;
@@ -248,6 +322,10 @@ void AppsCommand::bind(CLI::App& root, const RootContext& context) {
     pair->add_option("--on", pair_flags->on,
                      "The paired device the app runs on, or \"this machine\" (the default)")
         ->type_name(kDeviceValue);
+    pair->add_option("--for", pair_flags->person,
+                     "The member a \"this machine\" app is theirs (an app on a paired device is "
+                     "its device's person's), held to their access")
+        ->type_name(kPersonValue);
     pair->add_option("--allow", pair_flags->allow,
                      "Widen the default scope (the default backend alone): " + item_help)
         ->type_name(kScopeItemValue);
@@ -274,8 +352,13 @@ void AppsCommand::bind(CLI::App& root, const RootContext& context) {
         if (app_name.empty()) {
             fail("--name needs a name: list, scope and revoke take it");
         }
-        const std::string device = device_for(registry, pair_flags->on);
-        const secrets::AppScope scope = approved_scope(config, pair_flags->allow);
+        std::string device_person;
+        const std::string device = device_for(registry, pair_flags->on, &device_person);
+        const std::optional<secrets::Person> person =
+            app_person(config_path, device, device_person, pair_flags->person);
+        const secrets::AppScope scope =
+            approved_scope(config, pair_flags->allow, person.has_value() ? &*person : nullptr);
+        const std::string person_id = person.has_value() ? person->id : std::string{};
         const std::string words =
             scope::describe_scope(app_name, device, scope, tools_folder(config));
 
@@ -283,7 +366,7 @@ void AppsCommand::bind(CLI::App& root, const RootContext& context) {
             const std::string token = httpserver::mint_app_token();
             secrets::DeviceView app;
             try {
-                app = registry.add_app(app_name, device, scope, token);
+                app = registry.add_app(app_name, device, scope, token, person_id);
             } catch (const std::runtime_error& e) {
                 fail(e.what());
             }
@@ -330,8 +413,8 @@ void AppsCommand::bind(CLI::App& root, const RootContext& context) {
         offer.pin = identity->pin;
         offer.name = app_name;
         try {
-            offer.pending =
-                registry.begin_app_pairing(offer.code, offer.secret, app_name, device, scope);
+            offer.pending = registry.begin_app_pairing(offer.code, offer.secret, app_name, device,
+                                                       scope, person_id);
         } catch (const std::runtime_error& e) {
             fail(e.what());
         }
@@ -361,8 +444,9 @@ void AppsCommand::bind(CLI::App& root, const RootContext& context) {
     list->callback([&context, list_json, list_format]() {
         const std::filesystem::path config_path = config_path_for(context);
         const secrets::DeviceRegistry registry{secrets::devices_path(config_path)};
+        const secrets::PeopleRegistry people{secrets::people_path(config_path)};
         std::vector<secrets::DeviceView> apps;
-        for (secrets::DeviceView& view : registry.list()) {
+        for (secrets::DeviceView& view : operations::named_people(registry.list(), people)) {
             if (view.is_app()) {
                 apps.push_back(std::move(view));
             }
@@ -373,7 +457,7 @@ void AppsCommand::bind(CLI::App& root, const RootContext& context) {
         if (*list_json || *list_format == ReadFormat::Json) {
             // The route's very body (62h): requested and asks_for, and the
             // app-kind pending rows beside `data`.
-            write_document(std::cout, operations::apps_document(registry));
+            write_document(std::cout, operations::apps_document(registry, &people));
             return;
         }
         harness::Config config;
@@ -382,7 +466,7 @@ void AppsCommand::bind(CLI::App& root, const RootContext& context) {
         } catch (const harness::ConfigError& e) {
             say_note(kVerb, e.what());
         }
-        std::cout << render_app_list(apps, config);
+        std::cout << render_app_list(apps, config, &people);
     });
 
     // --- scope -------------------------------------------------------------
@@ -415,6 +499,7 @@ void AppsCommand::bind(CLI::App& root, const RootContext& context) {
         const std::filesystem::path config_path = config_path_for(context);
         const harness::Config config = load_or_fail(config_path);
         secrets::DeviceRegistry registry{secrets::devices_path(config_path)};
+        const secrets::PeopleRegistry people{secrets::people_path(config_path)};
         const std::string wanted = secrets::clean_device_name(scope_flags->name);
         std::optional<secrets::DeviceView> app;
         if (scope_flags->allow.empty() && scope_flags->deny.empty() &&
@@ -433,7 +518,7 @@ void AppsCommand::bind(CLI::App& root, const RootContext& context) {
                     httpserver::ScopeChange{.allow = scope_flags->allow,
                                             .deny = scope_flags->deny,
                                             .grant_requested = scope_flags->grant_requested},
-                    approve_context(config));
+                    approve_context(config), &people);
             } catch (const std::runtime_error& e) {
                 fail(e.what());
             }

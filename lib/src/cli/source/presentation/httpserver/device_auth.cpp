@@ -10,6 +10,7 @@
 
 #include "contracts/suggested_command.h"
 #include "httpserver/admin_auth.h"
+#include "scope/scope.h"
 #include "tls/identity.h"
 
 namespace apogee::httpserver {
@@ -74,8 +75,30 @@ HttpResponse device_unauthorized_response() {
     return response;
 }
 
-DeviceGate::DeviceGate(secrets::DeviceRegistry& registry, std::string pin)
-    : registry_{&registry}, pin_{std::move(pin)} {}
+std::optional<secrets::DeviceView> bind_person(secrets::DeviceView row,
+                                               const secrets::PeopleRegistry* people) {
+    if (row.person.empty()) {
+        // The owner's: as 59a and 59f left it, no narrowing.
+        row.person_name =
+            people == nullptr ? std::string{secrets::kOwnerShown} : people->owner_name();
+        return row;
+    }
+    const std::optional<secrets::Person> person =
+        people == nullptr ? std::nullopt : people->by_id(row.person);
+    if (!person.has_value()) {
+        return std::nullopt;  // an unknown person fails closed
+    }
+    row.person_name = person->name;
+    row.keeps = person->keeps;
+    row.scope = row.is_app()
+                    ? scope::compose(person->access, row.scope.value_or(secrets::AppScope{}))
+                    : person->access;
+    return row;
+}
+
+DeviceGate::DeviceGate(secrets::DeviceRegistry& registry, std::string pin,
+                       const secrets::PeopleRegistry* people)
+    : registry_{&registry}, pin_{std::move(pin)}, people_{people} {}
 
 std::optional<secrets::DeviceView> DeviceGate::admit(const HttpRequest& request) const {
     // Header-only: the query is never read, so a token there opens nothing.
@@ -83,7 +106,11 @@ std::optional<secrets::DeviceView> DeviceGate::admit(const HttpRequest& request)
     if (token.empty()) {
         return std::nullopt;
     }
-    return registry_->authenticate(token);
+    std::optional<secrets::DeviceView> row = registry_->authenticate(token);
+    if (!row.has_value()) {
+        return std::nullopt;
+    }
+    return bind_person(std::move(*row), people_);
 }
 
 HttpResponse DeviceGate::pair(const HttpRequest& request) const {
@@ -134,7 +161,17 @@ HttpResponse DeviceGate::pair(const HttpRequest& request) const {
 }
 
 HttpResponse DeviceGate::own_view(const secrets::DeviceView& device) {
-    return json_response(200, device_json(device));
+    nlohmann::json out = device_json(device);
+    // A member's credential (63a), additive: what the person's access lets
+    // it use (an app's `scope` is already composed within it), and whether
+    // anything of theirs is kept.
+    if (!device.person.empty()) {
+        if (!device.is_app()) {
+            out["access"] = secrets::app_scope_to_json(device.scope.value_or(secrets::AppScope{}));
+        }
+        out["keeps"] = device.keeps;
+    }
+    return json_response(200, out);
 }
 
 }  // namespace apogee::httpserver

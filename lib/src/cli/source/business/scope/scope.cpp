@@ -121,7 +121,9 @@ const std::vector<std::string>& administer_families() {
     // Who may do what (`apps`, `devices`, `auth`, `config`), and the owner's
     // record of it (`audit`, 62g): an app that could edit them could widen
     // its own ceiling.
-    static const std::vector<std::string> families{"apps", "audit", "auth", "config", "devices"};
+    // `people` since 63a: who is a member, and what they may use.
+    static const std::vector<std::string> families{"apps",   "audit",   "auth",
+                                                   "config", "devices", "people"};
     return families;
 }
 
@@ -130,10 +132,14 @@ const std::vector<std::string>& never_an_apps_families() {
     // the server itself -- built from the one list, never a second.
     static const std::vector<std::string> families = [] {
         std::vector<std::string> out = administer_families();
-        out.insert(out.end(), {"reset", "uninstall", "serve"});
+        out.insert(out.end(), {"reset", "uninstall", "serve", "train"});
         return out;
     }();
     return families;
+}
+
+const std::vector<std::string>& never_a_members_families() {
+    return never_an_apps_families();
 }
 
 AppScope default_scope(const harness::Config& config) {
@@ -244,6 +250,30 @@ std::string scope_refusal_on_approve(const AppScope& scope, const ApproveContext
             return "command:" + command + " -- no command family '" + command + "'";
         }
     }
+    if (context.ceiling != nullptr) {
+        // Within the person's access (63a): the first item beyond it,
+        // named with the line that would widen the person.
+        const AppScope over = beyond(scope, *context.ceiling);
+        const auto first = [&](const std::vector<std::string>& items,
+                               std::string_view kind) -> std::string {
+            if (items.empty()) {
+                return {};
+            }
+            const std::string item = std::string{kind} + ":" + items.front();
+            const std::string who =
+                context.person.empty() ? std::string{"this person"} : context.person;
+            return item + " -- beyond " + who +
+                   "'s access; the owner widens it first: " + access_line(context.person, item);
+        };
+        for (const std::string& said :
+             {first(over.backends, "backend"), first(over.collections, "collection"),
+              first(over.tools, "tools"), first(over.commands, "command"),
+              first(over.tasks, "task")}) {
+            if (!said.empty()) {
+                return said;
+            }
+        }
+    }
     for (const std::string& task : scope.tasks) {
         if (task == "goal") {
             continue;
@@ -306,6 +336,211 @@ AppScope asks_for(const AppScope& requested, const AppScope& scope) {
                     .tools = beyond(requested.tools, scope.tools),
                     .commands = beyond(requested.commands, scope.commands),
                     .tasks = beyond(requested.tasks, scope.tasks)};
+}
+
+namespace {
+
+/// Whether the command family `family` is covered by one of `held`: a held
+/// family that is a word prefix of it (or equal).
+bool family_covered(const std::vector<std::string>& held, std::string_view family) {
+    const std::vector<std::string> words = words_of(family);
+    return std::any_of(held.begin(), held.end(), [&](const std::string& entry) {
+        return starts_with_words(words, words_of(entry));
+    });
+}
+
+/// The read-only families Family's access holds (63a): reads of the models,
+/// the collections and the graphs, and searching them -- nothing that reads
+/// a person's records (`chats`, `knowledge`, `task list`) until 63b.
+const std::vector<std::string>& family_commands() {
+    static const std::vector<std::string> families{"models list", "models status", "embed list",
+                                                   "embed query", "graph list",    "graph query"};
+    return families;
+}
+
+/// Full's (63a): Family's, then the families that use or build what the
+/// server holds, written out against the network door's table -- never a
+/// family on the never list, nor one in no preset (`models pull|delete|
+/// convert|quantize`, `mcp create`, `review`), nor one reading a person's
+/// records until 63b.
+const std::vector<std::string>& full_commands() {
+    static const std::vector<std::string> families = [] {
+        std::vector<std::string> out = family_commands();
+        out.insert(out.end(),
+                   {"models info",     "embed info",      "embed ingest",   "graph build",
+                    "graph update",    "graph show",      "graph stats",    "graph report",
+                    "graph neighbors", "graph path",      "graph explain",  "graph communities",
+                    "complete",        "execute",         "reason",         "agents list",
+                    "symphonies list", "symphonies show", "datasets list",  "mcp list",
+                    "task recipes",    "voice say",       "video generate", "version"});
+        return out;
+    }();
+    return families;
+}
+
+bool is_local(const harness::Config& config, const std::string& key, const MeteredCheck& metered) {
+    const harness::BackendConfig* entry = config.find_backend(key);
+    if (entry == nullptr || harness::is_vendor_cli(entry->type)) {
+        return false;
+    }
+    return metered ? !metered(key) : false;
+}
+
+std::vector<std::string> kept_items(const std::vector<std::string>& scope,
+                                    const std::vector<std::string>& access) {
+    std::vector<std::string> out;
+    for (const std::string& item : scope) {
+        if (contains(access, item) && !contains(out, item)) {
+            out.push_back(item);
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+AppScope preset_access(std::string_view preset, const harness::Config& config,
+                       const MeteredCheck& metered, const std::vector<std::string>& recipes) {
+    AppScope access;
+    if (preset == "limited") {
+        // The default backend only, and only when it is local.
+        const std::string key = harness::resolve_chat_backend(config, {});
+        if (!key.empty() && is_local(config, key, metered)) {
+            access.backends.push_back(key);
+        }
+        return access;
+    }
+    if (preset != "family" && preset != "full") {
+        return access;
+    }
+    for (const auto& [key, entry] : config.backends) {
+        if (is_local(config, key, metered)) {
+            access.backends.push_back(key);
+        }
+    }
+    for (const auto& [name, collection] : config.embeddings) {
+        access.collections.push_back(name);
+    }
+    access.tasks.emplace_back("goal");
+    if (preset == "family") {
+        access.tools = {"read", "outbound"};
+        access.commands = family_commands();
+        return access;
+    }
+    access.tools = {"read", "edit", "write", "outbound"};
+    access.commands = full_commands();
+    for (const std::string& recipe : recipes) {
+        access.tasks.push_back("recipe:" + recipe);
+    }
+    for (const auto& [name, agent] : config.agents) {
+        access.tasks.push_back("agent:" + name);
+    }
+    return access;
+}
+
+bool preset_keeps(std::string_view preset) {
+    return preset != "limited";
+}
+
+std::string access_refusal(const AppScope& access, const harness::Config& config,
+                           const MeteredCheck& metered, const ApproveContext& context) {
+    for (const std::string& command : access.commands) {
+        const std::vector<std::string> words = words_of(command);
+        if (!words.empty() && contains(never_a_members_families(), words.front())) {
+            return "command:" + command + " -- '" + words.front() +
+                   "' decides who may do what on this server, or runs or spends on the server "
+                   "itself: it is never a member's, whatever their access";
+        }
+    }
+    for (const std::string& backend : access.backends) {
+        const harness::BackendConfig* entry = config.find_backend(backend);
+        if (entry == nullptr || harness::is_vendor_cli(entry->type)) {
+            continue;  // said by the approval below, in its words
+        }
+        if (!metered || metered(backend)) {
+            return "backend:" + backend +
+                   " -- a member uses this server's local models; a cloud backend needs a "
+                   "household key with a limit, which this server does not grant yet";
+        }
+    }
+    ApproveContext plain = context;
+    plain.ceiling = nullptr;
+    plain.config = &config;
+    return scope_refusal_on_approve(access, plain);
+}
+
+AppScope compose(const AppScope& access, const AppScope& scope) {
+    AppScope out{.backends = kept_items(scope.backends, access.backends),
+                 .collections = kept_items(scope.collections, access.collections),
+                 .tools = kept_items(scope.tools, access.tools),
+                 .commands = {},
+                 .tasks = kept_items(scope.tasks, access.tasks)};
+    if (contains(scope.tools, "client") && !contains(out.tools, "client")) {
+        out.tools.emplace_back("client");
+    }
+    // The narrower of two families that nest: `models` within `models list`
+    // is `models list`, and `models list` within `models` is itself.
+    const auto add = [&](const std::string& family) {
+        if (!contains(out.commands, family)) {
+            out.commands.push_back(family);
+        }
+    };
+    for (const std::string& family : scope.commands) {
+        if (family_covered(access.commands, family)) {
+            add(family);
+            continue;
+        }
+        for (const std::string& held : access.commands) {
+            if (family_covered({family}, held)) {
+                add(held);
+            }
+        }
+    }
+    return out;
+}
+
+harness::Config effective(const harness::Config& config, const AppScope* access,
+                          const AppScope* scope) {
+    harness::Config out = access == nullptr ? config : narrow_config(config, *access);
+    return scope == nullptr ? out : narrow_config(out, *scope);
+}
+
+AppScope beyond(const AppScope& scope, const AppScope& access) {
+    const auto outside = [](const std::vector<std::string>& items,
+                            const std::vector<std::string>& held) {
+        std::vector<std::string> out;
+        for (const std::string& item : items) {
+            if (!contains(held, item) && !contains(out, item)) {
+                out.push_back(item);
+            }
+        }
+        return out;
+    };
+    AppScope out{.backends = outside(scope.backends, access.backends),
+                 .collections = outside(scope.collections, access.collections),
+                 .tools = outside(scope.tools, access.tools),
+                 .commands = {},
+                 .tasks = outside(scope.tasks, access.tasks)};
+    // An app's own tools reach nothing of the server's: never beyond.
+    std::erase_if(out.tools, [](const std::string& item) { return item == "client"; });
+    for (const std::string& family : scope.commands) {
+        if (!family_covered(access.commands, family) && !contains(out.commands, family)) {
+            out.commands.push_back(family);
+        }
+    }
+    return out;
+}
+
+bool any(const AppScope& scope) {
+    return !scope.backends.empty() || !scope.collections.empty() || !scope.tools.empty() ||
+           !scope.commands.empty() || !scope.tasks.empty();
+}
+
+std::string access_line(std::string_view person, std::string_view item) {
+    return harness::render(harness::SuggestedCommand{
+        .verbs = {"people", "access"},
+        .parts = {harness::operand(person.empty() ? std::string_view{"NAME"} : person),
+                  harness::option("--allow", std::string{item})}});
 }
 
 harness::Config narrow_config(const harness::Config& config, const AppScope& scope) {
@@ -430,11 +665,23 @@ std::string scope_refused(std::string_view what, std::string_view app, std::stri
            " scope -- the person grants it on the server: " + grant_line(app, item);
 }
 
+std::string access_refused(std::string_view what, std::string_view person, std::string_view item) {
+    return std::string{what} + " is outside " +
+           (person.empty() ? std::string{"this person"} : std::string{person}) +
+           "'s access -- the owner grants it on the server: " + access_line(person, item);
+}
+
 std::string command_refusal(const std::vector<std::string>& words, const AppScope& scope,
-                            std::string_view app) {
+                            std::string_view app, std::string_view person) {
     const std::vector<std::string> named = command_words(words);
     if (named.empty()) {
         return "a command is required";
+    }
+    const bool member = app.empty() && !person.empty();
+    if (member && contains(never_a_members_families(), named.front())) {
+        return "'" + named.front() +
+               "' decides who may do what on this server, or runs or spends on the server "
+               "itself: it is never a member's, whatever their access";
     }
     if (is_never_an_apps(named.front())) {
         return "'" + named.front() +
@@ -447,11 +694,21 @@ std::string command_refusal(const std::vector<std::string>& words, const AppScop
         }
     }
     const std::string family = joined(named, 2);
+    if (member) {
+        return access_refused("the command '" + family + "'", person, "command:" + family);
+    }
     return scope_refused("the command '" + family + "'", app, "command:" + family);
 }
 
 std::string task_refusal(const TaskAsk& asked, const AppScope& scope,
-                         const tasks::GrantScope* ceiling, std::string_view app) {
+                         const tasks::GrantScope* ceiling, std::string_view app,
+                         std::string_view person) {
+    // A member's device is refused in its person's words (63a).
+    const auto scope_refused = [&](const std::string& what, std::string_view who,
+                                   const std::string& item) {
+        return app.empty() && !person.empty() ? access_refused(what, person, item)
+                                              : scope::scope_refused(what, who, item);
+    };
     if (!asked.recipe.empty()) {
         if (!contains(scope.tasks, "recipe:" + asked.recipe)) {
             return scope_refused("the recipe '" + asked.recipe + "'", app,
@@ -497,8 +754,12 @@ std::string task_refusal(const TaskAsk& asked, const AppScope& scope,
     return tasks::grant_refusal(asked.grants, narrowed);
 }
 
-std::string describe_scope(std::string_view app, std::string_view device, const AppScope& scope,
-                           std::string_view folder) {
+namespace {
+
+/// `<subject> may use … <They> may not …`, shared by an app's scope and a
+/// person's access.
+std::string may_sentence(const std::string& subject, std::string_view pronoun,
+                         const AppScope& scope, std::string_view folder) {
     std::vector<std::string> may;
     std::vector<std::string> may_not;
     if (!scope.backends.empty()) {
@@ -544,14 +805,35 @@ std::string describe_scope(std::string_view app, std::string_view device, const 
     } else {
         may.push_back("tasks of kind " + list_words(scope.tasks));
     }
-    std::string out = std::string{app} + " on " + std::string{device};
+    std::string out = subject;
     out += may.empty() ? " may use nothing." : " may use " + list_words(may) + ".";
     if (!may_not.empty()) {
-        out += " It may not " + or_list(may_not) + ".";
+        out += " " + std::string{pronoun} + " may not " + or_list(may_not) + ".";
     }
     if (offers_own) {
         // 60c: the approval says it plainly.
         out += " It may offer its own tools; Apogee never runs them.";
+    }
+    return out;
+}
+
+}  // namespace
+
+std::string describe_scope(std::string_view app, std::string_view device, const AppScope& scope,
+                           std::string_view folder) {
+    return may_sentence(std::string{app} + " on " + std::string{device}, "It", scope, folder);
+}
+
+std::string describe_access(std::string_view person, const AppScope& access, bool keeps,
+                            std::string_view folder) {
+    std::string out = may_sentence(std::string{person}, "They", access, folder);
+    if (access.backends.empty()) {
+        out += " No local model is in reach: a member uses this server's local models only.";
+    }
+    if (!keeps) {
+        out +=
+            " Nothing of theirs is kept: their sessions are never written, never recalled "
+            "and never captured.";
     }
     return out;
 }

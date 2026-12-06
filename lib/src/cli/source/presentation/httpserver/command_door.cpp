@@ -99,6 +99,12 @@ void keep_tail(std::string& tail, std::string_view bytes, std::size_t bound) {
                "' administers this server, and an app never administers it, whatever its "
                "scope";
     }
+    if (!caller.person.empty()) {
+        // A member's device is never marked, and never administers (63a).
+        return "refused: '" + std::string{words} +
+               "' administers this server, and a member never administers it, whatever their "
+               "access";
+    }
     if (caller.admin) {
         return {};
     }
@@ -318,6 +324,16 @@ public:
         app_ = std::move(app);
     }
 
+    /// The person whose credential started it (63a): a member's id, or
+    /// empty for the owner's.
+    void set_person(std::string person) {
+        person_ = std::move(person);
+    }
+
+    [[nodiscard]] const std::string& person() const noexcept {
+        return person_;
+    }
+
     [[nodiscard]] const std::string& app() const noexcept {
         return app_;
     }
@@ -488,6 +504,7 @@ private:
     DoorVerdict verdict_;
     std::string device_;
     std::string app_;
+    std::string person_;
     std::shared_ptr<ScopeFile> scope_file_;
     harness::CancellationToken cancellation_;
     std::string started_;
@@ -695,9 +712,12 @@ std::optional<HttpResponse> CommandDoor::refuse(const std::vector<std::string>& 
     }
     // A paired app runs the families its scope names alone (59f), checked
     // before anything runs; a task is held to its kinds where it starts.
-    if (device.is_app() && verdict.kind != DoorKind::Task) {
+    // A member's device runs its person's access alone (63a), and a
+    // member's app its scope within it, as the gate composed them.
+    if (device.scope.has_value() && verdict.kind != DoorKind::Task) {
         if (const std::string refused = scope::command_refusal(
-                argv, device.scope.value_or(secrets::AppScope{}), device.name);
+                argv, *device.scope, device.is_app() ? device.name : std::string{},
+                device.person_name);
             !refused.empty()) {
             HttpError error;
             error.status = 403;
@@ -733,7 +753,7 @@ HttpResponse CommandDoor::start_task(const nlohmann::json& body, std::vector<std
         cwd = options_.workspaces.front();
     }
     ServedTaskRequest asked{.argv = std::move(argv), .cwd = cwd, .device = device.name};
-    if (device.is_app()) {
+    if (device.scope.has_value()) {
         asked.grant = grant_of(device);
     }
     const ServedTaskStart started = options_.task(asked);
@@ -959,6 +979,7 @@ HttpResponse CommandDoor::start_job(const HttpRequest& request, const secrets::D
         if (device.is_app()) {
             job->set_app(device.name);
         }
+        job->set_person(device.person);
         jobs_.emplace(id, job);
     }
     platform::ChildCommand command = options_.child;
@@ -1019,9 +1040,17 @@ HttpResponse CommandDoor::list_jobs() const {
 
 namespace {
 
-/// Whether `caller` may see a job `app` started (59f): an app its own.
-bool may_see_job(const std::string& app, const secrets::DeviceView& caller) {
-    return !caller.is_app() || app == caller.name;
+/// Whether `caller` may see `job` (59f, by person since 63a): an app its
+/// own, a member's device its person's, the owner's devices the owner's;
+/// the admin plane (no caller) every one.
+bool may_see_job(const DoorJob& job, const secrets::DeviceView& caller) {
+    if (caller.kind.empty()) {
+        return true;
+    }
+    if (caller.is_app()) {
+        return job.app() == caller.name;
+    }
+    return job.person() == caller.person;
 }
 
 }  // namespace
@@ -1029,7 +1058,7 @@ bool may_see_job(const std::string& app, const secrets::DeviceView& caller) {
 std::shared_ptr<DoorJob> CommandDoor::find(const std::string& id,
                                            const secrets::DeviceView& caller) const {
     std::shared_ptr<DoorJob> job = find(id);
-    return job != nullptr && may_see_job(job->app(), caller) ? job : nullptr;
+    return job != nullptr && may_see_job(*job, caller) ? job : nullptr;
 }
 
 HttpResponse CommandDoor::list_jobs(const secrets::DeviceView& caller) const {
@@ -1037,7 +1066,7 @@ HttpResponse CommandDoor::list_jobs(const secrets::DeviceView& caller) const {
     {
         const std::lock_guard lock{mutex_};
         for (const auto& [id, job] : jobs_) {
-            if (may_see_job(job->app(), caller)) {
+            if (may_see_job(*job, caller)) {
                 all.push_back(job);
             }
         }
@@ -1129,7 +1158,7 @@ nlohmann::json CommandDoor::commands_for(const secrets::DeviceView& caller) cons
     const auto runs = [this](std::string_view door) {
         return door != "refused" && (door != "task" || options_.task);
     };
-    if (!caller.is_app()) {
+    if (!caller.scope.has_value()) {
         for (nlohmann::json row : options_.commands) {
             const std::string door = row.value("door", std::string{});
             if (door == to_string(DoorKind::Administer)) {
@@ -1161,7 +1190,9 @@ nlohmann::json CommandDoor::commands_for(const secrets::DeviceView& caller) cons
             for (std::string word; in >> word;) {
                 words.push_back(word);
             }
-            if (const std::string refused = scope::command_refusal(words, scope, caller.name);
+            if (const std::string refused = scope::command_refusal(
+                    words, scope, caller.is_app() ? caller.name : std::string{},
+                    caller.person_name);
                 !refused.empty()) {
                 row["door"] = std::string{to_string(DoorKind::Refused)};
                 row["reason"] = refused;
@@ -1170,7 +1201,9 @@ nlohmann::json CommandDoor::commands_for(const secrets::DeviceView& caller) cons
             }
         } else if (door == "task" && scope.tasks.empty()) {
             row["door"] = std::string{to_string(DoorKind::Refused)};
-            row["reason"] = scope::scope_refused("a task", caller.name, "task:goal");
+            row["reason"] = caller.is_app()
+                                ? scope::scope_refused("a task", caller.name, "task:goal")
+                                : scope::access_refused("a task", caller.person_name, "task:goal");
             row["runs"] = false;
         }
         rows.push_back(std::move(row));

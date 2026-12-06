@@ -1448,6 +1448,8 @@ const std::vector<std::string> kFreeText{
     // A new name the operator gives a paired device or app (62h): its old
     // one completes; the new one is the person's to type.
     "devices rename new_name", "apps rename new_name",
+    // A new member's name and a person's new name (63a): the owner's to give.
+    "people add name", "people rename new_name",
     // A merge request on a remote forge (48c):
     // a URL or owner/repo#12, nothing local to offer.
     "review mr ref",

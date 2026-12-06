@@ -276,7 +276,11 @@ TEST_CASE("events a request causes carry its caller; agent.run.completed carries
         apogee::events::subscribe(apogee::events::default_bus());
     REQUIRE(fixture.chat(kPhone, {{"session_id", "new"}}, "192.168.1.20").status == 200);
     const std::vector<apogee::events::Event> events = drain(subscription.subscriber());
-    const nlohmann::json phone{{"kind", "device"}, {"name", "phone"}, {"address", "192.168.1.20"}};
+    // Since 63a the caller names its person: the owner's, for a row with none.
+    const nlohmann::json phone{{"kind", "device"},
+                               {"name", "phone"},
+                               {"address", "192.168.1.20"},
+                               {"person", {{"id", "owner"}, {"name", "Owner"}}}};
     std::vector<std::string> seen;
     for (const apogee::events::Event& event : events) {
         seen.push_back(event.type);
@@ -377,7 +381,10 @@ TEST_CASE("a session read names its id as its own field, and a deleted session l
     CHECK(events.front().type == "session.evicted");
     CHECK(events.front().data.at("reason") == "deleted");
     CHECK(events.front().data.at("caller") ==
-          nlohmann::json{{"kind", "device"}, {"name", "phone"}, {"address", "127.0.0.1"}});
+          nlohmann::json{{"kind", "device"},
+                         {"name", "phone"},
+                         {"address", "127.0.0.1"},
+                         {"person", {{"id", "owner"}, {"name", "Owner"}}}});
     const nlohmann::json document = fixture.document();
     CHECK(row_of(document, "device:phone")->at("sessions").empty());
     CHECK(apogee::httpserver::route_pattern("GET", "/v1/sessions/abc") == "/v1/sessions/{id}");

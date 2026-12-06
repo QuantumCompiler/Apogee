@@ -13,6 +13,7 @@
 #include "logger/operational.h"
 #include "platform/platform.h"
 #include "secrets/devices.h"
+#include "secrets/people.h"
 
 namespace apogee::commands {
 namespace {
@@ -68,15 +69,25 @@ std::string local_via(const CLI::App& root) {
 
 audit::Actor process_actor(const CLI::App& root) {
     if (const httpserver::ScopeGrant* caller = scope_caller()) {
+        // The person the credential is bound to (63a): the owner's when the
+        // grant names none.
+        const std::string person =
+            caller->person.empty() ? std::string{secrets::kOwnerWord} : caller->person;
         if (caller->is_app()) {
-            return audit::Actor{
-                .kind = std::string{audit::kApp}, .name = caller->app, .device = caller->device};
+            return audit::Actor{.kind = std::string{audit::kApp},
+                                .name = caller->app,
+                                .device = caller->device,
+                                .person = person};
         }
-        return audit::Actor{.kind = std::string{audit::kDevice}, .name = caller->device};
+        return audit::Actor{
+            .kind = std::string{audit::kDevice}, .name = caller->device, .person = person};
     }
+    // The account that owns this home is the owner (63a); its name is not
+    // looked up, so a standalone run never reads the people registry.
     return audit::Actor{.kind = std::string{audit::kLocal},
                         .user = platform::current_user().name,
-                        .via = local_via(root)};
+                        .via = local_via(root),
+                        .person = std::string{secrets::kOwnerWord}};
 }
 
 void open_process_audit(const CLI::App& root, const std::string& config_path) {
@@ -123,10 +134,23 @@ void open_process_audit(const CLI::App& root, const std::string& config_path) {
         if (!change.id.empty()) {
             entry.detail["id"] = change.id;
         }
+        // Whom a `--for` pairing binds the row to (63a), by id.
+        if (!change.person.empty()) {
+            entry.detail["person"] = change.person;
+        }
         if (!change.ok) {
             entry.outcome = std::string{audit::kRefused};
             entry.reason = change.reason;
         }
+        audit::record_in_scope(std::move(entry));
+    });
+    // The people registry's writes (63a): by id and name, the access never
+    // spelled here (`people list` shows it).
+    (void)secrets::set_people_observer([](const secrets::PeopleChange& change) {
+        audit::AuditEntry entry;
+        entry.target = change.names;
+        entry.detail["people"] = change.act;
+        entry.detail["id"] = change.id;
         audit::record_in_scope(std::move(entry));
     });
 }
@@ -138,6 +162,7 @@ void close_process_audit() noexcept {
     try {
         (void)harness::set_config_edit_observer({});
         (void)secrets::set_registry_observer({});
+        (void)secrets::set_people_observer({});
     } catch (...) {  // NOLINT(bugprone-empty-catch): closing never throws
     }
 }

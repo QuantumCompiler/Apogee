@@ -48,6 +48,7 @@
 #include "platform/xcode.h"
 #include "runtime/serve_record.h"
 #include "secrets/devices.h"
+#include "secrets/people.h"
 #include "secrets/store.h"
 #include "support/cli_home.h"
 #include "support/env_guard.h"
@@ -5167,6 +5168,59 @@ TEST_CASE(
     const std::string rendered = render_report(run_checks(inputs), false);
     CHECK(rendered.find("PRIVATE KEY") == std::string::npos);
     CHECK(rendered.find(apogee::models::sha256_hex("apd_check")) == std::string::npos);
+}
+
+TEST_CASE("the doctor reports the people registry, the owner, and a row bound to an unknown person",
+          "[commands][check][secrets][people][63a]") {
+    Install install;
+    install.seed();
+    CheckInputs inputs = inputs_for(install);
+    install.write("config/config.yaml", "backends:\n  mock:\n    type: mock\n");
+    load_into(inputs);
+
+    const auto find = [&](std::string_view name) -> std::optional<apogee::commands::CheckRow> {
+        const CheckReport report = run_checks(inputs);
+        if (const auto* found = row_with(report, std::string{name})) {
+            return *found;
+        }
+        return std::nullopt;
+    };
+    // Not created until the first add: an Ok row, and no owner row yet.
+    REQUIRE(find("People registry").has_value());
+    CHECK(find("People registry")->status == Status::Ok);
+    CHECK(find("People registry")->detail.find("not created yet") != std::string::npos);
+    CHECK_FALSE(find("Server owner").has_value());
+
+    apogee::secrets::PeopleRegistry people{apogee::secrets::people_path(inputs.config_path)};
+    const apogee::secrets::Person bob =
+        people.add("bob", "family", apogee::secrets::AppScope{.backends = {"mock"}}, true);
+    apogee::secrets::DeviceRegistry registry{apogee::secrets::devices_path(inputs.config_path)};
+    (void)registry.add("Bob's phone", "phone", "apd_bob", bob.id);
+    (void)registry.add("stray", "phone", "apd_stray", "p_0123456789abcdef");
+    if (!apogee::harness::supports_private_modes()) {
+        CHECK(find("People registry")->status == Status::Skipped);
+        return;
+    }
+    CHECK(find("People registry")->status == Status::Ok);
+    CHECK(find("People registry")->detail.find("1 member") != std::string::npos);
+    REQUIRE(find("Server owner").has_value());
+    CHECK(find("Server owner")->status == Status::Ok);
+    REQUIRE(find("Unknown person").has_value());
+    CHECK(find("Unknown person")->status == Status::Warn);
+    CHECK(find("Unknown person")->detail.find("stray") != std::string::npos);
+    CHECK(find("Unknown person")->detail.find("Bob's phone") == std::string::npos);
+
+    // Readable by others: a Fail, and --fix tightens it.
+    std::filesystem::permissions(people.path(), std::filesystem::perms::group_read,
+                                 std::filesystem::perm_options::add);
+    CHECK(find("People registry")->status == Status::Fail);
+    bool tightened = false;
+    for (const std::string& line : apogee::commands::apply_fixes(inputs)) {
+        tightened = tightened || (line.find("people.json") != std::string::npos &&
+                                  line.find("0600") != std::string::npos);
+    }
+    CHECK(tightened);
+    CHECK(find("People registry")->status == Status::Ok);
 }
 
 namespace {

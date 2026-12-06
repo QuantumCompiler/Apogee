@@ -57,6 +57,7 @@
 #include "platform/child_process.h"
 #include "scope/scope.h"
 #include "secrets/devices.h"
+#include "secrets/people.h"
 #include "symphony/definition.h"
 #include "tasks/ledger.h"
 #include "tasks/recipe.h"
@@ -894,6 +895,18 @@ NameList list_names(std::string_view kind, const CompletionContext& context) {
             }
         }
         list.none = "no pairing is waiting -- 'apogee devices pair' begins one";
+    } else if (kind == kPersonValue) {
+        // The people (63a): `owner`, then each member, as `people list`
+        // names them.
+        list.names.emplace_back(secrets::kOwnerWord);
+        if (!context.config_path.empty()) {
+            const secrets::PeopleRegistry people{secrets::people_path(context.config_path)};
+            for (const secrets::Person& person : people.list()) {
+                if (!has_space(person.name)) {
+                    list.names.push_back(person.name);
+                }
+            }
+        }
     } else if (kind == kScopeItemValue) {
         // Each part of a scope from live state (59f): the backends serve
         // could serve, the collections, the classes, the command families

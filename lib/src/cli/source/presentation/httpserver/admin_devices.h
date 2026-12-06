@@ -10,6 +10,7 @@
 #include "httpserver/http_types.h"
 #include "scope/scope.h"
 #include "secrets/devices.h"
+#include "secrets/people.h"
 
 /// The device slice of the control plane (59a): the `devices list` and
 /// `devices revoke` twins, behind the admin bearer like every `/v1/admin/`
@@ -23,7 +24,8 @@
 namespace apogee::httpserver {
 
 /// `GET /v1/admin/devices`.
-[[nodiscard]] HttpResponse admin_list_devices(const secrets::DeviceRegistry& registry);
+[[nodiscard]] HttpResponse admin_list_devices(const secrets::DeviceRegistry& registry,
+                                              const secrets::PeopleRegistry* people = nullptr);
 
 /// `POST /v1/admin/devices/revoke`. Body: `{"name": "…"}` (case ignored).
 /// `404` for a name no device has. A device's revoke takes the apps
@@ -35,7 +37,8 @@ namespace apogee::httpserver {
 /// the body, never the path.
 ///
 /// `GET /v1/admin/apps`: the paired apps' views.
-[[nodiscard]] HttpResponse admin_list_apps(const secrets::DeviceRegistry& registry);
+[[nodiscard]] HttpResponse admin_list_apps(const secrets::DeviceRegistry& registry,
+                                           const secrets::PeopleRegistry* people = nullptr);
 
 /// One change to an app's scope, as `apps scope` and its admin twin take
 /// it: `--allow` and `--deny` items, and whether to grant what it asked for.
@@ -56,16 +59,21 @@ struct ScopeChangeResult {
 
 /// The one scope edit: the app's scope, the asked-for scope when
 /// `grant_requested`, then the allows and the denies, approved against the
-/// config by `scope::scope_refusal_on_approve`, written whole.
+/// config by `scope::scope_refusal_on_approve`, written whole. A member's app
+/// (63a) is held to its person's access (read from `people`) for what the
+/// change adds -- what it already held and the person lost stays shown as
+/// beyond, never refused here; an app bound to an unknown person is refused.
 [[nodiscard]] ScopeChangeResult change_app_scope(secrets::DeviceRegistry& registry,
                                                  std::string_view name, const ScopeChange& change,
-                                                 const scope::ApproveContext& approve);
+                                                 const scope::ApproveContext& approve,
+                                                 const secrets::PeopleRegistry* people = nullptr);
 
 /// `POST /v1/admin/apps/scope`. Body: `{"name": "…", "allow": [...],
 /// "deny": [...], "grant_requested": false}`.
 [[nodiscard]] HttpResponse admin_scope_app(secrets::DeviceRegistry& registry,
                                            const scope::ApproveContext& approve,
-                                           const HttpRequest& request);
+                                           const HttpRequest& request,
+                                           const secrets::PeopleRegistry* people = nullptr);
 
 /// `POST /v1/admin/apps/revoke`. Body: `{"name": "…"}`; `404` for a name no
 /// app has.

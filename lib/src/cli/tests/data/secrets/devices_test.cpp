@@ -829,3 +829,67 @@ TEST_CASE("the registry tells its observer a cancel and a rename by id and names
     CHECK(heard.at(1).names == std::vector<std::string>{"phone", "iPhone"});
     CHECK(hex8(heard.at(1).id));
 }
+
+// ---------------------------------------------------------------------------
+// People (63a): every row bound to a person, absent for the owner's.
+// ---------------------------------------------------------------------------
+
+TEST_CASE("a row bound to a person round-trips; an unbound row is the owner's and writes none",
+          "[secrets][devices][63a]") {
+    Fixture fixture;
+    (void)fixture.registry.add("Owner's mac", "desktop", kToken);
+    CHECK(bytes(fixture.registry.path()).find("\"person\"") == std::string::npos);
+    (void)fixture.registry.add("Bob's phone", "phone", "apd_bob", "p_0123456789abcdef");
+    (void)fixture.registry.add_app("helper", "Bob's phone", mock_only(), kAppToken,
+                                   "p_0123456789abcdef");
+    DeviceRegistry reader{fixture.registry.path()};
+    CHECK(reader.authenticate(kToken)->person.empty());
+    CHECK(reader.authenticate("apd_bob")->person == "p_0123456789abcdef");
+    CHECK(reader.authenticate(kAppToken)->person == "p_0123456789abcdef");
+}
+
+TEST_CASE("a pairing for a person mints a row bound to them", "[secrets][devices][63a]") {
+    Fixture fixture;
+    (void)fixture.registry.begin_pairing(kCode, kSecret, "Bob's phone", "p_0123456789abcdef");
+    CHECK(fixture.registry.pending()->person == "p_0123456789abcdef");
+    const auto result = fixture.registry.redeem(proves(kCode), "", "phone", kToken);
+    REQUIRE(result.paired);
+    CHECK(result.device.person == "p_0123456789abcdef");
+
+    (void)fixture.registry.begin_app_pairing(kCode, kSecret, "helper", "Bob's phone", mock_only(),
+                                             "p_0123456789abcdef");
+    const auto app = fixture.registry.redeem(proves(kCode), apogee::secrets::RedeemOffer{},
+                                             [](bool) { return std::string{kAppToken}; });
+    REQUIRE(app.paired);
+    CHECK(app.device.person == "p_0123456789abcdef");
+}
+
+TEST_CASE("a person field that is not a string is kept unreadable, never the owner's",
+          "[secrets][devices][63a]") {
+    Fixture fixture;
+    std::filesystem::create_directories(fixture.registry.path().parent_path());
+    {
+        std::ofstream out{fixture.registry.path()};
+        out << R"({"version":1,"devices":[{"name":"phone","person":7,"token_sha256":")"
+            << apogee::models::sha256_hex(kToken) << R"("}]})";
+    }
+    const auto admitted = fixture.registry.authenticate(kToken);
+    REQUIRE(admitted.has_value());
+    CHECK_FALSE(admitted->person.empty());
+}
+
+TEST_CASE("revoking a person takes their devices, their apps and their waiting pairing at once",
+          "[secrets][devices][63a]") {
+    Fixture fixture;
+    (void)fixture.registry.add("Owner's mac", "desktop", kToken);
+    (void)fixture.registry.add("Bob's phone", "phone", "apd_bob", "p_b");
+    (void)fixture.registry.add_app("helper", "Bob's phone", mock_only(), kAppToken, "p_b");
+    (void)fixture.registry.begin_pairing(kCode, kSecret, "Bob's laptop", "p_b");
+    CHECK(fixture.registry.revoke_person("p_b") ==
+          std::vector<std::string>{"Bob's phone", "helper"});
+    CHECK(fixture.registry.list().size() == 1);
+    CHECK_FALSE(fixture.registry.pending().has_value());
+    CHECK_FALSE(fixture.registry.authenticate("apd_bob").has_value());
+    CHECK(fixture.registry.revoke_person("").empty());
+    CHECK(fixture.registry.list().size() == 1);
+}

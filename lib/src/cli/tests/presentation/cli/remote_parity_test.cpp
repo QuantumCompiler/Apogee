@@ -347,7 +347,7 @@ TEST_CASE("a planted leaf in an administering family breaks the law by name unti
 TEST_CASE("never an app's families are the one administering list and the server's ground",
           "[cli][remote][parity][scope][62g]") {
     std::vector<std::string> expected = apogee::scope::administer_families();
-    expected.insert(expected.end(), {"reset", "uninstall", "serve"});
+    expected.insert(expected.end(), {"reset", "uninstall", "serve", "train"});
     CHECK(apogee::scope::never_an_apps_families() == expected);
     for (const std::string& family : apogee::scope::administer_families()) {
         CHECK(std::ranges::find(apogee::commands::administered_families(), family) !=

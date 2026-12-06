@@ -2,13 +2,16 @@
 
 #include <nlohmann/json_fwd.hpp>
 
+#include <functional>
 #include <span>
 #include <string_view>
+#include <vector>
 
 #include "contracts/assets.h"
 #include "contracts/config.h"
 #include "harness/roles.h"
 #include "secrets/devices.h"
+#include "secrets/people.h"
 
 /// The read views the command line and the control plane share (28h): how an
 /// agent and an MCP server are serialized, and the list documents built from
@@ -90,11 +93,43 @@ namespace apogee::operations {
 /// 59a's list with every pending row kept beside `data`, never mixed into it
 /// (62h); `warning` when the registry could not be read. A read: an absent
 /// registry is two empty arrays, and no file is made.
-[[nodiscard]] nlohmann::json devices_document(const secrets::DeviceRegistry& registry);
+///
+/// Since 63a every row carries `person` (`{id, name, owner}`), named from
+/// `people` when given, and an app of a member's `beyond`: what its stored
+/// scope holds that the person's access no longer allows (`scope::beyond`).
+[[nodiscard]] nlohmann::json devices_document(const secrets::DeviceRegistry& registry,
+                                              const secrets::PeopleRegistry* people = nullptr);
+
+/// `rows` with each row's person's name and `keeps` filled from `people`
+/// (63a): the owner's name for a row with none, `(unknown person)` for a row
+/// naming one `people` does not hold.
+[[nodiscard]] std::vector<secrets::DeviceView> named_people(std::vector<secrets::DeviceView> rows,
+                                                            const secrets::PeopleRegistry& people);
+
+/// The marker a listing shows for a row whose person is unknown (63a).
+inline constexpr std::string_view kUnknownPerson = "(unknown person)";
+
+/// A member as both surfaces serialize them (63a): `{object: "person", id,
+/// name, owner: false, preset, edited, access, keeps, added_at, devices,
+/// apps}`, `devices` and `apps` their rows' names -- views, never a token.
+/// `preset_now`, when given, is the preset's expansion today: a row not
+/// edited since gains `preset_adds`, what that expansion holds beyond it.
+[[nodiscard]] nlohmann::json person_json(const secrets::Person& person,
+                                         const std::vector<secrets::DeviceView>& rows,
+                                         const secrets::AppScope* preset_now = nullptr);
+
+/// `{object: "list", data: [owner, person_json...]}`: the owner first
+/// (`owner: true`, id `owner`, their devices and apps -- the rows naming no
+/// person), then each member; `warning` when the registry could not be read.
+/// `expand` gives a preset's expansion today, for `preset_adds`.
+[[nodiscard]] nlohmann::json people_document(
+    const secrets::PeopleRegistry& people, const secrets::DeviceRegistry& registry,
+    const std::function<secrets::AppScope(std::string_view preset)>& expand = {});
 
 /// The apps' list (59f): `data` the apps' `app_json`, `pending` the app-kind
 /// pending rows (62h).
-[[nodiscard]] nlohmann::json apps_document(const secrets::DeviceRegistry& registry);
+[[nodiscard]] nlohmann::json apps_document(const secrets::DeviceRegistry& registry,
+                                           const secrets::PeopleRegistry* people = nullptr);
 
 /// `{object: "list", data: [pending_json...]}`: every pending row kept, of
 /// both kinds (62h) -- `devices pending` and `GET /v1/admin/pairings`.

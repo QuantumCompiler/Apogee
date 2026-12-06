@@ -32,6 +32,7 @@
 #include "operations/backend_names.h"
 #include "operations/run_settings.h"
 #include "scope/scope.h"
+#include "secrets/people.h"
 #include "tools/todo.h"
 
 namespace apogee::httpserver {
@@ -56,11 +57,18 @@ constexpr std::string_view kWithheldHeader = "Apogee-Scope-Withheld";
 
 using Caller = std::optional<secrets::DeviceView>;
 
-/// The caller's scope when it is an app, else null: a device and an
-/// anonymous caller keep the whole plane.
+/// The caller's scope when it is held to one, else null: an app's (59f),
+/// and since 63a a member's device's -- their access -- and a member's app's
+/// within it, both composed by the gate (`bind_person`). The owner's devices
+/// and an anonymous caller keep the whole plane.
 [[nodiscard]] const secrets::AppScope* app_scope_of(const Caller& caller) {
-    return caller.has_value() && caller->is_app() && caller->scope.has_value() ? &*caller->scope
-                                                                               : nullptr;
+    return caller.has_value() && caller->scope.has_value() ? &*caller->scope : nullptr;
+}
+
+/// Whether a record's person is a member's (63a): `p_…`, never `owner` or an
+/// anonymous caller's empty.
+[[nodiscard]] bool members_record(std::string_view person) {
+    return person.starts_with(secrets::kPersonIdPrefix);
 }
 
 /// Who a session is recorded as minted by: the row's id (62h), so a rename
@@ -72,17 +80,23 @@ using Caller = std::optional<secrets::DeviceView>;
     return secrets::record_owner(*caller);
 }
 
-/// Whether `caller` may see a session `owner` minted (59f): an app its own
-/// alone, an anonymous caller only anonymous ones, and the person's devices
-/// every one.
-[[nodiscard]] bool may_see(const std::string& owner, const Caller& caller) {
+/// Whether `caller` may see a session `owner` minted for `person` (59f,
+/// keyed by person since 63a): an app its own alone, an anonymous caller
+/// only anonymous ones, a member's device what any of that member's
+/// credentials started, and the owner's devices the owner's and anonymous
+/// ones -- never a member's, whose turns are contents.
+[[nodiscard]] bool may_see(const std::string& owner, const std::string& person,
+                           const Caller& caller) {
     if (!caller.has_value()) {
         return owner.empty();
     }
     if (caller->is_app()) {
         return secrets::owns_record(owner, *caller);
     }
-    return true;
+    if (!caller->person.empty()) {
+        return person == caller->person;
+    }
+    return !members_record(person);
 }
 
 [[nodiscard]] HttpError session_not_found(std::string_view id) {
@@ -94,6 +108,15 @@ using Caller = std::optional<secrets::DeviceView>;
 
 [[nodiscard]] HttpError scope_error(const secrets::DeviceView& app, const std::string& what,
                                     const std::string& item) {
+    if (!app.is_app()) {
+        // A member's device (63a): held to their access, widened by the
+        // owner with `people access`.
+        return HttpError{.status = kForbidden,
+                         .message = what + " is outside " + app.person_name +
+                                    "'s access -- the owner grants it on the server: " +
+                                    scope::access_line(app.person_name, item),
+                         .type = std::string{kScopeRefused}};
+    }
     return HttpError{.status = kForbidden,
                      .message = scope::scope_refused(what, app.name, item),
                      .type = std::string{kScopeRefused}};
@@ -877,8 +900,9 @@ Handler::TurnPlan Handler::plan_turn(const ChatCall& call) {
         params.temperature = plan.temperature;
         params.max_tokens = plan.max_tokens;
         params.system_prompt = call.system;
-        plan.session = sessions_.get(sessions_.create(plan.backend, params, owner_of(call.caller),
-                                                      caller_view(call.caller, call.address)));
+        plan.session = sessions_.get(sessions_.create(
+            plan.backend, params, owner_of(call.caller), caller_view(call.caller, call.address),
+            !call.caller.has_value() || call.caller->keeps));
         if (plan.activity != nullptr && plan.session.has_value()) {
             plan.activity->session_minted(plan.session->chat_id, plan.backend);
         }
@@ -887,7 +911,8 @@ Handler::TurnPlan Handler::plan_turn(const ChatCall& call) {
         // the turn reads it again under the lock, and builds on that. A
         // session another caller minted is the same 404 (59f).
         plan.session = sessions_.get(call.session_id);
-        if (!plan.session.has_value() || !may_see(sessions_.owner(call.session_id), call.caller)) {
+        if (!plan.session.has_value() || !may_see(sessions_.owner(call.session_id),
+                                                  sessions_.person(call.session_id), call.caller)) {
             throw session_not_found(call.session_id);
         }
         if (plan.activity != nullptr) {
@@ -1762,7 +1787,7 @@ HttpResponse Handler::list_sessions(const HttpRequest& request) {
     nlohmann::json data = nlohmann::json::array();
     for (const SessionSummary& summary : sessions_.list()) {
         // Each caller lists what it may see (59f).
-        if (!may_see(summary.owner, request.caller)) {
+        if (!may_see(summary.owner, summary.person, request.caller)) {
             continue;
         }
         nlohmann::json entry{{"session_id", summary.id},
@@ -1780,7 +1805,8 @@ HttpResponse Handler::list_sessions(const HttpRequest& request) {
 
 HttpResponse Handler::get_session(const HttpRequest& request, std::string_view id) {
     const std::optional<logger::Session> session = sessions_.get(id);
-    if (!session.has_value() || !may_see(sessions_.owner(id), request.caller)) {
+    if (!session.has_value() ||
+        !may_see(sessions_.owner(id), sessions_.person(id), request.caller)) {
         return to_response(session_not_found(id));
     }
     nlohmann::json body{{"session_id", session->chat_id},
@@ -1821,7 +1847,8 @@ std::vector<std::string> Handler::waiting_on(const std::string& id) {
 }
 
 HttpResponse Handler::delete_session(const HttpRequest& request, std::string_view id) {
-    if (!may_see(sessions_.owner(id), request.caller) || !sessions_.erase(id)) {
+    if (!may_see(sessions_.owner(id), sessions_.person(id), request.caller) ||
+        !sessions_.erase(id)) {
         return to_response(session_not_found(id));
     }
     // A turn it paused goes with it (60c).

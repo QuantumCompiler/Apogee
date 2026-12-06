@@ -7,6 +7,7 @@
 #include "httpserver/http_types.h"
 #include "operations/read_views.h"
 #include "secrets/devices.h"
+#include "secrets/people.h"
 
 /// The harness plane's gate, and the exchange that admits a device to it
 /// (59a).
@@ -60,13 +61,26 @@ using operations::device_json;
 /// A fresh app token: `apa_` and 64 hex characters (59f).
 [[nodiscard]] std::string mint_app_token();
 
+/// A credential resolved to its person (63a): `row` with the person's name
+/// and whether anything of theirs is kept filled, and its scope the composed
+/// one -- a member's device carries their access, a member's app its scope
+/// within that access (`scope::compose`), the owner's rows as they are. A
+/// row naming a person `people` does not hold -- a removed person, a
+/// hand-edited id, an unreadable registry, or no registry given -- is
+/// nullopt: an unknown person fails closed, never read as the owner.
+[[nodiscard]] std::optional<secrets::DeviceView> bind_person(secrets::DeviceView row,
+                                                             const secrets::PeopleRegistry* people);
+
 class DeviceGate {
 public:
-    /// `registry` outlives the gate. `pin` is the server's identity's, or
-    /// empty when it has none (then no exchange can be proved).
-    DeviceGate(secrets::DeviceRegistry& registry, std::string pin);
+    /// `registry` (and `people`, when given) outlive the gate. `pin` is the
+    /// server's identity's, or empty when it has none (then no exchange can
+    /// be proved). With no `people`, every member's row is refused.
+    DeviceGate(secrets::DeviceRegistry& registry, std::string pin,
+               const secrets::PeopleRegistry* people = nullptr);
 
-    /// The paired device `request` comes from, or nullopt.
+    /// The paired device `request` comes from, resolved to its person
+    /// (`bind_person`), or nullopt.
     [[nodiscard]] std::optional<secrets::DeviceView> admit(const HttpRequest& request) const;
 
     /// `POST /v1/pair`. Body: `{"proof": "<hex>", "name": "…", "kind": "…"}`
@@ -84,9 +98,14 @@ public:
         return pin_;
     }
 
+    [[nodiscard]] const secrets::PeopleRegistry* people() const noexcept {
+        return people_;
+    }
+
 private:
     secrets::DeviceRegistry* registry_;
     std::string pin_;
+    const secrets::PeopleRegistry* people_ = nullptr;
 };
 
 }  // namespace apogee::httpserver

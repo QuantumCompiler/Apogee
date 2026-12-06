@@ -350,6 +350,10 @@ identity to bind a pairing to.
 
 The calling device's own view: `{"object":"device","name","kind","paired_at","last_seen"}`.
 `last_seen` is kept in memory and reaches the registry at most once a minute.
+Since 63a it carries `person` (`{"id","name","owner"}`: `id` and `name`
+`null` and `owner` `true` for the owner's), and for a member's credential
+`keeps` and, on a device, `access` -- what [their access](#people-and-access)
+lets it use (an app's `scope` is then already the composed one).
 
 ### `GET /v1/harness/machine`
 
@@ -731,6 +735,96 @@ its device and its scope; names, never a key -- to a file owner-only (`0600`,
 in a `0700` folder of its own) before the child starts, hands its path on the
 hidden root flag `--scope-file`, and removes it once the child has gone. A
 child started without it reads no registry.
+
+## People and access
+
+*(63a, 2026-12-06.)* The server serves **people**: its **owner** -- whoever
+owns the server Mac's account, never a row -- and **members** the owner adds
+by name at that Mac. The words are *people* and *access*, never *roles*
+(which name model roles). Every paired device and app belongs to a person; a
+member's credentials never reach past that person's access, and standalone
+Apogee never reads any of it.
+
+**The registry.** `<config dir>/people.json` (`0600`, written under its own
+`people.json.lock`, read again whenever it changes, so a running server
+applies a change at the next request). One row per member: `id` (`p_` and 16
+hex, never reused), `name` (mended, at most 64 bytes, unique ignoring case,
+never `owner`), `preset`, `edited`, `access` (59f's scope shape) and `keeps`;
+and an optional `owner_name`. It does not exist until the first `people add`.
+A file that cannot be read holds no members, warns, and is never
+overwritten.
+
+**The verbs** (on the server's Mac; each `--json`/`--output-format json` the
+admin twin's body):
+
+- `apogee people add NAME [--preset full|family|limited] [--allow KIND:NAME]… [--deny KIND:NAME]…`
+  says the access in plain words and the one sentence about this Mac's disk
+  (`Apogee never shows you bob's chats, but whoever controls this Mac can still
+  read its disk -- including whatever is kept here of theirs.`), then writes
+  the row. **Family** (the default) is the config's local, unmetered backends,
+  `tools:read` and `tools:outbound`, the read-only command families and
+  `task:goal`; **Full** adds `edit` and `write`, every collection, more
+  command families and every recipe; **Limited**, a guest, is the default
+  local backend alone and keeps nothing. A preset is written out by name when
+  applied, so a later config never widens anyone; `people list` says what a
+  preset would add today.
+- `apogee people list` -- the owner first (id `owner`), then each member, each
+  with their devices and apps by name.
+- `apogee people rename NAME NEW` keeps the id, so every binding stays;
+  `people rename owner NAME` stores how the owner is shown (`Owner` until
+  then).
+- `apogee people access NAME [--preset P] [--allow …] [--deny …]` -- a preset
+  replaces the access whole, then the items apply; it applies now, at each of
+  their credentials' next request. A narrowed access halts a running task one
+  of theirs started and shuts their live sessions out at the next event.
+- `apogee people remove NAME [--yes]` names, then revokes, every device and
+  app of theirs and their waiting pairing, in one operation; the id is
+  retired. The owner is never removed.
+
+**What a member may never have.** Whatever the access says, a member is never
+given the families `people`, `devices`, `apps`, `auth`, `config`, `audit`,
+`reset`, `uninstall`, `serve` or `train`, and never a metered backend (a cloud
+API, a vendor CLI) -- they use this server's local models. Refusals name the
+rule.
+
+**Binding a credential.** `apogee devices pair --for NAME` pairs a device of a
+member's; with no `--for` it is the owner's. An app's person is its
+device's: `apps pair --on "Bob's phone"` is Bob's app, and approval is held to
+Bob's access (`cannot grant tools:edit -- beyond bob's access; the owner
+widens it first: apogee people access bob --allow tools:edit`); on `this
+machine`, `apps pair --for NAME` names the member, and a `--for` that
+contradicts the device is refused. A person is set at pairing and never
+changes: rebinding is revoke and pair again. Members never pair anything
+themselves, and no route mints a credential. A member's device is never
+marked to administer (`devices admin`).
+
+**The composed ceiling.** One narrowing, applied twice at every door: a
+member's device sees the config narrowed by their access; a member's app by
+their access and then its own scope (`scope::compose`); the owner's
+credentials by neither. An app's stored scope is kept when its person's access
+narrows -- `apps list` shows `beyond bob's access: backend:other`, and the
+JSON a `beyond` object -- and widening the access again restores it without
+approving the app again. `apps scope` holds what it **adds** to the person's
+access.
+
+**What each door does for a member.**
+
+| Door | A member's credential |
+|---|---|
+| The inference plane | Held to the access as an app to its scope: `403 scope_refused` naming the person and the line that widens it -- `backend 'other' is outside bob's access -- the owner grants it on the server: apogee people access bob --allow backend:other` |
+| Sessions | A session belongs to its **person**: their devices and apps see it, no one else's -- the owner's devices included (`404 session_not_found`). A Limited member's sessions are never written |
+| [The machine mode](#get-v1harnessmachine) | Its child is handed the composed scope; sessions are held per person (`person:<id>`); a Limited caller's sessions are private |
+| [The command door](#the-command-door) | Held to the access's command families; the never-a-member's families refused before anything runs; it sees its person's jobs alone |
+| The served task | Held to the access, as an app to its scope |
+
+**Fail closed.** "No person" means the owner only for a row with no `person`
+field (every row written before 63a). A row naming a person the registry does
+not hold -- removed, hand-edited, or `people.json` unreadable -- is `401` on
+every door, never the owner's; `check` names it.
+
+**The audit.** Every entry's actor carries `person` (the id, and the name at
+that moment; `owner` for the owner's terminal and the admin token), and the
+`people` verbs and each `--for` binding are entries of their own.
 
 ## Errors
 
@@ -2834,6 +2928,39 @@ the holder.
 The twin of `apogee apps rename NAME NEW` (62h): as the device rename, for
 an app, with the app's view; its token and scope are unchanged. A device's
 name is refused `400`, naming `devices rename`.
+
+### `GET /v1/admin/people`
+
+The twin of `apogee people list --output-format json` (63a):
+`{"object":"list","data":[{"object":"person","id","name","owner","preset","edited","access","keeps","added_at","devices","apps","preset_adds"?}, …]}`
+-- the owner first (`id` `owner`, `owner` `true`, `access` and `preset`
+`null`), then each member; `devices` and `apps` are names, never a token or a
+hash; `preset_adds` is what the member's preset would add today, for an
+access not edited. A `warning` when the file cannot be read.
+
+### `POST /v1/admin/people`
+
+The twin of `apogee people add`. Body: `{"name": "…", "preset"?:
+"full|family|limited", "allow"?: ["KIND:NAME"], "deny"?: ["KIND:NAME"]}`.
+`200` with the person's view plus `words` (the access in plain words) and
+`disk` (the sentence `people add` prints); `400` for an unknown preset, a
+malformed item, an access a member may never hold, or `owner`; `409`
+(`conflict`) for a name taken. It mints no credential.
+
+### `PATCH /v1/admin/people/{id}`
+
+The twin of `apogee people rename` and `people access`: `{id}` is the
+person's name (case ignored), or `owner` for a rename. Body: `{"name"?: NEW,
+"preset"?: …, "allow"?: […], "deny"?: […]}`, each optional -- a rename first,
+then the access change, each validated as the CLI's. `200` with the view;
+`404` for no such person; `400`; `409` for a new name taken.
+
+### `DELETE /v1/admin/people/{id}`
+
+The twin of `apogee people remove NAME --yes`. `200
+{"object":"person.removed","name","id","revoked":[…]}` -- the devices, then
+the apps, it revoked; their tokens open nothing from their next request.
+`404` for no such person; `400` for `owner`, who is never removed.
 
 ### `GET /v1/admin/pairings`
 

@@ -18,6 +18,7 @@ graph
 knowledge
 mcp
 models
+people
 providers
 reset
 review

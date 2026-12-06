@@ -23,6 +23,7 @@
 #include "cli/check.h"
 #include "cli/devices_cmd.h"
 #include "cli/models.h"
+#include "cli/people_cmd.h"
 #include "cli/remote_parity.h"
 #include "cli/serve_activity.h"
 #include "cli/serve_build.h"
@@ -53,6 +54,7 @@
 #include "httpserver/admin_auth_routes.h"
 #include "httpserver/admin_config.h"
 #include "httpserver/admin_devices.h"
+#include "httpserver/admin_people.h"
 #include "httpserver/admin_tasks.h"
 #include "httpserver/capabilities_route.h"
 #include "httpserver/command_door.h"
@@ -70,6 +72,7 @@
 #include "runtime/serve_record.h"
 #include "scope/scope.h"
 #include "secrets/devices.h"
+#include "secrets/people.h"
 #include "secrets/resolve.h"
 #include "secrets/store.h"
 #include "support/cli_home.h"
@@ -1663,4 +1666,57 @@ TEST_CASE(
         CHECK(stored.find(planted) == std::string::npos);
     }
     CHECK(said.find(apogee::secrets::pairing_verifier(code)) == std::string::npos);
+}
+
+/// People on one server (63a): a member's view names their devices and apps
+/// by name, never a token or its hash -- the listings, the admin routes, the
+/// device's own view, the doctor's rows and the registry file itself.
+TEST_CASE("no person view, people route, check row or people.json carries a token or a hash",
+          "[secrets][leak][people][63a]") {
+    const World world;
+    apogee::secrets::DeviceRegistry registry{apogee::secrets::devices_path(world.config_path)};
+    apogee::secrets::PeopleRegistry people{apogee::secrets::people_path(world.config_path)};
+    const apogee::secrets::Person bob =
+        people.add("bob", "family", apogee::secrets::AppScope{.backends = {"cfg"}}, true);
+    const std::string token = apogee::httpserver::mint_device_token();
+    (void)registry.add("Bob's phone", "phone", token, bob.id);
+    const std::string app_token = apogee::httpserver::mint_app_token();
+    (void)registry.add_app("helper", "Bob's phone", apogee::secrets::AppScope{.backends = {"cfg"}},
+                           app_token, bob.id);
+
+    const auto clean = [&](const std::string& surface, const std::string& text) {
+        INFO(surface << ":\n" << text);
+        for (const std::string& secret : {token, app_token}) {
+            CHECK(text.find(secret) == std::string::npos);
+            CHECK(text.find(secret.substr(4, 16)) == std::string::npos);
+            CHECK(text.find(apogee::models::sha256_hex(secret)) == std::string::npos);
+        }
+    };
+
+    const apogee::httpserver::PeopleContext context =
+        apogee::httpserver::people_context(world.config, {}, {});
+    const apogee::httpserver::HttpResponse listed =
+        apogee::httpserver::admin_list_people(people, registry, context);
+    CHECK(listed.body.find("Bob's phone") != std::string::npos);
+    clean("GET /v1/admin/people", listed.body);
+    clean("people list", apogee::commands::render_people(nlohmann::json::parse(listed.body)));
+    clean("devices list --json", apogee::operations::devices_document(registry, &people).dump());
+    clean("apps list --json", apogee::operations::apps_document(registry, &people).dump());
+    clean("GET /v1/harness/device",
+          apogee::httpserver::DeviceGate::own_view(
+              *apogee::httpserver::bind_person(*registry.authenticate(token), &people))
+              .body);
+    apogee::commands::CheckInputs inputs;
+    inputs.home = world.home.path();
+    inputs.config_path = world.config_path;
+    inputs.config = world.config;
+    const apogee::commands::CheckReport report = apogee::commands::run_checks(inputs);
+    for (const apogee::commands::CheckRow& row : report.rows) {
+        clean("check row " + row.name, row.name + row.detail + row.remedy);
+    }
+    std::ifstream in{people.path()};
+    std::ostringstream stored;
+    stored << in.rdbuf();
+    clean("people.json", stored.str());
+    CHECK(stored.str().find(bob.id) != std::string::npos);
 }

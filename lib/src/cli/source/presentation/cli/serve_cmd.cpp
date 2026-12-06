@@ -78,6 +78,7 @@
 #include "platform/platform.h"
 #include "runtime/serve_record.h"
 #include "secrets/devices.h"
+#include "secrets/people.h"
 #include "secrets/resolve.h"
 #include "tasks/ledger.h"
 #include "tasks/recipe.h"
@@ -813,6 +814,9 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         // The device registry and the TLS identity (59a): read here, by
         // serve, and never by a standalone command.
         secrets::DeviceRegistry devices{secrets::devices_path(config_path)};
+        // The people registry (63a), read fresh by mtime: a member's row
+        // resolves through it, and an unknown person fails closed.
+        const secrets::PeopleRegistry people{secrets::people_path(config_path)};
         admin_options.devices = &devices;
         // An app's scope is approved against the network door's families and
         // the recipe book, as `apps scope` approves it (59f).
@@ -861,8 +865,8 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         // The harness plane rides TLS, or loopback: a device credential
         // never crosses plain HTTP off the machine.
         const bool harness_mounted = use_tls || loopback;
-        const httpserver::DeviceGate gate{devices,
-                                          identity.has_value() ? identity->pin : std::string{}};
+        const httpserver::DeviceGate gate{
+            devices, identity.has_value() ? identity->pin : std::string{}, &people};
         if (harness_mounted) {
             mux.mount_harness(gate);
         }

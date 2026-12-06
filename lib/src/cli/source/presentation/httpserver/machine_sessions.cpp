@@ -111,6 +111,21 @@ bool under_workspace(const std::filesystem::path& cwd,
     return false;
 }
 
+/// Who holds a network session (63a): an app by its name (59f), a member's
+/// device by `person:<id>` -- every credential of theirs reaches it -- and
+/// the owner's devices by nothing (empty).
+[[nodiscard]] std::string held_key(const secrets::DeviceView& caller) {
+    if (caller.is_app()) {
+        return caller.name;
+    }
+    return caller.person.empty() ? std::string{} : "person:" + caller.person;
+}
+
+/// Whether the key holds a member's session (63a).
+[[nodiscard]] bool members_key(std::string_view key) {
+    return key.starts_with("person:");
+}
+
 /// One live network session: its child, its numbered log, and the devices
 /// attached to it.
 /// Why an app's `tools` line is refused (60c), or empty: it may offer its
@@ -571,8 +586,8 @@ private:
         // the new scope.
         if (!app_.empty()) {
             if (const std::optional<secrets::DeviceView> now = link.credential();
-                now.has_value() && now->is_app() &&
-                !scope::still_covers(now->scope.value_or(secrets::AppScope{}), grant_)) {
+                now.has_value() && now->scope.has_value() &&
+                !scope::still_covers(*now->scope, grant_)) {
                 (void)link.send(refused_line("scope changed"));
                 link.close("scope changed");
                 if (options_.on_log) {
@@ -824,7 +839,10 @@ std::string MachineSessions::refuse_for_app(const nlohmann::json& line,
     const secrets::AppScope scope = app.scope.value_or(secrets::AppScope{});
     if (const std::string model = string_field(line, "model");
         !model.empty() && !scope::has_backend(scope, model)) {
-        return scope::scope_refused("backend '" + model + "'", app.name, "backend:" + model);
+        return app.is_app()
+                   ? scope::scope_refused("backend '" + model + "'", app.name, "backend:" + model)
+                   : scope::access_refused("backend '" + model + "'", app.person_name,
+                                           "backend:" + model);
     }
     if (const std::string suite = string_field(line, "suite"); !suite.empty()) {
         const std::vector<std::string> backends =
@@ -860,16 +878,21 @@ void MachineSessions::connect(MachineLink& link, const nlohmann::json& line,
     // An app (59f) reaches the sessions it started alone, while its scope
     // still covers what each was started with; another's is refused as one
     // that is not there.
+    // A member's device (63a) is held the same way, by its person: it
+    // reaches what any of that member's credentials started; the owner's
+    // devices reach everything but a member's.
     const std::optional<secrets::DeviceView> caller = link.credential();
-    const bool app = caller.has_value() && caller->is_app();
-    const std::string not_its_own = "net_connect: no live session or saved chat of app '" +
-                                    (app ? caller->name : std::string{}) + "' named '" + requested +
-                                    "'";
+    const bool app = caller.has_value() && caller->scope.has_value();
+    const std::string key = caller.has_value() ? held_key(*caller) : std::string{};
+    const std::string not_its_own =
+        app ? "net_connect: no live session or saved chat of " +
+                  (caller->is_app() ? "app '" + caller->name + "'" : caller->person_name) +
+                  " named '" + requested + "'"
+            : "net_connect: no live session or saved chat named '" + requested + "'";
     if (requested != "new") {
         if (std::shared_ptr<NetworkSession> live = find(requested)) {
-            if (app && (live->app() != caller->name ||
-                        !scope::still_covers(caller->scope.value_or(secrets::AppScope{}),
-                                             live->grant()))) {
+            if (app ? (live->app() != key || !scope::still_covers(*caller->scope, live->grant()))
+                    : members_key(live->app())) {
                 (void)link.send(refused_line(not_its_own));
                 return;
             }
@@ -885,12 +908,13 @@ void MachineSessions::connect(MachineLink& link, const nlohmann::json& line,
                                          " cannot be resumed -- start a new one"));
             return;
         }
-        if (app) {
+        {
             bool its_own = false;
             {
                 const std::lock_guard lock{mutex_};
                 const auto found = app_chats_.find(requested);
-                its_own = found != app_chats_.end() && found->second == caller->name;
+                its_own = app ? found != app_chats_.end() && found->second == key
+                              : found == app_chats_.end() || !members_key(found->second);
             }
             if (!its_own) {
                 (void)link.send(refused_line(not_its_own));
@@ -932,7 +956,9 @@ void MachineSessions::connect(MachineLink& link, const nlohmann::json& line,
 
     const std::string command =
         string_field(line, "command").empty() ? std::string{"chat"} : string_field(line, "command");
-    const bool private_chat = line.value("private", false);
+    // A Limited guest's session is never written (63a), as `--private` is.
+    const bool private_chat =
+        line.value("private", false) || (caller.has_value() && !caller->keeps);
     platform::ChildCommand child = options_.child;
     // An app's grant (59f) on the hidden root flag, before the command: the
     // child's config, tools and recall are held to its scope.
@@ -1004,8 +1030,7 @@ void MachineSessions::connect(MachineLink& link, const nlohmann::json& line,
     }
     const std::string id = session->id();
     if (app) {
-        session->set_app(caller->name, caller->scope.value_or(secrets::AppScope{}),
-                         std::move(scope_file));
+        session->set_app(key, *caller->scope, std::move(scope_file));
     }
     std::shared_ptr<NetworkSession> existing;
     {
@@ -1015,7 +1040,7 @@ void MachineSessions::connect(MachineLink& link, const nlohmann::json& line,
             --starting_;
         }
         if (app && !private_chat) {
-            app_chats_[id] = caller->name;
+            app_chats_[id] = key;
         }
         const auto found = sessions_.find(id);
         if (found != sessions_.end() && !found->second->ended()) {
@@ -1282,9 +1307,14 @@ nlohmann::json MachineSessions::listing(const secrets::DeviceView& caller) {
             live.push_back(session);
         }
     }
-    if (caller.is_app()) {
+    if (caller.scope.has_value()) {
         std::erase_if(live, [&](const std::shared_ptr<NetworkSession>& session) {
-            return session->app() != caller.name;
+            return session->app() != held_key(caller);
+        });
+    } else {
+        // The owner's devices list no member's session (63a).
+        std::erase_if(live, [&](const std::shared_ptr<NetworkSession>& session) {
+            return members_key(session->app());
         });
     }
     nlohmann::json sessions = nlohmann::json::array();

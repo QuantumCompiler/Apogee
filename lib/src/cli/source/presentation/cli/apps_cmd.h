@@ -10,6 +10,7 @@
 #include "contracts/config.h"
 #include "scope/scope.h"
 #include "secrets/devices.h"
+#include "secrets/people.h"
 
 /// `apogee apps` -- the apps paired with the harness server, each held to a
 /// scope the person approves (59f).
@@ -41,9 +42,11 @@ namespace apogee::commands {
 /// empty.
 [[nodiscard]] std::string scope_items(const secrets::AppScope& scope);
 
-/// `apps list`'s text face.
+/// `apps list`'s text face. With `people` (63a), each app's person, and
+/// the parts of its scope beyond its person's access.
 [[nodiscard]] std::string render_app_list(const std::vector<secrets::DeviceView>& apps,
-                                          const harness::Config& config);
+                                          const harness::Config& config,
+                                          const secrets::PeopleRegistry* people = nullptr);
 
 class AppsCommand final : public Command {
 public:

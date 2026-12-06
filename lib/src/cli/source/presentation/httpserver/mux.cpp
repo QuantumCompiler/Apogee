@@ -35,7 +35,7 @@ constexpr std::string_view kAdminPrefix = "/v1/admin";
 /// `documentation/reference/cli/http-api.md`, and each documented route to be
 /// here -- so the reference a client author trusts cannot drift from the
 /// routes that exist. Admin rows are only reachable through the gate.
-constexpr std::array<Route, 113> kRoutes{{
+constexpr std::array<Route, 117> kRoutes{{
     {"POST", "/v1/chat/completions", false,
      +[](Handler& h, AdminHandler*, const HttpRequest& r, const std::string&) {
          return h.chat_completions(r);
@@ -509,6 +509,24 @@ constexpr std::array<Route, 113> kRoutes{{
     {"POST", "/v1/admin/apps/rename", true,
      +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
          return a->rename_app(r);
+     }},
+    // The people slice (63a): views, add, rename and access, remove. Adding
+    // a person mints nothing; binding one stays on the server's terminal.
+    {"GET", "/v1/admin/people", true,
+     +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
+         return a->list_people(r);
+     }},
+    {"POST", "/v1/admin/people", true,
+     +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
+         return a->add_person(r);
+     }},
+    {"PATCH", "/v1/admin/people/{id}", true,
+     +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string& name) {
+         return a->patch_person(r, name);
+     }},
+    {"DELETE", "/v1/admin/people/{id}", true,
+     +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string& name) {
+         return a->delete_person(r, name);
      }},
     {"GET", "/v1/admin/pairings", true,
      +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
