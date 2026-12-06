@@ -225,3 +225,18 @@ TEST_CASE("a record carries its served set's id, its last reload and its SIGHUP 
     CHECK_FALSE(old.hangup_reloads);
     CHECK(apogee::runtime::to_json(old).at("last_reload").is_null());
 }
+
+TEST_CASE("the service's label rides the record as managed_by, null for a hand-started serve",
+          "[runtime][serve_record]") {
+    ServeRecord record = sample(45);
+    CHECK(apogee::runtime::to_json(record).at("managed_by").is_null());
+    record.managed_by = "com.quantumcompiler.apogee-dev.serve";
+    const nlohmann::json document = apogee::runtime::to_json(record);
+    CHECK(document.at("managed_by") == "com.quantumcompiler.apogee-dev.serve");
+    CHECK(apogee::runtime::record_from_json(document).managed_by ==
+          "com.quantumcompiler.apogee-dev.serve");
+    // An older server's record, without the field, reads as hand-started.
+    nlohmann::json older = document;
+    older.erase("managed_by");
+    CHECK(apogee::runtime::record_from_json(older).managed_by.empty());
+}

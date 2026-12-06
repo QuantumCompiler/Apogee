@@ -7,6 +7,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <csignal>
+#include <cstdint>
 #include <exception>
 #include <memory>
 #include <mutex>
@@ -19,6 +20,7 @@
 #include "httpserver/machine_link.h"
 #include "httpserver/machine_sessions.h"
 #include "httpserver/shutdown.h"
+#include "platform/network.h"
 #include "platform/platform.h"
 #include "tls/identity.h"
 
@@ -506,6 +508,13 @@ void run_server(Mux& mux, Handler& handler, const ServeOptions& options) {
             });
     }
 
+    // One listener per port (62d): httplib's default option is SO_REUSEPORT,
+    // under which a second serve on a taken port binds beside the first and
+    // quietly splits its requests. A second listener now fails instead.
+    server.set_socket_options([](socket_t socket) {
+        (void)platform::set_exclusive_address(static_cast<std::intptr_t>(socket));
+    });
+
     int port = options.bind.port;
     if (port == 0) {
         port = server.bind_to_any_port(options.bind.host);
@@ -513,9 +522,11 @@ void run_server(Mux& mux, Handler& handler, const ServeOptions& options) {
             throw std::runtime_error("could not bind " + options.bind.host + " to a free port");
         }
     } else if (!server.bind_to_port(options.bind.host, port)) {
-        throw std::runtime_error("could not bind " + options.bind.host + ":" +
-                                 std::to_string(port) +
-                                 " (port in use, or not an address of this machine)");
+        const bool in_use = platform::last_error_address_in_use();
+        throw std::runtime_error(
+            "could not bind " + options.bind.host + ":" + std::to_string(port) +
+            (in_use ? ": address already in use -- another server listens there"
+                    : " (port in use, or not an address of this machine)"));
     }
     if (options.on_listening) {
         options.on_listening(options.tls.has_value() ? "https" : "http", options.bind.host, port);

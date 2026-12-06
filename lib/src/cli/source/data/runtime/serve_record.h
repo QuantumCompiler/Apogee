@@ -24,7 +24,8 @@
 /// the address, the admin plane's URL and the token's **file** -- never the
 /// token, and no field here can hold it -- the config path, the effective
 /// flags and the served backends; since 62b the served set's id, the last
-/// reload by field name, and whether SIGHUP reloads it. A reload rewrites
+/// reload by field name, and whether SIGHUP reloads it; since 62d the
+/// background service's label when the service started it (`managed_by`). A reload rewrites
 /// the record whole. `"schema": 1`; later items add fields,
 /// never rename or remove one.
 ///
@@ -87,6 +88,9 @@ struct ServeRecord {
     /// Whether SIGHUP reloads this server (its stderr is not a terminal) or
     /// stops it (62b).
     bool hangup_reloads = false;
+    /// The background service's label when launchd started this server
+    /// (62d, from `APOGEE_SERVICE`), else empty -- `null` in the document.
+    std::string managed_by{};
 };
 
 [[nodiscard]] nlohmann::json to_json(const ServeRecord& record);

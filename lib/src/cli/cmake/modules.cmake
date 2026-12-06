@@ -87,9 +87,11 @@ set(APOGEE_LINKS_machine agent agentloop contracts tasks)
 # The capability document's core (59g) narrows by the one scope (`scope`),
 # reads the recipe book (`tasks`) and stamps the protocol's version
 # (`machine`).
+# The background service (62d) reads the runtime records (`runtime`) for its
+# status document.
 set(APOGEE_LINKS_operations agentloop backends contracts embedstore graph harness knowledge
-                            logger machine modelstore platform scope secrets symphony tasks
-                            training)
+                            logger machine modelstore platform runtime scope secrets symphony
+                            tasks training)
 set(APOGEE_LINKS_httpserver agent agentloop backends contracts embedstore events graph harness
                             knowledge logger operations platform scaffold scope secrets symphony
                             tasks tls tools training)

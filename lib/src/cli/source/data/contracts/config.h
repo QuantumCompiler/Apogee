@@ -1423,6 +1423,13 @@ struct SuiteBackend {
 /// literal `$`; a `${` with no closing brace is left untouched.
 [[nodiscard]] std::string expand_env(std::string_view input);
 
+/// The variable each backend's `api_key` names when the file writes it as a
+/// whole `${VAR}` reference, by backend name (62d) -- read from the text
+/// unexpanded, so the background service can tell a key the shell's
+/// environment supplies. Names only, never a value; a file that does not
+/// parse is no references.
+[[nodiscard]] std::map<std::string, std::string> api_key_references(std::string_view content);
+
 /// Parses `content` as a config. Used directly by tests and by the edit
 /// helpers' re-parse validation, which is why it takes text rather than a path.
 ///

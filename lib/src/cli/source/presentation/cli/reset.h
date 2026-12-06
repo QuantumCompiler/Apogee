@@ -85,6 +85,16 @@ struct ResetPlan {
 [[nodiscard]] std::vector<std::string> execute_reset(const ResetPlan& plan,
                                                      std::vector<std::string>& errors);
 
+/// Stops this channel's background service (62d) when its plist under
+/// `agents_dir` serves `home`, before a reset touches the root: `bootout`
+/// when launchd has it loaded, then `disable`, so it stays installed and
+/// stopped. Returns the line to say -- naming `serve service start`, which
+/// brings it back once a backend is configured -- or empty when there is no
+/// such service. A failure is said in the line; the reset goes on.
+[[nodiscard]] std::string stop_service_for_reset(const std::filesystem::path& home,
+                                                 const std::filesystem::path& agents_dir,
+                                                 platform::LaunchControl& control);
+
 class ResetCommand final : public Command {
 public:
     [[nodiscard]] std::string_view name() const noexcept override;

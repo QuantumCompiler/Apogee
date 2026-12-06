@@ -68,10 +68,12 @@
 #include "operations/code_exec_server.h"
 #include "operations/graph_sources.h"
 #include "operations/mcp_presets.h"
+#include "operations/serve_service.h"
 #include "operations/serve_settings.h"
 #include "operations/suites.h"
 #include "platform/child_process.h"
 #include "platform/ffmpeg.h"
+#include "platform/launchd.h"
 #include "platform/platform.h"
 #include "platform/xcode.h"
 #include "scaffold/agent.h"
@@ -1656,6 +1658,34 @@ void check_server(CheckReport& report, const CheckInputs& inputs) {
         add(report, Status::Warn, "Server", "Runtime records",
             dir.string() + " or a record in it is readable beyond its owner (want 0700 and 0600)",
             fix);
+    }
+}
+
+/// The "Background service" row (62d): this channel's launchd agent, from
+/// its plist and the runtime records alone. Not installed is a fresh
+/// install's Ok; installed and stopped is Ok too, said; a plist naming a
+/// binary or root that is gone is a Warn whose fix is `install --replace`
+/// -- `check --fix` never runs launchctl.
+void check_background_service(CheckReport& report, const CheckInputs& inputs) {
+    if (inputs.service_agents_dir.empty() || inputs.config_path.empty()) {
+        return;
+    }
+    const operations::ServiceCheck row = operations::check_service(
+        inputs.service_agents_dir, harness::baked_channel(), inputs.config_path,
+        inputs.server_running ? inputs.server_running : runtime::running_processes());
+    const std::string program = harness::printed_program();
+    if (row.state == "not installed") {
+        add(report, Status::Ok, "Server", "Background service",
+            "not installed -- '" + program + " serve service install' runs the server at login");
+    } else if (row.state == "running") {
+        add(report, Status::Ok, "Server", "Background service", "running, " + row.detail);
+    } else if (row.state == "stopped") {
+        add(report, Status::Ok, "Server", "Background service",
+            "installed, not running: " + row.detail + " -- '" + program +
+                " serve service status' says why");
+    } else {
+        add(report, Status::Warn, "Server", "Background service", "stale: " + row.detail,
+            program + " serve service install --replace");
     }
 }
 
@@ -3311,6 +3341,7 @@ CheckReport run_checks(const CheckInputs& inputs) {
     check_credential_store(report, inputs);
     check_device_secrets(report, inputs);
     check_server(report, inputs);
+    check_background_service(report, inputs);
     say(inputs, "checking models");
     check_models(report, inputs);
     return report;
@@ -3700,6 +3731,13 @@ CheckInputs check_inputs(const RootContext& context) {
     }
     inputs.home = harness::apogee_home();
     inputs.root = harness::current_root();  // which rung chose it (M10)
+    if (platform::launchd_supported()) {
+        if (const std::optional<std::string> user_home = platform::home_directory();
+            user_home.has_value() && !user_home->empty()) {
+            inputs.service_agents_dir =
+                platform::path_from_utf8(*user_home) / "Library" / "LaunchAgents";
+        }
+    }
     return inputs;
 }
 

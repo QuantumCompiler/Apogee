@@ -13,6 +13,8 @@ apogee_add_module(platform
     platform/ffmpeg.cpp
     platform/file_lock.h
     platform/file_lock.cpp
+    platform/launchd.h
+    platform/launchd.cpp
     platform/network.h
     platform/network.cpp
     platform/pid_lock.h

@@ -11,6 +11,7 @@
 
 #include "cli/command.h"
 #include "contracts/layout.h"
+#include "platform/launchd.h"
 #include "platform/platform.h"
 
 /// `apogee uninstall` — remove the binary, the data directory, and completions.
@@ -126,6 +127,11 @@ struct UninstallPlan {
     bool binary_renamed_aside = false;
     std::filesystem::path data_directory;
     std::vector<std::filesystem::path> completions;
+    /// This channel's background service (62d), when its plist is under
+    /// `<home>/Library/LaunchAgents`: booted out and its plist removed
+    /// first, before anything it runs is taken away. Empty when none.
+    std::string service_label{};
+    std::filesystem::path service_plist{};
 
     /// Directories inside the data tree that hold the user's own work —
     /// conversations they had, models they supplied. Non-empty means the
@@ -156,16 +162,24 @@ struct UninstallPlan {
 using BinaryRemover =
     std::function<platform::OwnBinaryRemoval(const std::filesystem::path& binary)>;
 
+/// Stops and removes the plan's background service (62d) through
+/// `control`: `bootout` when launchd has it loaded, the plist removed, then
+/// `enable` to clear a stop's override. Records the plist in `removed`, or
+/// why in `errors`. Nothing when the plan has no service.
+void remove_planned_service(const UninstallPlan& plan, platform::LaunchControl& control,
+                            std::vector<std::string>& removed, std::vector<std::string>& errors);
+
 /// Executes `plan`, the binary last. Returns what was removed; `errors`
 /// collects paths that could not be removed, so a partial failure is reported
 /// rather than hidden; `notes` collects what was done instead of a removal --
 /// on Windows, the running binary renamed aside, and when Windows deletes it
 /// or which file the user deletes (57k) -- one line each, never a failure. An
-/// empty `remove_binary` is `platform::remove_own_binary`.
-[[nodiscard]] std::vector<std::string> execute_uninstall(const UninstallPlan& plan,
-                                                         std::vector<std::string>& errors,
-                                                         std::vector<std::string>& notes,
-                                                         const BinaryRemover& remove_binary = {});
+/// empty `remove_binary` is `platform::remove_own_binary`. The background
+/// service goes first, through `service_control` -- null is the real
+/// `launchctl`, reached only when the plan has a service.
+[[nodiscard]] std::vector<std::string> execute_uninstall(
+    const UninstallPlan& plan, std::vector<std::string>& errors, std::vector<std::string>& notes,
+    const BinaryRemover& remove_binary = {}, platform::LaunchControl* service_control = nullptr);
 
 /// Prints what an uninstall did -- `removed <path>` each, then the notes, then
 /// `could not remove <error>` each on `err` -- and returns its exit status: 1

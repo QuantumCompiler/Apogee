@@ -125,7 +125,10 @@ TEST_CASE("the door refuses the ground under the server, other programs' protoco
                                                {"agents", "edit", "a"},
                                                {"symphonies", "edit", "s"},
                                                {"acp"},
-                                               {"acp", "registration"}}) {
+                                               {"acp", "registration"},
+                                               {"serve", "service", "install"},
+                                               {"serve", "service", "restart"},
+                                               {"serve", "service", "status"}}) {
         const DoorVerdict verdict = door(argv);
         INFO(argv.front() << " " << (argv.size() > 1 ? argv.at(1) : ""));
         CHECK(verdict.kind == DoorKind::Refused);

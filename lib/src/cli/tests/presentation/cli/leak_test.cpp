@@ -2,6 +2,7 @@
 #include <nlohmann/json.hpp>
 
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -24,6 +25,7 @@
 #include "cli/remote_parity.h"
 #include "cli/serve_build.h"
 #include "cli/serve_reload.h"
+#include "cli/serve_service_cmd.h"
 #include "cli/serve_status.h"
 #include "cli/served_notice.h"
 #include "cli/tui_agents.h"
@@ -59,6 +61,7 @@
 #include "operations/capabilities.h"
 #include "operations/collections.h"
 #include "operations/read_views.h"
+#include "operations/serve_service.h"
 #include "runtime/serve_record.h"
 #include "scope/scope.h"
 #include "secrets/devices.h"
@@ -67,6 +70,7 @@
 #include "support/cli_home.h"
 #include "support/env_guard.h"
 #include "support/fake_child.h"
+#include "support/fake_launchd.h"
 #include "support/fake_transport.h"
 #include "tasks/ledger.h"
 #include "tls/identity.h"
@@ -1197,5 +1201,80 @@ TEST_CASE("a backend key changed across a reload reaches no document, event, log
     for (const std::string& surface : {drift, document, after, line, notice, text, events, logs}) {
         INFO(surface);
         CHECK(surface.find("KEYPROBE") == std::string::npos);
+    }
+}
+
+TEST_CASE(
+    "an environment key and a stored key reach no plist, service document, check row or "
+    "log (62d)",
+    "[leak][serve][serve_service]") {
+    // A distinctive key in this process's environment, where the shell would
+    // hold it, and another in the store: the service's every surface is
+    // searched for both. The environment's is named as a variable alone.
+    constexpr std::string_view kEnvProbe = "sk-ENVPROBE-62d-a1b2c3d4e5f6";
+    constexpr std::string_view kStoreProbe = "sk-STOREPROBE-62d-0f9e8d7c";
+    const apogee::testing::TempDir dir{"leak-62d-" + std::to_string(std::random_device{}())};
+    const apogee::testing::EnvGuard env_key{"OPENAI_API_KEY", std::string{kEnvProbe}};
+    const std::filesystem::path root = dir.path() / "root";
+    const std::filesystem::path config = root / "config" / "config.json";
+    std::filesystem::create_directories(config.parent_path());
+    std::ofstream{config} << R"({"backends": {"mock": {"type": "mock"},
+                                              "openai": {"type": "openai", "model": "x"},
+                                              "claude": {"type": "anthropic", "model": "y"}},
+                                 "models": {"default": "mock"}})";
+    apogee::secrets::CredentialStore store{apogee::secrets::credentials_path(config)};
+    store.put("anthropic", kStoreProbe);
+    std::filesystem::create_directories(dir.path() / "bin");
+    std::ofstream{dir.path() / "bin" / "apogee"} << "#!/bin/sh\n";
+
+    apogee::testing::FakeLaunchd launchd;
+    apogee::operations::ServiceContext service;
+    service.plan = apogee::operations::plan_service(
+        apogee::operations::ServiceInputs{.channel = apogee::harness::Channel::Dev,
+                                          .config_path = config,
+                                          .executable = dir.path() / "bin" / "apogee",
+                                          .path = "/usr/bin:/bin",
+                                          .apogee_home = root.string(),
+                                          .agents_dir = dir.path() / "LaunchAgents"});
+    service.control = &launchd;
+    service.supported = true;
+    service.env = apogee::secrets::EnvSnapshot::capture([](std::string_view name) {
+        const char* value = std::getenv(std::string{name}.c_str());
+        return value == nullptr ? std::string{} : std::string{value};
+    });
+    service.running = [](long) { return false; };
+
+    std::string said;
+    for (const auto verb :
+         {apogee::operations::ServiceVerb::Install, apogee::operations::ServiceVerb::Restart,
+          apogee::operations::ServiceVerb::Status}) {
+        for (const auto format :
+             {apogee::commands::ReadFormat::Text, apogee::commands::ReadFormat::Json}) {
+            std::ostringstream out;
+            std::ostringstream err;
+            CHECK(apogee::commands::run_service_command(verb, service, false, format, out, err) ==
+                  0);
+            said += out.str() + err.str();
+        }
+    }
+    // Warned of by name.
+    CHECK(said.find("OPENAI_API_KEY") != std::string::npos);
+    std::ifstream plist_in{service.plan.plist};
+    const std::string plist{std::istreambuf_iterator<char>{plist_in}, {}};
+    std::ifstream log_in{service.plan.log};
+    const std::string log{std::istreambuf_iterator<char>{log_in}, {}};
+    const std::string row = apogee::operations::check_service(dir.path() / "LaunchAgents",
+                                                              apogee::harness::Channel::Dev, config,
+                                                              [](long) { return false; })
+                                .detail;
+    for (const std::string_view probe :
+         {std::string_view{"ENVPROBE"}, std::string_view{"STOREPROBE"}}) {
+        CHECK(said.find(probe) == std::string::npos);
+        CHECK(plist.find(probe) == std::string::npos);
+        CHECK(log.find(probe) == std::string::npos);
+        CHECK(row.find(probe) == std::string::npos);
+        for (const std::string& call : launchd.calls) {
+            CHECK(call.find(probe) == std::string::npos);
+        }
     }
 }

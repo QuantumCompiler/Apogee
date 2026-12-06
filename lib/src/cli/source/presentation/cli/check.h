@@ -162,6 +162,12 @@ struct CheckInputs {
     /// runtime records and this alone -- never a socket. Null is
     /// `platform::process_running`; a test names the dead.
     runtime::ProcessProbe server_running{};
+
+    /// Where this user's LaunchAgents are (62d): the "Background service"
+    /// row reads this channel's plist there and the runtime records -- never
+    /// launchctl, and `--fix` never runs it. Empty shows no row: the command
+    /// sets it on macOS alone, a test to a folder of its own.
+    std::filesystem::path service_agents_dir{};
 };
 
 /// Runs every check and returns the report. Pure with respect to the machine

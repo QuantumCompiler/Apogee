@@ -1930,6 +1930,46 @@ YAML::Node yaml_node_of(const jsonc::Value& value, std::string_view text) {
 
 }  // namespace
 
+std::map<std::string, std::string> api_key_references(std::string_view content) {
+    std::map<std::string, std::string> out;
+    YAML::Node root;
+    try {
+        if (jsonc::looks_like_jsonc(content)) {
+            if (const std::optional<jsonc::Value> value = jsonc::parse_document(content)) {
+                root = yaml_node_of(*value, content);
+            }
+        } else {
+            root = YAML::Load(std::string{content});
+        }
+    } catch (const std::exception&) {
+        return out;
+    }
+    if (!root.IsMap()) {
+        return out;
+    }
+    const YAML::Node backends = root["backends"];
+    if (!backends.IsDefined() || !backends.IsMap()) {
+        return out;
+    }
+    for (const auto& entry : backends) {
+        if (!entry.second.IsMap()) {
+            continue;
+        }
+        const YAML::Node key = entry.second["api_key"];
+        if (!key.IsDefined() || !key.IsScalar()) {
+            continue;
+        }
+        // The text as written, never expanded: only a whole `${VAR}`
+        // reference names a variable, and only the name leaves here.
+        const std::string& written = key.Scalar();
+        if (written.size() > 3 && written.starts_with("${") && written.ends_with("}") &&
+            written.find_first_of("${}", 2) == written.size() - 1) {
+            out.emplace(entry.first.Scalar(), written.substr(2, written.size() - 3));
+        }
+    }
+    return out;
+}
+
 Config parse_config(std::string_view content, std::string_view origin) {
     YAML::Node root;
     if (jsonc::looks_like_jsonc(content)) {

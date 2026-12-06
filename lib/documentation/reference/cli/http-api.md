@@ -131,6 +131,32 @@ seconds, a refused token, or another server answering on that port). It
 creates nothing -- no token, no directory -- and never listens. A server that
 cannot write its record says so on stderr and serves on.
 
+**One listener per port** (62d, 2026-12-05). `serve` sets `SO_REUSEADDR`
+on its listening socket (`SO_EXCLUSIVEADDRUSE` on Windows), so a second
+`serve` on a port another server already holds, from any root, fails at once:
+`could not bind <host>:<port>: address already in use -- another server
+listens there`. *Revised 2026-12-05 (62d, under ADR 0006): before it, httplib
+set `SO_REUSEPORT`, and two servers could share one port, the kernel handing
+each connection to either.*
+
+**The server as a background service** (62d, 2026-12-05; macOS). `apogee
+serve service install|start|stop|restart|status|uninstall` runs a bare
+`serve` as a launchd user agent per channel (`com.quantumcompiler.apogee.serve`,
+`apogee-dev.serve`), with the root's config and its `serve` section as its
+settings -- nothing about how it listens lives in the plist. It starts at
+login, not at boot, and logs to `<root>/logs/serve.log`. `install`, `start`
+and `restart` run `serve`'s own start checks first and refuse, launchd never
+called, a server that would not start. The plist's environment is a fixed
+list (`PATH`, `APOGEE_HOME`, `APOGEE_SERVICE`) and never holds a key: a
+backend whose key only the installing shell's environment holds is warned of
+by name, with `apogee auth add`. The service's runtime record carries
+`managed_by` (its label); while it is live, a `serve` started at a prompt on
+the same root is refused, naming its pid and `serve service stop`, and the
+service will not start over a live hand-started server. Over the network all
+six verbs are refused, host-local, like `serve` itself. Off macOS they refuse,
+naming the person's own service manager. The document is in
+[machine-mode.md](machine-mode.md) (`serve service status`).
+
 **Applying a config change** (62b, 2026-12-05). A running server applies a
 config change on the spot, all or nothing:
 

@@ -111,6 +111,8 @@ apogee_add_module(operations
     operations/run_settings.cpp
     operations/serve_settings.h
     operations/serve_settings.cpp
+    operations/serve_service.h
+    operations/serve_service.cpp
     operations/store_references.h
     operations/store_references.cpp
     operations/suites.h
@@ -312,6 +314,8 @@ apogee_add_module(cli
     cli/served_notice.cpp
     cli/serve_status.h
     cli/serve_status.cpp
+    cli/serve_service_cmd.h
+    cli/serve_service_cmd.cpp
     cli/mcp_cmd.h
     cli/mcp_cmd.cpp
     cli/mcp_serve.h

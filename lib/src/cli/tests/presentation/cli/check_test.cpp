@@ -39,8 +39,10 @@
 #include "modelstore/store.h"
 #include "operations/acp_registration.h"
 #include "operations/code_exec_server.h"
+#include "operations/serve_service.h"
 #include "platform/child_process.h"
 #include "platform/ffmpeg.h"
+#include "platform/launchd.h"
 #include "platform/platform.h"
 #include "platform/xcode.h"
 #include "runtime/serve_record.h"
@@ -5340,4 +5342,69 @@ TEST_CASE("check's serve row stands on a config with no backends yet",
     }
     REQUIRE(warned.size() == 1);
     CHECK(warned[0].starts_with("serve.port: "));
+}
+
+TEST_CASE("the Background service row: not installed, stopped, running, stale -- no launchctl",
+          "[commands][check][server][serve_service]") {
+    Install install;
+    install.seed();
+    CheckInputs inputs = inputs_for(install);
+    install.write("config/config.yaml", "backends:\n  local:\n    type: mock\n");
+    load_into(inputs);
+    const auto service_row = [](const CheckReport& report) -> const apogee::commands::CheckRow* {
+        for (const apogee::commands::CheckRow& row : report.rows) {
+            if (row.name == "Background service") {
+                return &row;
+            }
+        }
+        return nullptr;
+    };
+    // Unset, as on Linux and Windows: no row.
+    CHECK(service_row(run_checks(inputs)) == nullptr);
+
+    inputs.service_agents_dir = install.root / "LaunchAgents";
+    {
+        const CheckReport report = run_checks(inputs);
+        const auto* row = service_row(report);
+        REQUIRE(row != nullptr);
+        CHECK(row->status == Status::Ok);
+        CHECK(row->detail.starts_with("not installed"));
+    }
+
+    const std::string label = apogee::operations::service_label(apogee::harness::baked_channel());
+    const std::filesystem::path binary = install.root / "apogee-binary";
+    std::ofstream{binary} << "x";
+    apogee::platform::LaunchAgent agent;
+    agent.label = label;
+    agent.program_arguments = {binary.string(), "serve"};
+    agent.working_directory = install.root;
+    std::filesystem::create_directories(inputs.service_agents_dir);
+    std::ofstream{inputs.service_agents_dir / (label + ".plist")}
+        << apogee::platform::render_plist(agent);
+    inputs.server_running = [](long pid) { return pid == 51; };
+    {
+        const CheckReport report = run_checks(inputs);
+        const auto* row = service_row(report);
+        REQUIRE(row != nullptr);
+        CHECK(row->status == Status::Ok);
+        CHECK(row->detail.starts_with("installed, not running"));
+    }
+    apogee::runtime::ServeRecord record = check_record(51, inputs.config_path);
+    record.managed_by = label;
+    (void)apogee::runtime::write_record(inputs.config_path, record);
+    {
+        const CheckReport report = run_checks(inputs);
+        const auto* row = service_row(report);
+        REQUIRE(row != nullptr);
+        CHECK(row->detail.starts_with("running, " + label + ", pid 51"));
+    }
+    std::filesystem::remove(binary);
+    {
+        const CheckReport report = run_checks(inputs);
+        const auto* row = service_row(report);
+        REQUIRE(row != nullptr);
+        CHECK(row->status == Status::Warn);
+        CHECK(row->detail.find("binary that is gone") != std::string::npos);
+        CHECK(row->remedy.ends_with("serve service install --replace"));
+    }
 }

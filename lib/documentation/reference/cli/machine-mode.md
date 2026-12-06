@@ -2103,6 +2103,12 @@ apogee providers register <id> --output-format json  # {"object":"provider.regis
 apogee system --output-format json          # {"cpu":{…},"memory":{…},"apogee":{…},"gpu":{…},"disk":{…}}
 apogee serve status --output-format json    # {"schema":1,"running":…,"servers":[{"state","record":{…},"live":{…}|null,"served":{…}|null,"drift":[…]|null,"problem"|null}],"unreadable":[{"file","reason"}]}
 apogee serve reload --output-format json    # {"object":"reload","reloaded","trigger","at","applied":[…],"needs_restart":[…],"held_by_flag":[…],"refused":null|{"why"}}
+apogee serve service status --output-format json   # {"object":"serve.service","schema":1,"label","channel","root","binary","plist","log","supported","installed","enabled","loaded","running","pid","last_exit","state","address","started","started_by_service","version_running","version_installed","problems":[…],"log_tail":[…],"starts"}
+apogee serve service install --output-format json   # the serve.service document after the act, plus "act":{"verb","changed","exit","said","warnings":[…]}
+apogee serve service start --output-format json     # the serve.service document after the act, plus "act":{"verb","changed","exit","said","warnings":[…]}
+apogee serve service stop --output-format json      # the serve.service document after the act, plus "act":{"verb","changed","exit","said","warnings":[…]}
+apogee serve service restart --output-format json   # the serve.service document after the act, plus "act":{"verb","changed","exit","said","warnings":[…]}
+apogee serve service uninstall --output-format json # the serve.service document after the act, plus "act":{"verb","changed","exit","said","warnings":[…]}
 apogee config get serve --output-format json         # {"key":"serve","value":{"bind","port",…},"source":{"bind":"default"|"config",…},"problems"?:[{"key","message","unknown"}]}
 apogee config get serve.<key> --output-format json   # {"key":"serve.port","value":8080,"source":"default"}
 apogee knowledge list --output-format json  # {"object":"list","db":…,"data":[records]}
@@ -2696,6 +2702,25 @@ text, never a document here ([tools.md](tools.md#refreshing-what-you-list-graph_
   -- or, with several servers, a list of them. It exits non-zero when no
   server runs, a server refused the file (its document says why, and it
   keeps serving what it had), or one did not answer.
+- **`serve service`** (since 62d, 2026-12-05; macOS): the server as a
+  launchd user agent. `status` answers the `serve.service` document --
+  `schema` 1; `label` (`com.quantumcompiler.apogee.serve`, `apogee-dev.serve`
+  or `apogee-test.serve`, from the binary's channel), `channel`, `root`,
+  `binary`, `plist` and `log` (`<root>/logs/serve.log`); `supported`;
+  `installed`, `enabled`, `loaded` and `running`; `pid`, `last_exit` and
+  launchd's `state` (`null` when not loaded); from the root's runtime record
+  `address`, `started`, `started_by_service` and `version_running`, against
+  `version_installed`; `problems` (a stale plist, the binary gone,
+  restarting after a failure, a version differing); `log_tail`, the log's
+  last 5 lines when the last run failed; and `starts`, which says it starts
+  at login, not at boot. `install`, `start`, `stop`, `restart` and
+  `uninstall` print the same document after the act, with `act`: the
+  `verb`, whether it `changed` anything (a repeat is `false`, exit 0), its
+  `exit`, the line it `said`, and its `warnings` (an environment-only key,
+  by name). A refusal exits 1 with its reason on stderr. Off macOS every
+  leaf exits 1. Since 62d `serve status`'s `record` also carries
+  `managed_by`, the service's label, or `null` for a server started at a
+  prompt.
 - **`config get serve`** (since 62c, 2026-12-05): how clients connect to
   `serve`, as a bare `serve` would start -- `value` holds every key of the
   config's `serve` section (`bind`, `port`, `allow_remote`, `tls`,

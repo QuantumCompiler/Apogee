@@ -198,6 +198,11 @@ TEST_CASE("bare serve is refused on the exec line, and serve status runs there",
     // So is its reload (62b): it asks the running server and ends.
     CHECK(exec_refusal({"serve", "reload"}).empty());
     CHECK(exec_refusal({"serve", "reload", "--output-format", "json"}).empty());
+    // And the background service's verbs (62d): each writes a plist or runs
+    // launchctl and ends; launchd owns the server, so nothing is orphaned.
+    for (const char* verb : {"install", "start", "stop", "restart", "status", "uninstall"}) {
+        CHECK(exec_refusal({"serve", "service", verb}).empty());
+    }
     // A prefix refusal is unchanged: a verb under acp is refused with it.
     CHECK_FALSE(exec_refusal({"acp", "registration"}).empty());
     const auto serve = std::ranges::find(apogee::commands::shell_refusals(), "serve",

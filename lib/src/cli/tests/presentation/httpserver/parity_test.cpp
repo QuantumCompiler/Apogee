@@ -188,6 +188,19 @@ const std::map<std::string, Classification>& table() {
                                         "the record half (pid, paths) is host-local by nature"}},
         // Its reload (62b) is the same document `POST /v1/admin/reload` returns.
         {"serve reload", twin("POST", "/v1/admin/reload")},
+        // The background service (62d): this Mac's launchd, the server's own
+        // lifecycle -- host-local by nature. 62g may serve restart alone.
+        {"serve service install",
+         carve_out("writes a LaunchAgents plist and runs launchctl on the host; the server's "
+                   "own lifecycle, host-local")},
+        {"serve service start", carve_out("the server's own lifecycle on the host's launchd")},
+        {"serve service stop", carve_out("the server's own lifecycle on the host's launchd")},
+        {"serve service restart", carve_out("the server's own lifecycle on the host's launchd")},
+        {"serve service status",
+         carve_out("reads the host's launchd and plist; the server's own lifecycle, host-local")},
+        {"serve service uninstall",
+         carve_out("removes the host's LaunchAgents plist; the server's own lifecycle, "
+                   "host-local")},
         {"train setup",
          carve_out("creates the Python environment on the host; training control is CLI-only")},
         {"bootstrap",

@@ -32,6 +32,7 @@
 #include "cli/remote_parity.h"
 #include "cli/serve_build.h"
 #include "cli/serve_reload.h"
+#include "cli/serve_service_cmd.h"
 #include "cli/serve_status.h"
 #include "cli/suite_residency.h"
 #include "cli/task_cmd.h"
@@ -67,6 +68,7 @@
 #include "mcp/registry.h"
 #include "mcp/types.h"
 #include "modelstore/footprint.h"
+#include "operations/serve_service.h"
 #include "operations/serve_settings.h"
 #include "operations/suites.h"
 #include "platform/child_process.h"
@@ -602,12 +604,16 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         "is doing now; a running serve keeps a private record of itself beside the config "
         "(config/servers/), removed when it stops. A config verb run while it serves applies "
         "its change to it at once; '" +
-        harness::printed_program() + " serve reload' applies a hand edit.");
+        harness::printed_program() + " serve reload' applies a hand edit. '" +
+        harness::printed_program() +
+        " serve service install' runs it as a background service on a Mac.");
     // What the running server is doing (62a): a verb of its own, so bare
     // `serve` serves exactly as it always has.
     add_serve_status(*cmd, context);
     // A hand edit's way in (62b).
     add_serve_reload(*cmd, context);
+    // The server as a background service on the Mac (62d).
+    add_serve_service(*cmd, context);
 
     cmd->callback([&context, flags, cmd]() {
         if (!cmd->get_subcommands().empty()) {
@@ -646,6 +652,26 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
                 note(settings.refusals[i]);
             }
             fail_user(settings.refusals.back());
+        }
+        // The background service is the root's only server while it runs
+        // (62d): a serve started by hand beside it would split its requests.
+        // The service's own serve carries its label and is not refused.
+        const std::string managed_by =
+            platform::utf8_environment(operations::kServiceVariable).value_or(std::string{});
+        if (managed_by.empty()) {
+            const std::string label = operations::service_label(harness::baked_channel());
+            const runtime::ProcessProbe running = runtime::running_processes();
+            for (const runtime::RecordsRead::Entry& entry :
+                 runtime::read_records(config_path).records) {
+                if (entry.record.managed_by == label && !runtime::is_stale(entry.record, running)) {
+                    fail_user("the background service already serves this install (pid " +
+                              std::to_string(entry.record.pid) + ", " + entry.record.address.url +
+                              ") -- '" +
+                              harness::render(harness::SuggestedCommand{
+                                  .verbs = {"serve", "service", "stop"}}) +
+                              "' stops it first");
+                }
+            }
         }
         const bool tls_files_given =
             flags->tls_cert_option->count() > 0 || flags->tls_key_option->count() > 0;
@@ -1056,6 +1082,7 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
             record.config = config_path.string();
             bound_port.store(port);
             record.hangup_reloads = hangup_reloads;
+            record.managed_by = managed_by;
             fill_served(record, *holder, port);
             try {
                 // The dead go first: a record a killed server left is stale.

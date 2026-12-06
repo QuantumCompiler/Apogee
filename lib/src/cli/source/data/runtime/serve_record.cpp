@@ -70,7 +70,9 @@ nlohmann::json to_json(const ServeRecord& record) {
         {"backends", {{"served", record.served}, {"default", record.default_backend}}},
         {"snapshot", record.snapshot},
         {"last_reload", record.last_reload.is_object() ? record.last_reload : nlohmann::json()},
-        {"hangup_reloads", record.hangup_reloads}};
+        {"hangup_reloads", record.hangup_reloads},
+        {"managed_by",
+         record.managed_by.empty() ? nlohmann::json() : nlohmann::json(record.managed_by)}};
 }
 
 ServeRecord record_from_json(const nlohmann::json& document) {
@@ -143,6 +145,7 @@ ServeRecord record_from_json(const nlohmann::json& document) {
         hangup != document.end() && hangup->is_boolean()) {
         record.hangup_reloads = hangup->get<bool>();
     }
+    record.managed_by = text_of(document, "managed_by");
     return record;
 }
 

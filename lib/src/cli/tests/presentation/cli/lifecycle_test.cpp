@@ -30,10 +30,12 @@
 #include "contracts/layout.h"
 #include "contracts/paths.h"
 #include "operations/backend_names.h"
+#include "operations/serve_service.h"
 #include "platform/child_process.h"
 #include "platform/platform.h"
 #include "support/channel_guard.h"
 #include "support/env_guard.h"
+#include "support/fake_launchd.h"
 #include "support/file_link.h"
 
 /// The lifecycle surfaces: shell completion, and what uninstall plans to remove.
@@ -2460,4 +2462,56 @@ done
         }
         CHECK_FALSE(std::filesystem::exists(work.path() / "EVALUATED"));
     }
+}
+
+TEST_CASE("uninstall names this channel's background service and removes it first",
+          "[commands][uninstall][serve_service]") {
+    const UserHome user_home;
+    TempDir home;
+    REQUIRE(apogee::harness::seed_data_directory(home.path).ok());
+    const apogee::testing::BakedChannelGuard dev{apogee::harness::Channel::Dev};
+    const std::filesystem::path agents = user_home.dir.path() / "Library" / "LaunchAgents";
+    std::filesystem::create_directories(agents);
+    const std::filesystem::path plist = agents / "com.quantumcompiler.apogee-dev.serve.plist";
+    const std::filesystem::path other = agents / "com.quantumcompiler.apogee.serve.plist";
+    std::ofstream{plist} << "<plist/>";
+    std::ofstream{other} << "<plist/>";
+
+    const apogee::commands::UninstallPlan plan =
+        apogee::commands::plan_uninstall(home.path, {}, user_home.roots());
+    CHECK(plan.service_label == "com.quantumcompiler.apogee-dev.serve");
+    CHECK(plan.service_plist == plist);
+    const std::string prompt = apogee::commands::describe_plan(plan);
+    CHECK(prompt.find("service       com.quantumcompiler.apogee-dev.serve") != std::string::npos);
+    CHECK(prompt.find("removed first") != std::string::npos);
+
+    apogee::testing::FakeLaunchd launchd;
+    launchd.loaded["com.quantumcompiler.apogee-dev.serve"] = 77;
+    std::vector<std::string> errors;
+    std::vector<std::string> notes;
+    const std::vector<std::string> removed =
+        apogee::commands::execute_uninstall(plan, errors, notes, {}, &launchd);
+    CHECK(errors.empty());
+    REQUIRE_FALSE(removed.empty());
+    CHECK(removed.front() == plist.string());  // first, before the data directory
+    CHECK_FALSE(std::filesystem::exists(plist));
+    CHECK(launchd.acts() ==
+          std::vector<std::string>{"bootout gui/501/com.quantumcompiler.apogee-dev.serve",
+                                   "enable gui/501/com.quantumcompiler.apogee-dev.serve"});
+    // The release channel's service is not this binary's to touch.
+    CHECK(std::filesystem::exists(other));
+}
+
+TEST_CASE("an install with no background service plans none and runs no launchctl",
+          "[commands][uninstall][serve_service]") {
+    const UserHome user_home;
+    TempDir home;
+    const apogee::commands::UninstallPlan plan =
+        apogee::commands::plan_uninstall(home.path, {}, user_home.roots());
+    CHECK(plan.service_plist.empty());
+    apogee::testing::FakeLaunchd launchd;
+    std::vector<std::string> errors;
+    std::vector<std::string> notes;
+    (void)apogee::commands::execute_uninstall(plan, errors, notes, {}, &launchd);
+    CHECK(launchd.calls.empty());
 }

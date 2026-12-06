@@ -23,6 +23,7 @@ add_library(apogee_tests_infrastructure OBJECT
     infrastructure/platform/platform_test.cpp
     infrastructure/platform/replace_binary_test.cpp
     infrastructure/platform/pid_lock_test.cpp
+    infrastructure/platform/launchd_test.cpp
     infrastructure/platform/file_lock_test.cpp
     infrastructure/platform/network_test.cpp
     infrastructure/platform/child_process_test.cpp
@@ -49,6 +50,7 @@ add_library(apogee_tests_infrastructure OBJECT
     support/fake_mlx_driver.h
     support/fake_ffmpeg.h
     support/fake_xcode.h
+    support/fake_launchd.h
     support/gguf_builder.h
     support/mlx_model.h
     support/pipeline_model.h
@@ -331,6 +333,7 @@ add_library(apogee_tests_presentation OBJECT
     presentation/cli/serve_build_test.cpp
     presentation/cli/serve_cmd_test.cpp
     presentation/cli/serve_status_test.cpp
+    presentation/cli/serve_service_cmd_test.cpp
     presentation/cli/served_notice_test.cpp
     presentation/cli/host_mcp_servers_test.cpp
     presentation/acp/jsonrpc_test.cpp
@@ -380,6 +383,7 @@ add_library(apogee_tests_presentation OBJECT
     presentation/cli/attachment_guard_test.cpp
     presentation/operations/retrieval_test.cpp
     presentation/operations/serve_settings_test.cpp
+    presentation/operations/serve_service_test.cpp
     presentation/operations/backend_names_test.cpp
     presentation/operations/suites_test.cpp
     presentation/operations/system_view_test.cpp
@@ -1098,6 +1102,23 @@ if(UNIX)
             ${CMAKE_CURRENT_BINARY_DIR}/serve-reload-home
     )
     set_tests_properties(cli.serve_reload PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
+
+    # The background service (62d) on the real binary through a FAKE launchd
+    # the script writes into its sandbox (APOGEE_LAUNCHCTL), with HOME a
+    # directory of its own -- a guard refuses the real home or launchctl: a
+    # root with no config or a refused bind refused with no launchctl call;
+    # install's plist, the server it starts answering /health at 62a's
+    # address; a hand-started serve on the root refused and a second listener
+    # on the port failing "address already in use"; restart's new pid and its
+    # warning of an environment-only key reaching no plist, document or log;
+    # stop's clean exit and "stopped"; start; uninstall; each repeat exit 0.
+    # Off macOS, every verb refuses. Skips (77) without curl or python3.
+    add_test(NAME cli.serve_service
+        COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sh/serve_service.sh"
+            $<TARGET_FILE:apogee>
+            ${CMAKE_CURRENT_BINARY_DIR}/serve-service-home
+    )
+    set_tests_properties(cli.serve_service PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
 
     # A paired app held to its scope (59f) on the real binary: `apps pair
     # --print-token` saying the scope and the token once, the app over

@@ -149,6 +149,22 @@ KeyResolution resolve_api_key(const harness::BackendConfig& entry, const Credent
     return resolution;
 }
 
+std::string environment_key_variable(const harness::BackendConfig& entry,
+                                     std::string_view reference, const CredentialStore* store,
+                                     const EnvSnapshot& env) {
+    const KeyResolution resolution = resolve_api_key(entry, store, env);
+    switch (resolution.source) {
+        case KeySource::Config:
+            return std::string{reference};
+        case KeySource::Environment:
+            return resolution.variable;
+        case KeySource::Store:
+        case KeySource::None:
+            break;
+    }
+    return {};
+}
+
 std::string no_key_message(std::string_view backend_name, harness::BackendType type) {
     const std::span<const std::string_view> variables = conventional_variables(type);
     const std::string variable =

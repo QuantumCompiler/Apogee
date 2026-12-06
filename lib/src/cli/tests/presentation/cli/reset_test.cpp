@@ -24,10 +24,13 @@
 #include "contracts/layout.h"
 #include "modelstore/sidecar.h"
 #include "modelstore/store.h"
+#include "operations/serve_service.h"
+#include "platform/launchd.h"
 #include "platform/platform.h"
 #include "secrets/store.h"
 #include "support/cli_home.h"
 #include "support/env_guard.h"
+#include "support/fake_launchd.h"
 #include "support/file_link.h"
 #include "support/gguf_builder.h"
 
@@ -591,4 +594,35 @@ TEST_CASE("reset --keep completes to exactly the layout's rows", "[commands][res
         REQUIRE(kept != plan.rows.end());
         CHECK(kept->kept);
     }
+}
+
+TEST_CASE("reset stops this root's background service first and leaves it installed",
+          "[commands][reset][serve_service]") {
+    const apogee::testing::TempDir dir{"reset-service-" + std::to_string(std::random_device{}())};
+    const std::filesystem::path root = dir.path() / "root";
+    const std::filesystem::path agents = dir.path() / "LaunchAgents";
+    std::filesystem::create_directories(root);
+    std::filesystem::create_directories(agents);
+    const std::string label = apogee::operations::service_label(apogee::harness::baked_channel());
+    apogee::platform::LaunchAgent agent;
+    agent.label = label;
+    agent.program_arguments = {"/bin/apogee", "serve"};
+    agent.working_directory = root;
+    std::ofstream{agents / (label + ".plist")} << apogee::platform::render_plist(agent);
+
+    apogee::testing::FakeLaunchd launchd;
+    launchd.loaded[label] = 99;
+    const std::string line = apogee::commands::stop_service_for_reset(root, agents, launchd);
+    CHECK(line.find("stopped the background service " + label) != std::string::npos);
+    CHECK(line.find("serve service start") != std::string::npos);
+    CHECK(launchd.acts() ==
+          std::vector<std::string>{"bootout gui/501/" + label, "disable gui/501/" + label});
+    CHECK(std::filesystem::exists(agents / (label + ".plist")));
+
+    // Another root's service, or none, is left alone.
+    launchd.calls.clear();
+    CHECK(apogee::commands::stop_service_for_reset(dir.path() / "elsewhere", agents, launchd)
+              .empty());
+    CHECK(apogee::commands::stop_service_for_reset(root, dir.path() / "none", launchd).empty());
+    CHECK(launchd.calls.empty());
 }

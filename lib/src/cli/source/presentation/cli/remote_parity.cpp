@@ -22,6 +22,9 @@ constexpr std::string_view kTask =
     "follows it with net_attach on /v1/harness/machine";
 constexpr std::string_view kEditor =
     "opens your $EDITOR, which needs a terminal at the server -- run it there";
+constexpr std::string_view kServiceLifecycle =
+    "the server's own lifecycle on this Mac's launchd, host-local by nature -- run it at the "
+    "server's prompt or in the Mac app's server window";
 constexpr std::string_view kProtocol =
     "speaks a protocol on its own stdio to the program that started it -- that program runs it, "
     "never a device";
@@ -45,6 +48,15 @@ constexpr std::array kRows{
     RemoteRow{"serve reload", Refused,
               "reloads this machine's own server over loopback -- a device changes its config "
               "through the admin routes, each of which applies itself"},
+    // The background service (62d): this Mac's own launchd, host-local by
+    // nature -- each acts on or reads the server's lifecycle on the machine it
+    // runs on. 62g may admit `restart` alone for the devices the owner marks.
+    RemoteRow{"serve service install", Refused, kServiceLifecycle},
+    RemoteRow{"serve service start", Refused, kServiceLifecycle},
+    RemoteRow{"serve service stop", Refused, kServiceLifecycle},
+    RemoteRow{"serve service restart", Refused, kServiceLifecycle},
+    RemoteRow{"serve service status", Refused, kServiceLifecycle},
+    RemoteRow{"serve service uninstall", Refused, kServiceLifecycle},
     RemoteRow{"reset", Refused,
               "deletes the data directory the running server stands on -- run it at the "
               "server's prompt, with the server stopped"},

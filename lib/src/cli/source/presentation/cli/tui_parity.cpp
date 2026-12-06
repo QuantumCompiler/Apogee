@@ -114,8 +114,8 @@ constexpr std::array kSurfaces{
     // --- carved out: no surface, refused by the exec line ----------------------
     ShellSurface{"serve", CarvedOut,
                  "a server deployment's daemon -- serve status, a read of a running server, "
-                 "and serve reload, which applies the config to it, run on the exec line (62a, "
-                 "62b)"},
+                 "serve reload, which applies the config to it, and serve service, which runs "
+                 "it as a background service on a Mac, run on the exec line (62a, 62b, 62d)"},
     // `acp` (56a) is the agent an ACP host runs over its own stdio; its
     // registration (56d) is the fields pasted into that host, refused with it.
     ShellSurface{"acp", CarvedOut,
@@ -164,7 +164,9 @@ constexpr std::array kRefusals{
                  "prompt -- run it there, with the shell closed"},
     // Bare `serve` alone (62a): `serve status` asks a running server and
     // ends, as any read does, so the exec line runs it -- and `serve reload`
-    // (62b), which asks it to reload and ends.
+    // (62b), which asks it to reload and ends, and `serve service` (62d),
+    // whose verbs write a plist and run launchctl and end: launchd owns the
+    // server it starts, so the shell orphans nothing.
     ShellRefusal{"serve",
                  "a daemon the shell would orphan when it closes -- run it at a prompt, or "
                  "under a service manager",

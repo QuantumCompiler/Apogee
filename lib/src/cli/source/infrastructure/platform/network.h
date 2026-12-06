@@ -31,4 +31,17 @@ namespace apogee::platform {
 /// a tie) written `::`.
 [[nodiscard]] std::string format_ipv6(std::span<const std::uint8_t, 16> bytes);
 
+/// Marks the listening socket `socket` (a POSIX descriptor, or a Windows
+/// `SOCKET`) so a second listener on its address and port fails to bind
+/// instead of sharing it (62d): `SO_REUSEADDR` alone on POSIX -- a restart
+/// still rebinds past TIME_WAIT, but no `SO_REUSEPORT` -- and
+/// `SO_EXCLUSIVEADDRUSE` on Windows, where `SO_REUSEADDR` would let another
+/// process take the port. False when the OS refused the option. Called only
+/// by `serve`'s listener, before it binds.
+bool set_exclusive_address(std::intptr_t socket) noexcept;
+
+/// Whether the last socket call on this thread failed because the address
+/// is already in use (`EADDRINUSE`, `WSAEADDRINUSE`).
+[[nodiscard]] bool last_error_address_in_use() noexcept;
+
 }  // namespace apogee::platform
