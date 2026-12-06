@@ -73,6 +73,22 @@ neither is lost (57n; before it, the waiting request ran on the history from
 before the turn it waited behind, and its save dropped that turn). A session
 ended while a request waited is the typed `404`.
 
+**Finding a running server** (62a, 2026-12-05). Once it listens, `serve`
+writes a **runtime record** beside the config --
+`<config dir>/servers/<pid>.json` (`~/.apogee/config/servers/`), the file
+`0600` in a `0700` directory -- and removes it when it stops: its pid, an
+instance id fresh each start, version and channel, `started`, the address
+(`scheme`, `host`, `port`, `url`, `loopback`, and the TLS `pin` when it
+speaks TLS), the admin URL and **the path of the token's file, never the
+token**, the config it read, its effective flags, and the backends it serves.
+`apogee serve status [--output-format json]` reads those records and asks
+each live one [`GET /v1/admin/status`](#get-v1adminstatus) over loopback with
+the token: `running`, `stale` (its pid is gone -- `apogee check --fix`, or the
+next `serve`, removes the record), or `unresponsive` (no answer within 5
+seconds, a refused token, or another server answering on that port). It
+creates nothing -- no token, no directory -- and never listens. A server that
+cannot write its record says so on stderr and serves on.
+
 ### Browsers and DNS rebinding
 
 A web page the user opens can send requests to `127.0.0.1`: a cross-site
@@ -939,6 +955,30 @@ backend membership, the role pointers, or the suites (`suites:` and
 `models.default_suite`). The server does not hot-reload; a
 backend added here is served after a restart (and only if the server is started
 with `-m` or `--all-backends` to serve it).
+
+### `GET /v1/admin/status`
+
+What the running server is doing now (62a, 2026-12-05) -- the live half of
+`apogee serve status`:
+
+```json
+{"instance": "9f2c…", "started": "2026-12-05T14:02:11Z", "uptime_seconds": 3170,
+ "version": "0.2.4", "backends": [{"name": "local", "default": true, "state": "loaded"}],
+ "sessions": {"live": 2}, "connections": {"open": 3, "in_flight": 1},
+ "jobs": {"running": 0}}
+```
+
+- `instance` is the id the runtime record carries, so a client knows it
+  reached the server the record names and not another on a reused port.
+- Each served backend's `state` is `loaded`, `not_loaded`, `loading`,
+  `error` (its last load failed), or `nothing_to_load` (a cloud or remote
+  backend).
+- `connections.open` counts the connections the listener holds -- **the asking
+  one included** -- and `in_flight` the requests being answered, a streamed one
+  until its last byte; `sessions.live` the server-side sessions in memory;
+  `jobs.running` the admin jobs not yet ended.
+- It names no path, pid or config value: those are the record's, read on the
+  host.
 
 ### `GET /v1/admin/backends`
 

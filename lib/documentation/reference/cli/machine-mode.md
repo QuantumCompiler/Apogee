@@ -2101,6 +2101,7 @@ apogee check --output-format json           # {"rows":[{"section","name","status
 apogee providers scan --output-format json  # {"object":"list","data":[{"provider","type","label","tier","backend","evidence":[…]}]}
 apogee providers register <id> --output-format json  # {"object":"provider.registration","provider",…,"registration":[…],"rosters":[…]}
 apogee system --output-format json          # {"cpu":{…},"memory":{…},"apogee":{…},"gpu":{…},"disk":{…}}
+apogee serve status --output-format json    # {"schema":1,"running":…,"servers":[{"state","record":{…},"live":{…}|null,"problem"|null}],"unreadable":[{"file","reason"}]}
 apogee knowledge list --output-format json  # {"object":"list","db":…,"data":[records]}
 apogee knowledge info <id> --output-format json      # the record, as --json prints it
 apogee knowledge query "<question>" --output-format json   # {"object":"knowledge.query","db",…,"records":[{"record","score"}],"retriever","reranked"}
@@ -2668,6 +2669,18 @@ text, never a document here ([tools.md](tools.md#refreshing-what-you-list-graph_
   when it is one), and the store's `warning` when it could not be read. A
   stored credential is metadata by type: there is no field a key could be
   written to.
+- **`serve status`** (since 62a, 2026-12-05): this install's running
+  servers, read from their runtime records beside the config and asked over
+  loopback -- `schema` 1, `running` (any server answered), and `servers`, one
+  per record by pid: `state` (`running`, `stale` -- its pid is gone, never
+  asked -- or `unresponsive`), the `record` as written (pid, `instance`,
+  `version`, `channel`, `started`, `address`, `admin` with the token's
+  `token_file` and never the token, `config`, `flags`, `backends`) with its
+  `file`, `live` the server's own [`GET /v1/admin/status`](http-api.md#get-v1adminstatus)
+  body or `null`, and `problem` the reason when it is not running or `null`;
+  `unreadable` names each record that does not read. A home that never served
+  answers `{"running": false, "servers": []}` and is left untouched; the exit
+  is 0 whenever it answers.
 - **`system`** (since 32a): the machine as one reading — `cpu` (`model`,
   `architecture`, the core counts, `load`, `utilization` with its `window_ms`),
   `memory` (`total_bytes`, `used_bytes`, `available_bytes`), `apogee`

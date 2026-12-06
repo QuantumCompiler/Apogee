@@ -25,7 +25,8 @@
 set(APOGEE_LAYERS infrastructure data business presentation)
 
 set(APOGEE_LAYER_infrastructure platform events ansi version)
-set(APOGEE_LAYER_data contracts transport modelstore logger secrets embedstore backends tls)
+set(APOGEE_LAYER_data contracts transport modelstore logger secrets embedstore backends tls
+                      runtime)
 set(APOGEE_LAYER_business harness agent agentloop knowledge graph tools mcp models releases
                           training tasks scope symphony scaffold forge review video
                           devicetools)
@@ -48,6 +49,10 @@ set(APOGEE_LINKS_backends contracts events logger modelstore platform secrets tr
 # The TLS identity and the crypto it needs (59a): `httpserver` and `cli` link
 # it, and nothing else does.
 set(APOGEE_LINKS_tls contracts)
+# The runtime record (62a): a running serve's file beside the config, written
+# privately (`contracts`) and read as stale by pid (`platform`). `cli` links
+# it, and nothing else does.
+set(APOGEE_LINKS_runtime contracts platform)
 
 # ---- Business ---------------------------------------------------------------
 set(APOGEE_LINKS_harness contracts modelstore)
@@ -93,8 +98,8 @@ set(APOGEE_LINKS_tui agentloop ansi contracts markdown operations platform views
 set(APOGEE_LINKS_acp agent platform version)
 set(APOGEE_LINKS_cli acp agent agentloop ansi backends contracts devicetools embedstore events forge graph
                      harness httpserver knowledge logger machine mcp models modelstore operations
-                     platform releases render review scaffold scope secrets symphony tasks tls tools
-                     training transport tui version video views)
+                     platform releases render review runtime scaffold scope secrets symphony tasks tls
+                     tools training transport tui version video views)
 
 # ---- The index both enforcers read ------------------------------------------
 # APOGEE_MODULES (every module, lowest layer first), APOGEE_MODULE_LAYER_<m>

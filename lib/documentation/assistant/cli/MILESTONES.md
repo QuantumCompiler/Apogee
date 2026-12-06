@@ -16494,3 +16494,53 @@ The bare listing costs 11.2 ms on this checkout (3,001 files) and 34.4 ms on 100
 - **Over `wss://`** the client lines were not driven; they ride 59b's relay as `ws://` does.
 - **A paused session turn lives in memory**: a `serve` restart loses it (the transcript holds the turns before it), and an evicted session drops it.
 - **Costs.** A stdio `chat --tools` session's announcement grows by `client_tools` and five line types; a served request's handler holds one more map; `serve` holds one hub.
+
+## Milestone AX — The server console
+
+**Goal.** What the person's server is doing, readable by the CLI over pipes on the Mac that serves it (track 62, from the admin-mode and people spike of 2026-11-14): whether a server runs, where and how, its live state, reload, the settings it reads, a background service, connections per credential and an audit log -- the CLI half of the Apogee Server window (darwin track 10), with the CLI alone and the Mac app over pipes still complete and needing no server.
+
+### 2026-12-05 — `serve-status-and-runtime-record` (backlog item 62a): what the running server is doing, readable over pipes
+
+**Why.** Measured 2026-11-14 (wall A2) and re-measured on the branch: no verb asked a server anything (`serve status` exited `109`), nothing on disk said a server ran (only `admin-token` beside the config), the bound port went to stderr alone, the admin plane had no status route (`GET /v1/admin/status` `404`), `check` had no server row, and two `serve`s on one install both started.
+
+**What was built**
+
+- [x] **The runtime record** (`data/runtime/serve_record.h/.cpp`, a new Data module linking `contracts` and `platform`): `<config dir>/servers/<pid>.json`, `"schema": 1` -- the pid, an instance id fresh each start, version, channel, `started`, the address (`scheme`, `host`, `port`, `url`, `loopback`, the TLS `pin`), the admin URL and **the token's file, never the token**, the config path, the effective flags (bind, requested and actual port, remote access, the served set and default, tools, search, retrieval, preload, timeouts, TLS, devices only, workspaces, the lanes and session limits) and the served backends. Written `0600` in a `0700` directory by one atomic replace once the port is bound; removed by `ScopedServeRecord` on every return. `read_records` never throws and creates nothing; `sweep_stale` removes only records whose pid is gone.
+- [x] **`serve`** (`cli/serve_cmd`): writes the record first in `on_listening`, before its `listening on` line, after sweeping stale ones; `-v` names the record's path; a record that cannot be written is said and the server serves on. With no verb it serves exactly as before.
+- [x] **`GET /v1/admin/status`** (`httpserver/admin_status.h/.cpp`, `serve_counters.h`, `mux.cpp` 103 → 104 routes): `{instance, started, uptime_seconds, version, backends: [{name, default, state}], sessions: {live}, connections: {open, in_flight}, jobs: {running}}` behind the admin gate, with no path, pid or config value. `serve.cpp` installs a counting task queue over httplib's thread pool for open connections, and an in-flight guard a streamed body holds to its last byte.
+- [x] **`apogee serve status [--output-format text|json]`** (`cli/serve_status.h/.cpp`): the records read and each live one asked over loopback -- the token read by `read_admin_token`, which creates none, sent only as the bearer, through no proxy (`HttpRequest::no_proxy`), pinned on TLS (`pinned_public_key`, curl's `CURLOPT_PINNEDPUBLICKEY`), 2 s to connect and 5 s in all. Each server `running`, `stale` (its pid gone, never asked) or `unresponsive` (no token, no answer, a refused token, a non-Apogee answer, another instance on the port), with the reason. Exit 0 whenever it answers; an unreadable records directory a user error naming it.
+- [x] **`check`'s Server section**: "not running" Ok with the command that starts one; each live record Ok by pid, URL and start; a stale or unreadable record and a wide `servers/` or record Warn with `check --fix`, which removes stale records and tightens the modes. Offline: it reads the records and the pids, never a socket.
+- [x] **Every door**: the shell's exec line runs `serve status` while bare `serve` (and `serve -v status`) stays refused (`ShellRefusal::exact`); the CLI↔HTTP parity table serves `serve status` by `GET /v1/admin/status`, the record half host-local; the network door refuses it (`remote_parity`); completion answers `status` under `serve` and its formats from the live tree. The app's command-words fixture is unchanged; its `serve` row is darwin 10b's.
+- [x] **Tests.** `serve_record_test` (7), `admin_status_test` (5), `serve_status_test` (9), `check_test` (2), `admin_auth_test`, `tui_parity_test`, `remote_parity_test` and `leak_test` (one each), every new case tagged `[62a]` or its module's tags; `serve_test` and `parity_test` updated for the route and the row. `cli.serve_status` (`tests/scripts/sh/serve_status.sh`) drives the real binary over loopback.
+- [x] **Docs.** [http-api.md](../../reference/cli/http-api.md): "Finding a running server" and `GET /v1/admin/status`. [machine-mode.md](../../reference/cli/machine-mode.md): `serve status`'s document among the reads. [ADR 0008](../../adrs/cli/module-map.md)'s Data row and the Data layer card gain `runtime`; CLAUDE.md's map and socket rule, DEVELOPER.md's package, file and test tables.
+
+**Decisions** (2026-12-05; the ticket's `[default]`s taken as their answers, and the rulings made while building, each recorded for veto):
+
+| Decision | Choice | Why |
+|---|---|---|
+| Where, how many, when written and removed, stale, unresponsive, the route's fields, the exit, the text, `check` offline, the exec line, both parity tables | As the ticket's open questions say *(defaults taken)* | Recorded there before the build. |
+| One file per pid | An atomic replace of `<pid>.json`, not an exclusive create (ruling) | A pid is one process; a leftover under a reused pid is stale by definition and is replaced whole. |
+| Backend states | `loaded`, `not_loaded`, `loading`, `error`, `nothing_to_load` (ruling) | The ticket named the field, not its words; a cloud backend has nothing to load. |
+| `unresponsive`'s reasons | No token, no answer, `401`, a non-2xx, a non-Apogee body, another instance (ruling) | Each is a pid that runs and a server that did not answer as itself. |
+| The document's extra keys | `unreadable: [{file, reason}]` and each record's `file` (ruling) | A corrupt record is named rather than hidden; `check --fix` and a person need the path. |
+| A record that cannot be written | Said on stderr; the server serves on (ruling) | The record is a convenience; refusing to serve over it would break `serve` with no verb. |
+| The exact refusal | `ShellRefusal::exact`, the next word a subcommand runs; `serve -v status` stays refused (ruling) | The table grew one flag, not a new kind; a flag before the verb would start a server. |
+| The TLS pin | `CURLOPT_PINNEDPUBLICKEY` with peer and host checks off when pinned (ruling) | The self-signed identity has no CA; the pin is the trust, as a paired device's is. |
+| In flight | A streamed body holds its count until its last byte (ruling) | A stream is in flight while it streams. |
+| The anti-goal test | In the shell fixture, `chat` and `complete` with `servers/` absent and unreadable (ruling) | `serve_tls`'s precedent: the real binary is the proof. |
+| The darwin row | Left to 10b; the command-words fixture diffed unchanged (ruling) | The ticket's consumed decision. |
+| The milestone | Track 62 named none; **Milestone AX** opened, after 60a's AW (ruling) | The house pattern. |
+| The live `apogee-dev` pass | Skipped (ruling) | Optional, and the installed binaries are the user's. |
+
+**Verified.**
+- **Red first.** The new suites did not exist on the old tree, and the old binary's `serve status` exited `109`. Mutations, each failing then restored: `sweep_stale` without its stale check (1 `serve_record` case), the route renamed in `mux.cpp` (3 `[status]` cases), the instance check removed (1 `serve_status` case), `exact` false (1 `[62a]` case), the `check_server` call removed (2 `[server]` cases).
+- **Targeted**: `apogee_tests` from an empty cwd under `env -i` -- the new and `[62a]` tags 62 cases, 817 assertions; `[parity],[remote],[tui],[check],[serve]` 386 cases -- all green. ctest `harness.layering`, `harness.layer_context`, `cli.http_api_conformance`, `cli.no_listen_symbols`, `cli.test_names`, `cli.serve_lifecycle`, `cli.serve_tls` and `cli.serve_status` passed.
+- **On the real binary** (the build tree's `apogee`, `env -i`, a scratch `APOGEE_HOME`, `APOGEE_NO_UPDATE_CHECK=1`, stdin `/dev/null`, the mock backend, loopback only): an empty home answered not running and stayed empty; a `serve --port 0` was reported running with its pid and port, "connections 1 open, 1 in flight"; SIGTERM removed the record and the answer was not running; `-v` named the record. `__complete serve ""` offers `status`. Every server started was stopped.
+- **The gate**, `lib/scripts/cicd.sh --app cli --test`: the first run failed one case, `cli.machine_schema_conformance` (`serve status` prints JSON that machine-mode.md did not name); with the read documented, the rerun exited 0, **5,307 ctest cases**, 100% passed in 838 s, four skipped as before (the two `[powershell]` cases, no `pdftotext`, the extended-attribute guard).
+- **Scans.** `clang-format` (Homebrew LLVM 22) over all 32 changed C++ files, clean. **MinGW GCC** `-fsyntax-only -Wall -Wextra -Wmissing-field-initializers` with the windows-x64 compile database's flags over every changed `.cpp`, sources and tests (new files with a sibling's flags and the macOS database's third-party includes; `serve.cpp` with the mbedTLS defines and includes added, the stale database predating 59a): no error, no warning.
+
+**Not verified, and costs.**
+- **CI has not run**, so neither Linux nor Windows has built it; Windows was syntax-checked only (MinGW). There `process_running`'s answer and Schannel's handling of a pinned key were not exercised, and `cli.serve_status` is POSIX-only like the other shell checks.
+- **The optional live pass** (`apogee-dev serve` and `apogee-dev serve status` in two terminals) is the user's.
+- **No ThreadSanitizer run** over the counters.
+- **Costs.** A `serve` writes one small file and holds two atomics; every connection passes one counting wrapper. The admin plane has one more route; `check` one more section (one row on a fresh install).

@@ -43,6 +43,7 @@
 #include "platform/ffmpeg.h"
 #include "platform/platform.h"
 #include "platform/xcode.h"
+#include "runtime/serve_record.h"
 #include "secrets/devices.h"
 #include "secrets/store.h"
 #include "support/cli_home.h"
@@ -5163,4 +5164,111 @@ TEST_CASE(
     const std::string rendered = render_report(run_checks(inputs), false);
     CHECK(rendered.find("PRIVATE KEY") == std::string::npos);
     CHECK(rendered.find(apogee::models::sha256_hex("apd_check")) == std::string::npos);
+}
+
+namespace {
+
+/// The Server rows (62a), by detail.
+std::vector<const apogee::commands::CheckRow*> server_rows(const CheckReport& report) {
+    std::vector<const apogee::commands::CheckRow*> rows;
+    for (const apogee::commands::CheckRow& row : report.rows) {
+        if (row.section == "Server") {
+            rows.push_back(&row);
+        }
+    }
+    return rows;
+}
+
+apogee::runtime::ServeRecord check_record(long pid, const std::filesystem::path& config) {
+    apogee::runtime::ServeRecord record;
+    record.pid = pid;
+    record.instance = "inst-" + std::to_string(pid);
+    record.started = "2026-12-05T10:00:00Z";
+    record.address.url = "http://127.0.0.1:" + std::to_string(50000 + pid);
+    record.address.port = static_cast<int>(50000 + pid);
+    record.admin.token_file = (config.parent_path() / "admin-token").string();
+    return record;
+}
+
+}  // namespace
+
+TEST_CASE("the Server section: not running on a fresh install, running, and stale",
+          "[commands][check][server][62a]") {
+    Install install;
+    install.seed();
+    CheckInputs inputs = inputs_for(install);
+    install.write("config/config.yaml", "backends:\n  local:\n    type: mock\n");
+    load_into(inputs);
+
+    {
+        const CheckReport report = run_checks(inputs);
+        const auto rows = server_rows(report);
+        REQUIRE(rows.size() == 1);
+        CHECK(rows.front()->status == Status::Ok);
+        CHECK(rows.front()->detail.starts_with("not running"));
+        CHECK(report.passed());
+        // A read makes nothing.
+        CHECK_FALSE(std::filesystem::exists(apogee::runtime::records_dir(inputs.config_path)));
+    }
+
+    (void)apogee::runtime::write_record(inputs.config_path, check_record(31, inputs.config_path));
+    (void)apogee::runtime::write_record(inputs.config_path, check_record(32, inputs.config_path));
+    inputs.server_running = [](long pid) { return pid == 31; };
+    {
+        const CheckReport report = run_checks(inputs);
+        const auto rows = server_rows(report);
+        REQUIRE(rows.size() == 2);
+        CHECK(rows.at(0)->status == Status::Ok);
+        CHECK(rows.at(0)->detail ==
+              "running, pid 31, http://127.0.0.1:50031, since 2026-12-05T10:00:00Z");
+        CHECK(rows.at(1)->status == Status::Warn);
+        CHECK(rows.at(1)->detail.starts_with("pid 32 is not running"));
+        CHECK(rows.at(1)->remedy.ends_with("check --fix"));
+        // check reads; it never deletes.
+        CHECK(std::filesystem::exists(apogee::runtime::record_path(inputs.config_path, 32)));
+    }
+
+    const std::vector<std::string> fixed = apply_fixes(inputs);
+    const bool said = std::ranges::any_of(fixed, [](const std::string& line) {
+        return line.starts_with("removed the stale runtime record");
+    });
+    CHECK(said);
+    CHECK_FALSE(std::filesystem::exists(apogee::runtime::record_path(inputs.config_path, 32)));
+    CHECK(std::filesystem::exists(apogee::runtime::record_path(inputs.config_path, 31)));
+}
+
+TEST_CASE("a runtime record readable beyond its owner warns, and --fix tightens it",
+          "[commands][check][server][62a]") {
+    if (!apogee::harness::supports_private_modes()) {
+        SKIP("no POSIX file modes on this platform");
+    }
+    Install install;
+    install.seed();
+    CheckInputs inputs = inputs_for(install);
+    install.write("config/config.yaml", "backends:\n  local:\n    type: mock\n");
+    load_into(inputs);
+    const std::filesystem::path file =
+        apogee::runtime::write_record(inputs.config_path, check_record(41, inputs.config_path));
+    const std::filesystem::path dir = apogee::runtime::records_dir(inputs.config_path);
+    CHECK((std::filesystem::status(dir).permissions() & std::filesystem::perms::mask) ==
+          std::filesystem::perms::owner_all);
+    std::filesystem::permissions(file, std::filesystem::perms::group_read,
+                                 std::filesystem::perm_options::add);
+    std::filesystem::permissions(dir, std::filesystem::perms::others_exec,
+                                 std::filesystem::perm_options::add);
+    inputs.server_running = [](long) { return true; };
+    {
+        const CheckReport report = run_checks(inputs);
+        const apogee::commands::CheckRow* row = row_with(report, "Runtime records");
+        REQUIRE(row != nullptr);
+        CHECK(row->status == Status::Warn);
+        CHECK(row->remedy.ends_with("check --fix"));
+    }
+    (void)apply_fixes(inputs);
+    CHECK((std::filesystem::status(file).permissions() & std::filesystem::perms::mask) ==
+          (std::filesystem::perms::owner_read | std::filesystem::perms::owner_write));
+    CHECK((std::filesystem::status(dir).permissions() & std::filesystem::perms::mask) ==
+          std::filesystem::perms::owner_all);
+    const CheckReport after = run_checks(inputs);
+    CHECK(row_with(after, "Runtime records") == nullptr);
 }

@@ -9,7 +9,7 @@
 | **Component** | The Apogee Server window (`BusinessServer`, `PresentationServer`, the app's scenes, the parity table) |
 | **Labels** | `split-first` `admin-mode` `parity` `second-window` |
 | **Epic** | Track 10 · the server window |
-| **Blocked by** | [10a](design-the-server-window.md), [CLI 62a](../../../cli/v0.2.4/serve-status-and-runtime-record.md), [CLI 62c](../../../cli/v0.2.4/serve-section-in-config.md), [CLI 62h](../../../cli/v0.2.4/local-admin-reads.md) |
+| **Blocked by** | [10a](design-the-server-window.md), [CLI 62c](../../../cli/v0.2.4/serve-section-in-config.md), [CLI 62h](../../../cli/v0.2.4/local-admin-reads.md) |
 | **Blocks** | [10c](people-screens.md) |
 | **Reporter** | The user's call, from the admin-mode and people spike (2026-11-14) |
 | **Created** | 2026-11-14 |
@@ -161,7 +161,7 @@ Paths under `lib/src/darwin/`.
   - [10a](design-the-server-window.md), the boards this builds from (the design app's `server…` gallery entries and `server` module, the layout page's window and keys, the processes page's launchd child, the contract page's SERVER WINDOW rows and gaps);
   - [10c](people-screens.md), People in this window, gated on this item.
 - The CLI words it reads:
-  - [62a](../../../cli/v0.2.4/serve-status-and-runtime-record.md), `serve status`;
+  - [62a](../../../../assistant/cli/MILESTONES.md#2026-12-05--serve-status-and-runtime-record-backlog-item-62a-what-the-running-server-is-doing-readable-over-pipes), `serve status`;
   - [62b](../../../cli/v0.2.4/serve-reload-and-served-vs-disk.md), reload and the drift;
   - [62c](../../../cli/v0.2.4/serve-section-in-config.md), `serve.*`;
   - [62d](../../../cli/v0.2.4/serve-as-a-background-service.md), the service;
@@ -225,7 +225,7 @@ Paths under `lib/src/darwin/`.
 
 | Question | Status | Answer |
 |---|---|---|
-| What does "this Mac serves" mean, and what are the status fields? | `(consumed decision)` | [62a](../../../cli/v0.2.4/serve-status-and-runtime-record.md)'s; the window reads them in that document's words |
+| What does "this Mac serves" mean, and what are the status fields? | `(consumed decision)` | [62a](../../../../assistant/cli/MILESTONES.md#2026-12-05--serve-status-and-runtime-record-backlog-item-62a-what-the-running-server-is-doing-readable-over-pipes)'s; the window reads them in that document's words |
 | Which changes reload and which need a restart? | `(consumed decision)` | [62b](../../../cli/v0.2.4/serve-reload-and-served-vs-disk.md)'s; the window reads it in that document's words |
 | What are the `serve.*` keys? | `(consumed decision)` | [62c](../../../cli/v0.2.4/serve-section-in-config.md)'s; the window reads them in that document's words |
 | What are the service verbs, and the LaunchAgent's label per channel? | `(consumed decision)` | [62d](../../../cli/v0.2.4/serve-as-a-background-service.md)'s; the window reads them in that document's words |
@@ -281,7 +281,7 @@ Paths under `lib/src/darwin/`.
 
 ## Links
 
-- **Blocked by:** [10a](design-the-server-window.md), [CLI 62a](../../../cli/v0.2.4/serve-status-and-runtime-record.md), [CLI 62c](../../../cli/v0.2.4/serve-section-in-config.md), [CLI 62h](../../../cli/v0.2.4/local-admin-reads.md) · **Blocks:** [10c](people-screens.md)
+- **Blocked by:** [10a](design-the-server-window.md), [CLI 62c](../../../cli/v0.2.4/serve-section-in-config.md), [CLI 62h](../../../cli/v0.2.4/local-admin-reads.md) (CLI 62a shipped 2026-12-05, [Milestone AX](../../../../assistant/cli/MILESTONES.md#2026-12-05--serve-status-and-runtime-record-backlog-item-62a-what-the-running-server-is-doing-readable-over-pipes)) · **Blocks:** [10c](people-screens.md)
 - **Split parts' gates:** (1) on 10a, 62a and 62c; (2) on (1) and 62h; (3) on (1), tolerant of 62e and 62f.
 - **Tolerant of:** [CLI 62b](../../../cli/v0.2.4/serve-reload-and-served-vs-disk.md), [CLI 62d](../../../cli/v0.2.4/serve-as-a-background-service.md), [CLI 62e](../../../cli/v0.2.4/connections-and-activity.md), [CLI 62f](../../../cli/v0.2.4/audit-log.md), [CLI 62g](../../../cli/v0.2.4/administering-local-and-marked-devices.md)
 - **Amends:** [7a](../../v0.2.4/app-connection-local-or-server.md)'s default that carves out `devices`; [ADR 0003](../../../../adrs/gui/parity.md) (the parity law goes below the top level for a split family)

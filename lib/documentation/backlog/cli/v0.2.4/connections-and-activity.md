@@ -4,12 +4,12 @@
 |---|---|
 | **Type** | ✨ Feature |
 | **Project** | CLI |
-| **Status** | 🔒 Blocked |
+| **Status** | 🟢 Ready |
 | **Fix version** | v0.2.4 |
 | **Component** | `serve` and the admin plane (`httpserver`): `serve activity`, `GET /v1/admin/activity`, `/v1/admin/events` |
 | **Labels** | `server-console` `admin-plane` `metadata-not-contents` |
 | **Epic** | Track 62 · the server console |
-| **Blocked by** | [62a](serve-status-and-runtime-record.md) |
+| **Blocked by** | — |
 | **Blocks** | — |
 | **Reporter** | The admin-mode and people spike (2026-11-14), and the user's calls from it |
 | **Created** | 2026-11-14 |
@@ -42,7 +42,7 @@ This item delivers **an activity table in the running server, keyed by credentia
   - its counts since the server started: requests by outcome, and per backend (the model used) requests, tokens and when it was last used;
   - the names of the tools it ran, counted.
 - `GET /v1/admin/activity` serves the table as one document.
-- `apogee serve activity [NAME] [--output-format text|json]` reads the same document from the running server over loopback, through [62a](serve-status-and-runtime-record.md)'s runtime record and the admin token.
+- `apogee serve activity [NAME] [--output-format text|json]` reads the same document from the running server over loopback, through [62a](../../../assistant/cli/MILESTONES.md#2026-12-05--serve-status-and-runtime-record-backlog-item-62a-what-the-running-server-is-doing-readable-over-pipes)'s runtime record and the admin token.
 - `GET /v1/admin/events` gains a `caller` on every event a request causes, and `agent.run.completed` gains the turn's `usage`.
 - The owner sees metadata, never contents. Nothing in the table, the document, the verb's output or an event can hold what was said.
 
@@ -126,7 +126,7 @@ Re-measured 2026-11-14: sources at HEAD (`4acf4a2b`), and a probe on the branch 
   - 59a's `last_seen` and views with no hash, and 59f's credential on every plane and the minter recorded on a session.
   - 59c's `queued` place in line, which already "never names another session, its device, its id or its content" ([`many-sessions-at-once.md`](../../../assistant/cli/MILESTONES.md#2026-11-29--many-sessions-at-once-backlog-item-59c-the-server-runs-many-sessions-at-once), Constraints: Secrets are unleakable, on what a `queued` status names). The table holds itself to the same discipline toward contents.
 - Siblings:
-  - [62a](serve-status-and-runtime-record.md): the runtime record and the loopback read; this item is gated on it.
+  - [62a](../../../assistant/cli/MILESTONES.md#2026-12-05--serve-status-and-runtime-record-backlog-item-62a-what-the-running-server-is-doing-readable-over-pipes): the runtime record and the loopback read; this item is gated on it.
   - [62b](serve-reload-and-served-vs-disk.md): reload. A reload keeps the table and its counts.
   - [62f](audit-log.md): the audit log, which shares `CallerView`.
   - [62g](administering-local-and-marked-devices.md): who may reach the admin plane, this route included.
@@ -221,7 +221,7 @@ No **[user]** call blocks this item.
 
 ## Links
 
-- **Blocked by:** [62a](serve-status-and-runtime-record.md) (59f shipped 2026-11-30, [Milestone AU](../../../assistant/cli/MILESTONES.md#2026-11-30--paired-apps-with-scopes-backlog-item-59f-an-app-pairs-like-a-device-and-is-held-to-the-scope-the-person-approves)) · **Blocks:** —
+- **Blocked by:** — (62a shipped 2026-12-05, [Milestone AX](../../../assistant/cli/MILESTONES.md#2026-12-05--serve-status-and-runtime-record-backlog-item-62a-what-the-running-server-is-doing-readable-over-pipes); 59f shipped 2026-11-30, [Milestone AU](../../../assistant/cli/MILESTONES.md#2026-11-30--paired-apps-with-scopes-backlog-item-59f-an-app-pairs-like-a-device-and-is-held-to-the-scope-the-person-approves)) · **Blocks:** —
 - **Read by:** darwin [10b](../../darwin/macos/v0.2.4/server-window.md), the server window's activity part (`serve activity --output-format json` over pipes); darwin [10a](../../darwin/macos/v0.2.4/design-the-server-window.md) designs it.
 - **Follow-on:** [63a](people-on-one-server.md) extends it with the person on each row; [63c](allowances-keys-and-usage.md) carries usage past a restart, with limits.
 - **Relates to:** [62b](serve-reload-and-served-vs-disk.md), [62f](audit-log.md) (shares `CallerView`), [62g](administering-local-and-marked-devices.md), [62h](local-admin-reads.md), [59b](../../../assistant/cli/MILESTONES.md#2026-11-29--machine-mode-over-the-network-backlog-item-59b-one-protocol-two-transports), [59c](../../../assistant/cli/MILESTONES.md#2026-11-29--many-sessions-at-once-backlog-item-59c-the-server-runs-many-sessions-at-once), [59d](../../../assistant/cli/MILESTONES.md#2026-11-30--reads-and-commands-over-the-network-backlog-item-59d-a-paired-device-runs-the-servers-own-commands), [59e](../../../assistant/cli/MILESTONES.md#2026-11-30--tasks-outlive-the-connection-backlog-item-59e-a-task-runs-on-the-server-whatever-becomes-of-the-connection); [ADR 0001](../../../adrs/cli/layer-enforcement.md), [ADR 0002](../../../adrs/cli/mode-parity.md), [ADR 0006](../../../adrs/cli/backwards-compatibility.md), [ADR 0007](../../../adrs/cli/tab-completion.md), [ADR 0008](../../../adrs/cli/module-map.md), [ADR 0010](../../../adrs/cli/the-shell-is-a-mode.md).

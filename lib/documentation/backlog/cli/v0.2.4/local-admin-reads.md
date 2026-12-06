@@ -198,7 +198,7 @@ No **[user]** call blocks this item.
 - **Blocked by:** — (59f, the registry, pairing and scopes this item extends, shipped 2026-11-30, [Milestone AU](../../../assistant/cli/MILESTONES.md#2026-11-30--paired-apps-with-scopes-backlog-item-59f-an-app-pairs-like-a-device-and-is-held-to-the-scope-the-person-approves)) · **Blocks:** [darwin 10b](../../darwin/macos/v0.2.4/server-window.md) — the server window, gated on this item
 - **Relates to:**
   - [59d](../../../assistant/cli/MILESTONES.md#2026-11-30--reads-and-commands-over-the-network-backlog-item-59d-a-paired-device-runs-the-servers-own-commands): the network door, which never mints a pairing code ([59d's record](../../../assistant/cli/MILESTONES.md#2026-11-30--reads-and-commands-over-the-network-backlog-item-59d-a-paired-device-runs-the-servers-own-commands) (Open questions, what the door refuses: `devices pair`, never minted over the network)).
-  - [62a](serve-status-and-runtime-record.md): whether a server is running to redeem a code.
+  - [62a](../../../assistant/cli/MILESTONES.md#2026-12-05--serve-status-and-runtime-record-backlog-item-62a-what-the-running-server-is-doing-readable-over-pipes): whether a server is running to redeem a code.
   - [62b](serve-reload-and-served-vs-disk.md): what the running server applies against what the file says.
   - [62e](connections-and-activity.md): connections and activity keyed by credential.
   - [62f](audit-log.md): the audit log, which records renames and cancels.

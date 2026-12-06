@@ -150,6 +150,7 @@ add_library(apogee_tests_data OBJECT
     data/secrets/store_test.cpp
     data/secrets/devices_test.cpp
     data/tls/identity_test.cpp
+    data/runtime/serve_record_test.cpp
     data/secrets/resolve_test.cpp
     data/contracts/assets_test.cpp
     data/embedstore/metadata_test.cpp
@@ -327,6 +328,7 @@ add_library(apogee_tests_presentation OBJECT
     presentation/cli/mcp_serve_test.cpp
     presentation/cli/acp_cmd_test.cpp
     presentation/cli/serve_cmd_test.cpp
+    presentation/cli/serve_status_test.cpp
     presentation/cli/host_mcp_servers_test.cpp
     presentation/acp/jsonrpc_test.cpp
     presentation/acp/server_test.cpp
@@ -433,6 +435,7 @@ add_library(apogee_tests_presentation OBJECT
     presentation/httpserver/serve_test.cpp
     presentation/httpserver/mux_test.cpp
     presentation/httpserver/admin_auth_test.cpp
+    presentation/httpserver/admin_status_test.cpp
     presentation/httpserver/admin_devices_test.cpp
     presentation/httpserver/app_scope_test.cpp
     presentation/httpserver/capabilities_route_test.cpp
@@ -1060,6 +1063,22 @@ if(UNIX)
             ${CMAKE_CURRENT_BINARY_DIR}/serve-tls-home
     )
     set_tests_properties(cli.serve_tls PROPERTIES TIMEOUT 120)
+
+    # `serve status` (62a) on the real binary, the admin-mode spike's probe as
+    # its fixture: a home that never served left byte-identical, a running
+    # serve's 0600 record and its live answer (pid, the start line's port, a
+    # served session counted), two servers listed, SIGTERM removing the
+    # record, kill -9 leaving it stale for check to warn of and --fix to
+    # remove, the next serve sweeping one, a TLS serve asked with its pin,
+    # chat and complete answering with config/servers absent and unreadable,
+    # and no admin token in any output or -v log. Skips (77) without curl or
+    # python3.
+    add_test(NAME cli.serve_status
+        COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sh/serve_status.sh"
+            $<TARGET_FILE:apogee>
+            ${CMAKE_CURRENT_BINARY_DIR}/serve-status-home
+    )
+    set_tests_properties(cli.serve_status PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
 
     # A paired app held to its scope (59f) on the real binary: `apps pair
     # --print-token` saying the scope and the token once, the app over

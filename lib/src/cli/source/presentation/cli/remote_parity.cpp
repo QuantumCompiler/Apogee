@@ -27,7 +27,7 @@ constexpr std::string_view kProtocol =
     "never a device";
 
 /// THE table (2026-11-30): every leaf of `apogee`, and the groups whose own
-/// callback runs (`acp`, `task recipes`). The defaults are the ticket's
+/// callback runs (`acp`, `task recipes`, and since 62a `serve`). The defaults are the ticket's
 /// (59d): a command runs as one; the verbs that run for minutes are jobs,
 /// streamed where they take `--output-format stream-json`; the training
 /// precedent's verbs are jobs through this door alone (the user's call,
@@ -35,6 +35,12 @@ constexpr std::string_view kProtocol =
 constexpr std::array kRows{
     // --- the ground under the server: refused --------------------------------
     RemoteRow{"serve", Refused, "it is the server -- a device talks to it, never starts another"},
+    // What the running server is doing (62a): this machine's own server,
+    // asked about itself over loopback -- administering from another machine
+    // is 62g's to open.
+    RemoteRow{"serve status", Refused,
+              "asks this machine's own server about itself over loopback -- a device reads a "
+              "server's state through the routes it is granted, never this verb"},
     RemoteRow{"reset", Refused,
               "deletes the data directory the running server stands on -- run it at the "
               "server's prompt, with the server stopped"},
@@ -422,6 +428,11 @@ std::vector<std::string> remote_law_violations(const CLI::App& root,
         for (const std::string& leaf : leaves) {
             const std::vector<std::string> leaf_words = line_tokens(leaf).words;
             if (!begins(words, leaf_words)) {
+                continue;
+            }
+            // An exact refusal is the command itself, never a verb under it
+            // (62a): that verb's own row decides.
+            if (refusal.exact && leaf_words.size() > words.size()) {
                 continue;
             }
             const httpserver::DoorVerdict verdict = remote_door(leaf_words, rows);

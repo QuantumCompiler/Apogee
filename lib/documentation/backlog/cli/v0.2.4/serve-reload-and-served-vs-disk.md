@@ -4,12 +4,12 @@
 |---|---|
 | **Type** | ✨ Feature |
 | **Project** | CLI |
-| **Status** | 🔒 Blocked |
+| **Status** | 🟢 Ready |
 | **Fix version** | v0.2.4 |
 | **Component** | `serve` (reload, the admin plane's served-against-disk reads, the config verbs' notice) |
 | **Labels** | `serve` `admin-plane` `config` `live-reload` |
 | **Epic** | Track 62 · the server console |
-| **Blocked by** | [62a](serve-status-and-runtime-record.md) |
+| **Blocked by** | — |
 | **Blocks** | — |
 | **Reporter** | The admin-mode and people spike (2026-11-14; its `cli-admin-surface` probe, wall A1), with the user's calls |
 | **Created** | 2026-11-14 |
@@ -34,7 +34,7 @@ The user's call, 2026-11-14: the Mac that serves gets an "Apogee Server" window 
 
 This item delivers **reload**. A running `serve` rebuilds what it serves from the file: the served backends and role pointers, the permission checker, the allowed hosts, the tool registry and the MCP servers. The swap is all or nothing, so a config that would not start the server is refused and the old set keeps serving. Each reload reports, field by field, what it applied and what still needs a restart, and why. There are three triggers:
 
-- A config change made by any `apogee` process applies on the spot. At the end of the command that wrote it, the CLI finds the running server through [62a](serve-status-and-runtime-record.md)'s runtime record and reloads it, and an admin-plane write reloads its own server in-process.
+- A config change made by any `apogee` process applies on the spot. At the end of the command that wrote it, the CLI finds the running server through [62a](../../../assistant/cli/MILESTONES.md#2026-12-05--serve-status-and-runtime-record-backlog-item-62a-what-the-running-server-is-doing-readable-over-pipes)'s runtime record and reloads it, and an admin-plane write reloads its own server in-process.
 - `apogee serve reload [--output-format json]` (and `POST /v1/admin/reload`) applies a hand edit.
 - SIGHUP reloads a serve that has no terminal.
 
@@ -140,7 +140,7 @@ All hermetic: a temp `APOGEE_HOME`, the mock backend, handlers driven through `M
 | What triggers a reload: the write, or a file watcher? | `[default]` | **The trigger is the write, not a file watcher.** The command that wrote the config reloads the server once, at its end. A hand edit is applied by `serve reload` or SIGHUP. Serve does not watch the file: an editor's half-saved file would be applied or refused at random, and a multi-step command would be applied piece by piece. |
 | When does SIGHUP reload? | `[default]` | **SIGHUP reloads only a serve whose stderr is not a terminal**: a background service, `nohup`, or a redirected log. On a terminal it keeps today's stop, because a hangup there means the terminal closed, and a reload would leave an orphan holding the port. Windows has no SIGHUP, and the verb and route are its trigger. |
 | How does the CLI reach its server? | `[default]` | 62a's record gives the pid, the address and the config it serves. The verb posts to `POST /v1/admin/reload` on loopback with the admin token, with a 2-second connect bound and a 30-second reload bound. Where the bind does not answer on loopback (a single non-loopback address), POSIX falls back to SIGHUP and reads `last_reload` from the record. Otherwise it says the server could not be reached and names a restart. |
-| Whose are the record's shape and the loopback client? | `(consumed decision)` | [62a](serve-status-and-runtime-record.md)'s. |
+| Whose are the record's shape and the loopback client? | `(consumed decision)` | [62a](../../../assistant/cli/MILESTONES.md#2026-12-05--serve-status-and-runtime-record-backlog-item-62a-what-the-running-server-is-doing-readable-over-pipes)'s. |
 | What is the reload document? | `[default]` | `{reloaded: bool, trigger, applied: [{field, from, to}], needs_restart: [{field, served, on_disk, why}], held_by_flag: [{field, flag}], refused: null \| {why}}`, values redacted where they hold a secret. `serve reload` prints it as text: one line per field, then "nothing else differs" or the restart line. `--output-format json` prints the document byte for byte as the route returns it. |
 | What is the drift read? | `[default]` | `GET /v1/admin/served` and `serve status`'s additive `served` and `drift` members. `served` holds the backends with their models and kinds, the default and the model roles, the permission levels, the allowed hosts, the MCP servers with their connect state, the tools count and the flags. `drift` is the same per-field list as the reload document's `needs_restart` plus any field the file changed since the last reload. Each admin read keeps reporting the file, its document unchanged, and gains a `drift` array for its own fields. |
 | What happens when reloads overlap? | `[default]` | **Reloads are serialized and coalesced.** A reload requested while one runs waits, then reloads once from the file as it is then. |
@@ -166,7 +166,7 @@ All hermetic: a temp `APOGEE_HOME`, the mock backend, handlers driven through `M
 | 2026-11-14 | The SPEC amendments are already written (CLI SPEC Core surfaces 4, *Revised again 2026-11-14*; GUI SPEC Core surfaces 3). | — |
 | 2026-11-14 | Remote use stays an add-on: the CLI alone and the Mac app over pipes stay complete and need no server. | the user |
 | 2026-11-14 | **Live changes are applied on the spot, and what still needs a restart is said** (the user took the default offered by the spike's question). So a config change reaches a running server without a separate step, from the CLI, the shell, the machine mode or the admin plane. `serve reload` stays for hand edits and scripts. A refused or unreachable reload is said, never silent. | the user |
-| 2026-11-14 | Second in track 62, gated on [62a](serve-status-and-runtime-record.md). Every trigger finds the server through 62a's runtime record, and the drift is reported inside 62a's `serve status` document. It sits ahead of the server window (darwin 10b) because an admin screen over today's reads would show policy the server is not applying, with nothing saying so. | the spec |
+| 2026-11-14 | Second in track 62, gated on [62a](../../../assistant/cli/MILESTONES.md#2026-12-05--serve-status-and-runtime-record-backlog-item-62a-what-the-running-server-is-doing-readable-over-pipes). Every trigger finds the server through 62a's runtime record, and the drift is reported inside 62a's `serve status` document. It sits ahead of the server window (darwin 10b) because an admin screen over today's reads would show policy the server is not applying, with nothing saying so. | the spec |
 | 2026-11-14 | This revises three recorded behaviors under ADR 0006, each as a dated revision in http-api.md and a release-notes line: "The server does not hot-reload" (http-api.md:327), the meaning of `restart_required`, and SIGHUP for a serve with no terminal. | the spec |
 | 2026-11-18 | Moved here from v0.2.6, when the releases were merged; the id is unchanged. Earmarked for v0.2.4 (track 62); gated on 62a. | the user |
 
@@ -184,7 +184,7 @@ All hermetic: a temp `APOGEE_HOME`, the mock backend, handlers driven through `M
 
 ## Links
 
-- **Blocked by:** [62a](serve-status-and-runtime-record.md), the runtime record and `serve status`, which this item is gated on, reports into and finds the server through · **Blocks:** —
+- **Blocked by:** — ([62a](../../../assistant/cli/MILESTONES.md#2026-12-05--serve-status-and-runtime-record-backlog-item-62a-what-the-running-server-is-doing-readable-over-pipes), the runtime record and `serve status`, which this item reports into and finds the server through, shipped 2026-12-05, Milestone AX) · **Blocks:** —
 - **Relates to (siblings):**
   - [62c](serve-section-in-config.md), the `serve:` config section, whose fields this item's classification takes in.
   - [62d](serve-as-a-background-service.md), the background service, whose restart verb is where "needs a restart" leads.

@@ -101,9 +101,11 @@ TEST_CASE("the route table is the documented one", "[httpserver][mux]") {
     // first route, and the device slice of the control plane; since 59b the
     // machine mode's WebSocket and its listing; since 59d the command door's
     // seven; since 59f the app slice's three; since 59g the capability
-    // document's one; since 65c a pipeline's event log.
+    // document's one; since 65c a pipeline's event log; since 62a the
+    // running server's status.
     CHECK(public_rows == 20);
-    CHECK(admin_rows == 95);
+    CHECK(admin_rows == 96);
+    CHECK(has("GET", "/v1/admin/status"));
     CHECK(has("GET", "/v1/admin/training/pipelines/{id}/events"));
     CHECK(has("GET", "/v1/admin/apps"));
     CHECK(has("POST", "/v1/admin/apps/scope"));

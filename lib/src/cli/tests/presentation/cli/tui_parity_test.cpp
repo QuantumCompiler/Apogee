@@ -179,3 +179,26 @@ TEST_CASE("every view names its door; a door missing, unsaid or misplaced is nam
     REQUIRE(found.size() == 1);
     CHECK(found.front() == "'serve' names a door, and is no view");
 }
+
+TEST_CASE("bare serve is refused on the exec line, and serve status runs there",
+          "[cli][tui][parity][62a]") {
+    using apogee::commands::exec_refusal;
+    const std::string bare = exec_refusal({"serve"});
+    CHECK(bare.starts_with("refused: 'serve' -- a daemon the shell would orphan"));
+    // Every way of starting one is still refused: flags, and a word that is
+    // no verb of serve's.
+    CHECK(exec_refusal({"serve", "--port", "0"}).starts_with("refused: 'serve'"));
+    CHECK(exec_refusal({"serve", "-v", "status"}).starts_with("refused: 'serve'"));
+    CHECK(exec_refusal({"serve", "nonsense"}).starts_with("refused: 'serve'"));
+    CHECK(exec_refusal({"--config", "x.json", "serve"}).starts_with("refused: 'serve'"));
+    // Its status is a read: it runs.
+    CHECK(exec_refusal({"serve", "status"}).empty());
+    CHECK(exec_refusal({"serve", "status", "--output-format", "json"}).empty());
+    CHECK(exec_refusal({"--config", "x.json", "serve", "status"}).empty());
+    // A prefix refusal is unchanged: a verb under acp is refused with it.
+    CHECK_FALSE(exec_refusal({"acp", "registration"}).empty());
+    const auto serve = std::ranges::find(apogee::commands::shell_refusals(), "serve",
+                                         &apogee::commands::ShellRefusal::words);
+    REQUIRE(serve != apogee::commands::shell_refusals().end());
+    CHECK(serve->exact);
+}

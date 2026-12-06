@@ -298,5 +298,13 @@ apogee_add_module(tls
 target_link_libraries(apogee_data_tls PRIVATE MbedTLS::mbedtls MbedTLS::mbedx509
                       MbedTLS::mbedcrypto)
 
+# The runtime record (62a): one private file per running serve, beside the
+# config, read by `serve status` and `check`. Linked by `cli` alone.
+apogee_add_module(runtime
+    runtime/serve_record.h
+    runtime/serve_record.cpp
+)
+target_link_libraries(apogee_data_runtime PRIVATE nlohmann_json::nlohmann_json)
+
 apogee_add_layer()
 

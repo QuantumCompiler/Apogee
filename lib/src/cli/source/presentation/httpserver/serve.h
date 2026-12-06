@@ -10,6 +10,7 @@
 #include "httpserver/handler.h"
 #include "httpserver/http_types.h"
 #include "httpserver/mux.h"
+#include "httpserver/serve_counters.h"
 
 /// The listener, and the bind policy in front of it.
 ///
@@ -70,6 +71,10 @@ struct ServeOptions {
     std::function<void(std::string_view scheme, const std::string& host, int port)> on_listening;
     /// One line per request, when set.
     std::function<void(std::string_view line)> on_log;
+    /// Set, the listener counts into it (62a): a connection from its accept
+    /// to its close, a request while its handler or its streamed body runs.
+    /// Non-owning; it outlives the run.
+    ServeCounters* counters = nullptr;
 };
 
 /// Serves until SIGINT/SIGTERM or `stop_serving()`.

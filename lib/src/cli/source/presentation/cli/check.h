@@ -18,6 +18,7 @@
 #include "operations/suites.h"
 #include "platform/child_process.h"
 #include "platform/xcode.h"
+#include "runtime/serve_record.h"
 #include "views/status_line.h"
 
 /// `apogee check` — the install doctor.
@@ -156,6 +157,11 @@ struct CheckInputs {
     /// vendor CLI is on PATH and its evidence files exist -- never a read,
     /// never a spawn. Null is this machine's; a test hands its own.
     const backends::ExistenceView* provider_view = nullptr;
+
+    /// Whether a running server's pid runs (62a): the Server rows read the
+    /// runtime records and this alone -- never a socket. Null is
+    /// `platform::process_running`; a test names the dead.
+    runtime::ProcessProbe server_running{};
 };
 
 /// Runs every check and returns the report. Pure with respect to the machine

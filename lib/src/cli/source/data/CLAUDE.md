@@ -2,7 +2,7 @@
 
 **Position.** Second of the four ([ADR 0001](../../../../documentation/adrs/cli/layer-enforcement.md)): how state and the outside world are reached -- the contracts every implementor reads, the wire, the stores, the backends.
 
-**Modules:** `contracts`, `transport`, `modelstore`, `logger`, `secrets`, `embedstore`, `backends`, `tls` -- one static library each, `apogee_data_<module>`, linked as its row in [`cmake/modules.cmake`](../../cmake/modules.cmake) says ([ADR 0008](../../../../documentation/adrs/cli/module-map.md)).
+**Modules:** `contracts`, `transport`, `modelstore`, `logger`, `secrets`, `embedstore`, `backends`, `tls`, `runtime` -- one static library each, `apogee_data_<module>`, linked as its row in [`cmake/modules.cmake`](../../cmake/modules.cmake) says ([ADR 0008](../../../../documentation/adrs/cli/module-map.md)).
 
 **May include:** this layer and Infrastructure.
 

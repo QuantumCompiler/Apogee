@@ -242,6 +242,81 @@ void mount_machine(httplib::Server& server, Mux& mux) {
     server.set_websocket_max_missed_pongs(kMaxMissedPongs);
 }
 
+/// httplib's own pool, counting (62a): the listener enqueues one task per
+/// accepted socket, which processes and closes it -- so a connection is open
+/// from its enqueue to its task's end, one still waiting for a thread
+/// included.
+class CountingTaskQueue final : public httplib::TaskQueue {
+public:
+    explicit CountingTaskQueue(ServeCounters& counters)
+        : counters_{counters},
+          pool_{CPPHTTPLIB_THREAD_POOL_COUNT, CPPHTTPLIB_THREAD_POOL_MAX_COUNT} {}
+
+    bool enqueue(std::function<void()> fn) override {
+        counters_.open_connections.fetch_add(1);
+        const bool queued = pool_.enqueue([this, task = std::move(fn)]() {
+            const Closed closed{counters_};
+            task();
+        });
+        if (!queued) {
+            counters_.open_connections.fetch_sub(1);
+        }
+        return queued;
+    }
+
+    void shutdown() override {
+        pool_.shutdown();
+    }
+
+    void on_idle() override {
+        pool_.on_idle();
+    }
+
+private:
+    /// The connection closes however its task ends.
+    struct Closed {
+        explicit Closed(ServeCounters& counters) : counters{counters} {}
+
+        ~Closed() {
+            counters.open_connections.fetch_sub(1);
+        }
+
+        Closed(const Closed&) = delete;
+        Closed& operator=(const Closed&) = delete;
+        Closed(Closed&&) = delete;
+        Closed& operator=(Closed&&) = delete;
+        ServeCounters& counters;
+    };
+
+    ServeCounters& counters_;
+    httplib::ThreadPool pool_;
+};
+
+/// One request in flight, from its handler's start to its response's end --
+/// a streamed body's last byte included.
+class InFlight {
+public:
+    explicit InFlight(ServeCounters* counters) : counters_{counters} {
+        if (counters_ != nullptr) {
+            counters_->in_flight.fetch_add(1);
+        }
+    }
+
+    ~InFlight() {
+        if (counters_ != nullptr) {
+            counters_->in_flight.fetch_sub(1);
+        }
+    }
+
+    InFlight(const InFlight&) = delete;
+    InFlight& operator=(const InFlight&) = delete;
+    InFlight(InFlight&&) = delete;
+    InFlight& operator=(InFlight&&) = delete;
+
+private:
+    ServeCounters* counters_;
+};
+
 }  // namespace
 
 std::string bind_refusal(const BindOptions& bind) {
@@ -323,8 +398,24 @@ void run_server(Mux& mux, Handler& handler, const ServeOptions& options) {
 
     // Every method routes through the mux, which answers 404 and 405 itself
     // in the error shape a client library understands.
-    const auto dispatch = [&mux](const httplib::Request& request, httplib::Response& response) {
-        apply(mux.dispatch(translate(request)), response);
+    ServeCounters* counters = options.counters;
+    if (counters != nullptr) {
+        server.new_task_queue = [counters]() -> httplib::TaskQueue* {
+            // httplib owns and deletes what this returns (its listen loop
+            // holds it in a unique_ptr).
+            return std::make_unique<CountingTaskQueue>(*counters).release();
+        };
+    }
+    const auto dispatch = [&mux, counters](const httplib::Request& request,
+                                           httplib::Response& response) {
+        auto in_flight = std::make_shared<InFlight>(counters);
+        HttpResponse out = mux.dispatch(translate(request));
+        if (out.streamed()) {
+            // Held by the stream, so it counts until the body's last byte.
+            out.stream = [held = std::move(in_flight),
+                          stream = std::move(out.stream)](const WriteFn& write) { stream(write); };
+        }
+        apply(std::move(out), response);
     };
     if (mux.machine_sessions() != nullptr && mux.harness_mounted()) {
         mount_machine(server, mux);

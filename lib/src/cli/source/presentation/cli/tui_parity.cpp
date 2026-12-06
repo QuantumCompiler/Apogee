@@ -112,7 +112,9 @@ constexpr std::array kSurfaces{
                  "(57i), its progress a protocol the parent reads -- the Models view's command "
                  "is models quantize"},
     // --- carved out: no surface, refused by the exec line ----------------------
-    ShellSurface{"serve", CarvedOut, "a server deployment's daemon"},
+    ShellSurface{"serve", CarvedOut,
+                 "a server deployment's daemon -- serve status, a read of a running server, "
+                 "runs on the exec line (62a)"},
     // `acp` (56a) is the agent an ACP host runs over its own stdio; its
     // registration (56d) is the fields pasted into that host, refused with it.
     ShellSurface{"acp", CarvedOut,
@@ -159,9 +161,12 @@ constexpr std::array kRefusals{
     ShellRefusal{"apps pair",
                  "mints a live pairing code or an app's token, said once at the server's own "
                  "prompt -- run it there, with the shell closed"},
+    // Bare `serve` alone (62a): `serve status` asks a running server and
+    // ends, as any read does, so the exec line runs it.
     ShellRefusal{"serve",
                  "a daemon the shell would orphan when it closes -- run it at a prompt, or "
-                 "under a service manager"},
+                 "under a service manager",
+                 /*exact=*/true},
     // An agent host's own stdio protocol (56a): the exec line refuses by
     // word prefix, so a verb added under it is refused with it -- `acp
     // registration` (56d) among them: its fields are pasted into Xcode, never

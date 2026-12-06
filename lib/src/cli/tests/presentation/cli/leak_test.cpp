@@ -4,6 +4,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <random>
@@ -21,6 +22,7 @@
 #include "cli/devices_cmd.h"
 #include "cli/models.h"
 #include "cli/remote_parity.h"
+#include "cli/serve_status.h"
 #include "cli/tui_agents.h"
 #include "cli/tui_doctor.h"
 #include "cli/tui_knowledge.h"
@@ -36,6 +38,8 @@
 #include "embedstore/store.h"
 #include "events/bus.h"
 #include "harness/harness.h"
+#include "httpserver/admin.h"
+#include "httpserver/admin_auth.h"
 #include "httpserver/admin_auth_routes.h"
 #include "httpserver/admin_config.h"
 #include "httpserver/admin_devices.h"
@@ -51,6 +55,7 @@
 #include "operations/capabilities.h"
 #include "operations/collections.h"
 #include "operations/read_views.h"
+#include "runtime/serve_record.h"
 #include "scope/scope.h"
 #include "secrets/devices.h"
 #include "secrets/resolve.h"
@@ -58,6 +63,7 @@
 #include "support/cli_home.h"
 #include "support/env_guard.h"
 #include "support/fake_child.h"
+#include "support/fake_transport.h"
 #include "tasks/ledger.h"
 #include "tls/identity.h"
 #include "tui/progress.h"
@@ -1051,4 +1057,73 @@ TEST_CASE("an app's own tools reach no log line or event, and no stored key reac
         CHECK(logs.find(probe) == std::string::npos);
         CHECK(bus.find(probe) == std::string::npos);
     }
+}
+
+TEST_CASE("the admin token reaches no runtime record, serve status or status route (62a)",
+          "[leak][serve][62a]") {
+    // A distinctive token in the file serve reads, then every surface 62a
+    // adds searched for it: the record on disk, serve status's document and
+    // text, and GET /v1/admin/status's body. It is sent once, in the
+    // Authorization header of the loopback query, and nowhere else.
+    constexpr std::string_view kTokenProbe = "ADMINPROBE-62a-0f1e2d3c4b5a6978";
+    const apogee::testing::TempDir home{"leak-62a-" + std::to_string(std::random_device{}())};
+    const std::filesystem::path config = home.path() / "config" / "config.json";
+    std::filesystem::create_directories(config.parent_path());
+    std::ofstream{apogee::httpserver::admin_token_path(config)} << kTokenProbe << "\n";
+
+    apogee::runtime::ServeRecord record;
+    record.pid = 4100;
+    record.instance = "inst-leak";
+    record.started = "2026-12-05T10:00:00Z";
+    record.address.url = "http://127.0.0.1:50100";
+    record.address.port = 50100;
+    record.admin.url = record.address.url + "/v1/admin";
+    record.admin.token_file = apogee::httpserver::admin_token_path(config).string();
+    record.config = config.string();
+    const std::filesystem::path file = apogee::runtime::write_record(config, record);
+    std::ifstream in{file};
+    const std::string on_disk{std::istreambuf_iterator<char>{in}, {}};
+    CHECK(on_disk.find(kFragment) == std::string::npos);
+    CHECK(on_disk.find("ADMINPROBE") == std::string::npos);
+
+    // The route, through the mux, with the token.
+    apogee::harness::Harness harness{apogee::harness::parse_config(
+        "models:\n  default: mock\nbackends:\n  mock:\n    type: mock\n", "test")};
+    apogee::httpserver::HandlerOptions options;
+    options.served = {"mock"};
+    options.default_backend = "mock";
+    apogee::httpserver::Handler handler{harness, options, nullptr};
+    apogee::events::Bus bus;
+    apogee::httpserver::JobRegistry jobs{bus};
+    apogee::httpserver::AdminOptions admin_options;
+    admin_options.config_path = config;
+    admin_options.server.instance = "inst-leak";
+    apogee::httpserver::AdminHandler admin{std::move(admin_options), jobs, bus};
+    const apogee::httpserver::Mux mux{handler, admin, std::string{kTokenProbe}};
+    apogee::httpserver::HttpRequest request;
+    request.method = "GET";
+    request.path = "/v1/admin/status";
+    request.headers["authorization"] = "Bearer " + std::string{kTokenProbe};
+    const apogee::httpserver::HttpResponse route = mux.dispatch(request);
+    REQUIRE(route.status == 200);
+    CHECK(route.body.find("ADMINPROBE") == std::string::npos);
+
+    // serve status, the route's body as its live answer.
+    apogee::testing::FakeTransport transport{{{.body = route.body}}};
+    const nlohmann::json document =
+        apogee::commands::serve_status_document(apogee::commands::ServeStatusProbe{
+            .config_path = config, .transport = &transport, .running = [](long pid) {
+                return pid == 4100;
+            }});
+    REQUIRE(document.at("servers").at(0).at("state") == "running");
+    CHECK(document.dump().find("ADMINPROBE") == std::string::npos);
+    CHECK(apogee::commands::render_serve_status(document, config).find("ADMINPROBE") ==
+          std::string::npos);
+    // Sent once, in the header, and in nothing else of the request.
+    REQUIRE(transport.attempts() == 1);
+    const apogee::backends::HttpRequest& sent = transport.requests().front();
+    CHECK(sent.url.find("ADMINPROBE") == std::string::npos);
+    CHECK(sent.body.empty());
+    REQUIRE(sent.headers.size() == 1);
+    CHECK(sent.headers.front().value == "Bearer " + std::string{kTokenProbe});
 }

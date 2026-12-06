@@ -29,7 +29,7 @@ constexpr std::string_view kAdminPrefix = "/v1/admin";
 /// `documentation/reference/cli/http-api.md`, and each documented route to be
 /// here -- so the reference a client author trusts cannot drift from the
 /// routes that exist. Admin rows are only reachable through the gate.
-constexpr std::array<Route, 103> kRoutes{{
+constexpr std::array<Route, 104> kRoutes{{
     {"POST", "/v1/chat/completions", false,
      +[](Handler& h, AdminHandler*, const HttpRequest& r, const std::string&) {
          return h.chat_completions(r);
@@ -432,6 +432,11 @@ constexpr std::array<Route, 103> kRoutes{{
     {"GET", "/v1/admin/events", true,
      +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
          return a->events_stream(r);
+     }},
+    // What the running server is doing (62a): counts and states, no path.
+    {"GET", "/v1/admin/status", true,
+     +[](Handler& h, AdminHandler* a, const HttpRequest&, const std::string&) {
+         return admin_status(a->options().server, h, a->jobs());
      }},
     {"GET", "/v1/admin/jobs", true,
      +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {

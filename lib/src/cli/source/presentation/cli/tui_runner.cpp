@@ -1,5 +1,6 @@
 #include "cli/tui_runner.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <exception>
 #include <utility>
@@ -42,6 +43,20 @@ namespace {
     return tree;
 }
 
+/// Whether `verb` names a subcommand of the command `words` name in the
+/// live tree.
+[[nodiscard]] bool verb_under(const std::vector<std::string>& words, const std::string& verb) {
+    const CommandSpec* at = &command_tree();
+    for (const std::string& word : words) {
+        const auto next = std::ranges::find(at->subcommands, word, &CommandSpec::name);
+        if (next == at->subcommands.end()) {
+            return false;
+        }
+        at = &*next;
+    }
+    return std::ranges::find(at->subcommands, verb, &CommandSpec::name) != at->subcommands.end();
+}
+
 }  // namespace
 
 std::string exec_refusal(const std::vector<std::string>& words) {
@@ -54,6 +69,12 @@ std::string exec_refusal(const std::vector<std::string>& words) {
         bool matches = true;
         for (std::size_t i = 0; i < refused.size() && matches; ++i) {
             matches = words.at(verb + i) == refused.at(i);
+        }
+        // An exact refusal is the command itself (62a): a verb under it, the
+        // word right after, runs.
+        if (matches && refusal.exact && verb + refused.size() < words.size() &&
+            verb_under(refused, words.at(verb + refused.size()))) {
+            matches = false;
         }
         if (matches) {
             return "refused: '" + std::string{refusal.words} + "' -- " +

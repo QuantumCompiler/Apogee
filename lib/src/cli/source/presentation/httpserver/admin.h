@@ -16,6 +16,7 @@
 #include "httpserver/admin_graph_navigate.h"
 #include "httpserver/admin_graphs.h"
 #include "httpserver/admin_knowledge.h"
+#include "httpserver/admin_status.h"
 #include "httpserver/admin_suites.h"
 #include "httpserver/admin_symphonies.h"
 #include "httpserver/admin_tasks.h"
@@ -55,6 +56,9 @@ struct AdminOptions {
     /// against beyond the config (59f). `serve` hands down the CLI's.
     std::function<bool(std::string_view)> is_command{};
     std::function<bool(std::string_view)> recipe_exists{};
+    /// Who this server is and its listener's counters (62a): what
+    /// `GET /v1/admin/status` answers.
+    ServerFacts server{};
 };
 
 class AdminHandler {

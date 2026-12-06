@@ -23,6 +23,7 @@ using apogee::httpserver::constant_time_equal;
 using apogee::httpserver::generate_admin_token;
 using apogee::httpserver::HttpRequest;
 using apogee::httpserver::load_or_create_admin_token;
+using apogee::httpserver::read_admin_token;
 using apogee::httpserver::unauthorized_response;
 
 HttpRequest with_authorization(std::string value) {
@@ -140,4 +141,20 @@ TEST_CASE("the token's temporary file is never readable beyond its owner, not ev
         std::filesystem::status(admin_token_path(config)).permissions() &
         std::filesystem::perms::mask;
     CHECK(mode == (std::filesystem::perms::owner_read | std::filesystem::perms::owner_write));
+}
+
+TEST_CASE("the read-only token load creates nothing, and reads what is there",
+          "[httpserver][auth][62a]") {
+    const apogee::testing::TempDir home{"admin-token-read-" +
+                                        std::to_string(std::random_device{}())};
+    const std::filesystem::path config = home.path() / "config" / "config.json";
+    CHECK_FALSE(read_admin_token(config).has_value());
+    CHECK_FALSE(std::filesystem::exists(admin_token_path(config)));
+    CHECK_FALSE(std::filesystem::exists(config.parent_path()));
+    const std::string token = load_or_create_admin_token(config);
+    CHECK(read_admin_token(config) == token);
+    // An empty file is no token, and is left as it is.
+    std::ofstream{admin_token_path(config), std::ios::trunc} << "\n";
+    CHECK_FALSE(read_admin_token(config).has_value());
+    CHECK(std::filesystem::file_size(admin_token_path(config)) == 1);
 }

@@ -6,10 +6,10 @@ The work queue, seen one release at a time. This page is the **overview**: what 
 
 The branch is `v0.2.4`; the last published release is [v0.2.3](https://github.com/QuantumCompiler/Apogee/releases/tag/v0.2.3), released 2026-12-05.
 
-**Being built now:** nothing.
+**Being built now:** nothing. No item in any queue is marked in progress (🚧).
 
-**Still to build: 31 items.**
-- **The CLI:** 17. Track 60, one tool definition and device tools (60d–60e); track 62, the server console (62a–62h); and track 63, people and access (63a–63g).
+**Still to build: 30 items.**
+- **The CLI:** 16. Track 60, one tool definition and device tools (60d–60e); track 62, the server console (62b–62h); and track 63, people and access (63a–63g).
 - **The Apple apps:** 8. Track 7, the Mac as a client (7a–7e), and track 10, the server window and its People place (10a–10c, macOS).
 - **The mod:** 5. Track 3, Apogee in the browser (3a–3e).
 - **The design:** 1. Track 2, the browser UI's screens (2a).
@@ -18,7 +18,7 @@ Outside the release, no maintenance item is waiting in any queue.
 
 **No decision of yours blocks an item.**
 
-**Can start today** (nothing gates them): CLI 62a, 62c, 62f, 62g, 62h and 63a; the Apple apps' 7a and 10a; the mod's 3a; and the design's 2a. The writer half of CLI [63g](cli/v0.2.4/private-at-every-writer.md) may start today too: its gate, CLI 63b, holds only its training half.
+**Can start today** (nothing gates them): CLI 62b, 62c, 62e, 62f, 62g, 62h and 63a; the Apple apps' 7a and 10a; the mod's 3a; and the design's 2a. The writer half of CLI [63g](cli/v0.2.4/private-at-every-writer.md) may start today too: its gate, CLI 63b, holds only its training half.
 
 ### The build order
 
@@ -26,8 +26,9 @@ Every item planned for this release, across every product, in the order the work
 
 | Step | Product | # | Item | Status | Waits on |
 |---|---|---|---|---|---|
-| 1 | CLI | 62a | [serve status: what the running server is doing, readable over pipes](cli/v0.2.4/serve-status-and-runtime-record.md) | 🟢 | — |
+| 1 | CLI | 62b | [Reload a running server, and show what it serves against what is on disk](cli/v0.2.4/serve-reload-and-served-vs-disk.md) | 🟢 | — |
 | 1 | CLI | 62c | [How the server connects, kept in the config](cli/v0.2.4/serve-section-in-config.md) | 🟢 | — |
+| 1 | CLI | 62e | [Connections and activity per credential](cli/v0.2.4/connections-and-activity.md) | 🟢 | — |
 | 1 | CLI | 62f | [The audit log: who changed, approved or used what](cli/v0.2.4/audit-log.md) | 🟢 | — |
 | 1 | CLI | 62g | [Administering is local, plus the devices you mark](cli/v0.2.4/administering-local-and-marked-devices.md) | 🟢 | — |
 | 1 | CLI | 62h | [What a local admin screen reads](cli/v0.2.4/local-admin-reads.md) | 🟢 | — |
@@ -36,9 +37,7 @@ Every item planned for this release, across every product, in the order the work
 | 1 | Apple apps | 10a | [Design the server window](darwin/macos/v0.2.4/design-the-server-window.md) | 🟢 | — |
 | 1 | Mod | 3a | [The web server](mod/v0.2.4/web-server.md) | 🟢 | — |
 | 1 | Design | 2a | [The browser UI's screens](design/v0.2.4/browser-ui-screens.md) | 🟢 | — |
-| 2 | CLI | 62b | [Reload a running server, and show what it serves against what is on disk](cli/v0.2.4/serve-reload-and-served-vs-disk.md) | 🔒 | CLI 62a |
-| 2 | CLI | 62d | [The server as a background service on the Mac](cli/v0.2.4/serve-as-a-background-service.md) | 🔒 | CLI 62a, CLI 62c |
-| 2 | CLI | 62e | [Connections and activity per credential](cli/v0.2.4/connections-and-activity.md) | 🔒 | CLI 62a |
+| 2 | CLI | 62d | [The server as a background service on the Mac](cli/v0.2.4/serve-as-a-background-service.md) | 🔒 | CLI 62c |
 | 2 | CLI | 63b | [Sessions, attachments, recall and the task ledger carry their person](cli/v0.2.4/sessions-and-tasks-have-a-person.md) | 🔒 | CLI 63a |
 | 2 | CLI | 63c | [What each person may use: allowances, whose keys pay, and usage](cli/v0.2.4/allowances-keys-and-usage.md) | 🔒 | CLI 63a |
 | 2 | CLI | 63d | [Consent goes to the session's person](cli/v0.2.4/consent-goes-to-its-person.md) | 🔒 | CLI 63a |
@@ -46,7 +45,7 @@ Every item planned for this release, across every product, in the order the work
 | 2 | Apple apps | 7b | [The Mac offers its own files and shell to a server session](darwin/macos/v0.2.4/mac-offers-its-files-and-shell.md) | 🔒 | Apple apps 7a |
 | 2 | Apple apps | 7c | [Every place works against a server](darwin/v0.2.4/every-place-against-a-server.md) | 🔒 | Apple apps 7a |
 | 2 | Apple apps | 7d | [ApogeeKit: the client core as a Swift package](darwin/v0.2.4/apogeekit-swift-package.md) | 🔒 | Apple apps 7a |
-| 2 | Apple apps | 10b | [The server window: administering this Mac's server](darwin/macos/v0.2.4/server-window.md) | 🔒 | Apple apps 10a, CLI 62a, CLI 62c, CLI 62h |
+| 2 | Apple apps | 10b | [The server window: administering this Mac's server](darwin/macos/v0.2.4/server-window.md) | 🔒 | Apple apps 10a, CLI 62c, CLI 62h |
 | 2 | Mod | 3b | [The browser UI at parity](mod/v0.2.4/web-ui-at-parity.md) | 🔒 | Mod 3a, Design 2a |
 | 2 | Mod | 3d | [The mod launches it](mod/v0.2.4/web-launched-from-the-mod.md) | 🔒 | Mod 3a |
 | 3 | CLI | 60d | [Building an app on Apogee: the guide and the compatibility promise](cli/v0.2.4/building-an-app-on-apogee.md) | 🔒 | Apple apps 7d |
@@ -62,7 +61,7 @@ Maintenance items are outside this order: they belong to no release (see [Any ti
 
 ### The CLI ([queue](cli/README.md#v024))
 
-**Track 60, one tool definition and device tools:** one description of every tool that every door speaks shipped as 60a (2026-12-05), a connected desktop's own files and shell as tools as 60b (2026-12-05), and an app's own tools on every door as 60c (2026-12-05); still to build, the guide and promise for building an app on Apogee (60d) made a standing rule (60e). **Track 62, the server console:** what a running server is doing (62a), reloading it (62b), how it connects kept in the config (62c), a background service on the Mac (62d), connections per credential (62e), the audit log (62f), administering kept local plus the devices you mark (62g), and what a local admin screen reads (62h). **Track 63, people and access:** an owner and members on one server (63a), sessions, attachments, recall and task ledgers carrying their person (63b), allowances and whose keys pay (63c), consent going to the session's person (63d), task slots per person (63e), notes, decisions and collections per person with shared libraries handed out (63f), and every personal file written private with training reading only the owner's chats (63g); 63f and 63g came from 63b's split on 2026-12-05.
+**Track 60, one tool definition and device tools:** one description of every tool that every door speaks shipped as 60a (2026-12-05), a connected desktop's own files and shell as tools as 60b (2026-12-05), and an app's own tools on every door as 60c (2026-12-05); still to build, the guide and promise for building an app on Apogee (60d) made a standing rule (60e). **Track 62, the server console:** what a running server is doing shipped as 62a (2026-12-05); still to build, reloading it (62b), how it connects kept in the config (62c), a background service on the Mac (62d), connections per credential (62e), the audit log (62f), administering kept local plus the devices you mark (62g), and what a local admin screen reads (62h). **Track 63, people and access:** an owner and members on one server (63a), sessions, attachments, recall and task ledgers carrying their person (63b), allowances and whose keys pay (63c), consent going to the session's person (63d), task slots per person (63e), notes, decisions and collections per person with shared libraries handed out (63f), and every personal file written private with training reading only the owner's chats (63g); 63f and 63g came from 63b's split on 2026-12-05.
 
 ### The Apple apps ([queue](darwin/README.md#v024))
 

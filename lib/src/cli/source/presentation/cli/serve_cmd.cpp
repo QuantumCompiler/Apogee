@@ -1,6 +1,7 @@
 #include "cli/serve_cmd.h"
 
 #include <CLI/CLI.hpp>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -9,6 +10,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -26,6 +28,7 @@
 #include "cli/helpers.h"
 #include "cli/permissions.h"
 #include "cli/remote_parity.h"
+#include "cli/serve_status.h"
 #include "cli/suite_residency.h"
 #include "cli/task_cmd.h"
 #include "cli/tool_vectors.h"
@@ -53,6 +56,7 @@
 #include "httpserver/model_channel.h"
 #include "httpserver/mux.h"
 #include "httpserver/serve.h"
+#include "httpserver/serve_counters.h"
 #include "httpserver/served_tasks.h"
 #include "logger/operational.h"
 #include "mcp/registry.h"
@@ -61,6 +65,7 @@
 #include "operations/suites.h"
 #include "platform/child_process.h"
 #include "platform/platform.h"
+#include "runtime/serve_record.h"
 #include "secrets/devices.h"
 #include "secrets/resolve.h"
 #include "tasks/ledger.h"
@@ -209,6 +214,56 @@ std::vector<std::string> unasked_tools(const agent::ToolRegistry& tools,
     return out;
 }
 
+/// The address a local process reaches a server bound to `bind` at: an
+/// any-address bind on loopback, an IPv6 literal in brackets.
+std::string local_url_host(const std::string& bind) {
+    if (bind == "0.0.0.0") {
+        return "127.0.0.1";
+    }
+    if (bind == "::" || bind == "[::]") {
+        return "[::1]";
+    }
+    if (bind.find(':') != std::string::npos && !bind.starts_with("[")) {
+        return "[" + bind + "]";
+    }
+    return bind;
+}
+
+/// The effective values of serve's flags (62a) -- what the server runs
+/// with, never the raw argv.
+nlohmann::json effective_flags(const ServeFlags& flags, int port, const RagChoice& rag,
+                               const std::vector<std::string>& served,
+                               const std::string& default_backend) {
+    return nlohmann::json{
+        {"bind", flags.bind},
+        {"port_requested", flags.port},
+        {"port", port},
+        {"allow_remote", flags.allow_remote},
+        {"model", flags.model},
+        {"all_backends", flags.all_backends},
+        {"served", served},
+        {"default", default_backend},
+        {"tools", flags.tools},
+        {"search", flags.search},
+        {"rag", rag.active() ? rag.collection : std::string{}},
+        {"rag_source", !rag.active()                     ? "off"
+                       : rag.source == RagSource::Config ? "auto_rag"
+                                                         : "flag"},
+        {"rag_limit", flags.rag_limit},
+        {"retriever", flags.retriever.empty() ? std::string{"auto"} : flags.retriever},
+        {"rerank", flags.rerank},
+        {"preload", flags.preload},
+        {"ignore_timeout", flags.ignore_timeout},
+        {"session_ttl", flags.session_ttl},
+        {"verbose", flags.verbose},
+        {"tls", flags.tls},
+        {"devices_only", flags.devices_only},
+        {"workspaces", flags.workspaces},
+        {"cloud_parallel", flags.cloud_parallel},
+        {"queue_limit", flags.queue_limit},
+        {"max_sessions", flags.max_sessions}};
+}
+
 }  // namespace
 
 std::string serve_summary(const ServeSummaryInput& input) {
@@ -344,7 +399,19 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
                     "How many paired devices' machine sessions may run at once (default 16)")
         ->check(CLI::Range(1, 1024));
 
-    cmd->callback([&context, flags]() {
+    cmd->footer(
+        "'" + harness::printed_program() +
+        " serve status' says whether this install serves, where, and what each running server "
+        "is doing now; a running serve keeps a private record of itself beside the config "
+        "(config/servers/), removed when it stops.");
+    // What the running server is doing (62a): a verb of its own, so bare
+    // `serve` serves exactly as it always has.
+    add_serve_status(*cmd, context);
+
+    cmd->callback([&context, flags, cmd]() {
+        if (!cmd->get_subcommands().empty()) {
+            return;  // `serve status` answered
+        }
         harness::Config config;
         std::filesystem::path config_path;
         try {
@@ -542,7 +609,16 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         // startup snapshot is the config the providers were built from, which
         // is what `restart_required` compares the file against.
         httpserver::JobRegistry jobs{events::default_bus()};
+        // Who this server is (62a): its instance id tells it from any other
+        // process on a reused pid, and its counters are the listener's.
+        const std::string instance = runtime::new_instance_id();
+        const auto started = std::chrono::system_clock::now();
+        httpserver::ServeCounters counters;
         httpserver::AdminOptions admin_options;
+        admin_options.server = httpserver::ServerFacts{.instance = instance,
+                                                       .started = started,
+                                                       .version = std::string{version::semantic()},
+                                                       .counters = &counters};
         admin_options.config_path = config_path;
         admin_options.startup = config;
         // A suite's consultable members are held to local, unmetered
@@ -816,9 +892,47 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
                                         .private_key_pem = identity->private_key_pem};
         }
         const std::string pin = identity.has_value() ? identity->pin : std::string{};
-        serve_options.on_listening = [pin, harness_mounted, flags](std::string_view scheme,
-                                                                   const std::string& host,
-                                                                   int port) {
+        serve_options.counters = &counters;
+        // The runtime record (62a): written once the port is bound, so it
+        // holds the real one, and removed on every return from run_server --
+        // a normal one or a throw. A refused or failed bind throws before
+        // this runs and leaves none.
+        std::optional<runtime::ScopedServeRecord> record_held;
+        const auto write_runtime_record = [&](std::string_view scheme, int port) {
+            runtime::ServeRecord record;
+            record.pid = platform::current_process_id();
+            record.instance = instance;
+            record.version = std::string{version::semantic()};
+            record.channel = std::string{harness::channel_name(harness::baked_channel())};
+            record.started = platform::utc_time(started, "%Y-%m-%dT%H:%M:%SZ");
+            record.address.scheme = std::string{scheme};
+            record.address.host = flags->bind;
+            record.address.port = port;
+            record.address.url = std::string{scheme} + "://" + local_url_host(flags->bind) + ":" +
+                                 std::to_string(port);
+            record.address.loopback = loopback;
+            record.address.pin = scheme == "https" ? pin : std::string{};
+            record.admin.url = record.address.url + "/v1/admin";
+            record.admin.token_file = httpserver::admin_token_path(config_path).string();
+            record.config = config_path.string();
+            record.flags = effective_flags(*flags, port, rag_choice, options.served, default_key);
+            record.served = options.served;
+            record.default_backend = default_key;
+            try {
+                // The dead go first: a record a killed server left is stale.
+                (void)runtime::sweep_stale(config_path, runtime::running_processes());
+                record_held.emplace(runtime::write_record(config_path, record));
+                if (flags->verbose) {
+                    note("runtime record: " + record_held->path().string());
+                }
+            } catch (const std::exception& e) {
+                note(std::string{e.what()} + " -- serve status will not find this server");
+            }
+        };
+        serve_options.on_listening = [pin, harness_mounted, flags, &write_runtime_record](
+                                         std::string_view scheme, const std::string& host,
+                                         int port) {
+            write_runtime_record(scheme, port);
             std::cerr << "apogee serve: listening on " << scheme << "://" << host << ":" << port
                       << "\n";
             if (!harness_mounted) {

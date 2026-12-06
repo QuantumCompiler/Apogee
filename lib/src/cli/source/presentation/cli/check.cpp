@@ -1545,6 +1545,73 @@ void check_device_secrets(CheckReport& report, const CheckInputs& inputs) {
     }
 }
 
+/// Whether `path` is readable or writable beyond its owner.
+bool wider_than_owner(const std::filesystem::path& path) {
+    std::error_code code;
+    const std::filesystem::perms mode =
+        std::filesystem::status(path, code).permissions() & std::filesystem::perms::mask;
+    return !code && (mode & (std::filesystem::perms::group_all |
+                             std::filesystem::perms::others_all)) != std::filesystem::perms::none;
+}
+
+/// The Server section (62a): whether this install serves, from the runtime
+/// records and their pids alone -- no socket, so check stays offline and
+/// fast; what a server is doing is `serve status`'s. Not running is a fresh
+/// install's Ok; a record whose pid is gone is stale, a Warn `--fix`
+/// removes; a record or directory readable beyond its owner a Warn `--fix`
+/// tightens.
+void check_server(CheckReport& report, const CheckInputs& inputs) {
+    if (inputs.config_path.empty()) {
+        return;
+    }
+    const std::string fix = harness::printed_program() + " check --fix";
+    const runtime::RecordsRead read = runtime::read_records(inputs.config_path);
+    if (!read.error.empty()) {
+        add(report, Status::Warn, "Server", "Server", read.error);
+        return;
+    }
+    if (read.records.empty() && read.unreadable.empty()) {
+        add(report, Status::Ok, "Server", "Server",
+            "not running -- '" + harness::printed_program() + " serve' starts one");
+        return;
+    }
+    const runtime::ProcessProbe running =
+        inputs.server_running ? inputs.server_running : runtime::running_processes();
+    for (const runtime::RecordsRead::Entry& entry : read.records) {
+        const std::string pid = std::to_string(entry.record.pid);
+        if (runtime::is_stale(entry.record, running)) {
+            add(report, Status::Warn, "Server", "Server",
+                "pid " + pid +
+                    " is not running -- a stale record left by a server that did not "
+                    "stop cleanly (" +
+                    entry.file.string() + ")",
+                fix);
+            continue;
+        }
+        add(report, Status::Ok, "Server", "Server",
+            "running, pid " + pid + ", " + entry.record.address.url + ", since " +
+                entry.record.started);
+    }
+    for (const runtime::UnreadableRecord& bad : read.unreadable) {
+        add(report, Status::Warn, "Server", "Server",
+            bad.file + " in " + runtime::records_dir(inputs.config_path).string() + " " +
+                bad.reason + " -- left as it is");
+    }
+    if (!harness::supports_private_modes()) {
+        return;
+    }
+    const std::filesystem::path dir = runtime::records_dir(inputs.config_path);
+    bool loose = wider_than_owner(dir);
+    for (const runtime::RecordsRead::Entry& entry : read.records) {
+        loose = loose || wider_than_owner(entry.file);
+    }
+    if (loose) {
+        add(report, Status::Warn, "Server", "Runtime records",
+            dir.string() + " or a record in it is readable beyond its owner (want 0700 and 0600)",
+            fix);
+    }
+}
+
 /// The native toolsets: the permission keys, the sandbox root, the toolset
 /// switches, and whether `git` is there to be spawned. Warnings, never
 /// failures -- a keyless, toolless install is valid.
@@ -3196,6 +3263,7 @@ CheckReport run_checks(const CheckInputs& inputs) {
     check_secrets(report, inputs);
     check_credential_store(report, inputs);
     check_device_secrets(report, inputs);
+    check_server(report, inputs);
     say(inputs, "checking models");
     check_models(report, inputs);
     return report;
@@ -3327,6 +3395,31 @@ std::vector<std::string> apply_fixes(const CheckInputs& inputs) {
               tls::identity_key_path(inputs.config_path)}) {
             if (const std::string fixed = fix_secret_mode(secret); !fixed.empty()) {
                 done.push_back(fixed);
+            }
+        }
+        // The runtime records (62a): a stale one removed -- a live server's
+        // never -- and the directory and each record made private again.
+        const runtime::ProcessProbe running =
+            inputs.server_running ? inputs.server_running : runtime::running_processes();
+        for (const std::filesystem::path& removed :
+             runtime::sweep_stale(inputs.config_path, running)) {
+            done.push_back("removed the stale runtime record " + removed.string());
+        }
+        const std::filesystem::path dir = runtime::records_dir(inputs.config_path);
+        std::error_code code;
+        if (harness::supports_private_modes() && std::filesystem::is_directory(dir, code)) {
+            if (wider_than_owner(dir)) {
+                std::filesystem::permissions(dir, std::filesystem::perms::owner_all,
+                                             std::filesystem::perm_options::replace, code);
+                if (!code) {
+                    done.push_back("set " + dir.string() + " to 0700");
+                }
+            }
+            for (const runtime::RecordsRead::Entry& entry :
+                 runtime::read_records(inputs.config_path).records) {
+                if (const std::string fixed = fix_secret_mode(entry.file); !fixed.empty()) {
+                    done.push_back(fixed);
+                }
             }
         }
     }

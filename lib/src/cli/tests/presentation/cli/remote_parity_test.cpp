@@ -217,3 +217,15 @@ TEST_CASE("the door refuses __capabilities, naming the caller's own route (59g)"
     CHECK(verdict.kind == DoorKind::Refused);
     CHECK(verdict.reason.find("GET /v1/harness/capabilities") != std::string::npos);
 }
+
+TEST_CASE("serve status is refused on the network door, as serve is",
+          "[cli][remote][parity][62a]") {
+    const apogee::httpserver::DoorVerdict status =
+        apogee::commands::remote_door({"serve", "status"});
+    CHECK(status.kind == apogee::httpserver::DoorKind::Refused);
+    CHECK(status.words == "serve status");
+    CHECK(status.reason.find("this machine's own server") != std::string::npos);
+    const apogee::httpserver::DoorVerdict serve = apogee::commands::remote_door({"serve"});
+    CHECK(serve.kind == apogee::httpserver::DoorKind::Refused);
+    CHECK(serve.words == "serve");
+}

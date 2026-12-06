@@ -179,7 +179,13 @@ const std::map<std::string, Classification>& table() {
         {"reset",
          carve_out("resets the data directory to a fresh install; host-local, like uninstall -- "
                    "served, it would delete the server's own state under it")},
-        {"serve", carve_out("it is the server")},
+        // `serve` itself, the parent of this leaf and no leaf of its own, is
+        // the server (carved out: it is what every route is served by). Its
+        // status (62a) is a read the admin plane serves live; the record half
+        // -- the pid and the paths -- is host-local by nature, read on the
+        // server's own machine.
+        {"serve status", Classification{Kind::Served, "GET", "/v1/admin/status",
+                                        "the record half (pid, paths) is host-local by nature"}},
         {"train setup",
          carve_out("creates the Python environment on the host; training control is CLI-only")},
         {"bootstrap",
