@@ -812,7 +812,8 @@ void LlamaCppProvider::save_conversation(std::string_view conversation_id,
         return;
     }
     std::error_code code;
-    std::filesystem::create_directories(file.parent_path(), code);
+    // Owner-only from its first instant, a member's root included (63g).
+    (void)harness::create_private_folders(file.parent_path());
     std::filesystem::permissions(file.parent_path(), std::filesystem::perms::owner_all,
                                  std::filesystem::perm_options::replace, code);
     std::filesystem::path written = file;

@@ -6,6 +6,8 @@
 #include <system_error>
 #include <vector>
 
+#include "contracts/config_edit.h"
+#include "contracts/layout.h"
 #include "tools/args.h"
 
 namespace apogee::tools {
@@ -80,13 +82,16 @@ void register_notes_tools(agent::ToolRegistry& registry, const std::filesystem::
             return error("content is required, as a string");
         }
         const std::string content = args->object["content"].get<std::string>();
-        std::error_code code;
-        std::filesystem::create_directories(notes_dir, code);
-        std::ofstream out{*path, std::ios::binary | std::ios::trunc};
-        if (!out) {
+        // The person's own words (63g): their folder made owner-only by
+        // this tool, the note 0600 before its first byte.
+        if (const std::string made = harness::create_private_folders(notes_dir); !made.empty()) {
+            return error("could not write " + path->string() + ": " + made);
+        }
+        try {
+            harness::write_file_atomically(*path, content, /*private_mode=*/true);
+        } catch (const std::exception&) {
             return error("could not write " + path->string());
         }
-        out << content;
         return ok("Note '" + args->string("key") + "' saved (" + std::to_string(content.size()) +
                   " bytes)");
     };

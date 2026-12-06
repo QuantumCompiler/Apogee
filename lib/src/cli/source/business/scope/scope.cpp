@@ -144,6 +144,11 @@ const std::vector<std::string>& never_a_members_families() {
     return never_an_apps_families();
 }
 
+const std::vector<std::string>& own_acts() {
+    static const std::vector<std::string> kOwn{"datasets consent"};
+    return kOwn;
+}
+
 AppScope default_scope(const harness::Config& config) {
     AppScope scope;
     // Written out by name: changing `models.default` later never widens
@@ -779,6 +784,15 @@ std::string command_refusal(const std::vector<std::string>& words, const AppScop
         return "'" + named.front() +
                "' decides who may do what on this server, or runs the server itself: it is never "
                "an app's, whatever its scope";
+    }
+    if (member) {
+        // A member's own say over their own data (63g): never the owner's
+        // to grant or withhold.
+        for (const std::string& own : own_acts()) {
+            if (starts_with_words(named, words_of(own))) {
+                return {};
+            }
+        }
     }
     for (const std::string& family : scope.commands) {
         if (starts_with_words(named, words_of(family))) {

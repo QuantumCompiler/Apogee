@@ -213,6 +213,33 @@ private:
 /// what could not be removed.
 [[nodiscard]] std::string remove_person_home(std::string_view id);
 
+/// Makes `folder` and every folder above it that is missing, each owner-only
+/// (0700) from its first instant (63g): how a writer of a person's file makes
+/// the folders it needs, so a personal row is private by the code that
+/// writes it, never only once `check --fix` has run. A folder already there
+/// keeps its mode. The error, or empty. Windows makes them plainly.
+[[nodiscard]] std::string create_private_folders(const std::filesystem::path& folder);
+
+/// `<home>/people/<id>/datasets-consent` (63g): present while the member
+/// `id` has turned on `datasets consent`, so their chats may join a dataset
+/// the owner names them for. A file of their root, never an entry in the
+/// shared config, and gone with the person.
+[[nodiscard]] std::filesystem::path datasets_consent_path(std::string_view id);
+
+/// The person whose work this thread is doing (63g): a served request's
+/// member (its collection reach), else the process's person
+/// (`process_person`), else empty -- the owner's.
+[[nodiscard]] std::string person_in_force();
+
+/// `<home>/people/<id>/cache/prompt/chats` (63g): where a member's per-chat
+/// prompt-cache files live -- disposable as the install's, and gone with
+/// the person.
+[[nodiscard]] std::filesystem::path prompt_chats_dir_of(std::string_view id);
+
+/// Every member's prompt-cache chat folder that exists, for the install's
+/// one cap (63g).
+[[nodiscard]] std::vector<std::filesystem::path> member_prompt_chat_dirs();
+
 // --- Resolved paths ---------------------------------------------------------
 //
 // One accessor per entry. They exist so callers name a concept rather than

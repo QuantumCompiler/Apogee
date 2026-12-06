@@ -2662,7 +2662,9 @@ text, never a document here ([tools.md](tools.md#refreshing-what-you-list-graph_
   consecutive_fails, total_runs, halted, halt_reason, sessions_until, runs:
   [{run_at, source, dataset_rows, pipeline_id, gate, gate_reason, cycle_score,
   prev_score, anchor_score, promoted_version[, note]}], active, stale_lock,
-  recorded}`, `active` whether a running pass holds the lock now, and since
+  recorded}` (since 63g also `sessions_until_of`, `{<member id>: <started_at>}`,
+  written only once a `sessions` source naming a member has read their chats),
+  `active` whether a running pass holds the lock now, and since
   57g `stale_lock` the path of a lock a dead pass left (`null` otherwise) --
   never read as a running pass. *Revised 2026-12-05 (65a):* until the first
   pass has written the history the read answers the same document, empty

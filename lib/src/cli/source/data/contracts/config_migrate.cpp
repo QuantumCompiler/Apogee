@@ -16,6 +16,7 @@
 #include "contracts/config_edit.h"
 #include "contracts/config_yaml.h"
 #include "contracts/jsonc.h"
+#include "contracts/layout.h"
 
 namespace apogee::harness {
 namespace {
@@ -1090,16 +1091,23 @@ MigrationReport migrate_config_file(const std::filesystem::path& path) {
     // The JSONC first: an interruption before the move leaves the original
     // where it was, and the move itself is one rename.
     if (target == path) {
-        write_file_atomically(backup, original);
-        write_file_atomically(path, migration.text);
+        // Both owner-only (63g): either may carry an inline key.
+        write_file_atomically(backup, original, /*private_mode=*/true);
+        write_file_atomically(path, migration.text, /*private_mode=*/true);
     } else {
-        write_file_atomically(target, migration.text);
+        write_file_atomically(target, migration.text, /*private_mode=*/true);
         std::filesystem::rename(path, backup, code);
         if (code) {
             std::error_code cleanup;
             std::filesystem::remove(target, cleanup);
             throw ConfigEditError(path.string() + ": cannot move it to " + backup.string() + ": " +
                                   code.message());
+        }
+        // The original, kept, is as private as the config it was (63g).
+        if (supports_private_modes()) {
+            std::filesystem::permissions(
+                backup, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
+                std::filesystem::perm_options::replace, code);
         }
     }
     MigrationReport report{path, target, backup, migration.comments, 0};

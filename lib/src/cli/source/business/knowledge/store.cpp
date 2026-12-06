@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "contracts/config_edit.h"
+#include "contracts/layout.h"
 
 namespace apogee::knowledge {
 
@@ -30,13 +31,14 @@ void Store::put(Record& record, const std::vector<float>& vector, std::string_vi
     if (!raw.empty() && !raw_dir_.empty()) {
         // The archive first, so a record never points at a file that is not
         // there. Private: a raw conversation may hold anything the user typed.
-        std::error_code code;
-        std::filesystem::create_directories(raw_dir_, code);
-        if (code) {
+        // Its folders made owner-only by this writer (63g), not narrowed
+        // after.
+        if (const std::string made = harness::create_private_folders(raw_dir_); !made.empty()) {
             throw std::runtime_error("knowledge: could not create " + raw_dir_.string() + ": " +
-                                     code.message());
+                                     made);
         }
 #if !defined(_WIN32)
+        std::error_code code;
         std::filesystem::permissions(raw_dir_, std::filesystem::perms::owner_all,
                                      std::filesystem::perm_options::replace, code);
 #endif

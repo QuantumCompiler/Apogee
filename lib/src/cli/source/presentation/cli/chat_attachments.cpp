@@ -91,7 +91,9 @@ constexpr std::string_view kMapCard = " (map)";
 /// The folder a chat index lives in, private like the sessions.
 void ensure_private(const std::filesystem::path& folder) {
     std::error_code code;
-    std::filesystem::create_directories(folder, code);
+    // Made owner-only from its first instant (63g); one already there is
+    // narrowed, as before.
+    (void)harness::create_private_folders(folder);
     if (harness::supports_private_modes()) {
         std::filesystem::permissions(folder, std::filesystem::perms::owner_all,
                                      std::filesystem::perm_options::replace, code);

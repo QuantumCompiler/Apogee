@@ -848,7 +848,9 @@ void save_config_template(const std::filesystem::path& path, bool force) {
         throw ConfigEditError(path.string() +
                               ": config already exists; pass --force to overwrite it");
     }
-    write_file_atomically(path, config_template());
+    // Owner-only from its first byte (63g), its folders too: the config is
+    // where an inline key is written.
+    write_file_atomically(path, config_template(), /*private_mode=*/true);
 }
 
 }  // namespace apogee::harness

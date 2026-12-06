@@ -669,6 +669,10 @@ CycleSourceConfig parse_cycle_source(const YAML::Node& node, std::string_view or
     source.log_consent = boolean(node["log_consent"], origin, where + ".log_consent", false);
     source.backend = scalar(node["backend"], origin, where + ".backend");
     source.since = scalar(node["since"], origin, where + ".since");
+    source.person = scalar(node["person"], origin, where + ".person");
+    if (!source.person.empty() && source.type != "sessions") {
+        fail(origin, where + ".person: only a 'sessions' source reads a person's chats");
+    }
     if (source.type == "sessions" && !source.log_consent) {
         // The refusal names the key and the two risks, at load rather than
         // at 3 a.m. under a scheduler.

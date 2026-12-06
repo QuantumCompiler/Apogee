@@ -362,16 +362,16 @@ std::string save_base_name(const AnalyzeFlags& flags, const LoadedAgent& loaded)
 std::filesystem::path save_report(const std::filesystem::path& dir, std::string_view base,
                                   Rendering rendering, const std::string& content,
                                   std::string& error) {
-    std::error_code code;
-    std::filesystem::create_directories(dir, code);
-    if (code) {
-        error = "could not create " + dir.string() + ": " + code.message();
+    // A report is about what its person handed the agent (63g): the folders
+    // it needs made owner-only, the report 0600 before its first byte.
+    if (const std::string made = harness::create_private_folders(dir); !made.empty()) {
+        error = made;
         return {};
     }
     const std::filesystem::path path =
         dir / report_filename(base, extension_for(rendering), std::chrono::system_clock::now());
     try {
-        harness::write_file_atomically(path, content + "\n");
+        harness::write_file_atomically(path, content + "\n", /*private_mode=*/true);
     } catch (const std::exception& e) {
         error = e.what();
         return {};

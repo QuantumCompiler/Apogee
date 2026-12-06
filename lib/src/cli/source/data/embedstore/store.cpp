@@ -5,11 +5,13 @@
 #include <algorithm>
 #include <optional>
 #include <stdexcept>
+#include <string>
 #include <utility>
 
 #include "embedstore/fts.h"
 #include "embedstore/store_impl.h"
 #include "embedstore/vector.h"
+#include "platform/platform.h"
 
 namespace apogee::embedstore {
 
@@ -165,6 +167,23 @@ void check_replacement(const std::vector<std::string>& chunks,
 Store::Store(const std::filesystem::path& path) : impl_{std::make_unique<Impl>()} {
     std::error_code code;
     std::filesystem::create_directories(path.parent_path(), code);
+    // A store made in an owner-only folder -- a chat's attachment index, the
+    // recall index, a member's own collection -- is its owner's from its
+    // first byte (63g): SQLite makes a new file at the umask's mode, so the
+    // empty file is made 0600 first, and the WAL files SQLite opens beside it
+    // take the database's mode. A store anywhere else is made as before.
+    if (const std::filesystem::file_status folder =
+            std::filesystem::status(path.parent_path(), code);
+        !code && std::filesystem::is_directory(folder) &&
+        (folder.permissions() &
+         (std::filesystem::perms::group_all | std::filesystem::perms::others_all)) ==
+            std::filesystem::perms::none &&
+        !std::filesystem::exists(path, code)) {
+        std::string ignored;
+        (void)platform::write_new_file(
+            path, {}, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
+            ignored);
+    }
 
     // SQLite reads the name it is given as UTF-8 on every platform (57j):
     // `path.string()` is the ANSI code page's bytes under libc++ on Windows

@@ -643,3 +643,17 @@ TEST_CASE("a member's own collection keeps auto_rag through the narrowing", "[sc
     CHECK(sc::narrow_config(config, access).auto_rag.empty());
     CHECK(sc::narrow_config(config, access, {"recipes"}).auto_rag == "recipes");
 }
+
+TEST_CASE("a member's own say over their chats is theirs whatever their access, never an app's",
+          "[scope][63g]") {
+    // 63g: `datasets consent` writes only the member's own root, so their
+    // device runs it with no `command:` item; an app -- a member's included
+    // -- is held to its scope as before, and so is every other datasets verb.
+    const apogee::secrets::AppScope nothing;
+    CHECK(sc::own_acts() == std::vector<std::string>{"datasets consent"});
+    CHECK(sc::command_refusal({"datasets", "consent", "on"}, nothing, {}, "bob").empty());
+    CHECK_FALSE(sc::command_refusal({"datasets", "create", "x"}, nothing, {}, "bob").empty());
+    CHECK_FALSE(
+        sc::command_refusal({"datasets", "consent", "on"}, nothing, "portfolio", "bob").empty());
+    CHECK_FALSE(sc::command_refusal({"datasets", "consent", "on"}, nothing, "portfolio").empty());
+}

@@ -9,6 +9,7 @@
 
 #include "contracts/assets.h"
 #include "contracts/paths.h"
+#include "platform/platform.h"
 
 namespace apogee::harness {
 namespace {
@@ -41,7 +42,8 @@ constexpr std::array<LayoutEntry, 21> kDirectories{{
      "(models/store.h)",
      false, true, LayoutScope::Shared},
     {"embeddings", "vector stores for RAG", false, true, LayoutScope::Shared},
-    {"notes", "notes the model keeps for you (the write_note / read_note tools)", false, true,
+    // A note is the person's own words, as private as their chats (63g).
+    {"notes", "notes the model keeps for you (the write_note / read_note tools)", true, true,
      LayoutScope::Personal},
     {"mcp", "MCP servers scaffolded by 'apogee mcp create', one directory each", false, true,
      LayoutScope::Admin},
@@ -49,7 +51,8 @@ constexpr std::array<LayoutEntry, 21> kDirectories{{
      LayoutScope::Shared},
     {"schemas", "agents' output schemas (JSON Schema), loaded beside the prompts", false, true,
      LayoutScope::Shared},
-    {"analyses", "reports saved by 'apogee analyze', one directory per agent", false, true,
+    // A report is about whatever its person handed the agent (63g).
+    {"analyses", "reports saved by 'apogee analyze', one directory per agent", true, true,
      LayoutScope::Personal},
     // The shipped starters seed here, and a spec file the user drops beside
     // them plays by its name too (27q).
@@ -391,6 +394,51 @@ std::string remove_person_home(std::string_view id) {
     }
     take(root);
     return failed;
+}
+
+std::string create_private_folders(const std::filesystem::path& folder) {
+    std::string error;
+    if (!platform::create_private_directories(folder, error)) {
+        return error;
+    }
+    return {};
+}
+
+std::filesystem::path datasets_consent_path(std::string_view id) {
+    return person_home(id) / "datasets-consent";
+}
+
+std::string person_in_force() {
+    if (const std::optional<CollectionReach> reach = collection_reach();
+        reach.has_value() && !reach->person.empty()) {
+        return reach->person;
+    }
+    return process_person();
+}
+
+std::filesystem::path prompt_chats_dir_of(std::string_view id) {
+    return person_home(id) / "cache" / "prompt" / "chats";
+}
+
+std::vector<std::filesystem::path> member_prompt_chat_dirs() {
+    std::vector<std::filesystem::path> dirs;
+    std::error_code code;
+    const std::filesystem::path people = apogee_home() / kPeopleDir;
+    if (!std::filesystem::is_directory(people, code)) {
+        return dirs;
+    }
+    for (const auto& entry : std::filesystem::directory_iterator{people, code}) {
+        const std::string id = entry.path().filename().string();
+        if (!plain_person_id(id)) {
+            continue;
+        }
+        std::filesystem::path chats = prompt_chats_dir_of(id);
+        if (std::filesystem::is_directory(chats, code)) {
+            dirs.push_back(std::move(chats));
+        }
+    }
+    std::ranges::sort(dirs);
+    return dirs;
 }
 
 std::filesystem::path sessions_dir() {

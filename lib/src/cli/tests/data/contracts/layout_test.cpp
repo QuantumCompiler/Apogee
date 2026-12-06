@@ -244,3 +244,19 @@ TEST_CASE("a reach bound to a thread is that thread's alone, and lets go after",
     }
     CHECK_FALSE(apogee::harness::collection_reach().has_value());
 }
+
+TEST_CASE("every personal row is private, notes and analyses among them", "[layout][63g]") {
+    // 63g: a row whose files are a person's is owner-only in the one table,
+    // so seeding and `check --fix` make it 0700 and no writer keeps a second
+    // list.
+    for (const LayoutEntry& row : apogee::harness::personal_rows()) {
+        INFO(row.relative_path);
+        CHECK(row.private_mode);
+    }
+#if !defined(_WIN32)
+    const Home home;
+    REQUIRE(apogee::harness::seed_data_directory(home.dir.path()).ok());
+    CHECK(owner_only(home.dir.path() / "notes"));
+    CHECK(owner_only(home.dir.path() / "analyses"));
+#endif
+}

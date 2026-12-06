@@ -1124,6 +1124,10 @@ struct CycleSourceConfig {
     std::string backend;
     /// `sessions`: only chats on or after `YYYY-MM-DD`; empty means any.
     std::string since;
+    /// `sessions`: a member's chats instead of the owner's (63g), by name --
+    /// read only once that member has turned on `datasets consent`; empty
+    /// means the owner's.
+    std::string person;
 };
 
 /// The `training.cycle:` block -- the unattended, scheduler-invoked pass.

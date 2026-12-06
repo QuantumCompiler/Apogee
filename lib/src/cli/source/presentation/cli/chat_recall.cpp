@@ -14,6 +14,7 @@
 #include "agentloop/rag.h"
 #include "agentloop/recall.h"
 #include "ansi/inert.h"
+#include "contracts/config_edit.h"
 #include "contracts/layout.h"
 #include "operations/backend_names.h"
 #include "operations/retrieval.h"
@@ -278,11 +279,14 @@ void ChatRecall::after_turn() {
     if (marker_owner(marker) == platform::current_process_id()) {
         return;
     }
-    std::error_code code;
-    fs::create_directories(marker.parent_path(), code);
-    fs::permissions(harness::memory_dir(), fs::perms::owner_all, fs::perm_options::replace, code);
-    fs::permissions(marker.parent_path(), fs::perms::owner_all, fs::perm_options::replace, code);
-    std::ofstream{marker, std::ios::trunc} << platform::current_process_id() << "\n";
+    // Owner-only by the code that writes it (63g): the folders made 0700,
+    // the marker 0600 before its first byte. Best-effort, as before.
+    try {
+        harness::write_file_atomically(
+            marker, std::to_string(platform::current_process_id()) + "\n", /*private_mode=*/true);
+    } catch (const std::exception&) {
+        return;
+    }
 }
 
 void ChatRecall::make_private() {

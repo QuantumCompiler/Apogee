@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "contracts/config.h"
+#include "contracts/config_migrate.h"
 #include "contracts/config_yaml.h"
 #include "contracts/layout.h"
 #include "support/env_guard.h"
@@ -3349,6 +3350,42 @@ TEST_CASE("an edit keeps the file's mode, and a write never sits wider than it e
         REQUIRE(watch.seen() > 0);
         CHECK(mode_of(fixture.path) == kOwnerOnly);
     }
+}
+
+TEST_CASE("config.json is written 0600 by the editor, by config init and by migrate",
+          "[config_edit][63g][modes]") {
+    // 63g: a config may carry an inline key, so the one editor and the
+    // template writer leave it its owner's whatever the umask or the mode it
+    // had -- and a private write makes any folder it needs owner-only too.
+    if (!apogee::harness::supports_private_modes()) {
+        SKIP("no file modes on this platform");
+    }
+    const apogee::testing::UmaskGuard umask;
+    const EditFixture fixture;
+    const std::filesystem::path made = fixture.dir.path() / "fresh" / "config" / "config.json";
+    apogee::harness::save_config_template(made, /*force=*/false);
+    CHECK(mode_of(made) == kOwnerOnly);
+    CHECK(mode_of(made.parent_path()) == std::filesystem::perms::owner_all);
+    CHECK(mode_of(made.parent_path().parent_path()) == std::filesystem::perms::owner_all);
+    apogee::harness::save_config_template(made, /*force=*/true);
+    CHECK(mode_of(made) == kOwnerOnly);
+
+    // A config left readable by its group and everyone is narrowed by the
+    // next edit.
+    apogee::harness::write_file_atomically(fixture.path, kCommented);
+    REQUIRE(mode_of(fixture.path) == (kOwnerOnly | std::filesystem::perms::group_read |
+                                      std::filesystem::perms::others_read));
+    apogee::harness::edit_config_file(
+        fixture.path, [](std::string_view c) { return set_models_role(c, "default", "local"); });
+    CHECK(mode_of(fixture.path) == kOwnerOnly);
+
+    // `config migrate`: the JSONC written and the original kept, both 0600.
+    const std::filesystem::path yaml = fixture.dir.path() / "migrate" / "config.yaml";
+    apogee::harness::write_file_atomically(yaml, "models:\n  default: local\n");
+    REQUIRE(mode_of(yaml) != kOwnerOnly);
+    const apogee::harness::MigrationReport report = apogee::harness::migrate_config_file(yaml);
+    CHECK(mode_of(report.to) == kOwnerOnly);
+    CHECK(mode_of(report.backup) == kOwnerOnly);
 }
 
 // --- CLI-M44: the YAML editor refuses, by name, the layouts it does not write

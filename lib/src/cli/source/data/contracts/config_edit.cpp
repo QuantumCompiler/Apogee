@@ -4509,9 +4509,19 @@ void write_file_atomically(const std::filesystem::path& path, std::string_view c
     const fs::path directory = path.has_parent_path() ? path.parent_path() : fs::path{"."};
 
     std::error_code ec;
-    fs::create_directories(directory, ec);
-    if (ec) {
-        throw ConfigEditError(directory.string() + ": cannot create directory: " + ec.message());
+    if (private_mode) {
+        // A private file's folders are private too (63g): any the write has
+        // to make is owner-only from its first instant; one already there
+        // keeps its mode.
+        if (std::string error; !platform::create_private_directories(directory, error)) {
+            throw ConfigEditError(directory.string() + ": cannot create directory: " + error);
+        }
+    } else {
+        fs::create_directories(directory, ec);
+        if (ec) {
+            throw ConfigEditError(directory.string() +
+                                  ": cannot create directory: " + ec.message());
+        }
     }
 
     // A unique sibling name, so two concurrent writers cannot collide on it,

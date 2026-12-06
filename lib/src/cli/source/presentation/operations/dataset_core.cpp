@@ -3,15 +3,24 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <memory>
 #include <stdexcept>
+#include <string>
+#include <system_error>
 #include <utility>
 
 #include "agentloop/loop.h"
 #include "agentloop/reporter.h"
+#include "contracts/config_edit.h"
 #include "contracts/errors.h"
+#include "contracts/layout.h"
+#include "contracts/paths.h"
+#include "contracts/suggested_command.h"
 #include "logger/session.h"
 #include "operations/backend_names.h"
+#include "platform/platform.h"
 
 namespace apogee::commands {
 
@@ -19,10 +28,72 @@ struct LoadedSessions::Owned {
     std::vector<logger::Session> sessions;
 };
 
-LoadedSessions load_session_views() {
+bool datasets_consented(std::string_view person) {
+    if (person.empty()) {
+        return false;
+    }
+    std::error_code code;
+    try {
+        return std::filesystem::is_regular_file(harness::datasets_consent_path(person), code);
+    } catch (const std::invalid_argument&) {
+        return false;
+    }
+}
+
+void set_datasets_consent(bool on) {
+    const std::string person = harness::process_person();
+    if (person.empty()) {
+        throw std::runtime_error(
+            "datasets consent is a member's own say over their chats: the owner's chats are "
+            "the owner's to train on, so there is nothing to consent to here");
+    }
+    const std::filesystem::path file = harness::datasets_consent_path(person);
+    if (on) {
+        // The member's own file, in their own root, owner-only (63g).
+        harness::write_file_atomically(
+            file, platform::utc_time(std::chrono::system_clock::now(), "%Y-%m-%dT%H:%M:%SZ") + "\n",
+            /*private_mode=*/true);
+        return;
+    }
+    std::error_code code;
+    std::filesystem::remove(file, code);
+    if (code) {
+        throw std::runtime_error("could not remove " + file.string() + ": " + code.message());
+    }
+}
+
+std::span<const std::string_view> consent_states() noexcept {
+    static constexpr std::array<std::string_view, 2> kStates{"on", "off"};
+    return kStates;
+}
+
+std::string consent_refusal(std::string_view name) {
+    const std::string command = harness::render(harness::SuggestedCommand{
+        .verbs = {"datasets", "consent"}, .parts = {harness::operand("on")}});
+    if (name.empty()) {
+        return "your chats join a dataset only with your own consent, and it is not on -- turn "
+               "it on with " +
+               command;
+    }
+    const std::string who{name};
+    return who + "'s chats join a dataset only with " + who +
+           "'s own consent, and it is not on -- " + who +
+           " turns it on themselves, from their own device: " + command;
+}
+
+LoadedSessions load_session_views(std::string_view person, std::string_view name) {
+    // Whose chats (63g): the run's own, or a member the owner named -- a
+    // member's only with their own recorded consent, a member's own run
+    // included, since a dataset is their text the owner could then read.
+    const std::string own = harness::process_person();
+    const std::string whose = person.empty() ? own : std::string{person};
+    if (!whose.empty() && !datasets_consented(whose)) {
+        throw std::runtime_error(consent_refusal(person.empty() ? std::string_view{} : name));
+    }
     LoadedSessions loaded;
     loaded.keep = std::make_shared<LoadedSessions::Owned>();
-    loaded.keep->sessions = logger::list_sessions();
+    loaded.keep->sessions =
+        person.empty() ? logger::list_sessions() : logger::list_sessions_of(person);
     loaded.views.reserve(loaded.keep->sessions.size());
     for (const logger::Session& session : loaded.keep->sessions) {
         loaded.views.push_back(training::SessionView{.backend = session.backend,
@@ -57,7 +128,8 @@ DatasetCreateResult create_dataset(const training::DatasetStore& store,
                     !error.empty()) {
                     throw std::runtime_error(error);
                 }
-                const LoadedSessions loaded = load_session_views();
+                const LoadedSessions loaded =
+                    load_session_views(request.filter.person, request.person_name);
                 const training::MinedSessions mined =
                     training::mine_sessions(loaded.views, request.filter);
                 lines = mined.lines;

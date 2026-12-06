@@ -12,6 +12,8 @@
 #include <vector>
 
 #include "contracts/layout.h"
+#include "contracts/paths.h"
+#include "support/env_guard.h"
 
 /// The prompt cache's files (26j): which model they were made with, where
 /// each lives, who may read them, and what is evicted first.
@@ -280,4 +282,49 @@ TEST_CASE("a chat's record keeps the adapter set it was saved under", "[prompt-c
     const auto read = cache.read_chat_record("chat");
     REQUIRE(read.has_value());
     CHECK(read->model == record.model);
+}
+
+TEST_CASE("a member's chat state is kept in their own root, private, and counted against the cap",
+          "[prompt-cache][63g]") {
+    // 63g: a chat's state is its conversation, so a member's is theirs --
+    // under people/<id>/cache/prompt/chats, made owner-only, disposable as
+    // the install's and gone with the person; the owner's stays where it was.
+    const Scratch scratch;
+    const apogee::testing::TempDir home{"prompt-cache-home-" +
+                                        std::to_string(std::random_device{}())};
+    const apogee::testing::EnvGuard guard{"APOGEE_HOME", home.path().string()};
+    const std::string bob = "p_00000000000000b0";
+    const PromptCache cache{scratch.root, 6};
+    CHECK(cache.chat_path("c1") == scratch.root / "chats" / "c1.state");
+    const ChatCacheRecord record{.model = {.path = "/m/a.gguf", .size = 10, .modified = 3},
+                                 .cache_type = KvCacheType::F16,
+                                 .window = 32768,
+                                 .tokens = 2400};
+    fs::path theirs;
+    {
+        const apogee::harness::ProcessPersonScope as_bob{bob};
+        theirs = cache.chat_path("c2");
+        CHECK(theirs ==
+              apogee::harness::person_home(bob) / "cache" / "prompt" / "chats" / "c2.state");
+        REQUIRE(cache.write_chat_record("c2", record));
+        CHECK(cache.read_chat_record("c2").has_value());
+    }
+    CHECK_FALSE(cache.read_chat_record("c2").has_value());
+    const fs::path json = fs::path{theirs}.replace_extension(".json");
+    REQUIRE(fs::is_regular_file(json));
+    if (apogee::harness::supports_private_modes()) {
+        CHECK(owner_only(json));
+        CHECK(owner_only(theirs.parent_path()));
+        CHECK(owner_only(apogee::harness::person_home(bob) / "cache"));
+    }
+    // One cap for the install: a member's state counts, and goes first when
+    // it is the least recently used.
+    scratch.write(theirs, "bbbbbb");
+    scratch.write(scratch.root / "chats" / "c1.state", "aaaaaa");
+    fs::last_write_time(theirs, fs::file_time_type::clock::now() - std::chrono::hours{2});
+    CHECK(cache.usage().files == 2);
+    CHECK(cache.evict() == 1);
+    CHECK_FALSE(fs::exists(theirs));
+    CHECK_FALSE(fs::exists(json));
+    CHECK(fs::exists(scratch.root / "chats" / "c1.state"));
 }

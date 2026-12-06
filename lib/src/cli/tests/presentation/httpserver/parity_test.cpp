@@ -134,6 +134,9 @@ const std::map<std::string, Classification>& table() {
         {"config set-default-suite", twin("POST", "/v1/admin/suites/default")},
         {"config delete-graph", twin("DELETE", "/v1/admin/graphs/{id}")},
         {"datasets create", twin("POST", "/v1/admin/datasets")},
+        {"datasets consent",
+         carve_out("a member's own say over their chats (63g): they run it in their own process "
+                   "through 59d's command door, and the admin token never consents for them")},
         {"datasets synth", twin("POST", "/v1/admin/datasets/synth")},
         {"datasets delete", twin("DELETE", "/v1/admin/datasets/{id}")},
         // --- backfills: owned by the area that owns the CLI action ----------

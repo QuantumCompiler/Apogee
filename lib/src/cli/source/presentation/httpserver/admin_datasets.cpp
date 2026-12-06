@@ -14,6 +14,8 @@
 #include "httpserver/handler.h"
 #include "httpserver/served.h"
 #include "operations/dataset_core.h"
+#include "operations/person_meta.h"
+#include "secrets/people.h"
 #include "training/datasets.h"
 #include "training/kit.h"
 #include "training/synth.h"
@@ -106,8 +108,7 @@ HttpResponse admin_list_datasets(const AdminConfigContext& /*context*/) {
     return json_response(200, nlohmann::json{{"object", "list"}, {"data", data}});
 }
 
-HttpResponse admin_create_dataset(const AdminConfigContext& /*context*/,
-                                  const HttpRequest& request) {
+HttpResponse admin_create_dataset(const AdminConfigContext& context, const HttpRequest& request) {
     HttpResponse failure;
     const std::optional<nlohmann::json> body = parse_body(request, failure);
     if (!body.has_value()) {
@@ -126,6 +127,13 @@ HttpResponse admin_create_dataset(const AdminConfigContext& /*context*/,
     if (create.name.empty()) {
         return error_response(400, "name is required");
     }
+    // `--person`'s twin (63g): whose chats a sessions dataset reads, named
+    // as the CLI names them -- a member's only with their own consent,
+    // which `create_dataset` holds.
+    std::string person;
+    if (!string_field(*body, "person", person, failure)) {
+        return failure;
+    }
     // The routes that name a new dataset take the create rule, in the CLI's
     // words after its prefix (CLI-M56); GET and DELETE read, so they take
     // the read rule (CLI-M55).
@@ -137,6 +145,20 @@ HttpResponse admin_create_dataset(const AdminConfigContext& /*context*/,
         return error_response(400, "from must be template, sessions or empty");
     }
     create.source = *source;
+    if (!person.empty()) {
+        if (create.source != training::CreateSource::Sessions) {
+            return error_response(400, "person names whose chats from sessions reads");
+        }
+        std::string error;
+        const secrets::PeopleRegistry people{secrets::people_path(context.config_path)};
+        const std::vector<operations::PersonRef> named =
+            operations::people_named(people, person, error);
+        if (!error.empty() || named.size() != 1) {
+            return error_response(400, error.empty() ? "person names one person" : error);
+        }
+        create.filter.person = named.front().folder;
+        create.person_name = named.front().name;
+    }
     if (const auto lines = body->find("lines"); lines != body->end() && !lines->is_null()) {
         if (!lines->is_array()) {
             return error_response(400, "lines must be an array of JSON objects");

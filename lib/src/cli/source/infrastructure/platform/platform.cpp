@@ -809,6 +809,46 @@ bool create_private_directory(const std::filesystem::path& path, bool& exists) {
 #endif
 }
 
+bool create_private_directories(const std::filesystem::path& path, std::string& error) {
+    error.clear();
+    std::error_code code;
+#if defined(_WIN32)
+    std::filesystem::create_directories(path, code);
+    if (code) {
+        error = "could not create " + path.string() + ": " + code.message();
+        return false;
+    }
+    return true;
+#else
+    // The folders that are missing, outermost first.
+    std::vector<std::filesystem::path> missing;
+    for (std::filesystem::path at = path; !at.empty(); at = at.parent_path()) {
+        const std::filesystem::file_status status = std::filesystem::status(at, code);
+        if (std::filesystem::exists(status)) {
+            if (!std::filesystem::is_directory(status)) {
+                error =
+                    "could not create " + path.string() + ": " + at.string() + " is not a folder";
+                return false;
+            }
+            break;
+        }
+        missing.push_back(at);
+        if (at == at.parent_path()) {
+            break;
+        }
+    }
+    for (auto it = missing.rbegin(); it != missing.rend(); ++it) {
+        bool exists = false;
+        if (!create_private_directory(*it, exists) &&
+            !(exists && std::filesystem::is_directory(*it, code))) {
+            error = "could not create " + it->string();
+            return false;
+        }
+    }
+    return true;
+#endif
+}
+
 bool append_private(const std::filesystem::path& path, std::string_view bytes, std::string& error) {
 #if defined(_WIN32)
     const HANDLE handle = ::CreateFileW(path.wstring().c_str(), FILE_APPEND_DATA,

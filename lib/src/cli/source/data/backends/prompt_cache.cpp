@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "contracts/config_edit.h"
+#include "contracts/layout.h"
 #include "contracts/sha256.h"
 
 namespace apogee::backends {
@@ -114,6 +115,14 @@ void make_private_dir(const fs::path& path) {
 
 }  // namespace
 
+std::vector<fs::path> PromptCache::roots() const {
+    std::vector<fs::path> tops{root_};
+    for (fs::path& dir : harness::member_prompt_chat_dirs()) {
+        tops.push_back(std::move(dir));
+    }
+    return tops;
+}
+
 std::optional<ModelFingerprint> fingerprint_of(
     const fs::path& path, const std::vector<harness::AdapterConfig>& adapters) {
     std::error_code code;
@@ -198,7 +207,10 @@ fs::path PromptCache::chat_path(std::string_view chat_id) const {
     if (!plain) {
         return {};
     }
-    return root_ / "chats" / (std::string{chat_id} + std::string{kStateExtension});
+    // A member's chat is theirs (63g): its state under their own root.
+    const std::string person = harness::person_in_force();
+    const fs::path dir = person.empty() ? root_ / "chats" : harness::prompt_chats_dir_of(person);
+    return dir / (std::string{chat_id} + std::string{kStateExtension});
 }
 
 std::optional<ChatCacheRecord> PromptCache::read_chat_record(std::string_view chat_id) const {
@@ -279,14 +291,18 @@ std::size_t PromptCache::evict(const fs::path& keep) const {
     std::vector<Held> held;
     std::uint64_t total = 0;
     std::error_code code;
-    for (fs::recursive_directory_iterator it{root_, code}, end; !code && it != end;
-         it.increment(code)) {
-        if (!it->is_regular_file(code) || it->path().extension() != kStateExtension) {
-            continue;
+    // One cap for the install (63g): the members' chat states count too.
+    for (const fs::path& top : roots()) {
+        for (fs::recursive_directory_iterator it{top, code}, end; !code && it != end;
+             it.increment(code)) {
+            if (!it->is_regular_file(code) || it->path().extension() != kStateExtension) {
+                continue;
+            }
+            const std::uint64_t bytes = it->file_size(code);
+            total += bytes;
+            held.push_back({.path = it->path(), .used = it->last_write_time(code), .bytes = bytes});
         }
-        const std::uint64_t bytes = it->file_size(code);
-        total += bytes;
-        held.push_back({.path = it->path(), .used = it->last_write_time(code), .bytes = bytes});
+        code.clear();
     }
     std::ranges::sort(held, [](const Held& a, const Held& b) { return a.used < b.used; });
     std::size_t removed = 0;
@@ -312,12 +328,15 @@ std::size_t PromptCache::evict(const fs::path& keep) const {
 PromptCacheUsage PromptCache::usage() const {
     PromptCacheUsage usage;
     std::error_code code;
-    for (fs::recursive_directory_iterator it{root_, code}, end; !code && it != end;
-         it.increment(code)) {
-        if (it->is_regular_file(code) && it->path().extension() == kStateExtension) {
-            ++usage.files;
-            usage.bytes += it->file_size(code);
+    for (const fs::path& top : roots()) {
+        for (fs::recursive_directory_iterator it{top, code}, end; !code && it != end;
+             it.increment(code)) {
+            if (it->is_regular_file(code) && it->path().extension() == kStateExtension) {
+                ++usage.files;
+                usage.bytes += it->file_size(code);
+            }
         }
+        code.clear();
     }
     return usage;
 }

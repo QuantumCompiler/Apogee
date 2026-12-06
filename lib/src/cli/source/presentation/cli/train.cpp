@@ -13,6 +13,7 @@
 #include <functional>
 #include <iomanip>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -32,6 +33,7 @@
 #include "cli/interrupt.h"
 #include "cli/job_stream.h"
 #include "cli/models_pull.h"
+#include "cli/people_cmd.h"
 #include "cli/train_stream.h"
 #include "contracts/backend_door.h"
 #include "contracts/config_edit.h"
@@ -4126,10 +4128,36 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
                 providers.emplace(config, config_path);
             }
             std::optional<LoadedSessions> sessions;
+            // A member a source names (63g): their chats, only with their
+            // own recorded consent -- refused by name before anything runs.
+            std::map<std::string, LoadedSessions> members;
+            std::map<std::string, std::string> member_ids;
             for (const harness::CycleSourceConfig& source : settings.sources) {
-                if (source.type == "sessions" && !sessions.has_value()) {
-                    sessions = load_session_views();
+                if (source.type != "sessions") {
+                    continue;
                 }
+                if (source.person.empty()) {
+                    if (!sessions.has_value()) {
+                        sessions = load_session_views();
+                    }
+                    continue;
+                }
+                if (members.contains(source.person)) {
+                    continue;
+                }
+                std::string error;
+                const std::optional<std::string> id = person_for(config_path, source.person, error);
+                if (!id.has_value()) {
+                    fail_user("training.cycle.sources: " + error);
+                }
+                try {
+                    members.emplace(source.person, id->empty()
+                                                       ? load_session_views()
+                                                       : load_session_views(*id, source.person));
+                } catch (const std::runtime_error& e) {
+                    fail_user(std::string{"training.cycle.sources: "} + e.what());
+                }
+                member_ids.emplace(source.person, *id);
             }
 
             training::CycleRequest request;
@@ -4142,6 +4170,10 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
             request.source_override = *cycle_source;
             if (sessions.has_value()) {
                 request.sessions = sessions->views;
+            }
+            for (const auto& [word, loaded] : members) {
+                request.person_sessions[word] =
+                    training::PersonSessions{.id = member_ids[word], .views = loaded.views};
             }
             request.trainer = trainer.get();
             if (!judge.key.empty()) {

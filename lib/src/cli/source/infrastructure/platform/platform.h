@@ -359,6 +359,19 @@ struct OsUser {
 /// or the directory cannot be made; `exists` says which.
 [[nodiscard]] bool create_private_directory(const std::filesystem::path& path, bool& exists);
 
+/// Creates `path` and every folder above it that is not there yet, each one
+/// made owner-only (0700) from its first instant through
+/// `create_private_directory` (63g: a writer that keeps a person's file makes
+/// its own folders private, never at the umask's mode and narrowed after). A
+/// folder already there is left as it is -- `check --fix` tightens a row,
+/// never a writer -- and a folder made between the look and the create by
+/// another run is taken as there. False, with `error` naming the folder,
+/// when one cannot be made or something other than a folder is in the way.
+/// Windows, where modes do not exist, makes them as `create_directories`
+/// does.
+[[nodiscard]] bool create_private_directories(const std::filesystem::path& path,
+                                              std::string& error);
+
 /// Whether `path` itself -- a link, never what it points at -- belongs to the
 /// user this process runs as: what a sweep of a shared temporary directory
 /// may remove is this user's leftover alone (57a). False when `path` cannot

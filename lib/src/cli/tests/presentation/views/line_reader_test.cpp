@@ -15,6 +15,7 @@
 
 #include "ansi/text_width.h"
 #include "support/env_guard.h"
+#include "support/temp_mode_watch.h"
 
 using apogee::commands::PlainLineReader;
 using apogee::testing::EnvGuard;
@@ -142,6 +143,28 @@ TEST_CASE("an editor with no history path keeps its lines in memory and writes n
     const std::string written{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
     CHECK(written.find("an ordinary line") != std::string::npos);
     CHECK(written.find("zebra") == std::string::npos);
+}
+
+TEST_CASE("the line history is written 0600 whatever the umask", "[line_reader][history][63g]") {
+    // 63g: what the owner typed at the server's own prompt is theirs alone.
+    // replxx narrows the umask around its own save and sets the mode; this
+    // holds that, so a library update that dropped it fails here.
+#if defined(_WIN32)
+    SKIP("no file modes on Windows");
+#else
+    const apogee::testing::UmaskGuard umask;
+    const TempDir dir{"history-mode-" + std::to_string(std::random_device{}())};
+    const std::filesystem::path kept = dir.path() / "chat_history";
+    {
+        apogee::commands::EditingLineReader::Options options;
+        options.history_path = kept;
+        apogee::commands::EditingLineReader reader{std::move(options)};
+        reader.remember("a line of the owner's");
+    }
+    REQUIRE(std::filesystem::is_regular_file(kept));
+    CHECK((std::filesystem::status(kept).permissions() & std::filesystem::perms::all) ==
+          (std::filesystem::perms::owner_read | std::filesystem::perms::owner_write));
+#endif
 }
 
 // --- suggestions ---------------------------------------------------------------

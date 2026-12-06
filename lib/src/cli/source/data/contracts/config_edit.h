@@ -692,7 +692,8 @@ void notify_config_edit(const ConfigEditEvent& event) noexcept;
 /// A config reached through a link is edited at the link's target, the link
 /// left a link (57e: the rename used to replace it with a regular file, and
 /// the dotfiles copy it pointed at kept the old text); the lock stays beside
-/// `path`. The file keeps its mode (`write_file_atomically`).
+/// `path`. The file is written owner-only, `0600` (63g: it may carry an
+/// inline key), whatever mode it had.
 template <typename Transform>
 void edit_config_file(const std::filesystem::path& path, Transform&& transform,
                       std::chrono::milliseconds lock_wait = kConfigLockWait) {
@@ -710,7 +711,9 @@ void edit_config_file(const std::filesystem::path& path, Transform&& transform,
         // user's file exactly as it was.
         (void)parse_edited_config(edited);
 
-        write_file_atomically(target, edited);
+        // Owner-only (63g): a config may carry an inline key, so the one
+        // editor leaves it 0600 whatever mode it had.
+        write_file_atomically(target, edited, /*private_mode=*/true);
         // Told while the lock is held (62f), so the observer reads the
         // change in the order the edits landed.
         notify_config_edit(

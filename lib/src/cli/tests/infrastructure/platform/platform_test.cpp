@@ -203,6 +203,46 @@ TEST_CASE("a private directory is made where nothing was, its owner's alone, nev
     CHECK_FALSE(apogee::platform::owned_by_this_user(root.path() / "no" / "such"));
 }
 
+TEST_CASE("private directories are made 0700 down a whole path, and what was there is left",
+          "[platform][private][63g]") {
+    // 63g: a writer that keeps a person's file makes every folder it needs
+    // owner-only from its first instant, never at the umask's mode and
+    // narrowed after; a folder already there is not this call's to change.
+    const apogee::testing::TempDir root{"platform-private-all-" +
+                                        std::to_string(std::random_device{}())};
+    const std::filesystem::path existing = root.path() / "there";
+    std::filesystem::create_directories(existing);
+#if !defined(_WIN32)
+    std::filesystem::permissions(
+        existing, std::filesystem::perms::owner_all | std::filesystem::perms::group_read |
+                      std::filesystem::perms::group_exec | std::filesystem::perms::others_read |
+                      std::filesystem::perms::others_exec);
+#endif
+    const std::filesystem::path deep = existing / "a" / "b" / "c";
+    std::string error;
+    REQUIRE(apogee::platform::create_private_directories(deep, error));
+    CHECK(error.empty());
+    CHECK(std::filesystem::is_directory(deep));
+#if !defined(_WIN32)
+    const auto mode = [](const std::filesystem::path& path) {
+        return std::filesystem::status(path).permissions() & std::filesystem::perms::all;
+    };
+    CHECK(mode(existing / "a") == std::filesystem::perms::owner_all);
+    CHECK(mode(existing / "a" / "b") == std::filesystem::perms::owner_all);
+    CHECK(mode(deep) == std::filesystem::perms::owner_all);
+    // What was there keeps its mode: `check --fix` tightens a row, never a
+    // writer.
+    CHECK((mode(existing) & std::filesystem::perms::others_read) != std::filesystem::perms::none);
+#endif
+    // Already there: nothing to do, and no error.
+    REQUIRE(apogee::platform::create_private_directories(deep, error));
+    // A file in the way: refused, saying where.
+    const std::filesystem::path file = root.path() / "file";
+    std::ofstream{file} << "planted";
+    CHECK_FALSE(apogee::platform::create_private_directories(file / "below", error));
+    CHECK_FALSE(error.empty());
+}
+
 namespace {
 
 /// `path`'s UTF-8 bytes, as `std::string`.

@@ -18,6 +18,7 @@
 
 #include "embedstore/fts.h"
 #include "platform/platform.h"
+#include "support/temp_mode_watch.h"
 
 /// The chunk store, its FTS index, and the query builder that stands between a
 /// user's words and FTS5's syntax.
@@ -501,4 +502,43 @@ TEST_CASE("an ingest record follows its source: replaced without one, deleted wi
     CHECK_FALSE(store.source_ingests().contains("a.md"));
     CHECK(store.delete_source("b.md") == 1);
     CHECK(store.source_ingests().empty());
+}
+
+TEST_CASE("a store made in an owner-only folder is its owner's from its first byte",
+          "[embedstore][store][63g]") {
+    // 63g: a chat's attachment index, the recall index and a member's own
+    // collections live in private folders, and SQLite makes a new file at
+    // the umask's mode -- so the store creates its file 0600 first, and the
+    // WAL files SQLite opens beside it take that mode. A store in an
+    // ordinary folder is made as it always was.
+#if defined(_WIN32)
+    SKIP("no file modes on Windows");
+#else
+    const apogee::testing::UmaskGuard umask;
+    Scratch scratch;
+    const auto mode = [](const std::filesystem::path& path) {
+        return std::filesystem::status(path).permissions() & std::filesystem::perms::all;
+    };
+    const std::filesystem::path closed = scratch.dir / "private";
+    std::filesystem::create_directories(closed);
+    std::filesystem::permissions(closed, std::filesystem::perms::owner_all);
+    {
+        Store store{closed / "chats.db"};
+        store.replace_source("doc", {"alpha beta gamma"});
+        for (const char* suffix : {"", "-wal", "-shm"}) {
+            const std::filesystem::path file = (closed / "chats.db").string() + suffix;
+            if (std::filesystem::exists(file)) {
+                INFO(file.string());
+                CHECK(mode(file) ==
+                      (std::filesystem::perms::owner_read | std::filesystem::perms::owner_write));
+            }
+        }
+    }
+    {
+        Store store{scratch.db()};
+        store.replace_source("doc", {"alpha beta gamma"});
+        CHECK((mode(scratch.db()) & std::filesystem::perms::others_read) !=
+              std::filesystem::perms::none);
+    }
+#endif
 }

@@ -9,6 +9,8 @@
 #include <thread>
 #include <utility>
 
+#include "contracts/layout.h"
+#include "platform/platform.h"
 #include "tasks/ledger.h"
 
 namespace apogee::tasks {
@@ -83,9 +85,10 @@ bool open_log(const std::filesystem::path& path, std::string& error, std::int64_
             }
         }
     }
-    const std::ofstream probe{path, std::ios::binary | std::ios::app};
-    if (!probe) {
-        error = "could not open " + path.string() + " for writing";
+    // Made owner-only from its first instant (63g): the log carries the
+    // task's turns. One already there keeps its mode.
+    if (std::string why; !platform::append_private(path, {}, why)) {
+        error = "could not open " + path.string() + " for writing: " + why;
         return false;
     }
     return true;
@@ -99,10 +102,9 @@ EventLogWriter::EventLogWriter(std::filesystem::path path, std::int64_t last_seq
 std::optional<EventLogWriter> EventLogWriter::open(const std::filesystem::path& root,
                                                    std::string_view id, std::string& error) {
     const std::filesystem::path path = event_log_path(root, id);
-    std::error_code code;
-    std::filesystem::create_directories(path.parent_path(), code);
-    if (code) {
-        error = "could not create " + path.parent_path().string() + ": " + code.message();
+    if (const std::string made = harness::create_private_folders(path.parent_path());
+        !made.empty()) {
+        error = "could not create " + path.parent_path().string() + ": " + made;
         return std::nullopt;
     }
     return open(path.parent_path(), error);
@@ -121,12 +123,10 @@ std::optional<EventLogWriter> EventLogWriter::open(const std::filesystem::path& 
 std::int64_t EventLogWriter::append(std::string_view line) {
     std::string whole{line};
     whole += '\n';
-    std::ofstream out{path_, std::ios::binary | std::ios::app};
-    out.write(whole.data(), static_cast<std::streamsize>(whole.size()));
-    out.flush();
-    if (!out) {
+    // One write, owner-only should the file be made again (63g).
+    if (std::string why; !platform::append_private(path_, whole, why)) {
         if (failure_.empty()) {
-            failure_ = "could not append to " + path_.string();
+            failure_ = "could not append to " + path_.string() + ": " + why;
         }
         return 0;
     }

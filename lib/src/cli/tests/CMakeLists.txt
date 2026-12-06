@@ -418,6 +418,7 @@ add_library(apogee_tests_presentation OBJECT
     presentation/cli/capabilities_cmd_test.cpp
     presentation/cli/devices_cmd_test.cpp
     presentation/cli/people_cmd_test.cpp
+    presentation/cli/private_writers_test.cpp
     presentation/cli/lifecycle_test.cpp
     presentation/cli/reset_test.cpp
     presentation/cli/update_cmd_test.cpp
@@ -435,6 +436,7 @@ add_library(apogee_tests_presentation OBJECT
     presentation/operations/backend_fields_test.cpp
     presentation/operations/mcp_presets_test.cpp
     presentation/operations/training_reads_test.cpp
+    presentation/operations/dataset_core_test.cpp
     presentation/operations/pipeline_events_test.cpp
     presentation/operations/capabilities_test.cpp
     presentation/operations/read_views_test.cpp

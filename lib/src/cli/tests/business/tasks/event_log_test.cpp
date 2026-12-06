@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "support/env_guard.h"
+#include "support/temp_mode_watch.h"
 #include "tasks/ledger.h"
 
 /// A task's event log (59e): each line appended whole and numbered by its
@@ -342,4 +343,26 @@ TEST_CASE("a line is served with its seq added last, its own bytes kept",
           R"({"type":"notice","text":"a","seq":4})");
     CHECK(t::with_seq("{}", 1) == R"({"seq":1})");
     CHECK(t::with_seq("not json", 2) == "not json");
+}
+
+TEST_CASE("a task's event log is made 0600 in a folder made 0700", "[tasks][events][63g]") {
+    // 63g: the log carries the task's turns -- its owner's alone from the
+    // first line, whatever the umask.
+#if defined(_WIN32)
+    SKIP("no file modes on Windows");
+#else
+    const apogee::testing::UmaskGuard umask;
+    const Fixture fixture;
+    std::string error;
+    std::optional<t::EventLogWriter> writer = t::EventLogWriter::open(fixture.root, kId, error);
+    REQUIRE(writer.has_value());
+    CHECK(writer->append(line(1)) == 1);
+    const auto mode = [](const std::filesystem::path& path) {
+        return std::filesystem::status(path).permissions() & std::filesystem::perms::all;
+    };
+    const std::filesystem::path log = t::event_log_path(fixture.root, kId);
+    CHECK(mode(log) == (std::filesystem::perms::owner_read | std::filesystem::perms::owner_write));
+    CHECK(mode(log.parent_path()) == std::filesystem::perms::owner_all);
+    CHECK(mode(fixture.root) == std::filesystem::perms::owner_all);
+#endif
 }

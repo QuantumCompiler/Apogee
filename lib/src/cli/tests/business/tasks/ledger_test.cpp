@@ -13,6 +13,7 @@
 
 #include "platform/platform.h"
 #include "support/env_guard.h"
+#include "support/temp_mode_watch.h"
 
 /// The ledger on disk: written whole through a temp file, read back, listed
 /// newest first with an unreadable one named and skipped; ids that cannot
@@ -315,4 +316,28 @@ TEST_CASE("a lock a killed task left is taken over; one naming nothing is refuse
     std::ofstream{fixture.root / "task.lock"} << "garbage\n";
     CHECK_FALSE(t::TaskLock::acquire(fixture.root, "task-new", error).has_value());
     CHECK(error.find("another task holds the lock") == 0);
+}
+
+TEST_CASE("a ledger, its request and its folders are its owner's alone", "[tasks][ledger][63g]") {
+    // 63g: a ledger names the goal, the plan and the checks -- written 0600,
+    // in folders made 0700, whatever the umask.
+#if defined(_WIN32)
+    SKIP("no file modes on Windows");
+#else
+    const apogee::testing::UmaskGuard umask;
+    const Fixture fixture;
+    const t::Task task = make("task-20261206-120000", "2026-12-06T12:00:00Z");
+    REQUIRE(t::save_task(fixture.root, task).empty());
+    REQUIRE(t::write_request(fixture.root, task.id, t::Request::Halt).empty());
+    const auto mode = [](const std::filesystem::path& path) {
+        return std::filesystem::status(path).permissions() & std::filesystem::perms::all;
+    };
+    CHECK(mode(fixture.root) == std::filesystem::perms::owner_all);
+    CHECK(mode(fixture.root / task.id) == std::filesystem::perms::owner_all);
+    for (const auto& entry : std::filesystem::directory_iterator(fixture.root / task.id)) {
+        INFO(entry.path().string());
+        CHECK(mode(entry.path()) ==
+              (std::filesystem::perms::owner_read | std::filesystem::perms::owner_write));
+    }
+#endif
 }

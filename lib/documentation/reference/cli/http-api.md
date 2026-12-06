@@ -2571,7 +2571,14 @@ its message exactly the CLI's line after `apogee datasets: `, judged before
 `from`, any session or file, `force` or not, and never a `409`; `409` for an existing
 dataset without `force`.
 The file is byte-identical to the CLI's -- the same writer, the same
-`role`-before-`content` line shape.
+`role`-before-`content` line shape. *Added 2026-12-06 (63g):* `"person"?`,
+`--person`'s twin, names whose chats `sessions` reads -- `owner` or a member
+by name -- and a member's are read only once they have turned on `apogee
+datasets consent on` themselves (run as them through the command door; it
+has no admin twin, since the admin token never consents for a member):
+`400` naming that command until they have, `400` for a name nobody has or a
+`person` with any other `from`. With no `person`, `sessions` is the owner's
+chats alone, whatever members keep on the server.
 
 ### `POST /v1/admin/datasets/synth`
 
@@ -2724,7 +2731,8 @@ anchor_score, consecutive_fails, total_runs, halted, halt_reason,
 sessions_until, runs: [{run_at, source, dataset_rows, pipeline_id, gate:
 "pass" | "fail" | "skipped", gate_reason, cycle_score, prev_score,
 anchor_score, promoted_version[, note]}], active: bool, stale_lock: <path> |
-null}` -- `active` true only while a running process holds the lock, and
+null}` (and, once a source naming a member has read their chats, 63g,
+`sessions_until_of: {<member id>: <started_at>}`, each member's own mark) -- `active` true only while a running process holds the lock, and
 since 57g `stale_lock` the path of a lock a dead pass left (`null`
 otherwise), which `cycle run` refuses until it is removed, and `recorded`
 whether a history has been written. *Revised 2026-12-05 (65a):* before the

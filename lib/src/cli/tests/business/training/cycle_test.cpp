@@ -990,3 +990,52 @@ TEST_CASE(
     CHECK(update.error.starts_with("the cycle history is unreadable: "));
     CHECK(read(apogee::training::history_path(fixture.cycle)) == "{not json");
 }
+
+TEST_CASE(
+    "a sessions source naming a member reads the views handed for them, on a watermark of "
+    "their own",
+    "[training][cycle][sources][sessions][63g]") {
+    // 63g: the composition root hands the owner's sessions and, for a source
+    // with `person:`, that member's -- only once their consent is recorded.
+    // Each person's chats are consumed once, on their own watermark, so a
+    // member's older chats are not skipped for the owner's newer ones.
+    using apogee::harness::ChatMessage;
+    const std::vector<ChatMessage> full{ChatMessage::user("say hello"),
+                                        ChatMessage::assistant("hello")};
+    Fixture fixture;
+    apogee::training::CycleRequest request = fixture.request(3);
+    request.config.sources.clear();
+    CycleSourceConfig owner;
+    owner.type = "sessions";
+    owner.log_consent = true;
+    CycleSourceConfig bob = owner;
+    bob.person = "bob";
+    request.config.sources = {owner, bob};
+    request.sessions = {
+        {.backend = "local", .started_at = "2026-12-06T10:00:00Z", .messages = &full}};
+    request.person_sessions["bob"] = apogee::training::PersonSessions{
+        .id = "p_00000000000000b0",
+        .views = {{.backend = "local", .started_at = "2026-12-01T10:00:00Z", .messages = &full}}};
+    apogee::training::CycleOutcome outcome = apogee::training::run_cycle(request);
+    INFO(outcome.error);
+    REQUIRE(outcome.ok);
+    CHECK(outcome.record->dataset_rows == 2);
+    CHECK(fixture.history().sessions_until == "2026-12-06T10:00:00Z");
+    CHECK(fixture.history().sessions_until_of.at("p_00000000000000b0") == "2026-12-01T10:00:00Z");
+    // Round-trips through the history file, and nothing is read twice.
+    outcome = apogee::training::run_cycle(request);
+    REQUIRE(outcome.ok);
+    CHECK(outcome.record->gate == "skipped");
+    // A member newly handed with an older chat is still read: their own mark.
+    request.person_sessions["bob"].views.push_back(
+        {.backend = "local", .started_at = "2026-12-02T10:00:00Z", .messages = &full});
+    outcome = apogee::training::run_cycle(request);
+    REQUIRE(outcome.ok);
+    CHECK(outcome.record->dataset_rows == 1);
+    // A source whose person was not handed -- no consent, or not loaded --
+    // refuses before anything runs.
+    request.person_sessions.clear();
+    outcome = apogee::training::run_cycle(request);
+    CHECK_FALSE(outcome.ok);
+    CHECK(outcome.error.find("bob") != std::string::npos);
+}

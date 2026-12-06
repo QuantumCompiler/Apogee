@@ -51,6 +51,12 @@ using secrets::AppScope;
 /// could widen their own access.
 [[nodiscard]] const std::vector<std::string>& never_a_members_families();
 
+/// A member's own acts (63g): commands that change only the member's own
+/// root -- `datasets consent`, their say over whether the owner may read
+/// their chats into a dataset -- which a member's device runs whatever their
+/// access. Never an app's: an app is held to its scope.
+[[nodiscard]] const std::vector<std::string>& own_acts();
+
 /// The scope a new app gets: the backend `models.default` names now,
 /// written out, and nothing else.
 [[nodiscard]] AppScope default_scope(const harness::Config& config);

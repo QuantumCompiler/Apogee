@@ -107,14 +107,15 @@ std::string save_task(const std::filesystem::path& root, const Task& task) {
     if (!valid_task_id(task.id)) {
         return "not a task id: '" + task.id + "'";
     }
-    std::error_code code;
-    std::filesystem::create_directories(task_dir(root, task.id), code);
-    if (code) {
-        return "could not create " + task_dir(root, task.id).string() + ": " + code.message();
+    // A ledger names its goal, plan and checks (63g): its folders made
+    // owner-only, the ledger 0600 before its first byte.
+    if (const std::string made = harness::create_private_folders(task_dir(root, task.id));
+        !made.empty()) {
+        return "could not create " + task_dir(root, task.id).string() + ": " + made;
     }
     try {
         harness::write_file_atomically(ledger_path(root, task.id),
-                                       task_to_json(task).dump(2) + "\n");
+                                       task_to_json(task).dump(2) + "\n", /*private_mode=*/true);
     } catch (const std::exception& e) {
         return e.what();
     }
@@ -209,7 +210,8 @@ std::string write_request(const std::filesystem::path& root, std::string_view id
     }
     try {
         harness::write_file_atomically(task_dir(root, id) / kRequestFileName,
-                                       std::string{to_string(request)} + "\n");
+                                       std::string{to_string(request)} + "\n",
+                                       /*private_mode=*/true);
     } catch (const std::exception& e) {
         return e.what();
     }

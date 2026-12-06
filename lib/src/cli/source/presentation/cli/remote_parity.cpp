@@ -266,6 +266,9 @@ constexpr std::array kRows{
     RemoteRow{"graph export graphml", Command},
     RemoteRow{"graph export mermaid", Command},
     RemoteRow{"datasets create", Command},
+    // A member's own say over their chats (63g): runs as them, in their
+    // own process, and writes only their own root.
+    RemoteRow{"datasets consent", Command},
     RemoteRow{"datasets delete", Command},
     RemoteRow{"datasets kits", Command},
     RemoteRow{"datasets list", Command},
@@ -321,6 +324,9 @@ constexpr std::array kFlags{
     AdministerFlag{"chats list", "--person",
                    "the owner's view of other people's chats, as metadata -- administering "
                    "(63b)"},
+    // Whose chats a dataset reads (63g): the owner's word alone.
+    AdministerFlag{"datasets create", "--person",
+                   "the owner naming whose chats a dataset reads -- administering (63g)"},
     AdministerFlag{"task list", "--person",
                    "the owner's view of other people's tasks, as metadata -- administering "
                    "(63b)"},
