@@ -12,6 +12,7 @@
 #include <fstream>
 #include <functional>
 #include <initializer_list>
+#include <mutex>
 #include <optional>
 #include <random>
 #include <span>
@@ -4066,6 +4067,11 @@ std::vector<SettableScalar> settable_scalars() {
         {.key = "update.check",
          .kind = ScalarKind::Boolean,
          .about = "say once a day, at a terminal, when a newer release is out (64a)"},
+        {.key = "audit.keep_days",
+         .kind = ScalarKind::Integer,
+         .min = kAuditKeepDaysMin,
+         .max = kAuditKeepDaysMax,
+         .about = "how many days of the audit log are kept (62f; default 90)"},
         // How clients connect to `serve` (62c): each mirrors its flag, which
         // wins for one run.
         {.key = "serve.bind",
@@ -4568,6 +4574,55 @@ void write_file_atomically(const std::filesystem::path& path, std::string_view c
         fs::remove(temp_path, cleanup);
         throw ConfigEditError(path.string() + ": cannot replace file: " + ec.message());
     }
+}
+
+namespace {
+
+std::mutex& observer_mutex() {
+    static std::mutex mutex;
+    return mutex;
+}
+
+ConfigEditObserver& observer_slot() {
+    static ConfigEditObserver observer;
+    return observer;
+}
+
+}  // namespace
+
+ConfigEditObserver set_config_edit_observer(ConfigEditObserver observer) {
+    const std::lock_guard lock{observer_mutex()};
+    ConfigEditObserver previous = std::move(observer_slot());
+    observer_slot() = std::move(observer);
+    return previous;
+}
+
+void notify_config_edit(const ConfigEditEvent& event) noexcept {
+    try {
+        ConfigEditObserver observer;
+        {
+            const std::lock_guard lock{observer_mutex()};
+            observer = observer_slot();
+        }
+        if (observer) {
+            observer(event);
+        }
+    } catch (...) {  // NOLINT(bugprone-empty-catch): watching an edit never fails it
+    }
+}
+
+std::string config_edit_reason(const std::exception_ptr& error) noexcept {
+    try {
+        if (error) {
+            std::rethrow_exception(error);
+        }
+    } catch (const ConfigEditError&) {
+        return "config_edit_refused";
+    } catch (const ConfigError&) {
+        return "config_invalid";
+    } catch (...) {  // NOLINT(bugprone-empty-catch): any other failure is an error
+    }
+    return "error";
 }
 
 }  // namespace apogee::harness

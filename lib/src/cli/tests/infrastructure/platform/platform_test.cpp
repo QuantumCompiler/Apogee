@@ -766,3 +766,29 @@ TEST_CASE("a reparse point that is no link is the file it is", "[platform][links
     CHECK_FALSE(link);
 }
 #endif
+
+TEST_CASE("append_private creates a file owner-only and only ever appends", "[platform][62f]") {
+    const apogee::testing::TempDir root{"platform-append-" +
+                                        std::to_string(std::random_device{}())};
+    const std::filesystem::path file = root.path() / "audit-2026-12-05.jsonl";
+    std::string error;
+    REQUIRE(apogee::platform::append_private(file, "one\n", error));
+    REQUIRE(apogee::platform::append_private(file, "two\n", error));
+    CHECK(slurp(file) == "one\ntwo\n");
+#if !defined(_WIN32)
+    const auto perms = std::filesystem::status(file).permissions();
+    CHECK((perms & std::filesystem::perms::all) ==
+          (std::filesystem::perms::owner_read | std::filesystem::perms::owner_write));
+#endif
+}
+
+TEST_CASE("append_private says why when it cannot write", "[platform][62f]") {
+    const apogee::testing::TempDir root{"platform-append-" +
+                                        std::to_string(std::random_device{}())};
+    std::string error;
+    // A folder that is not there: nothing is created, the reason is said.
+    CHECK_FALSE(
+        apogee::platform::append_private(root.path() / "absent" / "file.jsonl", "x\n", error));
+    CHECK_FALSE(error.empty());
+    CHECK_FALSE(std::filesystem::exists(root.path() / "absent"));
+}

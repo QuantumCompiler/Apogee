@@ -219,7 +219,8 @@ cp "$WORK_DIR/config.before" "$CONFIG"
 cmp -s "$CONFIG" "$WORK_DIR/config.door" || fail "config add-backend through the door wrote another config"
 
 # --- refused, the data directory untouched -------------------------------------
-snapshot() { (cd "$APOGEE_HOME" && find . -path ./logs -prune -o -type f -print | sort | xargs shasum 2>/dev/null); }
+# The audit log (62f) records the refusals themselves, so it is left out.
+snapshot() { (cd "$APOGEE_HOME" && find . \( -path ./logs -o -path ./audit \) -prune -o -type f -print | sort | xargs shasum 2>/dev/null); }
 snapshot >"$WORK_DIR/home.before"
 for argv in '["reset","--yes"]' '["uninstall","--yes"]' '["serve"]' '["mcp","serve"]' \
     '["chats","recall","x"]' '["auth","add","anthropic","--stdin"]' '["chat","-m","mock"]'; do

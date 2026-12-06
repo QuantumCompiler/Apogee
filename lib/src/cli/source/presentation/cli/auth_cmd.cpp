@@ -9,6 +9,7 @@
 #include <sstream>
 #include <stdexcept>
 
+#include "audit/audit.h"
 #include "cli/helpers.h"
 #include "contracts/paths.h"
 #include "contracts/suggested_command.h"
@@ -213,6 +214,8 @@ void AuthCommand::bind(CLI::App& root, const RootContext& context) {
         } catch (const std::runtime_error& e) {
             fail(e.what());
         }
+        // The provider type, never the key (62f).
+        audit::record(audit::in_scope(audit::AuditEntry{.target = {slot}}));
         std::cout << "stored a key for " << slot << " in " << store.path().string() << "\n";
     });
 
@@ -260,6 +263,7 @@ void AuthCommand::bind(CLI::App& root, const RootContext& context) {
         } catch (const std::runtime_error& e) {
             fail(e.what());
         }
+        audit::record(audit::in_scope(audit::AuditEntry{.target = {slot}}));
         std::cout << "cleared the stored key for " << slot << "\n";
     });
 }

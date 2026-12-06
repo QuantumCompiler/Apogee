@@ -709,6 +709,15 @@ constexpr std::string_view kConfigTemplate = R"APOGEE(// Apogee configuration.
   //   "recall": true
   // },
 
+  // ── Audit (who changed, approved or used what) ───────────────────────────────
+  // Every config change, admin write, refusal and served request is recorded
+  // under audit/, one private file per day, as names and outcomes -- never a
+  // prompt, a key or a token. `apogee audit list` reads it. keep_days is how
+  // many days are kept (1 to 3650); there is no off switch.
+  // "audit": {
+  //   "keep_days": 90
+  // },
+
   // ── Serving (apogee serve) ───────────────────────────────────────────────────
   // How clients connect to `apogee serve`, the one command that listens on a
   // port. Every key is serve's default until a flag replaces it for one run

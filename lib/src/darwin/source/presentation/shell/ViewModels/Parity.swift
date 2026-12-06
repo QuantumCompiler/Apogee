@@ -81,6 +81,7 @@ public enum ParityTable {
         CommandPlace("complete", .console, "a one-shot completion for scripts; a session is the conversation's place"),
         CommandPlace("devices", .console, "the devices paired to this Mac's server (the CLI's 59a): list and revoke; pair is refused -- its code is a live credential, said once at a prompt"),
         CommandPlace("apps", .console, "the apps paired to this Mac's server, each with its scope (the CLI's 59f): list, scope and revoke; pair is refused -- its code or token is a live credential, said once at a prompt"),
+        CommandPlace("audit", .console, "who changed, approved or used what on this install and its server (the CLI's 62f): audit list, read-only -- names and outcomes, never contents"),
         // --- carved out: no place, refused with the reason ----------------------
         CommandPlace("serve", .carvedOut(reason: "a daemon the app would orphan when it quits -- run it at a prompt, or under a service manager"), "a server deployment's daemon"),
         CommandPlace("acp", .carvedOut(reason: "speaks the Agent Client Protocol to the agent host that starts it over its own stdio, such as Xcode, and the app never starts it -- the fields Xcode's Add an Agent takes are in Settings › Xcode, and print at a prompt (apogee acp registration)"), "the agent an ACP host such as Xcode runs over its own stdio (GUI 5a): its registration, acp registration, read for Settings › Xcode (PresentationSettings) and refused here with it"),

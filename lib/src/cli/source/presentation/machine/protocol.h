@@ -160,6 +160,9 @@ struct LineSpec {
 /// which a device's `tools` line carries (60b).
 [[nodiscard]] std::span<const FieldSpec> tool_definition_fields() noexcept;
 
+/// The audit log's document (62f), `$defs/audit_document`.
+[[nodiscard]] std::span<const FieldSpec> audit_document_fields() noexcept;
+
 /// The declaration as a JSON Schema (draft 2020-12): the root validates one
 /// line the child writes -- or, on the network transport (59b), the relay --
 /// and `#/$defs/inbound` one line a driver writes. Both transports' lines are

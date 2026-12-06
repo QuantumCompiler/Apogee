@@ -201,7 +201,7 @@ No **[user]** call blocks this item.
   - [62a](../../../assistant/cli/MILESTONES.md#2026-12-05--serve-status-and-runtime-record-backlog-item-62a-what-the-running-server-is-doing-readable-over-pipes): whether a server is running to redeem a code.
   - [62b](../../../assistant/cli/MILESTONES.md#2026-12-05--serve-reload-and-served-vs-disk-backlog-item-62b-a-config-change-reaches-the-running-server-and-what-it-serves-is-read-against-the-file): what the running server applies against what the file says.
   - [62e](../../../assistant/cli/MILESTONES.md#2026-12-05--connections-and-activity-backlog-item-62e-who-is-connected-to-the-running-server-and-what-each-credential-has-used): connections and activity keyed by credential.
-  - [62f](audit-log.md): the audit log, which records renames and cancels.
+  - [62f](../../../assistant/cli/MILESTONES.md#2026-12-05--audit-log-backlog-item-62f-who-changed-approved-or-used-what): the audit log, which records renames and cancels.
   - [62g](administering-local-and-marked-devices.md): which credentials may administer.
   - [63a](people-on-one-server.md): people that devices and apps belong to.
   - darwin [10a](../../darwin/macos/v0.2.4/design-the-server-window.md): the pairing sheet, the devices and apps lists and the policy pane, drawn against these words.

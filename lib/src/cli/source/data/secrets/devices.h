@@ -143,6 +143,29 @@ using Clock = std::function<std::chrono::system_clock::time_point()>;
 /// when nothing is left.
 [[nodiscard]] std::string clean_device_name(std::string_view name);
 
+/// One write to the registry (62f), told to the observer: what happened
+/// (`pairing minted`, `pairing exchanged`, `pairing refused`, `paired`,
+/// `scope changed`, `revoked`), the row's kind, and the names it touched --
+/// never a code, a secret, a token or a hash.
+struct RegistryChange {
+    std::string act{};
+    /// `device` or `app`.
+    std::string kind{};
+    std::vector<std::string> names{};
+    bool ok = true;
+    /// Why a refused act was refused, as a word: `wrong_code`, `expired`.
+    std::string reason{};
+};
+
+/// Watches every registry write (62f): the composition roots point it at the
+/// audit, so `secrets/` never links it. With none set, nothing changes. It
+/// is called under the registry's lock, so it must not call back into one.
+using RegistryObserver = std::function<void(const RegistryChange&)>;
+
+/// Sets the process's one observer (empty clears it); returns the one it
+/// replaced.
+RegistryObserver set_registry_observer(RegistryObserver observer);
+
 class DeviceRegistry {
 public:
     /// `clock` stands in for the system clock in tests.

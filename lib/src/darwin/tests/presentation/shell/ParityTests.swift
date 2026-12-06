@@ -32,12 +32,12 @@ struct ParityTests {
         #expect(ParityTable.violations(words: []) == ["no command words -- the law would pass vacuously"])
     }
 
-    @Test("today's truth: twenty-four screens, the gaps by their items, the console's four -- devices and apps since the CLI's 59a and 59f -- the carve-outs, acp among them (5a), the plumbing, __capabilities the fourth (59g)")
+    @Test("today's truth: twenty-four screens, the gaps by their items, the console's five -- devices and apps since the CLI's 59a and 59f, audit since its 62f -- the carve-outs, acp among them (5a), the plumbing, __capabilities the fourth (59g)")
     func census() {
         func count(_ match: (CommandPlace.Kind) -> Bool) -> Int { ParityTable.places.filter { match($0.kind) }.count }
         #expect(count { if case .screen = $0 { true } else { false } } == 24)
         #expect(count { if case .queued = $0 { true } else { false } } == 0)
-        #expect(count { $0 == .console } == 4)
+        #expect(count { $0 == .console } == 5)
         #expect(count { if case .carvedOut = $0 { true } else { false } } == 5)
         #expect(count { $0 == .plumbing } == 4)
     }

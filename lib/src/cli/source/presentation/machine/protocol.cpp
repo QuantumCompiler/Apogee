@@ -904,6 +904,80 @@ constexpr std::array<FieldSpec, 4> kToolResult{{
     {"device", "string", false, "Named by the relay over the network.", {}, {}},
 }};
 
+// --- the audit log (62f) --------------------------------------------------------
+//
+// One read: `$defs/audit_document`, what `apogee audit list --output-format
+// json` prints and `GET /v1/admin/audit` answers. Names and outcomes only --
+// no field for a prompt, an argument, a key or a token.
+
+constexpr std::array<FieldSpec, 7> kAuditActor{{
+    {"kind",
+     "string",
+     true,
+     "local, admin, device, app, anonymous or unknown -- a string that may grow (person, 63a).",
+     {},
+     {}},
+    {"name", "string", false, "A device's or app's registry name.", {}, {}},
+    {"device", "string", false, "An app's device.", {}, {}},
+    {"user", "string", false, "A local actor's OS account.", {}, {}},
+    {"via", "string", false, "A local actor's channel: terminal, pipe or machine.", {}, {}},
+    {"peer", "string", false, "An HTTP actor's peer address, the socket's own.", {}, {}},
+    {"task", "string", false, "The task the act ran inside.", {}, {}},
+}};
+
+constexpr std::array<FieldSpec, 3> kAuditTokens{{
+    {"prompt", "integer", true, "Prompt tokens.", {}, {}},
+    {"completion", "integer", true, "Completion tokens.", {}, {}},
+    {"estimated", "boolean", true, "Estimated, where the backend reported none.", {}, {}},
+}};
+
+constexpr std::array<FieldSpec, 14> kAuditEntry{{
+    {"v", "integer", true, "The entry's shape version; it only grows.", {}, {}},
+    {"time", "string", true, "UTC with milliseconds.", {}, {}},
+    {"actor", "object", true, "Who acted.", kAuditActor, {}},
+    {"door",
+     "string",
+     true,
+     "cli, admin, inference, harness, command or task -- may grow.",
+     {},
+     {}},
+    {"action",
+     "string",
+     true,
+     "The command's words without arguments, or the method and route pattern.",
+     {},
+     {}},
+    {"target", "array", true, "What it touched, by name.", {}, "string"},
+    {"detail",
+     "object",
+     false,
+     "Allow-listed values only (a permission's level, a host, a role pointer), as strings.",
+     {},
+     {}},
+    {"outcome", "string", true, "ok, refused or error.", {}, {}},
+    {"status", "integer", false, "The HTTP status, over HTTP.", {}, {}},
+    {"reason", "string", false, "The error's type, never its message.", {}, {}},
+    {"backend", "string", false, "The backend that served an inference request.", {}, {}},
+    {"session", "string", false, "Its session id.", {}, {}},
+    {"tokens", "object", false, "Its usage.", kAuditTokens, {}},
+    {"count", "integer", false, "Identical refusals collapsed into this entry.", {}, {}},
+}};
+
+constexpr std::array<FieldSpec, 7> kAuditDocument{{
+    {"object", "string", true, "Always audit.", {}, {}},
+    {"entries", "array", true, "The entries that match, newest first.", kAuditEntry, {}},
+    {"keep_days", "integer", true, "audit.keep_days: how many days are kept.", {}, {}},
+    {"oldest",
+     "string|null",
+     true,
+     "The oldest day file kept, YYYY-MM-DD; null with none.",
+     {},
+     {}},
+    {"newest", "string|null", true, "The newest day file, YYYY-MM-DD; null with none.", {}, {}},
+    {"skipped", "integer", true, "Lines that did not parse, skipped and left as written.", {}, {}},
+    {"truncated", "boolean", true, "More entries matched than the limit.", {}, {}},
+}};
+
 constexpr std::array<FieldSpec, 14> kCapabilityDocument{{
     {"object", "string", true, "Always capabilities.", {}, {}},
     {"protocol_version", "integer", true, "The machine protocol's version.", {}, {}},
@@ -1244,6 +1318,10 @@ std::span<const FieldSpec> capability_document_fields() noexcept {
     return kCapabilityDocument;
 }
 
+std::span<const FieldSpec> audit_document_fields() noexcept {
+    return kAuditDocument;
+}
+
 std::span<const FieldSpec> tool_definition_fields() noexcept {
     return kToolDefinition;
 }
@@ -1314,6 +1392,13 @@ nlohmann::json machine_schema() {
         "where it runs (tools.md, One definition for every tool). A device's tools line "
         "carries them (60b).";
     defs["tool_definition"] = std::move(tool);
+    // The audit log (62f): a read of its own.
+    nlohmann::json audit = object_of(kAuditDocument);
+    audit["description"] =
+        "Who changed, approved or used what: the audit list verb's JSON and GET /v1/admin/audit. "
+        "Names and outcomes, never contents or a secret.";
+    audit["properties"]["object"] = nlohmann::json{{"const", "audit"}};
+    defs["audit_document"] = std::move(audit);
     schema["$defs"] = std::move(defs);
     schema["$ref"] = "#/$defs/outbound";
     return schema;

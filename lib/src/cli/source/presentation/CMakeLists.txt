@@ -174,6 +174,10 @@ apogee_add_module(httpserver
     httpserver/activity.cpp
     httpserver/caller.h
     httpserver/caller.cpp
+    httpserver/request_audit.h
+    httpserver/request_audit.cpp
+    httpserver/admin_audit.h
+    httpserver/admin_audit.cpp
     httpserver/served.h
     httpserver/served.cpp
     httpserver/serve_counters.h
@@ -322,6 +326,10 @@ apogee_add_module(cli
     cli/serve_status.cpp
     cli/serve_activity.h
     cli/serve_activity.cpp
+    cli/audit_scope.h
+    cli/audit_scope.cpp
+    cli/audit_cmd.h
+    cli/audit_cmd.cpp
     cli/serve_service_cmd.h
     cli/serve_service_cmd.cpp
     cli/mcp_cmd.h

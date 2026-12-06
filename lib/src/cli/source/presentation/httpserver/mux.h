@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -14,6 +15,7 @@
 #include "httpserver/handler.h"
 #include "httpserver/http_types.h"
 #include "httpserver/machine_sessions.h"
+#include "httpserver/request_audit.h"
 
 /// The route table, and the one gate in front of part of it.
 ///
@@ -183,6 +185,14 @@ private:
     };
 
     [[nodiscard]] Resolved resolve(const HttpRequest& request) const;
+    /// The request's audit entry (62f), or null with no recorder open.
+    [[nodiscard]] std::shared_ptr<RequestAudit> open_audit(const HttpRequest& request,
+                                                           const Resolved& resolved,
+                                                           bool refused) const;
+    /// What the route answered, told to the entry: its status, its error's
+    /// type, and a gate's refusal.
+    void close_audit(const std::shared_ptr<RequestAudit>& audited, const HttpRequest& request,
+                     const HttpResponse& response) const;
     /// The gates past the request gate, then the route.
     [[nodiscard]] HttpResponse route(const HttpRequest& request, const Resolved& resolved) const;
 

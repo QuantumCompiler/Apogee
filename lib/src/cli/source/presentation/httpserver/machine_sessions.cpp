@@ -936,10 +936,12 @@ void MachineSessions::connect(MachineLink& link, const nlohmann::json& line,
     platform::ChildCommand child = options_.child;
     // An app's grant (59f) on the hidden root flag, before the command: the
     // child's config, tools and recall are held to its scope.
+    // A device's child gets a caller file too, with no scope (62f), so its
+    // own acts are audited as the device's.
     std::shared_ptr<ScopeFile> scope_file;
-    if (app) {
+    if (caller.has_value()) {
         std::string error;
-        scope_file = ScopeFile::write(grant_of(*caller), {}, error);
+        scope_file = ScopeFile::write(grant_of(*caller, "harness"), {}, error);
         if (scope_file == nullptr) {
             done_starting();
             (void)link.send(refused_line("the session could not start: " + error));

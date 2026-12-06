@@ -8,6 +8,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -21,6 +22,7 @@
 
 #include "agent/fetch_url.h"
 #include "agent/tool.h"
+#include "audit/audit.h"
 #include "backends/anthropic.h"
 #include "backends/google.h"
 #include "backends/llamacpp.h"
@@ -2415,4 +2417,57 @@ TEST_CASE("a streamed response_format holds the answer until its verdict (59h)",
         CHECK(last.at("error").at("type") == "backend_error");
         CHECK(last.at("error").at("apogee_raw") == "Still Ada.");
     }
+}
+
+TEST_CASE("a served tool's permission decision is recorded by tool, never its arguments (62f)",
+          "[httpserver][tools][audit][62f]") {
+    const apogee::testing::TempDir home{"handler-audit-" + std::to_string(std::random_device{}())};
+    apogee::audit::open(apogee::audit::RecorderOptions{.dir = home.path() / "audit"});
+    // A writing tool the config never lists: an ask, and nobody is there
+    // to answer a served request -- a deny on no one's authority.
+    ToolCall call;
+    call.id = "call_1";
+    call.name = "scribble";
+    call.arguments = R"({"path":"/notes/argument-pelican-6620.md"})";
+    {
+        Fixture fixture{{tool_turn({call}), text_turn("after the tool")}, served_default(), true};
+        Tool scribble;
+        scribble.name = "scribble";
+        scribble.description = "writes a note";
+        scribble.writes = true;
+        scribble.describe_target = [](std::string_view arguments) {
+            return nlohmann::json::parse(arguments).at("path").get<std::string>();
+        };
+        scribble.run = [](std::string_view) { return ToolOutcome{"written", false}; };
+        fixture.registry.add(scribble);
+        const HttpResponse response =
+            fixture.send(post("/v1/chat/completions", chat_body("use the tool")));
+        INFO(response.body);
+        REQUIRE(response.status == 200);
+        CHECK(response.body.find("scribble") != std::string::npos);
+    }
+    apogee::audit::close();
+    std::vector<nlohmann::json> entries;
+    for (const auto& item : std::filesystem::directory_iterator(home.path() / "audit")) {
+        std::ifstream in{item.path(), std::ios::binary};
+        for (std::string line; std::getline(in, line);) {
+            CHECK(line.find("pelican") == std::string::npos);
+            CHECK(line.find("use the tool") == std::string::npos);
+            entries.push_back(nlohmann::json::parse(line));
+        }
+    }
+    const auto permission = std::find_if(entries.begin(), entries.end(), [](const auto& entry) {
+        return entry.at("action") == "permission";
+    });
+    REQUIRE(permission != entries.end());
+    CHECK(permission->at("target") == nlohmann::json::array({"scribble"}));
+    CHECK(permission->at("door") == "inference");
+    CHECK(permission->at("detail") ==
+          nlohmann::json{{"decision", "deny"}, {"authority", "nobody"}});
+    CHECK(permission->at("outcome") == "refused");
+    const auto request = std::find_if(entries.begin(), entries.end(), [](const auto& entry) {
+        return entry.at("action") == "POST /v1/chat/completions";
+    });
+    REQUIRE(request != entries.end());
+    CHECK(request->at("outcome") == "ok");
 }

@@ -1167,6 +1167,77 @@ it, a restart starts it again.
 - `501` (`not_implemented`) on a plane composed without a table; `serve`
   always composes one.
 
+### `GET /v1/admin/audit`
+
+Who changed, approved or used what, and when (62f, 2026-12-05) -- the audit
+log, the route under `apogee audit list --output-format json`. The same
+filters as query parameters, each optional: `since` and `until` (a date
+`2026-12-01`, a UTC time, or a duration back from now, `7d`, `12h`, `30m`),
+`actor` (`KIND` or `KIND:NAME`, `device:phone`), `door` (`cli`, `admin`,
+`inference`, `harness`, `command`, `task`), `action` (a prefix, `PUT
+/v1/admin`), `target` (one name, exactly), `outcome` (`ok`, `refused`,
+`error`) and `limit` (a whole number from 1, 200 by default). A word that is
+not one is a `400` naming it. `200` with the document the verb prints:
+
+```json
+{"object": "audit", "keep_days": 90, "oldest": "2026-11-12", "newest": "2026-12-05",
+ "skipped": 0, "truncated": false,
+ "entries": [{"v": 1, "time": "2026-12-05T14:12:40.512Z",
+              "actor": {"kind": "admin", "peer": "127.0.0.1"}, "door": "admin",
+              "action": "PUT /v1/admin/permissions/{id}",
+              "target": ["write_file", "permissions.write_file"],
+              "detail": {"level": "allow"}, "outcome": "ok", "status": 200},
+             {"v": 1, "time": "2026-12-05T14:12:31.044Z",
+              "actor": {"kind": "unknown", "peer": "10.0.0.8"}, "door": "admin",
+              "action": "PUT /v1/admin/permissions/{id}", "target": ["write_file"],
+              "outcome": "refused", "status": 401, "reason": "authentication_error",
+              "count": 14},
+             {"v": 1, "time": "2026-12-05T14:10:02.117Z",
+              "actor": {"kind": "device", "name": "phone", "peer": "10.0.0.7"},
+              "door": "inference", "action": "POST /v1/chat/completions", "target": [],
+              "outcome": "ok", "status": 200, "backend": "local",
+              "session": "20261205-141002-0001",
+              "tokens": {"prompt": 812, "completion": 140, "estimated": false}}]}
+```
+
+- **What is recorded**, one JSON line per act in a private file per UTC day
+  under the install's `audit/` (`audit-YYYY-MM-DD.jsonl`, `0600` in a `0700`
+  directory): every config change, from any verb or route (the changed key
+  paths, and values only for permission levels, allowed hosts, the role and
+  default pointers and `audit.keep_days`); `auth add` and `auth clear` (the
+  provider type); the device and app registry's writes (pairing minted,
+  exchanged or refused, paired, scope changed, revoked -- by name and kind);
+  every admin-plane write and every request a gate refuses, whatever its
+  method; every request on the inference plane, the harness plane and the
+  command door (a command by its classified verb words); and each permission
+  decision on a served request (the tool, `allow` or `deny`, and the
+  authority, `config` or `nobody`).
+- **What is not.** Reads (`GET`), this route included. Never a prompt, a
+  message, an answer, a tool's arguments, a command's arguments, a path, a
+  config value outside the allow-list, a key, a token, a pairing code or a
+  query string: an entry is built from a type with no field for them, and a
+  refusal is named by its error's `type`, never its message.
+- **The actor**: `local` (the OS user, `via` `terminal`, `pipe` or `machine`)
+  for the CLI's own acts; `admin` with its `peer`; a `device` or `app` by
+  name (an app's `device` beside it) with its `peer`; `anonymous` with its
+  `peer`; `unknown` with its `peer` for a credential a gate did not admit --
+  a wrong token names nobody. A child `serve` starts for a device or an app
+  records under that caller and door. The `peer` is the socket's, never a
+  forwarded header.
+- **A flood is one line.** Identical refusals -- the same peer, door, action,
+  target and reason -- within a minute are counted, and written as one entry
+  with `count` when the minute passes or the server stops.
+- **Kept `audit.keep_days`** (90 by default, 1 to 3650): the first write of a
+  new UTC day removes the day files older than that, and records it as
+  `audit prune`. There is no off switch.
+- **A write that fails never fails the act.** It is said once per process on
+  stderr and in the operational log, and `apogee check` shows it.
+- **The honest limit.** It is not tamper-proof: no verb or route edits or
+  deletes a line, but whoever controls the server's machine account can edit
+  its files, and read its disk.
+- Who besides the admin token may read it is 62g's and 63a's to decide; until
+  then it sits behind the admin gate like every `/v1/admin/` row.
+
 ### `POST /v1/admin/reload`
 
 Applies the config file to the running server now (62b, 2026-12-05) -- the

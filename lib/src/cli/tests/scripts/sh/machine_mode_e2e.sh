@@ -1117,7 +1117,9 @@ except ImportError:
     sys.exit(0)
 schema = json.load(open(sys.argv[1]))
 valid = Draft202012Validator(schema)
-streams = [p for p in glob.glob(os.path.join(sys.argv[2], "**", "*.jsonl"), recursive=True)]
+# The data directory's audit log (62f) is JSONL too, but a record, not a stream.
+streams = [p for p in glob.glob(os.path.join(sys.argv[2], "**", "*.jsonl"), recursive=True)
+           if os.sep + "audit" + os.sep not in p]
 assert streams, "no captured stream to validate"
 lines = 0
 for path in streams:

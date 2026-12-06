@@ -7,6 +7,7 @@
 #include <ctime>
 #include <fstream>
 #include <iomanip>
+#include <mutex>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -412,6 +413,45 @@ std::optional<PendingView> DeviceRegistry::pending() const {
         .kind = state.pending->kind.empty() ? std::string{kDefaultKind} : state.pending->kind};
 }
 
+namespace {
+
+/// A device's row kind in what the observer is told (62f).
+constexpr std::string_view kDeviceKind = "device";
+
+std::mutex& registry_observer_mutex() {
+    static std::mutex mutex;
+    return mutex;
+}
+
+RegistryObserver& registry_observer_slot() {
+    static RegistryObserver observer;
+    return observer;
+}
+
+/// Tells the observer, if one is set; never throws.
+void tell(const RegistryChange& change) noexcept {
+    try {
+        RegistryObserver observer;
+        {
+            const std::lock_guard lock{registry_observer_mutex()};
+            observer = registry_observer_slot();
+        }
+        if (observer) {
+            observer(change);
+        }
+    } catch (...) {  // NOLINT(bugprone-empty-catch): watching a write never fails it
+    }
+}
+
+}  // namespace
+
+RegistryObserver set_registry_observer(RegistryObserver observer) {
+    const std::lock_guard lock{registry_observer_mutex()};
+    RegistryObserver previous = std::move(registry_observer_slot());
+    registry_observer_slot() = std::move(observer);
+    return previous;
+}
+
 void DeviceRegistry::begin_pairing(std::string_view code, std::string_view secret,
                                    std::string_view name) {
     const std::lock_guard<std::mutex> guard{mutex_};
@@ -430,6 +470,10 @@ void DeviceRegistry::begin_pairing(std::string_view code, std::string_view secre
                                       .attempts_left = kPairingAttempts};
         return 0;
     });
+    tell(RegistryChange{
+        .act = "pairing minted",
+        .kind = std::string{kDeviceKind},
+        .names = cleaned.empty() ? std::vector<std::string>{} : std::vector<std::string>{cleaned}});
 }
 
 RedeemResult DeviceRegistry::redeem(const ProofCheck& proves, std::string_view offered_name,
@@ -452,12 +496,17 @@ RedeemResult DeviceRegistry::redeem(const ProofCheck& proves, const RedeemOffer&
         // Nothing to burn: a probe writes nothing, and makes no file.
         return RedeemResult{.refusal = no_pairing};
     }
-    return mutate([&](State& state) {
+    std::string pending_kind{kDeviceKind};
+    std::string pending_name;
+    RedeemResult redeemed = mutate([&](State& state) {
         RedeemResult result;
         if (!state.pending.has_value()) {
             result.refusal = no_pairing;
             return result;
         }
+        pending_kind =
+            state.pending->kind == kAppKind ? std::string{kAppKind} : std::string{kDeviceKind};
+        pending_name = state.pending->name;
         if (state.pending->expires_unix <= at || state.pending->attempts_left <= 0) {
             state.pending.reset();
             result.refusal = "the pairing code has expired -- run '" + harness::printed_program() +
@@ -506,6 +555,19 @@ RedeemResult DeviceRegistry::redeem(const ProofCheck& proves, const RedeemOffer&
         state.devices.push_back(std::move(device));
         return result;
     });
+    if (redeemed.paired) {
+        tell(RegistryChange{
+            .act = "pairing exchanged", .kind = pending_kind, .names = {redeemed.device.name}});
+    } else {
+        const bool expired = redeemed.refusal.find("expired") != std::string::npos;
+        tell(RegistryChange{.act = "pairing refused",
+                            .kind = pending_kind,
+                            .names = pending_name.empty() ? std::vector<std::string>{}
+                                                          : std::vector<std::string>{pending_name},
+                            .ok = false,
+                            .reason = expired ? "expired" : "wrong_code"});
+    }
+    return redeemed;
 }
 
 void DeviceRegistry::begin_app_pairing(std::string_view code, std::string_view secret,
@@ -534,6 +596,8 @@ void DeviceRegistry::begin_app_pairing(std::string_view code, std::string_view s
                                       .scope = scope};
         return 0;
     });
+    tell(
+        RegistryChange{.act = "pairing minted", .kind = std::string{kAppKind}, .names = {cleaned}});
 }
 
 DeviceView DeviceRegistry::add_app(std::string_view name, std::string_view device,
@@ -545,7 +609,7 @@ DeviceView DeviceRegistry::add_app(std::string_view name, std::string_view devic
     if (cleaned.empty()) {
         throw std::runtime_error("an app needs a name -- give --name");
     }
-    return mutate([&](State& state) {
+    DeviceView added = mutate([&](State& state) {
         if (name_taken(state.devices, cleaned)) {
             throw std::runtime_error("'" + cleaned +
                                      "' is already paired -- revoke it first, or give another "
@@ -562,19 +626,28 @@ DeviceView DeviceRegistry::add_app(std::string_view name, std::string_view devic
         state.devices.push_back(std::move(row));
         return view;
     });
+    tell(RegistryChange{.act = "paired", .kind = std::string{kAppKind}, .names = {added.name}});
+    return added;
 }
 
 bool DeviceRegistry::set_scope(std::string_view name, const AppScope& scope) {
     const std::lock_guard<std::mutex> guard{mutex_};
-    return mutate([&](State& state) {
+    std::string changed;
+    const bool found = mutate([&](State& state) {
         for (StoredDevice& device : state.devices) {
             if (is_app_row(device) && same_name(device.name, name)) {
                 device.scope = scope;
+                changed = device.name;
                 return true;
             }
         }
         return false;
     });
+    if (found) {
+        tell(RegistryChange{
+            .act = "scope changed", .kind = std::string{kAppKind}, .names = {changed}});
+    }
+    return found;
 }
 
 DeviceView DeviceRegistry::add(std::string_view name, std::string_view kind,
@@ -582,7 +655,7 @@ DeviceView DeviceRegistry::add(std::string_view name, std::string_view kind,
     const std::lock_guard<std::mutex> guard{mutex_};
     const std::string stamp = utc_text(now());
     const std::string cleaned = clean_device_name(name);
-    return mutate([&](State& state) {
+    DeviceView added = mutate([&](State& state) {
         StoredDevice device{.name = unique_name(state.devices, cleaned),
                             .kind = clean_kind(kind),
                             .paired_at = stamp,
@@ -592,6 +665,8 @@ DeviceView DeviceRegistry::add(std::string_view name, std::string_view kind,
         state.devices.push_back(std::move(device));
         return view;
     });
+    tell(RegistryChange{.act = "paired", .kind = std::string{kDeviceKind}, .names = {added.name}});
+    return added;
 }
 
 std::optional<DeviceView> DeviceRegistry::authenticate(std::string_view token) {
@@ -649,6 +724,8 @@ bool DeviceRegistry::revoke(std::string_view name) {
 
 RevokeResult DeviceRegistry::revoke_named(std::string_view name) {
     const std::lock_guard<std::mutex> guard{mutex_};
+    std::string taken_kind;
+    std::string taken_name;
     RevokeResult result = mutate([&](State& state) {
         RevokeResult taken;
         const auto row =
@@ -660,6 +737,8 @@ RevokeResult DeviceRegistry::revoke_named(std::string_view name) {
         taken.removed = true;
         const bool device = !is_app_row(*row);
         const std::string device_name = row->name;
+        taken_kind = device ? std::string{kDeviceKind} : std::string{kAppKind};
+        taken_name = device_name;
         state.devices.erase(row);
         if (device) {
             // A device takes the apps recorded on it (59f), in this write.
@@ -675,6 +754,9 @@ RevokeResult DeviceRegistry::revoke_named(std::string_view name) {
         return taken;
     });
     if (result.removed) {
+        std::vector<std::string> names{taken_name};
+        names.insert(names.end(), result.apps.begin(), result.apps.end());
+        tell(RegistryChange{.act = "revoked", .kind = taken_kind, .names = std::move(names)});
         std::vector<std::string> gone = result.apps;
         gone.emplace_back(name);
         for (const std::string& each : gone) {

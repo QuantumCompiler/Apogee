@@ -24,6 +24,7 @@
 namespace apogee::httpserver {
 
 class ActivityEntry;
+class RequestAudit;
 
 struct HttpRequest {
     /// Upper-case, as received: `GET`, `POST`, `DELETE`.
@@ -43,6 +44,9 @@ struct HttpRequest {
     /// alone when a table is mounted; null otherwise. A handler reports its
     /// backend, session, turn and tools to it, and a streamed body holds it.
     std::shared_ptr<ActivityEntry> activity{};
+    /// The audit's entry for this request (62f), set by the mux alone: a
+    /// route names what it acted on, and the handler what it served.
+    std::shared_ptr<RequestAudit> audit{};
 
     [[nodiscard]] bool has_query(std::string_view key) const;
     /// The query value, or empty when absent.

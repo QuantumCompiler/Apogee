@@ -49,6 +49,14 @@ constexpr std::array kRows{
     RemoteRow{"serve activity", Refused,
               "reads this machine's own server's activity over loopback -- reading it from "
               "another machine is not opened"},
+    // The audit log (62f): the owner's record of every caller, classed in the
+    // admin family -- never a member's or an app's. Until 62g opens that
+    // family to the devices the owner marks, it is read on this Mac or on the
+    // admin plane, behind the admin token.
+    RemoteRow{"audit list", Refused,
+              "the audit is the owner's record, in the admin family: read it on this Mac or "
+              "through GET /v1/admin/audit behind the admin token -- a device administering is "
+              "not opened"},
     // Its reload (62b): this machine's own server, asked over loopback.
     RemoteRow{"serve reload", Refused,
               "reloads this machine's own server over loopback -- a device changes its config "

@@ -27,9 +27,19 @@ std::string random_hex(std::size_t digits) {
 
 }  // namespace
 
-ScopeGrant grant_of(const secrets::DeviceView& app) {
-    return ScopeGrant{
-        .app = app.name, .device = app.device, .scope = app.scope.value_or(secrets::AppScope{})};
+ScopeGrant grant_of(const secrets::DeviceView& caller, std::string_view door) {
+    if (!caller.is_app()) {
+        return ScopeGrant{.app = {},
+                          .device = caller.name,
+                          .scope = {},
+                          .kind = "device",
+                          .door = std::string{door}};
+    }
+    return ScopeGrant{.app = caller.name,
+                      .device = caller.device,
+                      .scope = caller.scope.value_or(secrets::AppScope{}),
+                      .kind = "app",
+                      .door = std::string{door}};
 }
 
 std::unique_ptr<ScopeFile> ScopeFile::write(const ScopeGrant& grant,
@@ -57,9 +67,12 @@ std::unique_ptr<ScopeFile> ScopeFile::write(const ScopeGrant& grant,
         error = "no private folder could be made under " + root.string();
         return nullptr;
     }
-    const nlohmann::json document{{"app", grant.app},
-                                  {"device", grant.device},
-                                  {"scope", secrets::app_scope_to_json(grant.scope)}};
+    nlohmann::json document{{"device", grant.device},
+                            {"caller", {{"kind", grant.kind}, {"door", grant.door}}}};
+    if (grant.is_app()) {
+        document["app"] = grant.app;
+        document["scope"] = secrets::app_scope_to_json(grant.scope);
+    }
     const std::filesystem::path file = folder / std::string{kFileName};
     if (!platform::write_new_file(
             file, document.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace),
@@ -85,15 +98,34 @@ std::optional<ScopeGrant> read_scope_file(const std::filesystem::path& path, std
     std::ostringstream buffer;
     buffer << in.rdbuf();
     const nlohmann::json document = nlohmann::json::parse(buffer.str(), nullptr, false);
-    if (document.is_discarded() || !document.is_object() || !document.contains("app") ||
-        !document["app"].is_string() || document["app"].get<std::string>().empty()) {
+    if (document.is_discarded() || !document.is_object()) {
+        error = path.string() + " is not a scope file";
+        return std::nullopt;
+    }
+    const nlohmann::json caller = document.value("caller", nlohmann::json::object());
+    const std::string kind =
+        caller.is_object() ? caller.value("kind", std::string{"app"}) : std::string{"app"};
+    const std::string door =
+        caller.is_object() ? caller.value("door", std::string{"command"}) : std::string{"command"};
+    if (kind == "device") {
+        const std::string device = document.value("device", std::string{});
+        if (device.empty()) {
+            error = path.string() + " is not a scope file";
+            return std::nullopt;
+        }
+        return ScopeGrant{.app = {}, .device = device, .scope = {}, .kind = kind, .door = door};
+    }
+    if (!document.contains("app") || !document["app"].is_string() ||
+        document["app"].get<std::string>().empty()) {
         error = path.string() + " is not a scope file";
         return std::nullopt;
     }
     return ScopeGrant{
         .app = document["app"].get<std::string>(),
         .device = document.value("device", std::string{}),
-        .scope = secrets::app_scope_from_json(document.value("scope", nlohmann::json::object()))};
+        .scope = secrets::app_scope_from_json(document.value("scope", nlohmann::json::object())),
+        .kind = "app",
+        .door = door};
 }
 
 }  // namespace apogee::httpserver

@@ -24,6 +24,7 @@ Subcommands:
   agents                      Create and manage agent workflows (apogee analyze --agent)
   analyze                     Run a named agent workflow against an input
   apps                        Pair, list, scope and revoke the apps the server admits
+  audit                       Who changed, approved or used what, and when -- the audit log
   auth                        Store, list, and clear provider API keys
   chat                        Start or resume an interactive conversation
   check                       Diagnose this installation

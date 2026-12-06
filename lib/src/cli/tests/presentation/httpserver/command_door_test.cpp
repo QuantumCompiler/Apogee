@@ -7,6 +7,7 @@
 #include <atomic>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <future>
 #include <memory>
 #include <mutex>
@@ -15,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "audit/audit.h"
 #include "cli/remote_parity.h"
 #include "contracts/config.h"
 #include "harness/harness.h"
@@ -429,9 +431,14 @@ TEST_CASE("an app's command outside its families is refused, the runner never ca
     REQUIRE(fixture.recorder->calls.front().grant.has_value());
     CHECK(fixture.recorder->calls.front().grant->app == "portfolio");
     CHECK(fixture.recorder->calls.front().grant->scope == scope);
-    // A device's child is handed none.
+    // A device's child is handed its caller alone (62f): who it is, for the
+    // audit, with no scope to narrow it by.
     REQUIRE(fixture.run(nlohmann::json{{"argv", {"chats", "list"}}}).status == 200);
-    CHECK_FALSE(fixture.recorder->calls.back().grant.has_value());
+    REQUIRE(fixture.recorder->calls.back().grant.has_value());
+    CHECK(fixture.recorder->calls.back().grant->kind == "device");
+    CHECK(fixture.recorder->calls.back().grant->door == "command");
+    CHECK(fixture.recorder->calls.back().grant->app.empty());
+    CHECK_FALSE(fixture.recorder->calls.back().grant->is_app());
 }
 
 TEST_CASE("an app's command listing is its own classification", "[httpserver][door][59f]") {
@@ -454,4 +461,38 @@ TEST_CASE("an app's command listing is its own classification", "[httpserver][do
     CHECK(door_of(app, "devices list") == "refused");
     const nlohmann::json device = parsed(fixture.send("GET", "/v1/harness/commands"));
     CHECK(door_of(device, "chats list") == "command");
+}
+
+TEST_CASE(
+    "a command through the door is recorded by its verb words and the device, never its "
+    "arguments (62f)",
+    "[httpserver][door][audit][62f]") {
+    Fixture fixture;
+    const std::filesystem::path dir = fixture.home.path() / "audit";
+    apogee::audit::open(apogee::audit::RecorderOptions{.dir = dir});
+    REQUIRE(fixture.run(nlohmann::json{{"argv", {"chats", "show", "argument-lynx-4471"}}}).status ==
+            200);
+    // A refused verb is recorded refused, by its words.
+    CHECK(fixture.run(nlohmann::json{{"argv", {"reset", "--yes", "argument-lynx-4471"}}}).status >=
+          400);
+    apogee::audit::close();
+    std::vector<nlohmann::json> entries;
+    for (const auto& item : std::filesystem::directory_iterator(dir)) {
+        std::ifstream in{item.path(), std::ios::binary};
+        for (std::string line; std::getline(in, line);) {
+            CHECK(line.find("lynx") == std::string::npos);
+            CHECK(line.find(fixture.token) == std::string::npos);
+            entries.push_back(nlohmann::json::parse(line));
+        }
+    }
+    REQUIRE(entries.size() == 2);
+    CHECK(entries.at(0).at("door") == "command");
+    CHECK(entries.at(0).at("action") == "POST /v1/harness/run");
+    CHECK(entries.at(0).at("actor").at("kind") == "device");
+    CHECK(entries.at(0).at("actor").at("name") == "phone");
+    CHECK(entries.at(0).at("actor").at("peer") == "192.168.1.20");
+    CHECK(entries.at(0).at("target") == nlohmann::json::array({"chats show"}));
+    CHECK(entries.at(0).at("outcome") == "ok");
+    CHECK(entries.at(1).at("outcome") == "refused");
+    CHECK(entries.at(1).at("target") == nlohmann::json::array({"reset"}));
 }

@@ -2565,6 +2565,22 @@ Config parse_config(std::string_view content, std::string_view origin) {
         config.update.check = boolean(update["check"], origin, "update.check", true);
     }
 
+    if (const YAML::Node audit = root["audit"]; audit.IsDefined() && !audit.IsNull()) {
+        if (!audit.IsMap()) {
+            fail(origin, "audit: expected a mapping");
+        }
+        if (const std::optional<std::int64_t> days =
+                integer(audit["keep_days"], origin, "audit.keep_days");
+            days.has_value()) {
+            if (*days < kAuditKeepDaysMin || *days > kAuditKeepDaysMax) {
+                fail(origin, "audit.keep_days: expected " + std::to_string(kAuditKeepDaysMin) +
+                                 " to " + std::to_string(kAuditKeepDaysMax) + ", got " +
+                                 std::to_string(*days));
+            }
+            config.audit.keep_days = static_cast<int>(*days);
+        }
+    }
+
     // How clients connect to `serve` (62c), and the identity it presents
     // in place of its self-signed one (59a). A bad value is recorded, never
     // fatal: only `serve` acts on the section. One certificate without the

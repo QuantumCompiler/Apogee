@@ -245,3 +245,12 @@ TEST_CASE("serve activity is refused on the network door, with serve",
     CHECK(activity.words == "serve activity");
     CHECK(activity.reason.find("this machine's own server") != std::string::npos);
 }
+
+TEST_CASE("audit list is refused on the network door, in the admin family",
+          "[cli][remote][parity][62f]") {
+    const apogee::httpserver::DoorVerdict audit =
+        apogee::commands::remote_door({"audit", "list", "--outcome", "refused"});
+    CHECK(audit.kind == apogee::httpserver::DoorKind::Refused);
+    CHECK(audit.words == "audit list");
+    CHECK(audit.reason.find("admin family") != std::string::npos);
+}

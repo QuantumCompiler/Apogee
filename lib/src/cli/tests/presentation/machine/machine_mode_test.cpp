@@ -34,6 +34,7 @@
 #include "agentloop/recall.h"
 #include "agentloop/structured.h"
 #include "agentloop/tool_selection.h"
+#include "audit/audit.h"
 #include "backends/llamacpp.h"
 #include "backends/mock.h"
 #include "cli/chat_attachments.h"
@@ -45,6 +46,7 @@
 #include "contracts/provider.h"
 #include "embedstore/store.h"
 #include "harness/harness.h"
+#include "httpserver/admin_audit.h"
 #include "logger/session.h"
 #include "machine/driver_input.h"
 #include "machine/json_reporter.h"
@@ -2872,4 +2874,65 @@ TEST_CASE(
     REQUIRE(results.size() == 1);
     CHECK(results[0].at("text") == "answered");
     CHECK(of_type(all, "answer_start").size() == 1);
+}
+
+TEST_CASE("the audit document has its definition, and a real one holds to it (62f)",
+          "[commands][machine][schema][audit][62f]") {
+    const nlohmann::json schema = apogee::commands::machine_schema();
+    CHECK(std::string{apogee::commands::kMachineSchemaVersion} >= "2026-12-05");
+    REQUIRE(schema.at("$defs").contains("audit_document"));
+    const nlohmann::json& def = schema.at("$defs").at("audit_document");
+    std::set<std::string> declared;
+    std::set<std::string> entry_fields;
+    for (const apogee::commands::FieldSpec& field : apogee::commands::audit_document_fields()) {
+        declared.insert(std::string{field.name});
+        CHECK(def.at("properties").contains(std::string{field.name}));
+        if (field.name == "entries") {
+            for (const apogee::commands::FieldSpec& inner : field.properties) {
+                entry_fields.insert(std::string{inner.name});
+            }
+        }
+    }
+    CHECK(declared == std::set<std::string>{"object", "entries", "keep_days", "oldest", "newest",
+                                            "skipped", "truncated"});
+    // Every field the recorder can write is declared -- and no "person":
+    // that is 63a's to add.
+    for (const char* key : {"v", "time", "actor", "door", "action", "target", "detail", "outcome",
+                            "status", "reason", "backend", "session", "tokens", "count"}) {
+        INFO(key);
+        CHECK(entry_fields.contains(key));
+    }
+    CHECK_FALSE(entry_fields.contains("person"));
+
+    const apogee::testing::TempDir home{"audit-schema-" + std::to_string(std::random_device{}())};
+    const std::filesystem::path dir = home.path() / "audit";
+    apogee::audit::open(apogee::audit::RecorderOptions{.dir = dir});
+    apogee::audit::record(
+        apogee::audit::AuditEntry{.actor = {.kind = "device", .name = "phone", .peer = "10.0.0.2"},
+                                  .door = "inference",
+                                  .action = "POST /v1/chat/completions",
+                                  .detail = {{"decision", "allow"}},
+                                  .status = 200,
+                                  .backend = "mock",
+                                  .session = "s-1",
+                                  .tokens = apogee::audit::Tokens{.prompt = 3, .completion = 4}});
+    apogee::audit::close();
+    std::string error;
+    for (const auto& document :
+         {apogee::httpserver::audit_document(dir, 90, {}, std::chrono::system_clock::now(), error),
+          apogee::httpserver::audit_document(home.path() / "none", 90, {},
+                                             std::chrono::system_clock::now(), error)}) {
+        REQUIRE(document.has_value());
+        INFO(document->dump());
+        CHECK(apogee::testing::schema_violations(schema, "audit_document", *document).empty());
+        for (const auto& [key, value] : document->items()) {
+            CHECK(declared.contains(key));
+        }
+        for (const nlohmann::json& entry : document->at("entries")) {
+            for (const auto& [key, value] : entry.items()) {
+                INFO(key);
+                CHECK(entry_fields.contains(key));
+            }
+        }
+    }
 }

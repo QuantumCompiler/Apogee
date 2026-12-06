@@ -136,6 +136,13 @@ apogee_add_module(secrets
 )
 target_link_libraries(apogee_data_secrets PRIVATE nlohmann_json::nlohmann_json)
 
+# The audit log (62f), on the contracts and the platform alone.
+apogee_add_module(audit
+    audit/audit.h
+    audit/audit.cpp
+)
+target_link_libraries(apogee_data_audit PRIVATE nlohmann_json::nlohmann_json)
+
 apogee_add_module(embedstore
     embedstore/embedstore.h
     embedstore/store.h

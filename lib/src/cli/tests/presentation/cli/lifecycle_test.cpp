@@ -1470,7 +1470,12 @@ const std::vector<std::string> kFreeText{
     "video compose brief", "video compose --edit",
     // A release to install (64a): its tag, typed -- offering the published
     // ones would be a network read, which completion never makes (ADR 0007).
-    "update --version"};
+    "update --version",
+    // The audit's filters (62f): a time, a kind with a name, an action's
+    // first words and a name acted on -- what was recorded, read from no
+    // list completion could offer without reading the log.
+    "audit list --since", "audit list --until", "audit list --actor", "audit list --action",
+    "audit list --target"};
 
 /// The type names CLI11 gives a number: an untagged value of any other type
 /// is free text.

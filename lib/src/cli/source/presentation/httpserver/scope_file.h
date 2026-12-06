@@ -26,15 +26,28 @@ namespace apogee::httpserver {
 /// The hidden root flag a scoped child is started with.
 inline constexpr std::string_view kScopeFileFlag = "--scope-file";
 
-/// What a scoped child is held to.
+/// What a scoped child is held to -- and, since 62f, who it runs for: the
+/// caller's kind and the door it came through, so the child's own acts are
+/// audited as that caller's. A device's child gets a file too, with no
+/// scope (`kind` `device`, `app` empty): it is held to nothing, and named.
 struct ScopeGrant {
     std::string app{};
     std::string device{};
     secrets::AppScope scope{};
+    /// `app` or `device` (62f).
+    std::string kind = "app";
+    /// The door the child serves: `command` (59d) or `harness` (59b).
+    std::string door = "command";
+
+    [[nodiscard]] bool is_app() const noexcept {
+        return kind == "app";
+    }
 };
 
-/// The grant of a paired app's view.
-[[nodiscard]] ScopeGrant grant_of(const secrets::DeviceView& app);
+/// The grant of a paired app's view, or a device's caller file (62f): an
+/// app's name, device and scope, or a device's name with no scope.
+[[nodiscard]] ScopeGrant grant_of(const secrets::DeviceView& caller,
+                                  std::string_view door = "command");
 
 /// A written grant, removed (with its folder) when this goes.
 class ScopeFile {

@@ -10,8 +10,10 @@
 #include "contracts/utf8.h"
 #include "httpserver/activity.h"
 #include "httpserver/admin_activity.h"
+#include "httpserver/admin_audit.h"
 #include "httpserver/admin_auth.h"
 #include "httpserver/admin_served.h"
+#include "httpserver/request_audit.h"
 
 namespace apogee::httpserver {
 namespace {
@@ -32,7 +34,7 @@ constexpr std::string_view kAdminPrefix = "/v1/admin";
 /// `documentation/reference/cli/http-api.md`, and each documented route to be
 /// here -- so the reference a client author trusts cannot drift from the
 /// routes that exist. Admin rows are only reachable through the gate.
-constexpr std::array<Route, 107> kRoutes{{
+constexpr std::array<Route, 108> kRoutes{{
     {"POST", "/v1/chat/completions", false,
      +[](Handler& h, AdminHandler*, const HttpRequest& r, const std::string&) {
          return h.chat_completions(r);
@@ -446,6 +448,12 @@ constexpr std::array<Route, 107> kRoutes{{
     {"GET", "/v1/admin/activity", true,
      +[](Handler& h, AdminHandler* a, const HttpRequest&, const std::string&) {
          return admin_activity(a->options().activity, a->options().devices, h.sessions());
+     }},
+    // Who changed, approved or used what (62f): the audit log, the twin of
+    // `audit list --output-format json`.
+    {"GET", "/v1/admin/audit", true,
+     +[](Handler&, AdminHandler* a, const HttpRequest& request, const std::string&) {
+         return admin_audit(request, a->options().config_path);
      }},
     // Reload the running server, and what it serves against the file (62b).
     {"POST", "/v1/admin/reload", true,
@@ -863,6 +871,87 @@ Mux::Resolved Mux::resolve(const HttpRequest& request) const {
     return out;
 }
 
+namespace {
+
+/// The door a path belongs to (62f).
+[[nodiscard]] std::string_view door_of(std::string_view path, bool harness_row) {
+    if (is_admin_path(path)) {
+        return audit::kDoorAdmin;
+    }
+    if (path == "/v1/harness/run" || path.starts_with("/v1/harness/jobs")) {
+        return audit::kDoorCommand;
+    }
+    if (is_harness_path(path) || harness_row) {
+        return audit::kDoorHarness;
+    }
+    return audit::kDoorInference;
+}
+
+/// The error envelope's `type`, never its message (62f).
+[[nodiscard]] std::string error_type(const HttpResponse& response) {
+    if (response.streamed() || response.status < 400) {
+        return {};
+    }
+    const nlohmann::json body = nlohmann::json::parse(response.body, nullptr, false);
+    if (body.is_object() && body.contains("error") && body["error"].is_object()) {
+        return body["error"].value("type", std::string{});
+    }
+    return {};
+}
+
+}  // namespace
+
+std::shared_ptr<RequestAudit> Mux::open_audit(const HttpRequest& request, const Resolved& resolved,
+                                              bool refused) const {
+    if (!audit::enabled()) {
+        return nullptr;
+    }
+    const std::string pattern = route_pattern(request.method, request.path);
+    const bool harness_row =
+        std::any_of(kHarnessRoutes.begin(), kHarnessRoutes.end(),
+                    [&](const HarnessRoute& route) { return route.pattern == pattern; });
+    audit::AuditEntry entry;
+    entry.door = door_of(request.path, harness_row);
+    // The method and the route's pattern -- never the path's own values
+    // beyond its `{id}`, and never the query string.
+    entry.action = request.method + " " + pattern;
+    if (const std::optional<std::string> id = match_route(pattern, request.path);
+        id.has_value() && !id->empty()) {
+        if (entry.door == audit::kDoorInference) {
+            entry.session = *id;
+        } else {
+            entry.target.push_back(*id);
+        }
+    }
+    entry.actor = actor_of(resolved.caller,
+                           resolved.device.has_value() ? resolved.device->device : std::string{});
+    if (refused) {
+        entry.actor =
+            audit::Actor{.kind = std::string{audit::kUnknown}, .peer = request.remote_address};
+    }
+    // Reads are not acts (the ticket's default): a GET is recorded only when
+    // a gate refuses it.
+    const bool record = refused || request.method != "GET";
+    return std::make_shared<RequestAudit>(std::move(entry), record);
+}
+
+void Mux::close_audit(const std::shared_ptr<RequestAudit>& audited, const HttpRequest& request,
+                      const HttpResponse& response) const {
+    if (audited == nullptr) {
+        return;
+    }
+    audited->status(response.status);
+    if (const std::string type = error_type(response); !type.empty()) {
+        audited->reason(type);
+    }
+    if (response.status == 401) {
+        // A credential the gate did not admit names nobody (62f).
+        audited->refused_by_gate(request.remote_address);
+    } else if (response.status == 403) {
+        audited->refused_by_gate({});
+    }
+}
+
 HttpResponse Mux::dispatch(const HttpRequest& request) const {
     // Who may reach the server at all, ahead of every route and the admin
     // gate (57n): a page's forged request learns nothing about either. Its
@@ -871,19 +960,37 @@ HttpResponse Mux::dispatch(const HttpRequest& request) const {
     const Resolved resolved =
         refusal.empty() ? resolve(request)
                         : Resolved{.caller = caller_view(std::nullopt, request.remote_address)};
+    // The audit's entry (62f), opened before the route so a config change
+    // the route makes is absorbed into it: one request, one entry.
+    std::shared_ptr<RequestAudit> audited = open_audit(request, resolved, !refusal.empty());
+    HttpRequest held = request;
+    held.audit = audited;
+    std::optional<audit::ScopedActor> scope;
+    if (audited != nullptr) {
+        scope.emplace(audited->scope(audited));
+    }
     if (activity_ == nullptr) {
-        return refusal.empty() ? route(request, resolved)
-                               : error_response(403, refusal, kForbidden);
+        HttpResponse response =
+            refusal.empty() ? route(held, resolved) : error_response(403, refusal, kForbidden);
+        close_audit(audited, request, response);
+        if (response.streamed() && audited != nullptr) {
+            response.stream = [kept = std::move(audited), body = std::move(response.stream)](
+                                  const WriteFn& write) { body(write); };
+        }
+        return response;
     }
     if (refusal.empty() && resolved.admin && is_activity_read(request)) {
         activity_->touch(resolved.caller);
-        return route(request, resolved);
+        return route(held, resolved);
     }
     // Every other request is one entry, opened before its route runs and
     // counted by its outcome when it ends -- a streamed one when its body
     // closes, the stream holding the entry.
     std::shared_ptr<ActivityEntry> entry = activity_->begin(
         resolved.caller, request.method, route_pattern(request.method, request.path));
+    // The audit hears what the entry hears, and is written when it ends.
+    entry->audit(audited);
+    audited.reset();
     if (const std::optional<std::string> id = match_route("/v1/sessions/{id}", request.path);
         id.has_value()) {
         entry->session(*id);
@@ -892,11 +999,12 @@ HttpResponse Mux::dispatch(const HttpRequest& request) const {
     if (!refusal.empty()) {
         response = error_response(403, refusal, kForbidden);
     } else {
-        HttpRequest held = request;
         held.activity = entry;
         response = route(held, resolved);
     }
     entry->status(response.status);
+    close_audit(entry->request_audit(), request, response);
+    held = HttpRequest{};
     if (response.streamed()) {
         response.stream = [held = std::move(entry), body = std::move(response.stream)](
                               const WriteFn& write) { body(write); };

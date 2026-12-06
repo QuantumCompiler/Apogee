@@ -26,6 +26,7 @@
 #include "agentloop/retriever.h"
 #include "agentloop/structured.h"
 #include "ansi/ansi.h"
+#include "audit/audit.h"
 #include "backends/adapters.h"
 #include "backends/mlx_embed.h"
 #include "backends/mlx_local.h"
@@ -1659,6 +1660,55 @@ void check_server(CheckReport& report, const CheckInputs& inputs) {
             dir.string() + " or a record in it is readable beyond its owner (want 0700 and 0600)",
             fix);
     }
+}
+
+/// The Audit row (62f): the audit log's directory and day files private,
+/// how many days are kept and the oldest and newest kept, from the files
+/// alone. No directory yet is a fresh install's Ok; a directory or file
+/// readable beyond its owner a Warn `--fix` tightens; a write that failed
+/// this run a Warn naming why. Windows has no POSIX modes: skipped.
+void check_audit(CheckReport& report, const CheckInputs& inputs) {
+    if (!harness::supports_private_modes()) {
+        add(report, Status::Skipped, "Audit", "Audit log",
+            "the audit log's file modes are not checked on this platform");
+        return;
+    }
+    const int keep = inputs.config_missing || !inputs.config_error.empty()
+                         ? harness::kAuditKeepDaysDefault
+                         : inputs.config.audit.keep_days;
+    const std::filesystem::path dir = harness::audit_dir();
+    const std::string failure = audit::last_failure();
+    if (!failure.empty()) {
+        add(report, Status::Warn, "Audit", "Audit log",
+            "the audit log could not be written: " + failure);
+    }
+    std::error_code code;
+    if (!std::filesystem::is_directory(dir, code)) {
+        add(report, Status::Ok, "Audit", "Audit log",
+            "nothing recorded yet -- kept " + std::to_string(keep) + " days in " + dir.string());
+        return;
+    }
+    const std::vector<std::string> days = audit::day_files(dir);
+    bool loose = wider_than_owner(dir);
+    for (const std::string& day : days) {
+        loose = loose || wider_than_owner(dir / audit::day_file_name(day));
+    }
+    if (loose) {
+        add(report, Status::Warn, "Audit", "Audit log",
+            dir.string() + " or a day file in it is readable beyond its owner (want 0700 and 0600)",
+            harness::printed_program() + " check --fix");
+        return;
+    }
+    if (days.empty()) {
+        add(report, Status::Ok, "Audit", "Audit log",
+            "nothing recorded yet -- kept " + std::to_string(keep) + " days in " + dir.string());
+        return;
+    }
+    const std::string span = std::to_string(days.size()) +
+                             (days.size() == 1 ? " day, " : " days, ") + days.front() + " to " +
+                             days.back();
+    add(report, Status::Ok, "Audit", "Audit log",
+        "private, kept " + std::to_string(keep) + " days: " + span + " (" + dir.string() + ")");
 }
 
 /// The "Background service" row (62d): this channel's launchd agent, from
@@ -3341,6 +3391,7 @@ CheckReport run_checks(const CheckInputs& inputs) {
     check_credential_store(report, inputs);
     check_device_secrets(report, inputs);
     check_server(report, inputs);
+    check_audit(report, inputs);
     check_background_service(report, inputs);
     say(inputs, "checking models");
     check_models(report, inputs);
@@ -3498,6 +3549,25 @@ std::vector<std::string> apply_fixes(const CheckInputs& inputs) {
                 if (const std::string fixed = fix_secret_mode(entry.file); !fixed.empty()) {
                     done.push_back(fixed);
                 }
+            }
+        }
+    }
+    // The audit log (62f): its directory and each day file made private.
+    std::error_code audit_code;
+    if (const std::filesystem::path dir = harness::audit_dir();
+        harness::supports_private_modes() && std::filesystem::is_directory(dir, audit_code)) {
+        if (wider_than_owner(dir)) {
+            std::error_code code;
+            std::filesystem::permissions(dir, std::filesystem::perms::owner_all,
+                                         std::filesystem::perm_options::replace, code);
+            if (!code) {
+                done.push_back("set " + dir.string() + " to 0700");
+            }
+        }
+        for (const std::string& day : audit::day_files(dir)) {
+            if (const std::string fixed = fix_secret_mode(dir / audit::day_file_name(day));
+                !fixed.empty()) {
+                done.push_back(fixed);
             }
         }
     }

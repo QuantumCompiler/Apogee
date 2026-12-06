@@ -15,6 +15,7 @@
 #include <thread>
 
 #include "agentloop/reasoning_summary.h"
+#include "audit/audit.h"
 #include "backends/factory.h"
 #include "backends/mock.h"
 #include "cli/apps_cmd.h"
@@ -38,6 +39,7 @@
 #include "cli/tui_training.h"
 #include "cli/tui_workbench.h"
 #include "contracts/config.h"
+#include "contracts/config_edit.h"
 #include "contracts/layout.h"
 #include "contracts/sha256.h"
 #include "contracts/todo.h"
@@ -1355,5 +1357,164 @@ TEST_CASE("no device, app or admin token reaches the activity, its events or ser
         INFO(surfaces);
         CHECK(surfaces.find(token) == std::string::npos);
         CHECK(surfaces.find(apogee::models::sha256_hex(token)) == std::string::npos);
+    }
+}
+
+namespace {
+
+/// Every byte of every file under `dir`.
+std::string every_byte(const std::filesystem::path& dir) {
+    std::string out;
+    std::error_code code;
+    for (const auto& item : std::filesystem::recursive_directory_iterator(dir, code)) {
+        if (item.is_regular_file()) {
+            std::ifstream in{item.path(), std::ios::binary};
+            out.append(std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{});
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("no prompt, tool argument, path, key, token or pairing code reaches the audit (62f)",
+          "[secrets][leak][audit][62f]") {
+    // The CLI half: a provider key through `auth add --stdin`, a chat whose
+    // prompt and tool argument are distinctive, both recorded by the root's
+    // recorder in this home's audit/.
+    constexpr std::string_view kProviderKey = "sk-ant-api03-leak5eedAUDIT0123456789abcdefXYZ";
+    constexpr std::string_view kPrompt = "leak-prompt-zebra-5512 what is in the notes";
+    constexpr std::string_view kPath = "leak-path-quokka-7781.md";
+    const apogee::testing::CliHome home{"backends:\n  mock:\n    type: mock\n"};
+    const std::filesystem::path script = home.home() / "script.json";
+    std::ofstream{script, std::ios::binary}
+        << nlohmann::json::array(
+               {{{"tool_calls",
+                  {{{"name", "read_file"}, {"arguments", {{"path", std::string{kPath}}}}}}}},
+                {{"text", "done"}}})
+               .dump();
+    const std::filesystem::path work = home.home() / "work";
+    std::filesystem::create_directories(work);
+    std::ofstream{work / std::string{kPath}, std::ios::binary} << "file-body-pangolin-3301\n";
+    std::ofstream{home.config_path(), std::ios::binary}
+        << "models:\n  default: mock\nbackends:\n  mock:\n    type: mock\n    model_path: "
+        << script.generic_string() << "\ntools:\n  fs_root: " << work.generic_string()
+        << "\npermissions:\n  read_file: allow\n";
+    const auto with_stdin = [&home](std::vector<std::string> args, std::string input) {
+        std::istringstream in{std::move(input)};
+        std::streambuf* old = std::cin.rdbuf(in.rdbuf());
+        std::string out;
+        std::string err;
+        const int code = home.run(args, &out, &err);
+        std::cin.rdbuf(old);
+        std::cin.clear();
+        INFO(err);
+        return code;
+    };
+    REQUIRE(with_stdin({"auth", "add", "anthropic", "--stdin"}, std::string{kProviderKey} + "\n") ==
+            0);
+    REQUIRE(with_stdin({"chat", "--tools"}, std::string{kPrompt} + "\n") == 0);
+    REQUIRE(with_stdin({"config", "set-permission", "write_file", "deny"}, "") == 0);
+
+    // The served half: an admin token, a one-byte-off bearer, a query-string
+    // token, a device token and a pairing code, through the mux with the
+    // recorder and the observers open as `serve`'s root opens them.
+    const std::filesystem::path served_home = home.home() / "served";
+    const std::filesystem::path config = served_home / "config" / "config.json";
+    std::filesystem::create_directories(config.parent_path());
+    std::ofstream{config, std::ios::binary} << apogee::harness::config_template();
+    const std::filesystem::path dir = served_home / "audit";
+    apogee::audit::open(apogee::audit::RecorderOptions{.dir = dir});
+    (void)apogee::harness::set_config_edit_observer(
+        [](const apogee::harness::ConfigEditEvent& event) {
+            apogee::audit::record_config_edit(event.before, event.after, event.landed,
+                                              event.reason);
+        });
+    (void)apogee::secrets::set_registry_observer([](const apogee::secrets::RegistryChange& c) {
+        apogee::audit::AuditEntry entry;
+        entry.target = c.names;
+        entry.detail["registry"] = c.act;
+        if (!c.ok) {
+            entry.outcome = std::string{apogee::audit::kRefused};
+            entry.reason = c.reason;
+        }
+        apogee::audit::record_in_scope(std::move(entry));
+    });
+    constexpr std::string_view kDevice =
+        "apd_aud17000111122223333444455556666777788889999aaaabbbbccccddddeeee";
+    constexpr std::string_view kAdmin = "leak-audit-admin-token-5eed5eed5eed5eed";
+    constexpr std::string_view kCode = "731904";
+    constexpr std::string_view kQuery = "query-token-wombat-2209";
+    apogee::secrets::DeviceRegistry registry{apogee::secrets::devices_path(config)};
+    registry.begin_pairing(kCode, "pairing-secret-heron-4410", "tablet");
+    (void)registry.redeem([](std::string_view) { return false; }, "tablet", "tablet",
+                          "apd_never000000000000000000000000000000000000000000000000000000000");
+    (void)registry.add("phone", "phone", kDevice);
+    const apogee::httpserver::DeviceGate gate{registry, "sha256//pin"};
+    apogee::harness::Harness harness{apogee::harness::parse_config(
+        "models:\n  default: mock\nbackends:\n  mock:\n    type: mock\n    model: m\n", "<t>")};
+    harness.register_provider("mock", std::make_shared<apogee::backends::MockProvider>(
+                                          apogee::backends::MockProvider::Options{}));
+    harness.use_default_router();
+    apogee::httpserver::HandlerOptions served;
+    served.served = {"mock"};
+    served.default_backend = "mock";
+    apogee::httpserver::Handler handler{harness, std::move(served), nullptr};
+    apogee::httpserver::ActivityTable activity;
+    apogee::events::Bus bus;
+    apogee::httpserver::JobRegistry jobs{bus};
+    apogee::httpserver::AdminOptions admin_options;
+    admin_options.config_path = config;
+    admin_options.devices = &registry;
+    admin_options.activity = &activity;
+    apogee::httpserver::AdminHandler admin{admin_options, jobs, bus};
+    apogee::httpserver::Mux mux{handler, admin, std::string{kAdmin}};
+    mux.mount_harness(gate);
+    mux.mount_activity(activity);
+    const auto send = [&mux, kQuery](std::string method, std::string path, std::string_view bearer,
+                                     std::string body, bool query = false) {
+        apogee::httpserver::HttpRequest request;
+        request.method = std::move(method);
+        request.path = std::move(path);
+        request.remote_address = "127.0.0.1";
+        request.headers["authorization"] = "Bearer " + std::string{bearer};
+        if (query) {
+            request.query["token"] = std::string{kQuery};
+            request.query["access_token"] = std::string{kQuery};
+        }
+        request.body = std::move(body);
+        return mux.dispatch(request);
+    };
+    const std::string chat = std::string{R"({"messages":[{"role":"user","content":")"} +
+                             std::string{kPrompt} + R"("}]})";
+    REQUIRE(send("POST", "/v1/chat/completions", kDevice, chat, true).status == 200);
+    std::string almost{kAdmin};
+    almost.back() = 'f';
+    CHECK(send("PUT", "/v1/admin/permissions/write_file", almost, R"({"level":"allow"})").status ==
+          401);
+    REQUIRE(send("PUT", "/v1/admin/permissions/write_file", kAdmin, R"({"level":"allow"})", true)
+                .status == 200);
+    (void)apogee::secrets::set_registry_observer({});
+    (void)apogee::harness::set_config_edit_observer({});
+    apogee::audit::close();
+
+    const std::string cli_bytes = every_byte(home.home() / "audit");
+    const std::string served_bytes = every_byte(dir);
+    // Both halves recorded something: the leak search is over real entries.
+    REQUIRE(cli_bytes.find("auth add") != std::string::npos);
+    REQUIRE(cli_bytes.find("anthropic") != std::string::npos);
+    REQUIRE(cli_bytes.find("config set-permission") != std::string::npos);
+    REQUIRE(served_bytes.find("pairing minted") != std::string::npos);
+    REQUIRE(served_bytes.find("pairing refused") != std::string::npos);
+    REQUIRE(served_bytes.find("POST /v1/chat/completions") != std::string::npos);
+    REQUIRE(served_bytes.find("\"kind\":\"unknown\"") != std::string::npos);
+    const std::string everything = cli_bytes + served_bytes;
+    for (const std::string_view secret :
+         {kProviderKey, kPrompt, std::string_view{"leak-prompt-zebra"}, kPath,
+          std::string_view{"file-body-pangolin"}, kDevice, kAdmin, std::string_view{almost}, kCode,
+          std::string_view{"pairing-secret-heron"}, kQuery}) {
+        INFO(secret);
+        CHECK(everything.find(secret) == std::string::npos);
+        CHECK(everything.find(apogee::models::sha256_hex(secret)) == std::string::npos);
     }
 }

@@ -284,11 +284,15 @@ TEST_CASE("a streamed job's events arrive in order with seq, and a cursor replay
     Fixture fixture;
     const std::string id = fixture.start({"video", "generate", "a heron"});
     const std::shared_ptr<ChildState> child = fixture.spawner->child(0);
-    // Asked for stream-json, under serve's root, the device's words after it.
+    // Asked for stream-json, under serve's root, the device's caller file
+    // (62f) and its words after it.
     CHECK(child->command.program == "/opt/apogee");
-    CHECK(child->command.arguments == std::vector<std::string>{"--config", "/srv/config.json",
-                                                               "video", "generate", "a heron",
-                                                               "--output-format", "stream-json"});
+    REQUIRE(child->command.arguments.size() == 9);
+    CHECK(child->command.arguments.at(2) == "--scope-file");
+    std::vector<std::string> rest = child->command.arguments;
+    rest.erase(rest.begin() + 2, rest.begin() + 4);
+    CHECK(rest == std::vector<std::string>{"--config", "/srv/config.json", "video", "generate",
+                                           "a heron", "--output-format", "stream-json"});
     child->say("{\"type\":\"job\",\"verb\":\"video generate\"}\n{\"type\":\"step\",\"step\":1}\n");
     child->say("apogee video: a note on stderr\n", true);
     child->say("{\"type\":\"document\",\"document\":{\"status\":\"done\"}}\n");

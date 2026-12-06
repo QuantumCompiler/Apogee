@@ -9,6 +9,7 @@
 #include "cli/agents_cmd.h"
 #include "cli/analyze.h"
 #include "cli/apps_cmd.h"
+#include "cli/audit_cmd.h"
 #include "cli/auth_cmd.h"
 #include "cli/bootstrap_cmd.h"
 #include "cli/capabilities_cmd.h"
@@ -92,6 +93,7 @@ CommandRegistry default_registry(ShellEntry shell) {
     registry.add(std::make_unique<AgentsCommand>());
     registry.add(std::make_unique<AnalyzeCommand>());
     registry.add(std::make_unique<AppsCommand>());
+    registry.add(std::make_unique<AuditCommand>());
     registry.add(std::make_unique<AuthCommand>());
     registry.add(std::make_unique<ChatCommand>());
     registry.add(std::make_unique<CheckCommand>());

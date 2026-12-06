@@ -103,9 +103,10 @@ TEST_CASE("the route table is the documented one", "[httpserver][mux]") {
     // seven; since 59f the app slice's three; since 59g the capability
     // document's one; since 65c a pipeline's event log; since 62a the
     // running server's status; since 62b its reload and its served set;
-    // since 62e its activity.
+    // since 62e its activity; since 62f its audit.
     CHECK(public_rows == 20);
-    CHECK(admin_rows == 99);
+    CHECK(admin_rows == 100);
+    CHECK(has("GET", "/v1/admin/audit"));
     CHECK(has("GET", "/v1/admin/activity"));
     CHECK(has("GET", "/v1/admin/status"));
     CHECK(has("POST", "/v1/admin/reload"));

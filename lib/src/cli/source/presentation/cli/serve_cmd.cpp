@@ -23,6 +23,7 @@
 #include "agent/tool.h"
 #include "agentloop/rerank.h"
 #include "agentloop/retriever.h"
+#include "audit/audit.h"
 #include "backends/factory.h"
 #include "backends/model_channel_protocol.h"
 #include "cli/apps_cmd.h"
@@ -640,6 +641,8 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         }
         if (flags->print_admin_token) {
             std::cout << admin_token << "\n";
+            // That it was printed, never the token (62f).
+            audit::record(audit::in_scope(audit::AuditEntry{.action = "admin-token print"}));
             return;
         }
 

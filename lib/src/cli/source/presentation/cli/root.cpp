@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "cli/app_view.h"
+#include "cli/audit_scope.h"
 #include "cli/helpers.h"
 #include "cli/interrupt.h"
 #include "cli/served_notice.h"
@@ -245,6 +246,8 @@ void RootCommand::apply_root_flags() {
     }
     notice_legacy_config();
     take_notice_baseline();
+    // Whose acts this run's are, and where they are recorded (62f).
+    open_process_audit(*app_, context_.config_path);
 }
 
 void RootCommand::take_notice_baseline() const {
@@ -377,6 +380,7 @@ int RootCommand::run(int argc, const char* const* argv) {
             after_command(*app_, argc, argv, update_host_);
             say_served_notice();
         }
+        close_process_audit();
         // A JSON face asked of a command that has none (28h): the refusal
         // names the commands that take one -- read from the parser itself,
         // so a new read joins the list the day it gains the flag.
@@ -394,6 +398,7 @@ int RootCommand::run(int argc, const char* const* argv) {
 
     after_command(*app_, argc, argv, update_host_);
     say_served_notice();
+    close_process_audit();
     return 0;
 }
 

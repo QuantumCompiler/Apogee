@@ -21,6 +21,7 @@ include(Catch)
 
 add_library(apogee_tests_infrastructure OBJECT
     infrastructure/platform/platform_test.cpp
+    infrastructure/platform/current_user_test.cpp
     infrastructure/platform/replace_binary_test.cpp
     infrastructure/platform/pid_lock_test.cpp
     infrastructure/platform/launchd_test.cpp
@@ -73,6 +74,7 @@ target_link_libraries(apogee_tests_infrastructure PRIVATE apogee_infrastructure 
 add_library(apogee_tests_data OBJECT
     data/contracts/config_test.cpp
     data/contracts/config_edit_test.cpp
+    data/contracts/config_edit_observer_test.cpp
     data/contracts/config_diff_test.cpp
     data/contracts/jsonc_test.cpp
     data/contracts/config_migrate_test.cpp
@@ -154,6 +156,7 @@ add_library(apogee_tests_data OBJECT
     data/secrets/devices_test.cpp
     data/tls/identity_test.cpp
     data/runtime/serve_record_test.cpp
+    data/audit/audit_test.cpp
     data/secrets/resolve_test.cpp
     data/contracts/assets_test.cpp
     data/embedstore/metadata_test.cpp
@@ -333,6 +336,7 @@ add_library(apogee_tests_presentation OBJECT
     presentation/cli/serve_build_test.cpp
     presentation/cli/serve_cmd_test.cpp
     presentation/cli/serve_status_test.cpp
+    presentation/cli/audit_cmd_test.cpp
     presentation/cli/serve_activity_cmd_test.cpp
     presentation/cli/serve_service_cmd_test.cpp
     presentation/cli/served_notice_test.cpp
@@ -448,6 +452,8 @@ add_library(apogee_tests_presentation OBJECT
     presentation/httpserver/admin_status_test.cpp
     presentation/httpserver/activity_test.cpp
     presentation/httpserver/admin_activity_test.cpp
+    presentation/httpserver/admin_audit_test.cpp
+    presentation/httpserver/request_audit_test.cpp
     presentation/httpserver/activity_contents_test.cpp
     presentation/httpserver/admin_devices_test.cpp
     presentation/httpserver/app_scope_test.cpp
@@ -1108,6 +1114,19 @@ if(UNIX)
             ${CMAKE_CURRENT_BINARY_DIR}/serve-activity-home
     )
     set_tests_properties(cli.serve_activity PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
+
+    # The audit log (62f) on the real binary: seven config edits as the
+    # local user, a loopback serve's two chats, two refused admin requests,
+    # one admin read and two admin writes, each recorded once as it happened
+    # (the read not at all), the verb's document the route's, the files 0600
+    # in a 0700 directory, and no prompt, token or query string in them.
+    # Skips (77) without curl or python3.
+    add_test(NAME cli.audit_probe
+        COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sh/audit_probe.sh"
+            $<TARGET_FILE:apogee>
+            ${CMAKE_CURRENT_BINARY_DIR}/audit-probe-home
+    )
+    set_tests_properties(cli.audit_probe PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
 
     # Reloading a running server (62b) on the real binary, the spike's probe
     # as its fixture: the four config changes each applied on the spot with

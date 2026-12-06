@@ -2,6 +2,7 @@ acp
 agents
 analyze
 apps
+audit
 auth
 bootstrap
 chat

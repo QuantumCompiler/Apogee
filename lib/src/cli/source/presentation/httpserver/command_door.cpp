@@ -12,6 +12,7 @@
 #include "contracts/utf8.h"
 #include "events/bus.h"
 #include "httpserver/caller.h"
+#include "httpserver/request_audit.h"
 #include "httpserver/shutdown.h"
 #include "scope/scope.h"
 
@@ -717,6 +718,18 @@ HttpResponse CommandDoor::start_task(const nlohmann::json& body, std::vector<std
                  {"attach", {{"type", "net_attach"}, {"task_id", started.task_id}, {"after", 0}}}});
 }
 
+namespace {
+
+/// The command's classified words, the audit's target (62f) -- never an
+/// argument it was given.
+void note_words(const HttpRequest& request, const DoorVerdict& verdict) {
+    if (request.audit != nullptr && !verdict.words.empty()) {
+        request.audit->target(verdict.words);
+    }
+}
+
+}  // namespace
+
 HttpResponse CommandDoor::run(const HttpRequest& request, const secrets::DeviceView& device) {
     nlohmann::json body;
     try {
@@ -734,7 +747,9 @@ HttpResponse CommandDoor::run(const HttpRequest& request, const secrets::DeviceV
     DoorRequest run;
     run.argv = argv_of(body);
     DoorVerdict verdict;
-    if (std::optional<HttpResponse> refused = refuse(run.argv, verdict, false, device)) {
+    std::optional<HttpResponse> refused = refuse(run.argv, verdict, false, device);
+    note_words(request, verdict);
+    if (refused.has_value()) {
         log("device " + device.name + " was refused " + logged_words(verdict));
         return *refused;
     }
@@ -764,9 +779,9 @@ HttpResponse CommandDoor::run(const HttpRequest& request, const secrets::DeviceV
         !refusal.empty()) {
         return error_response(403, refusal, kRefusedRemotely);
     }
-    if (device.is_app()) {
-        run.grant = grant_of(device);
-    }
+    // An app's grant (59f), or a device's caller file (62f): the child's own
+    // acts are audited as its caller's.
+    run.grant = grant_of(device);
 
     // A slot of the few, waited for within the command's own time.
     {
@@ -827,7 +842,9 @@ HttpResponse CommandDoor::start_job(const HttpRequest& request, const secrets::D
     }
     std::vector<std::string> argv = argv_of(body);
     DoorVerdict verdict;
-    if (std::optional<HttpResponse> refused = refuse(argv, verdict, true, device)) {
+    std::optional<HttpResponse> refused = refuse(argv, verdict, true, device);
+    note_words(request, verdict);
+    if (refused.has_value()) {
         log("device " + device.name + " was refused " + logged_words(verdict));
         return *refused;
     }
@@ -907,8 +924,9 @@ HttpResponse CommandDoor::start_job(const HttpRequest& request, const secrets::D
         jobs_.emplace(id, job);
     }
     platform::ChildCommand command = options_.child;
-    if (device.is_app()) {
-        // The app's grant (59f), held by the job while its child runs.
+    {
+        // The app's grant (59f), or a device's caller file (62f), held by
+        // the job while its child runs.
         std::string error;
         std::shared_ptr<ScopeFile> file = ScopeFile::write(grant_of(device), {}, error);
         if (file == nullptr) {

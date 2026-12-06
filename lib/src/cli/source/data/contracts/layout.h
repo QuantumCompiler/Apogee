@@ -72,6 +72,8 @@ struct LayoutEntry {
 /// `memory/chats.db` -- the summaries' index, one source per chat id.
 [[nodiscard]] std::filesystem::path recall_index_path();
 [[nodiscard]] std::filesystem::path logs_dir();
+/// `<root>/audit` (62f): the audit log's day files, `0700`, each `0600`.
+[[nodiscard]] std::filesystem::path audit_dir();
 [[nodiscard]] std::filesystem::path models_dir();
 [[nodiscard]] std::filesystem::path embeddings_dir();
 

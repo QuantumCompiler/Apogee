@@ -8,8 +8,8 @@ The branch is `v0.2.4`; the last published release is [v0.2.3](https://github.co
 
 **Being built now:** nothing.
 
-**Still to build: 26 items.**
-- **The CLI:** 12. Track 60, one tool definition and device tools (60d–60e); track 62, the server console (62f–62h); and track 63, people and access (63a–63g).
+**Still to build: 25 items.**
+- **The CLI:** 11. Track 60, one tool definition and device tools (60d–60e); track 62, the server console (62g–62h); and track 63, people and access (63a–63g).
 - **The Apple apps:** 8. Track 7, the Mac as a client (7a–7e), and track 10, the server window and its People place (10a–10c, macOS).
 - **The mod:** 5. Track 3, Apogee in the browser (3a–3e).
 - **The design:** 1. Track 2, the browser UI's screens (2a).
@@ -18,7 +18,7 @@ Outside the release, no maintenance item is waiting in any queue.
 
 **No decision of yours blocks an item.**
 
-**Can start today** (nothing gates them): CLI 62f, 62g, 62h and 63a; the Apple apps' 7a and 10a; the mod's 3a; and the design's 2a. The writer half of CLI [63g](cli/v0.2.4/private-at-every-writer.md) may start today too: its gate, CLI 63b, holds only its training half.
+**Can start today** (nothing gates them): CLI 62g, 62h and 63a; the Apple apps' 7a and 10a; the mod's 3a; and the design's 2a. The writer half of CLI [63g](cli/v0.2.4/private-at-every-writer.md) may start today too: its gate, CLI 63b, holds only its training half.
 
 ### The build order
 
@@ -26,7 +26,6 @@ Every item planned for this release, across every product, in the order the work
 
 | Step | Product | # | Item | Status | Waits on |
 |---|---|---|---|---|---|
-| 1 | CLI | 62f | [The audit log: who changed, approved or used what](cli/v0.2.4/audit-log.md) | 🟢 | — |
 | 1 | CLI | 62g | [Administering is local, plus the devices you mark](cli/v0.2.4/administering-local-and-marked-devices.md) | 🟢 | — |
 | 1 | CLI | 62h | [What a local admin screen reads](cli/v0.2.4/local-admin-reads.md) | 🟢 | — |
 | 1 | CLI | 63a | [People on one server](cli/v0.2.4/people-on-one-server.md) | 🟢 | — |
@@ -57,7 +56,7 @@ Maintenance items are outside this order: they belong to no release (see [Any ti
 
 ### The CLI ([queue](cli/README.md#v024))
 
-**Track 60, one tool definition and device tools:** one description of every tool that every door speaks shipped as 60a (2026-12-05), a connected desktop's own files and shell as tools as 60b (2026-12-05), and an app's own tools on every door as 60c (2026-12-05); still to build, the guide and promise for building an app on Apogee (60d) made a standing rule (60e). **Track 62, the server console:** what a running server is doing shipped as 62a (2026-12-05), reloading it, with what it serves read against the file, as 62b (2026-12-05), how it connects kept in the config as 62c (2026-12-05), the server as a background service on the Mac as 62d (2026-12-05), and connections and activity per credential as 62e (2026-12-05); still to build, the audit log (62f), administering kept local plus the devices you mark (62g), and what a local admin screen reads (62h). **Track 63, people and access:** an owner and members on one server (63a), sessions, attachments, recall and task ledgers carrying their person (63b), allowances and whose keys pay (63c), consent going to the session's person (63d), task slots per person (63e), notes, decisions and collections per person with shared libraries handed out (63f), and every personal file written private with training reading only the owner's chats (63g); 63f and 63g came from 63b's split on 2026-12-05.
+**Track 60, one tool definition and device tools:** one description of every tool that every door speaks shipped as 60a (2026-12-05), a connected desktop's own files and shell as tools as 60b (2026-12-05), and an app's own tools on every door as 60c (2026-12-05); still to build, the guide and promise for building an app on Apogee (60d) made a standing rule (60e). **Track 62, the server console:** what a running server is doing shipped as 62a (2026-12-05), reloading it, with what it serves read against the file, as 62b (2026-12-05), how it connects kept in the config as 62c (2026-12-05), the server as a background service on the Mac as 62d (2026-12-05), connections and activity per credential as 62e (2026-12-05), and the audit log of who changed, approved or used what as 62f (2026-12-05); still to build, administering kept local plus the devices you mark (62g), and what a local admin screen reads (62h). **Track 63, people and access:** an owner and members on one server (63a), sessions, attachments, recall and task ledgers carrying their person (63b), allowances and whose keys pay (63c), consent going to the session's person (63d), task slots per person (63e), notes, decisions and collections per person with shared libraries handed out (63f), and every personal file written private with training reading only the owner's chats (63g); 63f and 63g came from 63b's split on 2026-12-05.
 
 ### The Apple apps ([queue](darwin/README.md#v024))
 

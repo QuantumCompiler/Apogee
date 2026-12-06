@@ -10,6 +10,8 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <vector>
 
 #include "contracts/layout.h"
 #include "contracts/sha256.h"
@@ -403,4 +405,49 @@ TEST_CASE("a scope's JSON form round-trips and reads leniently", "[secrets][devi
         nlohmann::json{{"backends", "mock"}, {"tools", {"read", 3}}});
     CHECK(lenient.backends.empty());
     CHECK(lenient.tools == std::vector<std::string>{"read"});
+}
+
+TEST_CASE("the registry tells its observer each write by name and kind, never a code or token",
+          "[secrets][devices][audit][62f]") {
+    const apogee::testing::TempDir home{"secrets-observer-" +
+                                        std::to_string(std::random_device{}())};
+    apogee::secrets::DeviceRegistry registry{home.path() / "devices.json"};
+    std::vector<apogee::secrets::RegistryChange> heard;
+    (void)apogee::secrets::set_registry_observer(
+        [&heard](const apogee::secrets::RegistryChange& change) { heard.push_back(change); });
+    constexpr std::string_view kToken =
+        "apd_0b5e0000111122223333444455556666777788889999aaaabbbbccccddddeeee";
+    registry.begin_pairing("482913", "observer-secret-ibis", "tablet");
+    (void)registry.redeem([](std::string_view) { return false; }, "tablet", "tablet", kToken);
+    (void)registry.redeem([](std::string_view) { return true; }, "tablet", "tablet", kToken);
+    apogee::secrets::AppScope scope;
+    scope.backends = {"mock"};
+    (void)registry.add_app("portfolio", "this machine", scope,
+                           "apa_0b5e1111222233334444555566667777888899990000aaaabbbbccccddddffff");
+    scope.backends = {"mock", "other"};
+    CHECK(registry.set_scope("portfolio", scope));
+    (void)registry.revoke_named("tablet");
+    (void)apogee::secrets::set_registry_observer({});
+
+    REQUIRE(heard.size() == 6);
+    CHECK(heard.at(0).act == "pairing minted");
+    CHECK(heard.at(0).names == std::vector<std::string>{"tablet"});
+    CHECK(heard.at(1).act == "pairing refused");
+    CHECK_FALSE(heard.at(1).ok);
+    CHECK(heard.at(1).reason == "wrong_code");
+    CHECK(heard.at(2).act == "pairing exchanged");
+    CHECK(heard.at(2).ok);
+    CHECK(heard.at(3).act == "paired");
+    CHECK(heard.at(3).kind == "app");
+    CHECK(heard.at(4).act == "scope changed");
+    CHECK(heard.at(5).act == "revoked");
+    CHECK(heard.at(5).names == std::vector<std::string>{"tablet"});
+    for (const apogee::secrets::RegistryChange& change : heard) {
+        for (const std::string& name : change.names) {
+            CHECK(name.find("482913") == std::string::npos);
+            CHECK(name.find("ibis") == std::string::npos);
+            CHECK(name.find("apd_") == std::string::npos);
+        }
+        CHECK(change.reason.find("482913") == std::string::npos);
+    }
 }

@@ -89,6 +89,10 @@ constexpr std::array kSurfaces{
                  "the paired apps and their scopes (59f): list, scope and revoke run on the "
                  "exec line (37h) as typed; pair is refused there, a code said on the server's "
                  "own terminal"},
+    // `audit` (62f): a read, newest first.
+    ShellSurface{"audit", RunnerCovered,
+                 "the audit log (62f): audit list runs on the exec line (37h) as typed, with its "
+                 "filters"},
     ShellSurface{"bootstrap", RunnerCovered,
                  "the runtimes installed and what the machine has registered (51): the exec "
                  "line (37h) runs it as typed, each step said"},

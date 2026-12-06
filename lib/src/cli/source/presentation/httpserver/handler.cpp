@@ -24,6 +24,7 @@
 #include "harness/roles.h"
 #include "httpserver/activity.h"
 #include "httpserver/caller.h"
+#include "httpserver/request_audit.h"
 #include "httpserver/served.h"
 #include "httpserver/sse_reporter.h"
 #include "httpserver/sse_writer.h"
@@ -300,6 +301,8 @@ struct Handler::ChatCall {
     std::string address;
     /// The activity table's entry for this request (62e), or null.
     std::shared_ptr<ActivityEntry> activity;
+    /// The audit's entry for this request (62f), or null.
+    std::shared_ptr<RequestAudit> audit;
     /// `response_format`'s schema as its author wrote it (59h); empty for
     /// prose -- no `response_format`, or `text`.
     std::string response_schema;
@@ -340,6 +343,9 @@ struct Handler::TurnPlan {
     /// streamed body, so the entry ends when the stream does.
     std::string address;
     std::shared_ptr<ActivityEntry> activity;
+    /// The audit's entry (62f): what the permission gate's decisions on
+    /// this turn are recorded beneath.
+    std::shared_ptr<RequestAudit> audit;
     std::vector<std::string> withheld;
     /// The schema the answer is held to (59h); empty for prose.
     std::string response_schema;
@@ -802,6 +808,7 @@ Handler::TurnPlan Handler::plan_turn(const ChatCall& call) {
     plan.caller = call.caller;
     plan.address = call.address;
     plan.activity = call.activity;
+    plan.audit = call.audit;
     plan.backend = resolve_for(snap, call.model, call.caller);
     if (plan.activity != nullptr) {
         plan.activity->backend(plan.backend);
@@ -1074,9 +1081,11 @@ Handler::TurnOutcome Handler::run_turn(TurnPlan& plan, agentloop::Reporter& repo
             selection.emplace(ranker, loop_options.tools->size());
             loop_options.tool_selection = &*selection;
         }
-        loop_options.permission = scope != nullptr
-                                      ? scope::scoped_permission(live_permission(snap), *scope)
-                                      : live_permission(snap);
+        // Each decision on a served request is audited (62f): the tool, the
+        // decision and its authority, never the target.
+        agent::PermissionChecker gate = audited_permission(live_permission(snap), plan.audit);
+        loop_options.permission =
+            scope != nullptr ? scope::scoped_permission(std::move(gate), *scope) : std::move(gate);
         // No AskFn, ever: nobody is attached to a served request, so the
         // loop's rule leaves ask_user out of the request entirely. And no
         // confirm function, so a destructive tool that asks resolves to deny.
@@ -1416,6 +1425,7 @@ HttpResponse Handler::chat_completions(const HttpRequest& request) {
         call.caller = request.caller;
         call.address = request.remote_address;
         call.activity = request.activity;
+        call.audit = request.audit;
         if (const secrets::AppScope* scope = app_scope_of(call.caller);
             scope != nullptr && !call.rerank.empty() && !scope::has_backend(*scope, call.rerank)) {
             throw scope_error(*call.caller, "backend '" + call.rerank + "' (as ?rerank=)",

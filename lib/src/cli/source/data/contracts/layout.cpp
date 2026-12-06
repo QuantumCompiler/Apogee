@@ -14,7 +14,7 @@ namespace {
 /// Order matters only for readability -- `create_directories` handles nesting
 /// -- but keeping it stable keeps `apogee check` output stable, and diffing
 /// two installs is easier when both enumerate in the same order.
-constexpr std::array<LayoutEntry, 20> kDirectories{{
+constexpr std::array<LayoutEntry, 21> kDirectories{{
     // `config` is a row like any other, even though `config_dir()` is the
     // accessor callers use. Leaving it out was the first version, and it
     // immediately produced the bug this whole file exists to prevent: seeding
@@ -74,6 +74,12 @@ constexpr std::array<LayoutEntry, 20> kDirectories{{
      "review sweep state -- each target's watermark, the sweep lock, and each sweep's documents "
      "('apogee review sweep')",
      true, true},
+    // Who changed, approved or used what (62f): actors, peers, actions and
+    // the names they touched -- metadata about the people and apps that use
+    // this install, so private, and user data that reset and uninstall ask
+    // before removing.
+    {"audit", "who changed, approved or used what, one file per day, kept audit.keep_days", true,
+     true},
     {"cache", "downloads and scratch state, safe to delete", false, false},
 }};
 
@@ -101,6 +107,10 @@ std::filesystem::path recall_index_path() {
 
 std::filesystem::path logs_dir() {
     return apogee_home() / "logs";
+}
+
+std::filesystem::path audit_dir() {
+    return apogee_home() / "audit";
 }
 
 std::filesystem::path models_dir() {

@@ -26,7 +26,7 @@ set(APOGEE_LAYERS infrastructure data business presentation)
 
 set(APOGEE_LAYER_infrastructure platform events ansi version)
 set(APOGEE_LAYER_data contracts transport modelstore logger secrets embedstore backends tls
-                      runtime)
+                      runtime audit)
 set(APOGEE_LAYER_business harness agent agentloop knowledge graph tools mcp models releases
                           training tasks scope symphony scaffold forge review video
                           devicetools)
@@ -53,6 +53,11 @@ set(APOGEE_LINKS_tls contracts)
 # privately (`contracts`) and read as stale by pid (`platform`). `cli` links
 # it, and nothing else does.
 set(APOGEE_LINKS_runtime contracts platform)
+# The audit log (62f): who changed, approved or used what -- one private file
+# per day (`platform`'s private append and file lock), config changes read
+# through the config's own readers (`contracts`). `contracts` never links it:
+# the config editor exposes an observer the composition roots point here.
+set(APOGEE_LINKS_audit contracts platform)
 
 # ---- Business ---------------------------------------------------------------
 set(APOGEE_LINKS_harness contracts modelstore)
@@ -92,13 +97,13 @@ set(APOGEE_LINKS_machine agent agentloop contracts tasks)
 set(APOGEE_LINKS_operations agentloop backends contracts embedstore graph harness knowledge
                             logger machine modelstore platform runtime scope secrets symphony
                             tasks training)
-set(APOGEE_LINKS_httpserver agent agentloop backends contracts embedstore events graph harness
+set(APOGEE_LINKS_httpserver agent agentloop audit backends contracts embedstore events graph harness
                             knowledge logger operations platform scaffold scope secrets symphony
                             tasks tls tools training)
 set(APOGEE_LINKS_tui agentloop ansi contracts markdown operations platform views)
 # ACP reads each tool's kind off its definition (60a, `agent`).
 set(APOGEE_LINKS_acp agent platform version)
-set(APOGEE_LINKS_cli acp agent agentloop ansi backends contracts devicetools embedstore events forge graph
+set(APOGEE_LINKS_cli acp agent agentloop ansi audit backends contracts devicetools embedstore events forge graph
                      harness httpserver knowledge logger machine mcp models modelstore operations
                      platform releases render review runtime scaffold scope secrets symphony tasks tls
                      tools training transport tui version video views)

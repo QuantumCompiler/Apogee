@@ -128,6 +128,7 @@ struct ActivityDocument {
 };
 
 class ActivityState;
+class RequestAudit;
 
 /// One routed request's entry, opened by `ActivityTable::begin`. It ends on
 /// destruction -- so a streamed response that holds the handle in its body
@@ -167,11 +168,18 @@ public:
     void failed();
     void cancelled();
 
+    /// The request's audit entry (62f): told what this entry is told, and
+    /// let go of when this entry ends -- so a streamed request is recorded
+    /// when its stream closes.
+    void audit(std::shared_ptr<RequestAudit> request);
+    [[nodiscard]] std::shared_ptr<RequestAudit> request_audit() const;
+
 private:
     std::shared_ptr<ActivityState> state_;
     std::string key_;
     std::uint64_t id_;
     CallerView caller_;
+    std::shared_ptr<RequestAudit> audit_;
 };
 
 class ActivityTable {

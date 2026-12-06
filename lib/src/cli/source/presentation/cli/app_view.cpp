@@ -13,7 +13,17 @@ std::optional<httpserver::ScopeGrant>& held() {
     return grant;
 }
 
+std::optional<httpserver::ScopeGrant>& held_caller() {
+    static std::optional<httpserver::ScopeGrant> caller;
+    return caller;
+}
+
 }  // namespace
+
+const httpserver::ScopeGrant* scope_caller() noexcept {
+    const std::optional<httpserver::ScopeGrant>& caller = held_caller();
+    return caller.has_value() ? &*caller : nullptr;
+}
 
 const httpserver::ScopeGrant* app_grant() noexcept {
     const std::optional<httpserver::ScopeGrant>& grant = held();
@@ -22,6 +32,7 @@ const httpserver::ScopeGrant* app_grant() noexcept {
 
 std::string adopt_scope_file(const std::filesystem::path& path) {
     held().reset();
+    held_caller().reset();
     harness::set_config_view({});
     if (path.empty()) {
         return {};
@@ -30,6 +41,11 @@ std::string adopt_scope_file(const std::filesystem::path& path) {
     std::optional<httpserver::ScopeGrant> grant = httpserver::read_scope_file(path, error);
     if (!grant.has_value()) {
         return error;
+    }
+    held_caller() = grant;
+    if (!grant->is_app()) {
+        // A device's caller file (62f): named, held to nothing.
+        return {};
     }
     held() = std::move(grant);
     const secrets::AppScope scope = held()->scope;

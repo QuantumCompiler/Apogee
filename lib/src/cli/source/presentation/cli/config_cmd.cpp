@@ -235,6 +235,8 @@ const std::vector<FixedRead>& fixed_reads() {
         // What `config set` moves (52e), each read back as it is written.
         {"memory.recall", [](const Config& c) { return flag_word(c.memory.recall); }},
         {"update.check", [](const Config& c) { return flag_word(c.update.check); }},
+        // How many days the audit log keeps (62f).
+        {"audit.keep_days", [](const Config& c) { return std::to_string(c.audit.keep_days); }},
         // How clients connect to serve (62c): every key and its value, one
         // per line; each `serve.<key>` is read after the table.
         {"serve", [](const Config& c) { return serve_lines(c); }},

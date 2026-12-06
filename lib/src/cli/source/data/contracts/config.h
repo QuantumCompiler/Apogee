@@ -946,6 +946,21 @@ struct UpdateConfig {
     bool check = true;
 };
 
+/// The longest and shortest `audit.keep_days` (62f): a day, and ten years.
+inline constexpr int kAuditKeepDaysMin = 1;
+inline constexpr int kAuditKeepDaysMax = 3650;
+/// The user's call, 2026-11-14: the audit is kept 90 days.
+inline constexpr int kAuditKeepDaysDefault = 90;
+
+/// The `audit:` section (62f). There is no off switch: a record its subject
+/// could switch off from the config it records would be weak, and the
+/// smallest window is a day.
+struct AuditConfig {
+    /// How many UTC days of `audit/audit-YYYY-MM-DD.jsonl` are kept; older
+    /// day files are removed by the first write of a new day.
+    int keep_days = kAuditKeepDaysDefault;
+};
+
 /// The built-in defaults of `serve:` (62c): each the flag's default, so a
 /// config without the section serves exactly what `serve` always served.
 struct ServeDefaults {
@@ -1284,6 +1299,7 @@ struct Config {
     KnowledgeConfig knowledge;
     MemoryConfig memory;
     UpdateConfig update;
+    AuditConfig audit;
     ServeConfig serve;
     AttachmentsConfig attachments;
     UiConfig ui;

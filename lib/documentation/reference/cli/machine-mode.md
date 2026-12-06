@@ -791,6 +791,10 @@ client's types from it, instead of transcribing this page:
   A device's `tools` line (60b) carries a list of them
   ([Device tools](#device-tools-a-connected-device-offers-its-own-files-and-shell)).
   Every native tool's definition validates against it.
+- **So is the audit log's document** (62f, 2026-12-05): `#/$defs/audit_document`
+  is what `apogee audit list --output-format json` and `GET /v1/admin/audit`
+  answer ([`audit list`](#everything-else-is-a-cli-command) below) -- a read of its
+  own, never a line.
 - `x-apogee.schema` is the same date `capabilities.schema` announces; a host
   can compare the two to know its generated types match the binary it spawned.
 
@@ -2103,6 +2107,7 @@ apogee providers register <id> --output-format json  # {"object":"provider.regis
 apogee system --output-format json          # {"cpu":{…},"memory":{…},"apogee":{…},"gpu":{…},"disk":{…}}
 apogee serve status --output-format json    # {"schema":1,"running":…,"servers":[{"state","record":{…},"live":{…}|null,"served":{…}|null,"drift":[…]|null,"problem"|null}],"unreadable":[{"file","reason"}]}
 apogee serve activity --output-format json  # {"object":"activity","since","window_seconds","rows":[{"key","kind","name","revoked","addresses":[…],"connected","connected_since","last_seen","in_flight":[…],"sessions":[…],"requests":{…},"backends":[…],"tools":{…}}]}
+apogee audit list --output-format json      # {"object":"audit","entries":[{"v","time","actor":{"kind","name"?,"device"?,"user"?,"via"?,"peer"?,"task"?},"door","action","target":[…],"detail"?,"outcome","status"?,"reason"?,"backend"?,"session"?,"tokens"?,"count"?}],"keep_days","oldest","newest","skipped","truncated"} -- byte for byte GET /v1/admin/audit
 apogee serve reload --output-format json    # {"object":"reload","reloaded","trigger","at","applied":[…],"needs_restart":[…],"held_by_flag":[…],"refused":null|{"why"}}
 apogee serve service status --output-format json   # {"object":"serve.service","schema":1,"label","channel","root","binary","plist","log","supported","installed","enabled","loaded","running","pid","last_exit","state","address","started","started_by_service","version_running","version_installed","problems":[…],"log_tail":[…],"starts"}
 apogee serve service install --output-format json   # the serve.service document after the act, plus "act":{"verb","changed","exit","said","warnings":[…]}
@@ -2716,6 +2721,22 @@ text, never a document here ([tools.md](tools.md#refreshing-what-you-list-graph_
   Metadata only: no field holds a message, an answer, a title or a tool's
   arguments. No server running, an unknown `NAME`, or a server that did not
   answer exits 1.
+- **`audit list`** (since 62f, 2026-12-05): who changed, approved or used
+  what, read from the install's audit log -- no server needed, nothing
+  written -- as the document [`GET /v1/admin/audit`](http-api.md#get-v1adminaudit)
+  answers (`$defs/audit_document` in the schema): `entries`, newest first
+  (200 by default, `--limit N`), each with its `time` (UTC, milliseconds),
+  `actor`, `door`, `action` (the command's words, or the method and route
+  pattern), `target` (names), `detail` (allow-listed values only), `outcome`
+  (`ok`, `refused`, `error`) and, where they apply, `status`, `reason` (an
+  error's type), `backend`, `session`, `tokens` and `count` (a collapsed
+  flood); then `keep_days`, the `oldest` and `newest` day kept (`null` with
+  none), `skipped` (lines that did not parse, left as written) and
+  `truncated`. The filters are the route's: `--since`/`--until WHEN` (a date,
+  a UTC time, or `7d`, `12h`, `30m`), `--actor KIND[:NAME]`, `--door`,
+  `--action PREFIX`, `--target NAME`, `--outcome`. A filter word that is not
+  one exits 1 naming it. Names and outcomes, never contents or a secret; an
+  entry's shape only grows (63a's `person` next).
 - **`serve service`** (since 62d, 2026-12-05; macOS): the server as a
   launchd user agent. `status` answers the `serve.service` document --
   `schema` 1; `label` (`com.quantumcompiler.apogee.serve`, `apogee-dev.serve`

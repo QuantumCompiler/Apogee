@@ -4,6 +4,8 @@
 #include <mutex>
 #include <utility>
 
+#include "httpserver/request_audit.h"
+
 namespace apogee::httpserver {
 
 namespace {
@@ -262,10 +264,16 @@ ActivityEntry::~ActivityEntry() {
 }
 
 void ActivityEntry::backend(std::string_view name) {
+    if (audit_ != nullptr) {
+        audit_->backend(name);
+    }
     with_entry(*state_, key_, id_, [&](Row&, Entry& entry) { entry.view.backend = name; });
 }
 
 void ActivityEntry::session(std::string_view id) {
+    if (audit_ != nullptr) {
+        audit_->session(id);
+    }
     with_entry(*state_, key_, id_, [&](Row&, Entry& entry) { entry.view.session_id = id; });
 }
 
@@ -302,6 +310,10 @@ void ActivityEntry::waiting(std::string_view kind, std::string_view tool) {
 }
 
 void ActivityEntry::turn(std::string_view backend, const TurnTokens& tokens) {
+    if (audit_ != nullptr) {
+        audit_->backend(backend);
+        audit_->tokens(tokens.prompt_tokens, tokens.completion_tokens, tokens.estimated);
+    }
     const TimePoint at = state_->now();
     with_entry(*state_, key_, id_, [&](Row& row, Entry& entry) {
         entry.view.backend = backend;
@@ -328,6 +340,10 @@ void ActivityEntry::tool(std::string_view name) {
 }
 
 void ActivityEntry::session_minted(std::string_view id, std::string_view backend) {
+    if (audit_ != nullptr) {
+        audit_->session(id);
+        audit_->backend(backend);
+    }
     const std::string key = key_;
     with_entry(*state_, key_, id_, [&](Row& row, Entry&) {
         row.sessions[std::string{id}] = backend;
@@ -336,15 +352,32 @@ void ActivityEntry::session_minted(std::string_view id, std::string_view backend
 }
 
 void ActivityEntry::status(int code) {
+    if (audit_ != nullptr) {
+        audit_->status(code);
+    }
     with_entry(*state_, key_, id_, [code](Row&, Entry& entry) { entry.status = code; });
 }
 
 void ActivityEntry::failed() {
+    if (audit_ != nullptr) {
+        audit_->failed();
+    }
     with_entry(*state_, key_, id_, [](Row&, Entry& entry) { entry.failed = true; });
 }
 
 void ActivityEntry::cancelled() {
+    if (audit_ != nullptr) {
+        audit_->cancelled();
+    }
     with_entry(*state_, key_, id_, [](Row&, Entry& entry) { entry.cancelled = true; });
+}
+
+void ActivityEntry::audit(std::shared_ptr<RequestAudit> request) {
+    audit_ = std::move(request);
+}
+
+std::shared_ptr<RequestAudit> ActivityEntry::request_audit() const {
+    return audit_;
 }
 
 // ---------------------------------------------------------------------------

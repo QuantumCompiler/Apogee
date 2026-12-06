@@ -139,7 +139,7 @@ All hermetic: a temp `APOGEE_HOME`, the mock backend with a script that calls `w
 | How does a credential resolve to a person, who is the owner, and how does a served child learn its person? | `(consumed decision)` | [63a](people-on-one-server.md)'s. |
 | Which person is stamped on a saved session and a task on disk, and who may list, read and attach? | `(consumed decision)` | [63b](sessions-and-tasks-have-a-person.md)'s. |
 | Which tool classes and hosts is a person offered at all? | `(consumed decision)` | [63c](allowances-keys-and-usage.md)'s. A grant never widens it. |
-| What are the audit's file, retention (90 days) and format? | `(consumed decision)` | [62f](audit-log.md)'s. This item supplies its entries. |
+| What are the audit's file, retention (90 days) and format? | `(consumed decision)` | [62f](../../../assistant/cli/MILESTONES.md#2026-12-05--audit-log-backlog-item-62f-who-changed-approved-or-used-what)'s. This item supplies its entries. |
 
 ## Decision log
 
@@ -173,7 +173,7 @@ All hermetic: a temp `APOGEE_HOME`, the mock backend with a script that calls `w
   - [59b](../../../assistant/cli/MILESTONES.md#2026-11-29--machine-mode-over-the-network-backlog-item-59b-one-protocol-two-transports), the relay whose first-answer default this narrows to one person's devices.
   - [59e](../../../assistant/cli/MILESTONES.md#2026-11-30--tasks-outlive-the-connection-backlog-item-59e-a-task-runs-on-the-server-whatever-becomes-of-the-connection), the served task whose any-device control this narrows.
   - [59f](../../../assistant/cli/MILESTONES.md#2026-11-30--paired-apps-with-scopes-backlog-item-59f-an-app-pairs-like-a-device-and-is-held-to-the-scope-the-person-approves), apps that never answer a card. That stays true, and an app of a member's is held to that member's access.
-  - [62f](audit-log.md), the audit log, whose entries carry each answer.
+  - [62f](../../../assistant/cli/MILESTONES.md#2026-12-05--audit-log-backlog-item-62f-who-changed-approved-or-used-what), the audit log, whose entries carry each answer.
   - [62g](administering-local-and-marked-devices.md), administering locally plus marked devices.
   - GUI [7a](../../darwin/v0.2.4/app-connection-local-or-server.md), the app's permission card, which draws the option description it is given.
   - darwin [10c](../../darwin/macos/v0.2.4/people-screens.md), people in the server window, where the owner sees and clears a member's grants.

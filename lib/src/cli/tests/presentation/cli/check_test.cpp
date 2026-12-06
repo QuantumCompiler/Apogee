@@ -20,6 +20,7 @@
 
 #include "agent/tool.h"
 #include "agentloop/recall.h"
+#include "audit/audit.h"
 #include "backends/adapters.h"
 #include "backends/provider_cache.h"
 #include "backends/provider_table.h"
@@ -5407,4 +5408,64 @@ TEST_CASE("the Background service row: not installed, stopped, running, stale --
         CHECK(row->detail.find("binary that is gone") != std::string::npos);
         CHECK(row->remedy.ends_with("serve service install --replace"));
     }
+}
+
+TEST_CASE("check's Audit row: nothing yet, private days, a loose file --fix tightens",
+          "[commands][check][audit][62f]") {
+    if (!apogee::harness::supports_private_modes()) {
+        SKIP("no POSIX file modes on this platform");
+    }
+    Install install;
+    install.seed();
+    const apogee::testing::EnvGuard home{"APOGEE_HOME", install.root.string()};
+    CheckInputs inputs = inputs_for(install);
+    install.write("config/config.yaml",
+                  "backends:\n  local:\n    type: mock\naudit:\n  keep_days: 30\n");
+    load_into(inputs);
+    const std::filesystem::path dir = apogee::harness::audit_dir();
+    {
+        const CheckReport report = run_checks(inputs);
+        const apogee::commands::CheckRow* row = row_with(report, "Audit");
+        REQUIRE(row != nullptr);
+        CHECK(row->status == Status::Ok);
+        INFO(row->detail);
+        CHECK(row->detail.starts_with("nothing recorded yet -- kept 30 days"));
+    }
+    std::filesystem::create_directories(dir);
+    std::filesystem::permissions(dir, std::filesystem::perms::owner_all,
+                                 std::filesystem::perm_options::replace);
+    for (const char* day : {"2026-12-01", "2026-12-05"}) {
+        const std::filesystem::path file = dir / apogee::audit::day_file_name(day);
+        std::ofstream(file) << "{}\n";
+        std::filesystem::permissions(
+            file, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
+            std::filesystem::perm_options::replace);
+    }
+    {
+        const CheckReport report = run_checks(inputs);
+        const apogee::commands::CheckRow* row = row_with(report, "Audit");
+        REQUIRE(row != nullptr);
+        CHECK(row->status == Status::Ok);
+        CHECK(row->detail.starts_with("private, kept 30 days: 2 days, 2026-12-01 to 2026-12-05"));
+    }
+    const std::filesystem::path loose = dir / apogee::audit::day_file_name("2026-12-05");
+    std::filesystem::permissions(loose, std::filesystem::perms::others_read,
+                                 std::filesystem::perm_options::add);
+    std::filesystem::permissions(dir, std::filesystem::perms::group_exec,
+                                 std::filesystem::perm_options::add);
+    {
+        const CheckReport report = run_checks(inputs);
+        const apogee::commands::CheckRow* row = row_with(report, "Audit");
+        REQUIRE(row != nullptr);
+        CHECK(row->status == Status::Warn);
+        CHECK(row->remedy.ends_with("check --fix"));
+    }
+    (void)apply_fixes(inputs);
+    CHECK((std::filesystem::status(loose).permissions() & std::filesystem::perms::mask) ==
+          (std::filesystem::perms::owner_read | std::filesystem::perms::owner_write));
+    CHECK((std::filesystem::status(dir).permissions() & std::filesystem::perms::mask) ==
+          std::filesystem::perms::owner_all);
+    const CheckReport fixed = run_checks(inputs);
+    REQUIRE(row_with(fixed, "Audit") != nullptr);
+    CHECK(row_with(fixed, "Audit")->status == Status::Ok);
 }
