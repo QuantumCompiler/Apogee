@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "contracts/host.h"
+#include "contracts/layout.h"
 #include "operations/person_meta.h"
 #include "scope/scope.h"
 
@@ -275,6 +276,21 @@ nlohmann::json person_json(const secrets::Person& person,
                        {"apps", std::move(apps)},
                        // What they keep of their own (63f): counts and a size.
                        {"kept", to_json(kept_meta(person.id))}};
+    // What they may spend and where their tools work (63c): backend names
+    // and a limit, never a key; `shell_from_write` marks a shell kept from a
+    // pre-63c `write`.
+    nlohmann::json limit = nullptr;
+    if (person.allowance.limit.has_value()) {
+        limit = {{"unit", person.allowance.limit->unit},
+                 {"amount", person.allowance.limit->amount},
+                 {"period", person.allowance.limit->period},
+                 {"text", scope::limit_text(*person.allowance.limit)}};
+    }
+    out["cloud"] = person.allowance.cloud;
+    out["limit"] = std::move(limit);
+    out["files_root"] = scope::files_root_of(person.id, person.allowance).string();
+    out["notes_root"] = harness::notes_dir_of(person.id).string();
+    out["shell_from_write"] = person.shell_from_write;
     if (preset_now != nullptr && !person.edited) {
         out["preset_adds"] = secrets::app_scope_to_json(scope::beyond(*preset_now, person.access));
     }

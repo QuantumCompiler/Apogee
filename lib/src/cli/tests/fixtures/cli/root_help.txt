@@ -53,5 +53,6 @@ Subcommands:
   tui                         Open the full-screen shell -- what a bare `apogee` opens at a terminal
   uninstall                   Remove Apogee, its data directory, and its completions
   update                      Bring this install to the latest release (or the one --version names), checked against its published sha256 -- the installers' path, from the binary
+  usage                       What each person this server serves used: requests, calls, tokens and estimated cost, against their limit
   version                     Print version, build, and target information
   train                       Fine-tune local models: setup, run, eval, promote, rollback, versions, status, pipeline, regime, cycle

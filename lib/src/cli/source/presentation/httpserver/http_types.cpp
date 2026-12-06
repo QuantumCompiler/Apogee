@@ -2,6 +2,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cctype>
 
 namespace apogee::httpserver {
@@ -72,7 +73,22 @@ nlohmann::json error_json(const HttpError& error) {
 }
 
 HttpResponse to_response(const HttpError& error) {
-    return json_response(error.status, error_json(error));
+    HttpResponse response = json_response(error.status, error_json(error));
+    for (const auto& [name, value] : error.headers) {
+        response.headers[name] = value;
+    }
+    return response;
+}
+
+HttpError allowance_error(std::string_view message, std::string_view backend,
+                          long long retry_after_seconds, std::string_view resets_on) {
+    HttpError error{.status = 429,
+                    .message = std::string{message},
+                    .type = std::string{kAllowanceExhausted},
+                    .extra = nlohmann::json{{"backend", std::string{backend}},
+                                            {"resets_on", std::string{resets_on}}}};
+    error.headers["Retry-After"] = std::to_string(std::max<long long>(1, retry_after_seconds));
+    return error;
 }
 
 }  // namespace apogee::httpserver

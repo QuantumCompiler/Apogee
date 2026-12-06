@@ -1,6 +1,8 @@
 #pragma once
 
+#include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -9,6 +11,7 @@
 #include "contracts/config.h"
 #include "contracts/layout.h"
 #include "secrets/app_scope.h"
+#include "secrets/people.h"
 #include "tasks/policy.h"
 
 /// The one narrowing (59f): what a paired app's scope means.
@@ -205,9 +208,12 @@ struct VisibleCollections {
 [[nodiscard]] std::string collection_name_clash(std::string_view name, std::string_view person,
                                                 const harness::Config& config);
 
-/// A tool's permission class: `outbound`, `edit`, `write` or `read`,
-/// from `outbound`, `edits` and `writes` -- 60a's derivation, until its
-/// `permission` field replaces it.
+/// A tool's permission class: `outbound`, `shell`, `edit`, `write` or
+/// `read`, from `outbound`, its ACP kind, `edits` and `writes` -- 60a's
+/// derivation, until its `permission` field replaces it. Since 63c a tool
+/// that starts a process (ACP kind `execute`: `run_command`) is `shell`, a
+/// class of its own held apart from `write`, which keeps file writes and
+/// notes: no preset grants it, and the owner grants it by name.
 [[nodiscard]] std::string tool_class(const agent::Tool& tool);
 
 /// `registry` with every tool whose class the scope does not grant
@@ -267,5 +273,64 @@ struct TaskAsk {
 /// <device> may use … It may not …`. `folder` is where served tools act.
 [[nodiscard]] std::string describe_scope(std::string_view app, std::string_view device,
                                          const AppScope& scope, std::string_view folder);
+
+// ---------------------------------------------------------------------------
+// What each person may spend (63c)
+// ---------------------------------------------------------------------------
+
+using secrets::Allowance;
+using secrets::AllowanceLimit;
+
+/// `tokens:N/PERIOD` or `cost:N/PERIOD` (PERIOD `day`, `week`, `month`;
+/// N more than 0, `,` and `_` allowed as separators), or nullopt with
+/// `error` saying what is wrong.
+[[nodiscard]] std::optional<AllowanceLimit> parse_limit(std::string_view text, std::string& error);
+
+/// The limit as `--limit` spells it: `tokens:1000/day`.
+[[nodiscard]] std::string limit_text(const AllowanceLimit& limit);
+
+/// The limit in plain words: `1,000 tokens a day`, `5.00 USD of estimated
+/// cost a month`.
+[[nodiscard]] std::string limit_words(const AllowanceLimit& limit, std::string_view currency);
+
+/// What a member's credentials may route to: their access's backends, then
+/// their cloud grant's -- the metered ones the meter holds to the limit.
+[[nodiscard]] AppScope usable_access(const AppScope& access, const Allowance& allowance);
+
+/// Why `allowance` cannot be a member's, or empty (63c): a cloud grant
+/// naming a backend the config lacks, a vendor CLI, or one that is not
+/// metered (a local model needs no grant: `--allow backend:NAME`); a grant
+/// without a limit; a cost limit while any granted backend has no `price`.
+[[nodiscard]] std::string allowance_refusal(const Allowance& allowance,
+                                            const harness::Config& config,
+                                            const MeteredCheck& metered);
+
+/// Why `root` cannot be `person`'s files root, or empty (63c): not an
+/// absolute, existing folder; or it overlaps the install's root (it holds
+/// it, or lies in it outside the person's own root), another member's files
+/// root or personal root, or the owner's `tools.fs_root`.
+[[nodiscard]] std::string files_root_refusal(const std::filesystem::path& root,
+                                             std::string_view person,
+                                             const std::vector<secrets::Person>& people,
+                                             const harness::Config& config);
+
+/// Where a member's served file tools, git walk and shell work: their
+/// `files_root`, else `people/<id>/files/`.
+[[nodiscard]] std::filesystem::path files_root_of(std::string_view person,
+                                                  const Allowance& allowance);
+
+/// The allowance in plain words, for the owner granting it: the cloud line
+/// ("Bob may use 'household' up to 1,000 tokens a day, on the key that entry
+/// resolves; their local models are unlimited."), the files and notes roots,
+/// and -- when `shell` is granted -- what it means.
+[[nodiscard]] std::string describe_allowance(std::string_view person, const AppScope& access,
+                                             const Allowance& allowance,
+                                             const std::filesystem::path& files_root,
+                                             const std::filesystem::path& notes_root,
+                                             std::string_view currency);
+
+/// `people access <person> --cloud <backend> --limit tokens:N/day`, rendered:
+/// the line a refusal names.
+[[nodiscard]] std::string cloud_line(std::string_view person, std::string_view backend);
 
 }  // namespace apogee::scope

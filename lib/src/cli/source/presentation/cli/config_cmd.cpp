@@ -239,6 +239,7 @@ const std::vector<FixedRead>& fixed_reads() {
         {"update.check", [](const Config& c) { return flag_word(c.update.check); }},
         // How many days the audit log keeps (62f).
         {"audit.keep_days", [](const Config& c) { return std::to_string(c.audit.keep_days); }},
+        {"usage.currency", [](const Config& c) { return c.usage.currency; }},
         // How clients connect to serve (62c): every key and its value, one
         // per line; each `serve.<key>` is read after the table.
         {"serve", [](const Config& c) { return serve_lines(c); }},
@@ -367,6 +368,12 @@ const std::vector<FieldRead>& backend_field_reads() {
         {"adapters", [](const BackendConfig& b) { return adapter_lines(b.adapters); }},
         {"draft", [](const BackendConfig& b) { return render(b.draft); }},
         {"draft_block_size", [](const BackendConfig& b) { return whole(b.draft_block_size); }},
+        {"price",
+         [](const BackendConfig& b) {
+             return b.price.has_value()
+                        ? real(b.price->input_per_million) + "/" + real(b.price->output_per_million)
+                        : std::string{};
+         }},
     };
     return reads;
 }
@@ -1258,7 +1265,12 @@ void bind_set_backend(CLI::App& parent, const RootContext& context) {
          "MLX directory or stored handle, made by 'models convert <a draft head> --mlx'; it "
          "pairs only with a base of its family and width, the one its record names"},
         {"draft_block_size", "INT",
-         "Tokens a drafting round proposes, plus one (2-16; unset: the drafter's own)"}};
+         "Tokens a drafting round proposes, plus one (2-16; unset: the drafter's own)"},
+        // 63c: the owner's own price, what a cost estimate and a cost limit
+        // read; Apogee carries no price list.
+        {"price", "",
+         "What you pay this entry's vendor per million tokens, input/output in usage.currency "
+         "(3/15) -- the only source of an estimated cost and of a cost limit"}};
     for (const FieldFlag& flag : flags) {
         CLI::Option* option = cmd->add_option_function<std::string>(
             set_backend_flag(flag.field),

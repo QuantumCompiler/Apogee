@@ -27,19 +27,18 @@ namespace apogee::httpserver {
 
 /// What a people change is checked against: the config as it is on disk, the
 /// provider's own word on which backends cost, the recipes Full covers, what
-/// approval reads beyond the config, and the folder served tools act in (for
-/// the plain words).
+/// approval reads beyond the config. (A member's file tools act in their own
+/// files root, which the plain words name: 63c.)
 struct PeopleContext {
     const harness::Config* config = nullptr;
     scope::MeteredCheck metered{};
     std::vector<std::string> recipes{};
     scope::ApproveContext approve{};
-    std::string folder{};
 };
 
 /// The context both surfaces build (63a): `config` (which must outlive it),
 /// metered answered by `probe` (unknown read as metered), the recipe book's
-/// names, `approve` with its config set, and the tools folder.
+/// names, and `approve` with its config set.
 [[nodiscard]] PeopleContext people_context(const harness::Config& config,
                                            const commands::MeteredProbe& probe,
                                            scope::ApproveContext approve);
@@ -85,14 +84,32 @@ struct PeopleAct {
 [[nodiscard]] PeopleAct rename_person(secrets::PeopleRegistry& people, std::string_view from,
                                       std::string_view to);
 
+/// What `people access` changes of a member's allowance (63c): backends
+/// added to the cloud grant, the limit (`tokens:N/PERIOD`, `cost:N/PERIOD`),
+/// the grant taken away whole, the files root (a folder, or `default`).
+struct AllowanceEdit {
+    std::vector<std::string> cloud{};
+    std::string limit{};
+    bool no_cloud = false;
+    std::string files_root{};
+
+    [[nodiscard]] bool any() const noexcept {
+        return !cloud.empty() || !limit.empty() || no_cloud || !files_root.empty();
+    }
+};
+
 /// `people access NAME [--preset P] [--allow …] [--deny …]`: a preset given
 /// replaces the access whole with its expansion, then the items apply; the
 /// result is checked as `add`'s is, and recorded as edited when it differs
-/// from its preset's expansion. With nothing to change, the person's view.
+/// from its preset's expansion. The allowance edit (63c) is checked
+/// (`scope::allowance_refusal`, `scope::files_root_refusal`) before either
+/// is written, and its plain words join the access's. With nothing to
+/// change, the person's view.
 [[nodiscard]] PeopleAct change_access(secrets::PeopleRegistry& people, const PeopleContext& context,
                                       std::string_view name, std::string_view preset,
                                       const std::vector<std::string>& allow,
-                                      const std::vector<std::string>& deny);
+                                      const std::vector<std::string>& deny,
+                                      const AllowanceEdit& allowance = {});
 
 /// The devices and apps `people remove NAME` would revoke, by name, devices
 /// first; empty for an unknown name.
@@ -118,7 +135,8 @@ struct PeopleAct {
                                             const HttpRequest& request);
 
 /// `PATCH /v1/admin/people/{id}`: `{"name"?: NEW, "preset"?, "allow"?,
-/// "deny"?}` -- a rename and an access change, each validated as the CLI's.
+/// "deny"?, "cloud"?: [...], "limit"?, "no_cloud"?, "files_root"?}` -- a rename and an access
+/// change, each validated as the CLI's.
 [[nodiscard]] HttpResponse admin_patch_person(secrets::PeopleRegistry& people,
                                               const PeopleContext& context, std::string_view name,
                                               const HttpRequest& request);

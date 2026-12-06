@@ -1480,7 +1480,10 @@ const std::vector<std::string> kFreeText{
     // first words and a name acted on -- what was recorded, read from no
     // list completion could offer without reading the log.
     "audit list --since", "audit list --until", "audit list --actor", "audit list --action",
-    "audit list --target"};
+    "audit list --target",
+    // What a member may spend and what each used (63c): a limit and a price
+    // are the owner's own figures, a day a date -- no list could offer them.
+    "people access --limit", "config set-backend --price", "usage --since"};
 
 /// The type names CLI11 gives a number: an untagged value of any other type
 /// is free text.

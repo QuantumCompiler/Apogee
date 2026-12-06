@@ -26,7 +26,7 @@ set(APOGEE_LAYERS infrastructure data business presentation)
 
 set(APOGEE_LAYER_infrastructure platform events ansi version)
 set(APOGEE_LAYER_data contracts transport modelstore logger secrets embedstore backends tls
-                      runtime audit)
+                      runtime audit usage)
 set(APOGEE_LAYER_business harness agent agentloop knowledge graph tools mcp models releases
                           training tasks scope symphony scaffold forge review video
                           devicetools)
@@ -58,6 +58,10 @@ set(APOGEE_LINKS_runtime contracts platform)
 # through the config's own readers (`contracts`). `contracts` never links it:
 # the config editor exposes an observer the composition roots point here.
 set(APOGEE_LINKS_audit contracts platform)
+# The usage ledger (63c): what each person served used, one private month
+# file (`platform`'s file lock and local calendar, `contracts`' private
+# write). The scope module's meter writes it; `cli` and `httpserver` read it.
+set(APOGEE_LINKS_usage contracts platform)
 
 # ---- Business ---------------------------------------------------------------
 set(APOGEE_LINKS_harness contracts modelstore)
@@ -73,7 +77,8 @@ set(APOGEE_LINKS_training contracts platform transport)
 set(APOGEE_LINKS_tasks agent agentloop contracts logger platform)
 # An app's scope (59f): the one narrowing, over the registry row's plain data
 # (`secrets`), the task ceiling (`tasks`) and the tool registry (`agent`).
-set(APOGEE_LINKS_scope agent contracts harness secrets tasks)
+# The meter (63c) counts into the usage ledger (`usage`).
+set(APOGEE_LINKS_scope agent contracts harness secrets tasks usage)
 set(APOGEE_LINKS_symphony agent agentloop contracts harness)
 set(APOGEE_LINKS_scaffold contracts platform symphony)
 set(APOGEE_LINKS_forge contracts platform)
@@ -96,17 +101,17 @@ set(APOGEE_LINKS_machine agent agentloop contracts tasks)
 # status document.
 set(APOGEE_LINKS_operations agentloop backends contracts embedstore graph harness knowledge
                             logger machine modelstore platform runtime scope secrets symphony
-                            tasks training)
+                            tasks training usage)
 set(APOGEE_LINKS_httpserver agent agentloop audit backends contracts embedstore events graph harness
                             knowledge logger operations platform scaffold scope secrets symphony
-                            tasks tls tools training)
+                            tasks tls tools training usage)
 set(APOGEE_LINKS_tui agentloop ansi contracts markdown operations platform views)
 # ACP reads each tool's kind off its definition (60a, `agent`).
 set(APOGEE_LINKS_acp agent platform version)
 set(APOGEE_LINKS_cli acp agent agentloop ansi audit backends contracts devicetools embedstore events forge graph
                      harness httpserver knowledge logger machine mcp models modelstore operations
                      platform releases render review runtime scaffold scope secrets symphony tasks tls
-                     tools training transport tui version video views)
+                     tools training transport tui usage version video views)
 
 # ---- The index both enforcers read ------------------------------------------
 # APOGEE_MODULES (every module, lowest layer first), APOGEE_MODULE_LAYER_<m>

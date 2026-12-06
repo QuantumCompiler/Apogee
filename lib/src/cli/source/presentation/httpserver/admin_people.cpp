@@ -10,7 +10,6 @@
 #include "operations/read_views.h"
 #include "tasks/ledger.h"
 #include "tasks/recipe.h"
-#include "tools/toolsets.h"
 
 namespace apogee::httpserver {
 namespace {
@@ -121,8 +120,6 @@ PeopleContext people_context(const harness::Config& config, const commands::Mete
     }
     approve.config = &config;
     context.approve = std::move(approve);
-    context.folder =
-        tools::effective_fs_root(harness::expand_env(config.tools.fs_root)).path.string();
     return context;
 }
 
@@ -178,7 +175,10 @@ PeopleAct add_person(
     }
     const bool keeps = scope::preset_keeps(chosen);
     if (before_write) {
-        before_write(scope::describe_access(cleaned, access, keeps, context.folder), cleaned);
+        // A member's file tools work in their own files root (63f, 63c), which
+        // the id names once written: said plainly until then.
+        before_write(scope::describe_access(cleaned, access, keeps, "their own files folder"),
+                     cleaned);
     }
     secrets::Person added;
     try {
@@ -192,7 +192,8 @@ PeopleAct add_person(
     }
     PeopleAct act;
     act.person = added;
-    act.words = scope::describe_access(added.name, added.access, added.keeps, context.folder);
+    act.words = scope::describe_access(added.name, added.access, added.keeps,
+                                       scope::files_root_of(added.id, added.allowance).string());
     act.body = view_of(added, nullptr);
     act.body["words"] = act.words;
     act.body["disk"] = your_disk_sentence(added.name);
@@ -239,8 +240,8 @@ PeopleAct rename_person(secrets::PeopleRegistry& people, std::string_view from,
 
 PeopleAct change_access(secrets::PeopleRegistry& people, const PeopleContext& context,
                         std::string_view name, std::string_view preset,
-                        const std::vector<std::string>& allow,
-                        const std::vector<std::string>& deny) {
+                        const std::vector<std::string>& allow, const std::vector<std::string>& deny,
+                        const AllowanceEdit& allowance) {
     if (secrets::is_owner_word(name)) {
         return refused(400,
                        "the owner has no access to set: the owner's devices and apps keep the "
@@ -264,12 +265,79 @@ PeopleAct change_access(secrets::PeopleRegistry& people, const PeopleContext& co
     if (std::string why = checked(access, context); !why.empty()) {
         return refused(400, "cannot grant " + why, kInvalidType);
     }
+    // The allowance (63c), checked whole before anything is written.
+    secrets::Allowance spend = found->allowance;
+    if (allowance.no_cloud) {
+        if (!allowance.cloud.empty() || !allowance.limit.empty()) {
+            return refused(400, "--no-cloud takes the grant away whole: give it alone",
+                           kInvalidType);
+        }
+        spend.cloud.clear();
+        spend.limit.reset();
+    }
+    for (const std::string& backend : allowance.cloud) {
+        if (std::ranges::find(spend.cloud, backend) == spend.cloud.end()) {
+            spend.cloud.push_back(backend);
+        }
+    }
+    if (!allowance.limit.empty()) {
+        std::string error;
+        const std::optional<secrets::AllowanceLimit> limit =
+            scope::parse_limit(allowance.limit, error);
+        if (!limit.has_value()) {
+            return refused(400, "--limit " + allowance.limit + " -- " + error, kInvalidType);
+        }
+        if (spend.cloud.empty()) {
+            return refused(400,
+                           "--limit holds a cloud grant, and " + found->name +
+                               " has none: name a metered backend with --cloud",
+                           kInvalidType);
+        }
+        spend.limit = *limit;
+    }
+    if (!allowance.files_root.empty()) {
+        if (allowance.files_root == "default") {
+            spend.files_root.clear();
+        } else {
+            if (context.config == nullptr) {
+                return refused(400, "the config could not be read", kInvalidType);
+            }
+            if (std::string why =
+                    scope::files_root_refusal(std::filesystem::path{allowance.files_root},
+                                              found->id, people.list(), *context.config);
+                !why.empty()) {
+                return refused(400, std::move(why), kInvalidType);
+            }
+            std::error_code code;
+            const std::filesystem::path real =
+                std::filesystem::weakly_canonical(allowance.files_root, code);
+            spend.files_root = code ? allowance.files_root : real.string();
+        }
+    }
+    if (allowance.any()) {
+        if (context.config == nullptr) {
+            return refused(400, "the config could not be read", kInvalidType);
+        }
+        if (std::string why = scope::allowance_refusal(spend, *context.config, context.metered);
+            !why.empty()) {
+            return refused(400, "cannot grant " + why, kInvalidType);
+        }
+    }
     const bool edited = !(access == expand_preset(chosen, context));
     // Limited keeps nothing; a preset given decides it, else the row's own.
     const bool keeps = preset.empty() ? found->keeps : scope::preset_keeps(chosen);
     secrets::PeopleResult result;
+    bool allowance_changed = false;
     try {
         result = people.set_access(found->name, chosen, access, edited, keeps);
+        if (result.outcome != secrets::PeopleOutcome::NotFound && allowance.any() &&
+            !(spend == found->allowance)) {
+            const secrets::PeopleResult spent = people.set_allowance(found->name, spend);
+            if (spent.outcome == secrets::PeopleOutcome::Done) {
+                allowance_changed = true;
+                result.person = spent.person;
+            }
+        }
     } catch (const std::runtime_error& e) {
         return refused(500, e.what(), "server_error");
     }
@@ -282,11 +350,18 @@ PeopleAct change_access(secrets::PeopleRegistry& people, const PeopleContext& co
     }
     PeopleAct act;
     act.person = result.person;
-    act.words = scope::describe_access(result.person.name, result.person.access,
-                                       result.person.keeps, context.folder);
+    act.words = scope::describe_access(
+        result.person.name, result.person.access, result.person.keeps,
+        scope::files_root_of(result.person.id, result.person.allowance).string());
+    const std::string currency =
+        context.config != nullptr ? context.config->usage.currency : std::string{"USD"};
+    act.words += "\n" + scope::describe_allowance(
+                            result.person.name, result.person.access, result.person.allowance,
+                            scope::files_root_of(result.person.id, result.person.allowance),
+                            harness::notes_dir_of(result.person.id), currency);
     act.body = view_of(result.person, nullptr);
     act.body["words"] = act.words;
-    act.body["changed"] = result.outcome == secrets::PeopleOutcome::Done;
+    act.body["changed"] = result.outcome == secrets::PeopleOutcome::Done || allowance_changed;
     return act;
 }
 
@@ -383,16 +458,25 @@ HttpResponse admin_patch_person(secrets::PeopleRegistry& people, const PeopleCon
     std::string preset;
     std::vector<std::string> allow;
     std::vector<std::string> deny;
+    AllowanceEdit spend;
     if (ok) {
         to = text_in(body, "name", ok);
         preset = text_in(body, "preset", ok);
         allow = strings_in(body, "allow", ok);
         deny = strings_in(body, "deny", ok);
+        spend.cloud = strings_in(body, "cloud", ok);
+        spend.limit = text_in(body, "limit", ok);
+        spend.files_root = text_in(body, "files_root", ok);
+        if (const auto none = body.find("no_cloud"); none != body.end()) {
+            ok = ok && none->is_boolean();
+            spend.no_cloud = ok && none->get<bool>();
+        }
     }
     if (!ok) {
         return error_response(400,
                               "the body must be {\"name\": NEW, \"preset\": …, \"allow\": […], "
-                              "\"deny\": […]}, each optional",
+                              "\"deny\": […], \"cloud\": […], \"limit\": …, \"no_cloud\": "
+                              "true, \"files_root\": …}, each optional",
                               kInvalidType);
     }
     std::string current{name};
@@ -405,9 +489,10 @@ HttpResponse admin_patch_person(secrets::PeopleRegistry& people, const PeopleCon
         out = renamed.body;
         current = renamed.body.value("name", current);
     }
-    if (!preset.empty() || !allow.empty() || !deny.empty() ||
+    if (!preset.empty() || !allow.empty() || !deny.empty() || spend.any() ||
         (to.empty() && !secrets::is_owner_word(name))) {
-        const PeopleAct changed = change_access(people, context, current, preset, allow, deny);
+        const PeopleAct changed =
+            change_access(people, context, current, preset, allow, deny, spend);
         if (changed.status != 200) {
             return answer(changed);
         }

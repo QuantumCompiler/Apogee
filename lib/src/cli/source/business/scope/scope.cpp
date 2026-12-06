@@ -2,12 +2,14 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <filesystem>
 #include <iterator>
 #include <optional>
 #include <sstream>
 #include <utility>
 
+#include "contracts/layout.h"
 #include "contracts/paths.h"
 #include "contracts/suggested_command.h"
 #include "harness/roles.h"
@@ -114,7 +116,8 @@ std::string or_list(const std::vector<std::string>& items) {
 }  // namespace
 
 const std::vector<std::string>& tool_classes() {
-    static const std::vector<std::string> classes{"read",     "edit",   "write",
+    // `shell` since 63c: split from `write`, granted by name alone.
+    static const std::vector<std::string> classes{"read",     "edit",   "write", "shell",
                                                   "outbound", "listed", "client"};
     return classes;
 }
@@ -465,9 +468,12 @@ std::string access_refusal(const AppScope& access, const harness::Config& config
             continue;  // said by the approval below, in its words
         }
         if (!metered || metered(backend)) {
+            // 63c: a metered backend reaches a member only through the cloud
+            // grant, and always with a limit.
             return "backend:" + backend +
-                   " -- a member uses this server's local models; a cloud backend needs a "
-                   "household key with a limit, which this server does not grant yet";
+                   " -- a member uses this server's local models; a metered backend is "
+                   "granted with --cloud and a limit: " +
+                   cloud_line(context.person, backend);
         }
     }
     ApproveContext plain = context;
@@ -709,6 +715,11 @@ std::string tool_class(const agent::Tool& tool) {
     if (tool.outbound) {
         return "outbound";
     }
+    if (tool.kind == "execute") {
+        // Starts a process (63c): it runs as the server's account and no
+        // folder confines it, so it is never `write`'s.
+        return "shell";
+    }
     if (tool.edits) {
         return "edit";
     }
@@ -885,8 +896,12 @@ std::string may_sentence(const std::string& subject, std::string_view pronoun,
             } else if (tool_class == "edit") {
                 classes.push_back("edit files and notes under " + std::string{folder});
             } else if (tool_class == "write") {
-                classes.push_back("write files and run shell commands under " +
-                                  std::string{folder});
+                classes.push_back("write files and notes under " + std::string{folder});
+            } else if (tool_class == "shell") {
+                classes.push_back(
+                    "run shell commands as this server's own account, which "
+                    "can reach anything that account can, not only " +
+                    std::string{folder});
             } else if (tool_class == "outbound") {
                 classes.emplace_back("reach the hosts in tools.allowed_hosts");
             } else {
@@ -940,6 +955,255 @@ std::string describe_access(std::string_view person, const AppScope& access, boo
         out +=
             " Nothing of theirs is kept: their sessions are never written, never recalled "
             "and never captured.";
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------------------
+// What each person may spend (63c)
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/// `1000`, `1,000`, `1_000`, `2.5` -- a positive number, or nullopt.
+std::optional<double> limit_amount(std::string_view text) {
+    std::string digits;
+    bool dot = false;
+    for (const char c : text) {
+        if (c == ',' || c == '_') {
+            continue;
+        }
+        if (c == '.' && !dot) {
+            dot = true;
+        } else if (c < '0' || c > '9') {
+            return std::nullopt;
+        }
+        digits += c;
+    }
+    if (digits.empty() || digits == "." || digits.size() > 18) {
+        return std::nullopt;
+    }
+    const double value = std::stod(digits);
+    return value > 0.0 ? std::optional<double>{value} : std::nullopt;
+}
+
+/// `1000` as `1,000`.
+std::string grouped(long long value) {
+    std::string digits = std::to_string(value);
+    for (int at = static_cast<int>(digits.size()) - 3; at > 0; at -= 3) {
+        digits.insert(static_cast<std::size_t>(at), ",");
+    }
+    return digits;
+}
+
+/// Whether `inner` is `outer` or lies under it, by lexical path.
+bool within(const std::filesystem::path& inner, const std::filesystem::path& outer) {
+    const std::filesystem::path a = inner.lexically_normal();
+    const std::filesystem::path b = outer.lexically_normal();
+    auto it = a.begin();
+    for (const auto& part : b) {
+        if (part.empty()) {
+            continue;
+        }
+        if (it == a.end() || *it != part) {
+            return false;
+        }
+        ++it;
+    }
+    return true;
+}
+
+bool overlaps(const std::filesystem::path& a, const std::filesystem::path& b) {
+    return within(a, b) || within(b, a);
+}
+
+/// The path as the filesystem resolves it where it can, else as written.
+std::filesystem::path resolved(const std::filesystem::path& path) {
+    std::error_code code;
+    std::filesystem::path out = std::filesystem::weakly_canonical(path, code);
+    return code ? path.lexically_normal() : out;
+}
+
+}  // namespace
+
+std::optional<AllowanceLimit> parse_limit(std::string_view text, std::string& error) {
+    const std::size_t colon = text.find(':');
+    const std::size_t slash = text.rfind('/');
+    const auto refuse = [&](std::string why) -> std::optional<AllowanceLimit> {
+        error = "--limit " + std::string{text} + ": " + std::move(why) +
+                " -- write tokens:N/PERIOD or cost:N/PERIOD, PERIOD day, week or month "
+                "(tokens:500000/month)";
+        return std::nullopt;
+    };
+    if (colon == std::string_view::npos || slash == std::string_view::npos || slash < colon) {
+        return refuse("not a limit");
+    }
+    AllowanceLimit limit;
+    limit.unit = std::string{text.substr(0, colon)};
+    limit.period = std::string{text.substr(slash + 1)};
+    if (limit.unit != "tokens" && limit.unit != "cost") {
+        return refuse("'" + limit.unit + "' is neither tokens nor cost");
+    }
+    if (limit.period != "day" && limit.period != "week" && limit.period != "month") {
+        return refuse("'" + limit.period + "' is not day, week or month");
+    }
+    const std::optional<double> amount = limit_amount(text.substr(colon + 1, slash - colon - 1));
+    if (!amount.has_value()) {
+        return refuse("the amount must be a number more than 0");
+    }
+    limit.amount = limit.unit == "tokens" ? std::floor(*amount) : *amount;
+    if (limit.amount <= 0.0) {
+        return refuse("the amount must be a number more than 0");
+    }
+    return limit;
+}
+
+std::string limit_text(const AllowanceLimit& limit) {
+    std::ostringstream amount;
+    if (limit.unit == "tokens") {
+        amount << static_cast<long long>(limit.amount);
+    } else {
+        amount << limit.amount;
+    }
+    return limit.unit + ":" + amount.str() + "/" + limit.period;
+}
+
+std::string limit_words(const AllowanceLimit& limit, std::string_view currency) {
+    const std::string per = limit.period == "day"    ? "a day"
+                            : limit.period == "week" ? "a week"
+                                                     : "a month";
+    if (limit.unit == "tokens") {
+        return grouped(static_cast<long long>(limit.amount)) + " tokens " + per;
+    }
+    std::ostringstream amount;
+    amount.setf(std::ios::fixed);
+    amount.precision(2);
+    amount << limit.amount;
+    return amount.str() + " " + std::string{currency} + " of estimated cost " + per;
+}
+
+AppScope usable_access(const AppScope& access, const Allowance& allowance) {
+    AppScope out = access;
+    for (const std::string& backend : allowance.cloud) {
+        if (!has_backend(out, backend)) {
+            out.backends.push_back(backend);
+        }
+    }
+    return out;
+}
+
+std::string cloud_line(std::string_view person, std::string_view backend) {
+    return harness::render(harness::SuggestedCommand{
+        .verbs = {"people", "access"},
+        .parts = {harness::operand(person.empty() ? std::string_view{"NAME"} : person),
+                  harness::option("--cloud", std::string{backend}),
+                  harness::option("--limit", "tokens:N/day")}});
+}
+
+std::string allowance_refusal(const Allowance& allowance, const harness::Config& config,
+                              const MeteredCheck& metered) {
+    for (const std::string& backend : allowance.cloud) {
+        const harness::BackendConfig* entry = config.find_backend(backend);
+        if (entry == nullptr) {
+            return "--cloud " + backend + " -- no backend is named '" + backend + "' here";
+        }
+        if (harness::is_vendor_cli(entry->type)) {
+            return "--cloud " + backend +
+                   " -- a vendor CLI runs on a personal subscription and is never served";
+        }
+        if (metered && !metered(backend)) {
+            return "--cloud " + backend + " -- '" + backend +
+                   "' is a local model that costs nothing; grant it with --allow backend:" +
+                   backend;
+        }
+    }
+    if (!allowance.cloud.empty() && !allowance.limit.has_value()) {
+        return "--cloud needs --limit: a member's cloud use always has a ceiling "
+               "(tokens:N/PERIOD or cost:N/PERIOD; set a large one if you like)";
+    }
+    if (allowance.limit.has_value() && allowance.limit->unit == "cost") {
+        for (const std::string& backend : allowance.cloud) {
+            const harness::BackendConfig* entry = config.find_backend(backend);
+            if (entry != nullptr && !entry->price.has_value()) {
+                return "--limit " + limit_text(*allowance.limit) + " -- '" + backend +
+                       "' has no price, so its cost cannot be estimated: state it first with " +
+                       harness::render(harness::SuggestedCommand{
+                           .verbs = {"config", "set-backend"},
+                           .parts = {harness::operand(backend),
+                                     harness::option("--price", "INPUT/OUTPUT")}}) +
+                       " (per million tokens), or limit tokens instead";
+            }
+        }
+    }
+    return {};
+}
+
+std::filesystem::path files_root_of(std::string_view person, const Allowance& allowance) {
+    if (!allowance.files_root.empty()) {
+        return std::filesystem::path{allowance.files_root};
+    }
+    return harness::files_dir_of(person);
+}
+
+std::string files_root_refusal(const std::filesystem::path& root, std::string_view person,
+                               const std::vector<secrets::Person>& people,
+                               const harness::Config& config) {
+    const std::string said = "--files-root " + root.string();
+    if (!root.is_absolute()) {
+        return said + " -- name an absolute folder";
+    }
+    std::error_code code;
+    if (!std::filesystem::is_directory(root, code)) {
+        return said + " -- no such folder; make it first";
+    }
+    const std::filesystem::path wanted = resolved(root);
+    const std::filesystem::path home = resolved(harness::apogee_home());
+    const std::filesystem::path own = resolved(harness::person_home(person));
+    if (within(home, wanted) || (within(wanted, home) && !within(wanted, own))) {
+        return said + " -- it overlaps this install's own folder (" + home.string() +
+               "), which holds the server's keys, settings and everyone's records";
+    }
+    for (const secrets::Person& other : people) {
+        if (other.id == person) {
+            continue;
+        }
+        if (overlaps(wanted, resolved(files_root_of(other.id, other.allowance))) ||
+            overlaps(wanted, resolved(harness::person_home(other.id)))) {
+            return said + " -- it overlaps another person's folder";
+        }
+    }
+    if (!config.tools.fs_root.empty() &&
+        overlaps(wanted, resolved(std::filesystem::path{config.tools.fs_root}))) {
+        return said + " -- it overlaps the owner's files root (tools.fs_root)";
+    }
+    return {};
+}
+
+std::string describe_allowance(std::string_view person, const AppScope& access,
+                               const Allowance& allowance, const std::filesystem::path& files_root,
+                               const std::filesystem::path& notes_root, std::string_view currency) {
+    std::string out;
+    if (allowance.cloud.empty()) {
+        out = std::string{person} + " has no cloud grant: no metered backend is theirs.";
+    } else {
+        out = std::string{person} + " may use " +
+              quoted_list(allowance.cloud, "backend", "backends") + " up to " +
+              (allowance.limit.has_value() ? limit_words(*allowance.limit, currency)
+                                           : std::string{"no limit"}) +
+              " in all, on the key " + (allowance.cloud.size() == 1 ? "that entry" : "each entry") +
+              " resolves -- a separate key needs an entry of its own (its own \"api_key\")." +
+              " Their local models are unlimited.";
+        if (allowance.limit.has_value() && allowance.limit->unit == "cost") {
+            out += " Cost is estimated from your prices, never a bill.";
+        }
+    }
+    out += " Their files are under " + files_root.string() + "; their notes under " +
+           notes_root.string() + ".";
+    if (has_tool_class(access, "shell")) {
+        out +=
+            " Their shell (tools:shell) runs commands as this server's own account, which can "
+            "reach anything that account can, not only " +
+            files_root.string() + ".";
     }
     return out;
 }

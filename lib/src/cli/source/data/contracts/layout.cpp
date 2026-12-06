@@ -19,7 +19,7 @@ namespace {
 /// Order matters only for readability -- `create_directories` handles nesting
 /// -- but keeping it stable keeps `apogee check` output stable, and diffing
 /// two installs is easier when both enumerate in the same order.
-constexpr std::array<LayoutEntry, 21> kDirectories{{
+constexpr std::array<LayoutEntry, 22> kDirectories{{
     // `config` is a row like any other, even though `config_dir()` is the
     // accessor callers use. Leaving it out was the first version, and it
     // immediately produced the bug this whole file exists to prevent: seeding
@@ -96,6 +96,12 @@ constexpr std::array<LayoutEntry, 21> kDirectories{{
     // before removing.
     {"audit", "who changed, approved or used what, one file per day, kept audit.keep_days", true,
      true, LayoutScope::Admin},
+    // What each person served used (63c): requests, model calls, tokens and
+    // estimated spend per person, credential, backend and day -- metadata
+    // about the people this server serves, so private, and the server's own
+    // record (never a member's), kept 13 months.
+    {"usage", "what each person served used, one file per month ('apogee usage')", true, true,
+     LayoutScope::Admin},
     {"cache", "downloads and scratch state, safe to delete", false, false, LayoutScope::Shared},
 }};
 
@@ -463,6 +469,10 @@ std::filesystem::path logs_dir() {
 
 std::filesystem::path audit_dir() {
     return apogee_home() / "audit";
+}
+
+std::filesystem::path usage_dir() {
+    return apogee_home() / "usage";
 }
 
 std::filesystem::path models_dir() {

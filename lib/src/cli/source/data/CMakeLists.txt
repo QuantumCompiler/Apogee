@@ -145,6 +145,14 @@ apogee_add_module(audit
 )
 target_link_libraries(apogee_data_audit PRIVATE nlohmann_json::nlohmann_json)
 
+# The usage ledger (63c): what each person served used, one private file per
+# month.
+apogee_add_module(usage
+    usage/ledger.h
+    usage/ledger.cpp
+)
+target_link_libraries(apogee_data_usage PRIVATE nlohmann_json::nlohmann_json)
+
 apogee_add_module(embedstore
     embedstore/embedstore.h
     embedstore/store.h

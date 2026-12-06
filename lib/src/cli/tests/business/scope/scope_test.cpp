@@ -71,6 +71,7 @@ ToolRegistry every_kind() {
     out.add(edit);
     Tool shell;
     shell.name = "run_command";
+    shell.kind = "execute";
     shell.writes = true;
     shell.run = run;
     out.add(shell);
@@ -139,7 +140,8 @@ TEST_CASE("a tool's class follows its gate", "[scope][59f]") {
     const ToolRegistry tools = every_kind();
     CHECK(sc::tool_class(*tools.find("read_file")) == "read");
     CHECK(sc::tool_class(*tools.find("edit_file")) == "edit");
-    CHECK(sc::tool_class(*tools.find("run_command")) == "write");
+    // 63c: a tool that starts a process is its own class.
+    CHECK(sc::tool_class(*tools.find("run_command")) == "shell");
     CHECK(sc::tool_class(*tools.find("fetch_url")) == "outbound");
     for (const std::string& name : tools.names()) {
         const Tool& tool = *tools.find(name);
@@ -155,8 +157,12 @@ TEST_CASE("narrowing tools offers only the scope's classes", "[scope][59f]") {
     CHECK(sc::narrow_tools(tools, read).names() == std::vector<std::string>{"read_file"});
     AppScope writer;
     writer.tools = {"read", "edit", "write"};
-    CHECK(sc::narrow_tools(tools, writer).size() == 3);
+    CHECK(sc::narrow_tools(tools, writer).size() == 2);
     CHECK(sc::narrow_tools(tools, writer).find("fetch_url") == nullptr);
+    // 63c: `write` no longer offers the shell; `shell` does.
+    CHECK(sc::narrow_tools(tools, writer).find("run_command") == nullptr);
+    writer.tools.emplace_back("shell");
+    CHECK(sc::narrow_tools(tools, writer).find("run_command") != nullptr);
 }
 
 TEST_CASE("a granted class is a standing grant the config's deny still beats", "[scope][59f]") {
@@ -203,7 +209,7 @@ TEST_CASE("commands are matched by word prefix, and some families are never an a
 TEST_CASE("a task is held to its kind, agent, recipe, backend and grants", "[scope][59f]") {
     AppScope scope = only({"mock"});
     scope.tasks = {"goal", "agent:writer"};
-    scope.tools = {"read", "write"};
+    scope.tools = {"read", "write", "shell"};  // 63c: run_command is shell's
     CHECK(sc::task_refusal(sc::TaskAsk{.model = "mock"}, scope).empty());
     CHECK(has(sc::task_refusal(sc::TaskAsk{.recipe = "triage"}, scope), "task:recipe:triage"));
     CHECK(sc::task_refusal(sc::TaskAsk{.agent = "writer"}, scope).empty());
@@ -290,7 +296,8 @@ TEST_CASE("the scope is said in plain words before a code", "[scope][59f]") {
     wide.tools = {"read", "write"};
     const std::string tools = sc::describe_scope("portfolio", "this machine", wide, "/srv/work");
     CHECK(has(tools, "read files under /srv/work"));
-    CHECK(has(tools, "write files and run shell commands under /srv/work"));
+    CHECK(has(tools, "write files and notes under /srv/work"));
+    CHECK_FALSE(has(tools, "shell"));
     // 60c: its own tools said plainly, and never as a server class.
     AppScope own = only({"mock"});
     own.tools = {"client"};
@@ -656,4 +663,97 @@ TEST_CASE("a member's own say over their chats is theirs whatever their access, 
     CHECK_FALSE(
         sc::command_refusal({"datasets", "consent", "on"}, nothing, "portfolio", "bob").empty());
     CHECK_FALSE(sc::command_refusal({"datasets", "consent", "on"}, nothing, "portfolio").empty());
+}
+
+// ---------------------------------------------------------------------------
+// What each person may spend (63c)
+// ---------------------------------------------------------------------------
+
+TEST_CASE("a limit is parsed from tokens:N/PERIOD or cost:N/PERIOD", "[scope][63c]") {
+    std::string error;
+    const auto tokens = sc::parse_limit("tokens:1,000/day", error);
+    REQUIRE(tokens.has_value());
+    CHECK(tokens->unit == "tokens");
+    CHECK(tokens->amount == 1000.0);
+    CHECK(tokens->period == "day");
+    CHECK(sc::limit_text(*tokens) == "tokens:1000/day");
+    CHECK(sc::limit_words(*tokens, "USD") == "1,000 tokens a day");
+    const auto cost = sc::parse_limit("cost:5/month", error);
+    REQUIRE(cost.has_value());
+    CHECK(sc::limit_words(*cost, "EUR") == "5.00 EUR of estimated cost a month");
+    for (const char* bad : {"tokens:0/day", "tokens:10/year", "bytes:10/day", "tokens:/day",
+                            "tokens:10", "cost:-1/day"}) {
+        CHECK_FALSE(sc::parse_limit(bad, error).has_value());
+        CHECK_FALSE(error.empty());
+    }
+}
+
+TEST_CASE("a metered backend is granted with --cloud and a limit, never as plain access",
+          "[scope][63c]") {
+    Config config = household();
+    const std::string plain =
+        sc::access_refusal(AppScope{.backends = {"cloud"}}, config, metered_cloud(), {});
+    CHECK(has(plain, "--cloud"));
+    using apogee::secrets::Allowance;
+    using apogee::secrets::AllowanceLimit;
+    CHECK(has(sc::allowance_refusal(Allowance{.cloud = {"cloud"}}, config, metered_cloud()),
+              "--cloud needs --limit"));
+    CHECK(has(sc::allowance_refusal(
+                  Allowance{.cloud = {"mock"}, .limit = AllowanceLimit{"tokens", 10, "day"}},
+                  config, metered_cloud()),
+              "--allow backend:mock"));
+    CHECK(has(sc::allowance_refusal(
+                  Allowance{.cloud = {"nowhere"}, .limit = AllowanceLimit{"tokens", 10, "day"}},
+                  config, metered_cloud()),
+              "no backend is named 'nowhere'"));
+    const Allowance by_cost{.cloud = {"cloud"}, .limit = AllowanceLimit{"cost", 5, "month"}};
+    CHECK(has(sc::allowance_refusal(by_cost, config, metered_cloud()), "no price"));
+    config.backends["cloud"].price =
+        apogee::harness::BackendPrice{.input_per_million = 3, .output_per_million = 15};
+    CHECK(sc::allowance_refusal(by_cost, config, metered_cloud()).empty());
+    // What a member's credential may route to: access, then the grant.
+    const AppScope usable = sc::usable_access(AppScope{.backends = {"mock"}}, by_cost);
+    CHECK(usable.backends == std::vector<std::string>{"mock", "cloud"});
+}
+
+TEST_CASE("the allowance is said in plain words, the shell with what it means", "[scope][63c]") {
+    using apogee::secrets::Allowance;
+    using apogee::secrets::AllowanceLimit;
+    const Allowance grant{.cloud = {"household"}, .limit = AllowanceLimit{"tokens", 1000, "day"}};
+    AppScope access{.backends = {"mock"}, .tools = {"read", "write"}};
+    const std::string words =
+        sc::describe_allowance("Bob", access, grant, "/srv/bob", "/home/notes/bob", "USD");
+    CHECK(has(words, "Bob may use backend 'household' up to 1,000 tokens a day"));
+    CHECK(has(words, "on the key that entry resolves"));
+    CHECK(has(words, "local models are unlimited"));
+    CHECK(has(words, "files are under /srv/bob"));
+    CHECK_FALSE(has(words, "shell"));
+    access.tools.emplace_back("shell");
+    const std::string shell =
+        sc::describe_allowance("Bob", access, grant, "/srv/bob", "/home/notes/bob", "USD");
+    CHECK(has(shell, "as this server's own account, which can reach anything that account can"));
+    CHECK(has(sc::describe_allowance("Bob", access, Allowance{}, "/srv/bob", "/n", "USD"),
+              "Bob has no cloud grant"));
+    // No preset grants the shell.
+    for (const char* preset : {"full", "family", "limited"}) {
+        CHECK_FALSE(holds(sc::preset_access(preset, household(), metered_cloud()).tools, "shell"));
+    }
+}
+
+TEST_CASE("a files root is an absolute folder clear of the install and everyone else's",
+          "[scope][63c]") {
+    const apogee::testing::TempDir home{"files-root-" + std::to_string(std::random_device{}())};
+    const apogee::testing::EnvGuard apogee_home{"APOGEE_HOME", home.path().string()};
+    const apogee::testing::TempDir elsewhere{"files-elsewhere-" +
+                                             std::to_string(std::random_device{}())};
+    const Config config = household();
+    const std::vector<apogee::secrets::Person> nobody;
+    CHECK(has(sc::files_root_refusal("relative/dir", "p_bob", nobody, config), "absolute"));
+    CHECK(has(sc::files_root_refusal(elsewhere.path() / "missing", "p_bob", nobody, config),
+              "no such folder"));
+    CHECK(has(sc::files_root_refusal(home.path(), "p_bob", nobody, config), "overlaps"));
+    CHECK(sc::files_root_refusal(elsewhere.path(), "p_bob", nobody, config).empty());
+    CHECK(sc::files_root_of("p_bob", {}) == apogee::harness::files_dir_of("p_bob"));
+    CHECK(sc::files_root_of("p_bob", {.files_root = "/srv/bob"}) ==
+          std::filesystem::path{"/srv/bob"});
 }

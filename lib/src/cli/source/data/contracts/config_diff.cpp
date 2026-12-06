@@ -64,7 +64,11 @@ nlohmann::json backend_fields(const BackendConfig& backend) {
         {"mcp_serve", list_json(backend.mcp_serve)},
         {"adapters", std::move(adapters)},
         {"draft", text_json(backend.draft)},
-        {"draft_block_size", optional_json(backend.draft_block_size)}};
+        {"draft_block_size", optional_json(backend.draft_block_size)},
+        {"price", backend.price.has_value()
+                      ? nlohmann::json{{"input_per_million", backend.price->input_per_million},
+                                       {"output_per_million", backend.price->output_per_million}}
+                      : nlohmann::json()}};
 }
 
 /// An entry as a change names it whole: its type and what it runs.

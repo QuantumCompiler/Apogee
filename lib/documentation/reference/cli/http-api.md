@@ -651,6 +651,14 @@ token, the backends it marks `openai: true` are exactly what
 `apogee __capabilities` for the same document, unscoped; the command door
 refuses that verb, naming this route.
 
+### `GET /v1/harness/usage`
+
+What I used (63c, 2026-12-06): the caller's own person's row of the usage
+document -- a member's device or app reads their own, the owner's devices the
+owner's. `period`, `since` and `by` as `GET /v1/admin/usage` takes them;
+`?person=` naming anyone but the caller's own person is `403 forbidden`. A
+member never reads another person's usage, nor the owner's.
+
 ## Apps and their scopes
 
 *(59f, 2026-11-30.)* Other apps -- Taylor'd Portfolio first -- use the
@@ -785,7 +793,10 @@ admin twin's body):
 given the families `people`, `devices`, `apps`, `auth`, `config`, `audit`,
 `reset`, `uninstall`, `serve` or `train`, and never a metered backend (a cloud
 API, a vendor CLI) -- they use this server's local models. Refusals name the
-rule.
+rule. *Revised 2026-12-06 (63c):* a metered API backend is granted with
+`--cloud` and a limit ([Allowances, keys and usage](#allowances-keys-and-usage)),
+never as plain access -- `--allow backend:NAME` on a metered entry is refused
+naming `--cloud`; a vendor CLI is still never a member's.
 
 **Binding a credential.** `apogee devices pair --for NAME` pairs a device of a
 member's; with no `--for` it is the owner's. An app's person is its
@@ -876,7 +887,9 @@ out per person**:
   `tools.fs_root`, the launch folder or another member's. The environment note
   names their folder. The folder is where a member's shell **starts**, not a
   wall: the shell runs as the server Mac's account, and only an access that
-  grants `tools:write` offers it. A guest (Limited, nothing kept) is offered
+  grants `tools:write` offers it. *Revised 2026-12-06 (63c):* the shell is its
+  own class, `tools:shell`, granted by name and by no preset; and the owner may
+  set another files root (`people access NAME --files-root PATH`). A guest (Limited, nothing kept) is offered
   none of these tools. The owner's requests keep `tools.fs_root`, as before.
 - **Collections: shared, or one person's own.** A shared collection is the
   install's (`embeddings/`); a member's own are files under
@@ -905,6 +918,122 @@ out per person**:
   plane's knowledge, embed and graph routes answer the shared collections
   only.
 
+### Allowances, keys and usage
+
+*(63c, 2026-12-06.)* What each person may spend, and what each used. This
+revises the "no metering" recorded by 59a, 59c and 59f, and only this far:
+`serve` counts what each person it serves used and holds a member to the
+limit the owner sets on the owner's key. There are still no accounts, no
+billing, no payment, and no limit on local models.
+
+**A cloud grant is a grant of metered backends, never a new secret.** The key
+that pays is the one the resolver finds for each entry -- so a household key
+apart from the owner's own is an entry of its own with its own `"api_key"`
+(`"api_key": "${HOUSEHOLD_ANTHROPIC_KEY}"`), and that entry is the one
+granted. No key is ever written to `people.json`, the ledger, a log or a
+refusal.
+
+```
+apogee people access bob --cloud household --limit tokens:1000/day
+apogee people access bob --cloud household --limit cost:5/month   # needs a price
+apogee people access bob --no-cloud                                  # local models only
+apogee people access bob --files-root /Users/Shared/bob             # or: default
+apogee people access bob --allow tools:shell                         # said with what it means
+```
+
+- **`--cloud BACKEND`** (repeatable) grants a metered API entry. A backend
+  the config lacks, a vendor CLI, or a local model ("grant it with --allow
+  backend:NAME") is refused. **`--limit`** is required with any grant -- one
+  limit across every granted backend, `tokens:N/PERIOD` (prompt plus
+  completion) or `cost:N/PERIOD`, PERIOD `day`, `week` (from Monday) or
+  `month` on the server Mac's local calendar. A cost limit is refused while
+  any granted backend has no price. The grant is said in plain words (`bob may
+  use backend 'household' up to 1,000 tokens a day in all, on the key that
+  entry resolves ... Their local models are unlimited.`) with their files and
+  notes roots.
+- **Prices** are the owner's to state, per entry: `apogee config set-backend
+  household --price 3/15` writes `"price": {"input_per_million": 3,
+  "output_per_million": 15}` in `usage.currency` (`"USD"` by default; a label,
+  never converted). Apogee carries no price list. Every cost is an estimate
+  from these prices, never a bill, and is labelled so.
+- **`people list`** and its JSON add `cloud`, `limit` (with its `text`),
+  `files_root`, `notes_root` and `shell_from_write`;
+  `PATCH /v1/admin/people/{id}` takes `cloud`, `limit`, `no_cloud` and
+  `files_root` beside `preset`, `allow` and `deny`.
+- **`tools:shell`** is a class of its own (63c): `run_command` and any tool
+  that starts a process. `write` keeps file writes and notes. No preset grants
+  it. An access or app scope stored before this build with `write` keeps
+  `shell` (`people.json` and `devices.json` version 2 mark the migration), and
+  `people list` says "shell, from write" until the owner removes it.
+
+**The meter.** One `CallGate` at the Harness, asked before every model call a
+served caller's work makes -- an OpenAI-door request, a harness turn, a served
+task, a network session's model channel, a command-door child's own calls --
+and told the usage after. With none in force (every standalone run) the
+Harness asks nothing and sends the request as given.
+
+- A **member's metered call** is refused when the backend is not in their
+  grant, or when the period's recorded metered total has reached the limit.
+  Otherwise it runs, with `max_tokens` lowered to what the limit leaves when
+  that is smaller, so the overshoot is at most one call's prompt plus the
+  calls already in flight. Local calls are never refused. The **owner** and
+  **anonymous** callers are counted and never refused; on an open inference
+  plane with a metered backend served, `serve` says so at start and names
+  `--devices-only`.
+- **Past the limit**: `429`, type `allowance_exhausted`, a `Retry-After`
+  header (seconds to the period's reset), and `backend` and `resets_on` in the
+  error object. The message names the person, the period, what was used, when
+  it resets and the local models still theirs: `Bob's cloud allowance for
+  2026-12-06 is used up (1,200 of 1,000 tokens). It resets on 2026-12-07.
+  This server's local models are still Bob's: mock.` A stream is refused
+  before its `200`. A task halts with reason `allowance: …` and resumes after
+  the reset or a raised limit. Nothing switches to a local model on its own.
+- **At 80%** of the limit the next turn gets one notice a period, through the
+  turn's status events.
+- **Fail closed.** A meter that cannot read its period's month refuses a
+  member's metered calls and admits their local ones; a cost limit over a
+  backend with no price holds that backend's calls.
+- Usage a provider does not report is estimated (four characters a token)
+  and marked `estimated_tokens`.
+
+**The ledger.** `<APOGEE_HOME>/usage/<YYYY-MM>.json` (`0600` in a `0700`
+folder), a row per local day, person (`p_` id, `owner` or `anonymous`),
+credential and backend: `requests`, `calls`, prompt, completion and estimated
+tokens, the estimated `cost` and `refusals`. Every count is written at once
+under the month's lock; 13 months are kept, the first write of a new month
+removing older files. A month that does not parse is never overwritten. Only
+`serve` (and the children it hands a scope file) writes it. The first
+refusal of a person's period is an audit entry (`allowance refused`); the
+count of the rest is in the ledger.
+
+**Reading it.** `apogee usage [--person NAME|all|owner|anonymous] [--period
+day|week|month] [--since YYYY-MM-DD] [--by backend|credential|day]` reads the
+ledger directly (no server needed, nothing written). `--output-format json`
+prints the usage document:
+
+```json
+{"object": "usage",
+ "period": {"unit": "day", "start": "2026-12-06", "end": "2026-12-07"},
+ "currency": "USD",
+ "people": [{"id": "p_f103688eabea41df", "name": "bob", "owner": false,
+   "limit": {"unit": "tokens", "amount": 1000, "period": "day", "text": "tokens:1000/day",
+             "start": "2026-12-06", "resets_on": "2026-12-07", "used": 1200},
+   "used": {"requests": 5, "calls": 4, "prompt_tokens": 312, "completion_tokens": 904,
+            "estimated_tokens": 16, "cost": 0, "cost_estimated": false},
+   "remaining": 0, "over": 200, "refusals": 1, "last_used": "2026-12-06T13:44:21Z",
+   "by_backend": [{"backend": "household", "metered": true, "calls": 3, "...": "..."}],
+   "by_credential": [{"credential": "bobphone", "kind": "device", "...": "..."}]}]}
+```
+
+`--by day` adds each person's `days`. A member since removed stays in past
+months as "a removed person" under their id. `GET /v1/admin/usage` answers
+the same document for the same words as query parameters (`?person=&period=
+&since=&by=`). A member reads their **own** row alone: `GET
+/v1/harness/usage` answers their person's document (`403 forbidden` for
+`?person=` naming anyone else), `apogee usage` in a member's child prints
+theirs, and `usage --person` through 59d's door is administering (62g), so a
+member's device is refused it.
+
 ## Errors
 
 Every refusal is the OpenAI error envelope, so a stock client library turns it
@@ -920,6 +1049,7 @@ into its usual typed exception:
 | 403 | `forbidden` | A request from a page on another site, or one addressed to a loopback-bound server without `--allow-remote` by a name that is not loopback ([Browsers and DNS rebinding](#browsers-and-dns-rebinding)), refused before any route runs; on the admin plane, a literal secret from a non-loopback peer |
 | 403 | `scope_refused` | A [paired app](#apps-and-their-scopes) asked for something outside its scope -- a backend, `?rerank=`, a command family -- named with the `apps scope` line that would grant it (59f) |
 | 404 | `not_found_error` | No such route, or a backend that reports no load state |
+| 429 | `allowance_exhausted` | Since 63c: a member's metered call past their limit, or on a metered backend outside their grant; `Retry-After` says when to try again and the error object adds `backend` and `resets_on` ([Allowances, keys and usage](#allowances-keys-and-usage)) |
 | 404 | `session_not_found` | An unknown or evicted `session_id`, or one ended while the request waited its turn; the body also carries `session_id` |
 | 405 | `invalid_request_error` | Wrong method; the `Allow` header names the right one |
 | 501 | `backend_unavailable` | An admin route that needs a generation backend on a server that serves none (`/v1/admin/knowledge/capture`) |
@@ -1455,6 +1585,17 @@ not one is a `400` naming it. `200` with the document the verb prints:
   its files, and read its disk.
 - Who besides the admin token may read it is 62g's and 63a's to decide; until
   then it sits behind the admin gate like every `/v1/admin/` row.
+
+### `GET /v1/admin/usage`
+
+What each person this server serves used (63c, 2026-12-06) -- the route under
+`apogee usage --output-format json`, every person's row. The verb's words as
+query parameters, each optional: `person` (`all` by default, `owner`,
+`anonymous` or a member's name), `period` (`day`, `week`, `month`, the
+default), `since` (a day, `YYYY-MM-DD`, to today instead of `period`) and `by`
+(`backend`, `credential` or `day`; `day` adds each person's `days`). `200`
+with the usage document ([Allowances, keys and usage](#allowances-keys-and-usage));
+`400` naming a word that is not one; `404` for a person nobody has.
 
 ### `POST /v1/admin/reload`
 

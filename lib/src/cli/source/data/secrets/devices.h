@@ -38,7 +38,9 @@
 namespace apogee::secrets {
 
 inline constexpr std::string_view kDevicesFileName = "devices.json";
-inline constexpr int kDevicesVersion = 1;
+/// 2 since 63c: an app scope in an earlier file that names `write` is read
+/// as `write` plus `shell`, the shell `write` granted before the split.
+inline constexpr int kDevicesVersion = 2;
 /// A device token's prefix, so a leaked one is recognisable.
 inline constexpr std::string_view kDeviceTokenPrefix = "apd_";
 /// An app token's prefix (59f), beside a device's: an app pairs into the
@@ -96,6 +98,10 @@ struct DeviceView {
     /// kept (false for a Limited guest). Never stored in this registry.
     std::string person_name{};
     bool keeps = true;
+    /// A member's cloud grant, its limit and their files root (63c), filled
+    /// with `person_name` where the registry is read: what the meter holds
+    /// the credential to. Empty for the owner's. Never stored here.
+    Allowance allowance{};
 
     /// Whether the row is a paired app (59f).
     [[nodiscard]] bool is_app() const noexcept {

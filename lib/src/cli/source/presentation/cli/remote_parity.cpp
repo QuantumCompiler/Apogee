@@ -288,6 +288,8 @@ constexpr std::array kRows{
     RemoteRow{"chats delete", Command},
     RemoteRow{"chats compact", Command},
     RemoteRow{"chats list", Command},
+    // What I used (63c): a member's child reads their own row alone.
+    RemoteRow{"usage", Command},
     RemoteRow{"chats info", Command},
     RemoteRow{"chats show", Command},
     RemoteRow{"task halt", Command, "the request file reaches a served task too (59e)"},
@@ -330,6 +332,10 @@ constexpr std::array kFlags{
     AdministerFlag{"task list", "--person",
                    "the owner's view of other people's tasks, as metadata -- administering "
                    "(63b)"},
+    // Whose usage (63c): everyone's is the owner's; a caller reads its own
+    // with no --person.
+    AdministerFlag{"usage", "--person",
+                   "the owner's view of what each person used -- administering (63c)"},
 };
 
 /// Whether `word` is `flag`, alone or with its value joined by `=`.

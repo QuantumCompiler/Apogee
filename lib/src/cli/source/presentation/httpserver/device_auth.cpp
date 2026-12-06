@@ -90,9 +90,12 @@ std::optional<secrets::DeviceView> bind_person(secrets::DeviceView row,
     }
     row.person_name = person->name;
     row.keeps = person->keeps;
-    row.scope = row.is_app()
-                    ? scope::compose(person->access, row.scope.value_or(secrets::AppScope{}))
-                    : person->access;
+    row.allowance = person->allowance;
+    // What the person may route to (63c): their access and their cloud
+    // grant's metered backends, which the meter holds to the limit.
+    const secrets::AppScope usable = scope::usable_access(person->access, person->allowance);
+    row.scope =
+        row.is_app() ? scope::compose(usable, row.scope.value_or(secrets::AppScope{})) : usable;
     return row;
 }
 

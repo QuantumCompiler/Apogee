@@ -2,6 +2,7 @@
 
 #include <nlohmann/json_fwd.hpp>
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -33,6 +34,35 @@ struct AppScope {
     std::vector<std::string> tasks{};
 
     friend bool operator==(const AppScope&, const AppScope&) = default;
+};
+
+/// A member's limit on metered calls (63c): one, across every metered
+/// backend they are granted, in tokens (prompt plus completion) or estimated
+/// cost, per day, week (from Monday) or month on the server's calendar.
+struct AllowanceLimit {
+    /// `tokens` or `cost`.
+    std::string unit{};
+    /// Tokens, or an amount in `usage.currency`; more than 0.
+    double amount = 0.0;
+    /// `day`, `week` or `month`.
+    std::string period{};
+
+    friend bool operator==(const AllowanceLimit&, const AllowanceLimit&) = default;
+};
+
+/// What a member may spend and where their tools work (63c), beside the
+/// access: never a key, only backend names.
+struct Allowance {
+    /// The metered backends granted, by name -- the household cloud key is
+    /// whichever key the resolver finds for each entry.
+    std::vector<std::string> cloud{};
+    /// Required with any `cloud` grant.
+    std::optional<AllowanceLimit> limit{};
+    /// Where the person's served file tools, git walk and shell work; empty
+    /// is their default, `people/<id>/files/`.
+    std::string files_root{};
+
+    friend bool operator==(const Allowance&, const Allowance&) = default;
 };
 
 /// `{"backends": [...], "collections": [...], "tools": [...], "commands":

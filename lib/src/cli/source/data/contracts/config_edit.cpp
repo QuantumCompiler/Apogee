@@ -2338,6 +2338,36 @@ std::vector<std::string_view> backend_text_fields() {
             "host",          "draft"};
 }
 
+/// `value`, `IN/OUT` -- what the owner pays per million input and output
+/// tokens (63c) -- as the YAML flow mapping a `price:` line holds. Each half
+/// a plain number, 0 or more; the loader checks it again on the re-parse.
+std::string price_mapping(std::string_view value) {
+    const std::size_t slash = value.find('/');
+    const auto plain_number = [](std::string_view text) {
+        if (text.empty() || text.size() > 32) {
+            return false;
+        }
+        bool dot = false;
+        for (const char c : text) {
+            if (c == '.' && !dot) {
+                dot = true;
+            } else if (c < '0' || c > '9') {
+                return false;
+            }
+        }
+        return text != ".";
+    };
+    if (slash == std::string_view::npos || !plain_number(value.substr(0, slash)) ||
+        !plain_number(value.substr(slash + 1))) {
+        throw ConfigEditError(
+            "price: expected INPUT/OUTPUT per million tokens, each a number 0 "
+            "or more (3/15), got '" +
+            std::string{value} + "'");
+    }
+    return "{input_per_million: " + std::string{value.substr(0, slash)} +
+           ", output_per_million: " + std::string{value.substr(slash + 1)} + "}";
+}
+
 /// `value`, a comma-separated list of names (`web_search,code_execution`),
 /// as the YAML flow list a `server_tools:` or `mcp_serve:` (54b) line holds.
 /// Each name is a bare word, so the list needs no quoting; whether it names
@@ -2457,6 +2487,9 @@ std::string set_backend_field(std::string_view content, std::string_view name,
     }
     if (field == "server_tools" || field == "mcp_serve") {
         return set_backend_path_field(content, name, field, "", flow_list_of_names(field, value));
+    }
+    if (field == "price") {
+        return set_backend_path_field(content, name, field, "", price_mapping(value));
     }
     if (field == "adapters") {
         // The list as given, pinned to nothing: `config set-backend` records
@@ -4072,6 +4105,10 @@ std::vector<SettableScalar> settable_scalars() {
          .min = kAuditKeepDaysMin,
          .max = kAuditKeepDaysMax,
          .about = "how many days of the audit log are kept (62f; default 90)"},
+        {.key = "usage.currency",
+         .kind = ScalarKind::Text,
+         .about = "the currency every backend's price is stated in, a label for estimated "
+                  "cost (63c; default USD)"},
         // How clients connect to `serve` (62c): each mirrors its flag, which
         // wins for one run.
         {.key = "serve.bind",

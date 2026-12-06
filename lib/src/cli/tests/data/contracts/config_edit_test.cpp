@@ -2452,7 +2452,8 @@ TEST_CASE("the editable fields are the loader's, and every one add-backend write
                                                           {"mcp_serve", "complete"},
                                                           {"adapters", "/a.gguf"},
                                                           {"draft", "/drafter"},
-                                                          {"draft_block_size", "4"}};
+                                                          {"draft_block_size", "4"},
+                                                          {"price", "3/15"}};
     // Only a vendor API runs server-side tools (47a): that field is set on an
     // anthropic entry, alone, since the chain below turns its entry local.
     constexpr std::string_view kVendorBase = "backends:\n  all:\n    type: anthropic\n";
@@ -2490,7 +2491,7 @@ TEST_CASE("the editable fields are the loader's, and every one add-backend write
         // writes, checked by name below.
         const bool hand_written = field == "binary" || field == "mode" || field == "host" ||
                                   field == "idle_unload_seconds" || field == "adapters" ||
-                                  field == "mcp_serve";
+                                  field == "mcp_serve" || field == "price";
         const bool read = apogee::harness::append_backend("", "all", *config.find_backend("all"),
                                                           false) != base_json;
         CHECK((read || hand_written));
@@ -2516,6 +2517,7 @@ TEST_CASE("the editable fields are the loader's, and every one add-backend write
     // The eight the writer never writes are read by the loader all the same.
     const apogee::harness::BackendConfig& entry = *config.find_backend("all");
     CHECK(entry.binary == "/bin/x");
+    CHECK(entry.price.has_value());  // 63c: the owner's own price, set by set-backend alone
     CHECK(entry.mode == "m");
     CHECK(entry.host == "h");
     CHECK(entry.idle_unload_seconds == 30);

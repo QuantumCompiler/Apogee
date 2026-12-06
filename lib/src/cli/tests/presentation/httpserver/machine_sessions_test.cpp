@@ -391,7 +391,15 @@ struct Fixture {
         options.replay_bytes = replay_bytes;
         options.open_timeout = 5s;
         options.max_sessions = max_sessions;
-        options.channel = std::move(channel);
+        if (channel) {
+            // The gate a member's session is metered by (63c) is not this
+            // fixture's concern.
+            options.channel = [channel = std::move(channel)](
+                                  apogee::platform::ChildProcess& child, const std::string& caller,
+                                  const std::shared_ptr<apogee::harness::CallGate>&) {
+                return channel(child, caller);
+            };
+        }
         options.start_child = [this](const apogee::platform::ChildCommand& command,
                                      std::string& error) { return spawner.start(command, error); };
         if (adjust) {

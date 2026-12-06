@@ -198,6 +198,8 @@ const std::map<std::string, Classification>& table() {
         // The audit log (62f): the document `GET /v1/admin/audit` returns
         // for the same filters as query parameters.
         {"audit list", twin("GET", "/v1/admin/audit")},
+        // What each person used (63c).
+        {"usage", twin("GET", "/v1/admin/usage")},
         // Its reload (62b) is the same document `POST /v1/admin/reload` returns.
         {"serve reload", twin("POST", "/v1/admin/reload")},
         // The background service (62d): this Mac's launchd, the server's own

@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "contracts/cancellation.h"
+#include "contracts/provider.h"
 #include "httpserver/scope_file.h"
 
 /// The served task (59e): a task a paired device starts runs on the server,
@@ -47,6 +48,10 @@ struct ServedTaskRequest {
     /// backend and grants -- run on the config narrowed to it, recorded as the
     /// app's, and reached by that app alone. Unset for the person's devices.
     std::optional<ScopeGrant> grant{};
+    /// The meter its model calls run under (63c): the person's, so a member's
+    /// task draws on their allowance and halts with reason `allowance` past
+    /// it. Null meters nothing.
+    std::shared_ptr<harness::CallGate> gate{};
 };
 
 /// What the runner is handed beside the request.

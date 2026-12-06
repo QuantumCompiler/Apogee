@@ -854,7 +854,7 @@ TEST_CASE("a number-looking name, default and model stay text in JSONC",
     const std::vector<std::string_view> text_fields = backend_text_fields();
     for (const std::string_view field : backend_editable_fields()) {
         if (field == "type" || field == "server_tools" || field == "mcp_serve" ||
-            field == "adapters") {
+            field == "adapters" || field == "price") {
             continue;
         }
         INFO(field);
@@ -864,6 +864,12 @@ TEST_CASE("a number-looking name, default and model stay text in JSONC",
         CHECK(written.is_string() == text);
         CHECK(written.is_number() == !text);
     }
+    // 63c: a price is a map of two numbers, written from INPUT/OUTPUT.
+    const nlohmann::ordered_json price =
+        json_at(set_backend_field(base, "b", "price", "3/15"), {"backends", "b", "price"});
+    CHECK(price.at("input_per_million") == 3);
+    CHECK(price.at("output_per_million") == 15);
+    CHECK_THROWS(set_backend_field(base, "b", "price", "3"));
 }
 
 TEST_CASE("a multi-line prompt round-trips byte for byte through the JSONC bridge",

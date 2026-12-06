@@ -72,7 +72,9 @@
 #include "operations/collections.h"
 #include "operations/read_views.h"
 #include "operations/serve_service.h"
+#include "operations/usage_view.h"
 #include "runtime/serve_record.h"
+#include "scope/meter.h"
 #include "scope/scope.h"
 #include "secrets/devices.h"
 #include "secrets/people.h"
@@ -88,6 +90,7 @@
 #include "tui/progress.h"
 #include "tui/pump.h"
 #include "tui/runner_view.h"
+#include "usage/ledger.h"
 
 /// The leak test: one distinctive key, stored every way a key can be stored,
 /// then every surface that reports on keys is rendered and searched for it.
@@ -1952,4 +1955,65 @@ TEST_CASE(
         }
         clean("stored " + entry.path().filename().string(), bytes);
     }
+}
+
+TEST_CASE("a key reaches no allowance, refusal, usage ledger or usage document (63c)",
+          "[secrets][leak][63c]") {
+    // The household cloud key is whichever key each granted entry resolves:
+    // granted, metered, refused and read back, it is never written or said.
+    const World world;
+    REQUIRE(
+        apogee::secrets::resolve_api_key(world.config.backends.at("cfg"), &world.store, world.env)
+            .key == kKey);
+    apogee::secrets::PeopleRegistry people{apogee::secrets::people_path(world.config_path)};
+    const apogee::secrets::Person bob =
+        people.add("bob", "family", apogee::secrets::AppScope{}, /*keeps=*/true);
+    const apogee::secrets::Allowance grant{
+        .cloud = {"cfg", "stored"},
+        .limit = apogee::secrets::AllowanceLimit{.unit = "tokens", .amount = 10, .period = "day"},
+        .files_root = {}};
+    REQUIRE(people.set_allowance("bob", grant).outcome == apogee::secrets::PeopleOutcome::Done);
+    expect_clean("allowance words",
+                 apogee::scope::describe_allowance("bob", {}, grant, "/srv/bob", "/srv/n", "USD"));
+
+    auto shared = std::make_shared<apogee::scope::MeterShared>();
+    shared->ledger = std::make_shared<apogee::usage::Ledger>(apogee::harness::usage_dir());
+    apogee::scope::PersonMeter meter{shared,
+                                     apogee::scope::MeterCaller{.person = bob.id,
+                                                                .person_name = "bob",
+                                                                .credential = "bobphone",
+                                                                .credential_kind = "device",
+                                                                .allowance = grant,
+                                                                .local_backends = {}},
+                                     apogee::scope::prices_of(world.config)};
+    apogee::harness::ChatRequest request;
+    REQUIRE_FALSE(meter.admit("cfg", true, &request).has_value());
+    apogee::harness::Usage spent;
+    spent.prompt_tokens = 20;
+    meter.record("cfg", true, spent, false);
+    const auto refused = meter.admit("cfg", true, &request);
+    REQUIRE(refused.has_value());
+    expect_clean("allowance refusal", refused->message + refused->resets_on);
+    const auto outside = meter.admit("ambient", true, &request);
+    REQUIRE(outside.has_value());
+    expect_clean("no-grant refusal", outside->message);
+
+    std::string error;
+    const nlohmann::json document = apogee::operations::usage_document(
+        *shared->ledger, people, apogee::operations::UsageQuery{}, "USD", error);
+    REQUIRE(error.empty());
+    expect_clean("usage --output-format json", document.dump());
+    expect_clean("usage", apogee::operations::render_usage(document, "credential"));
+    expect_clean("people list --output-format json",
+                 apogee::operations::person_json(*people.by_id(bob.id), {}).dump());
+    for (const auto& entry :
+         std::filesystem::recursive_directory_iterator{apogee::harness::usage_dir()}) {
+        if (entry.is_regular_file()) {
+            std::ifstream in{entry.path()};
+            expect_clean("ledger " + entry.path().filename().string(),
+                         std::string{std::istreambuf_iterator<char>{in}, {}});
+        }
+    }
+    std::ifstream people_file{people.path()};
+    expect_clean("people.json", std::string{std::istreambuf_iterator<char>{people_file}, {}});
 }

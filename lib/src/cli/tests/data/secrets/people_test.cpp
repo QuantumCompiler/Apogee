@@ -202,3 +202,27 @@ TEST_CASE("the registry tells its observer each write by id and name", "[secrets
     CHECK(seen[2].act == "access changed");
     CHECK(seen[3].act == "removed");
 }
+
+TEST_CASE("a member written before 63c with write keeps the shell, marked so the owner can see it",
+          "[secrets][people][63c]") {
+    Fixture fixture;
+    std::filesystem::create_directories(fixture.people.path().parent_path());
+    {
+        std::ofstream out{fixture.people.path()};
+        out << R"({"version":1,"people":[{"id":"p_0123456789abcdef","name":"bob",)"
+            << R"("preset":"full","access":{"backends":["mock"],"tools":["read","write"]}}]})";
+    }
+    const auto bob = fixture.people.by_name("bob");
+    REQUIRE(bob.has_value());
+    CHECK(bob->access.tools == std::vector<std::string>{"read", "write", "shell"});
+    CHECK(bob->shell_from_write);
+
+    // The owner takes it away; the file is now this build's and stays so.
+    AppScope narrower = bob->access;
+    narrower.tools = {"read", "write"};
+    REQUIRE(fixture.people.set_access("bob", "", narrower, true, true).outcome ==
+            PeopleOutcome::Done);
+    PeopleRegistry reader{fixture.people.path()};
+    CHECK(reader.by_name("bob")->access.tools == std::vector<std::string>{"read", "write"});
+    CHECK_FALSE(reader.by_name("bob")->shell_from_write);
+}

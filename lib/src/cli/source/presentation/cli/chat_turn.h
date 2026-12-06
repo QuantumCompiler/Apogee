@@ -66,6 +66,8 @@ struct ChatTurnResult {
     bool cancelled = false;
     /// A provider's failure, as `notice` said it.
     std::string error;
+    /// The failure was a person's allowance used up (63c).
+    bool allowance = false;
     /// The loop's own result, when it completed.
     agentloop::RunResult run;
     /// A turn held to a schema (59h): its verdict, when it completed.

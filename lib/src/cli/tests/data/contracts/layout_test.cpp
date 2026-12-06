@@ -42,11 +42,11 @@ bool owner_only(const std::filesystem::path& path) {
 
 }  // namespace
 
-TEST_CASE("every layout row has a scope: 7 personal, 8 shared, 6 the server's own",
+TEST_CASE("every layout row has a scope: 7 personal, 8 shared, 7 the server's own",
           "[layout][63b]") {
     CHECK(count_of(LayoutScope::Personal) == 7);
     CHECK(count_of(LayoutScope::Shared) == 8);
-    CHECK(count_of(LayoutScope::Admin) == 6);
+    CHECK(count_of(LayoutScope::Admin) == 7);  // 63c: usage/
     CHECK(count_of(LayoutScope::Personal) + count_of(LayoutScope::Shared) +
               count_of(LayoutScope::Admin) ==
           apogee::harness::data_directories().size());

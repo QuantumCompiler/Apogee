@@ -1700,6 +1700,56 @@ void check_people(CheckReport& report, const CheckInputs& inputs) {
             ")");
 }
 
+/// What each member may spend (63c): a cloud grant naming a backend the
+/// config no longer holds, or a cost limit over a backend that lost its
+/// price -- the meter then refuses every metered call of theirs, so the row
+/// names the line that mends it.
+void check_allowances(CheckReport& report, const CheckInputs& inputs) {
+    if (!inputs.config_error.empty() || inputs.config_missing) {
+        return;
+    }
+    const std::filesystem::path file = secrets::people_path(inputs.config_path);
+    std::error_code code;
+    if (!std::filesystem::exists(file, code)) {
+        return;
+    }
+    const secrets::PeopleRegistry people{file};
+    std::size_t granted = 0;
+    for (const secrets::Person& person : people.list()) {
+        if (person.allowance.cloud.empty()) {
+            continue;
+        }
+        ++granted;
+        for (const std::string& backend : person.allowance.cloud) {
+            const harness::BackendConfig* entry = inputs.config.find_backend(backend);
+            if (entry == nullptr) {
+                add(report, Status::Warn, "Secrets", "Cloud allowance",
+                    person.name + "'s cloud grant names '" + backend +
+                        "', which this config no longer holds -- their calls on it are refused",
+                    harness::render(harness::SuggestedCommand{
+                        .verbs = {"people", "access"},
+                        .parts = {harness::operand(person.name), harness::option("--no-cloud")}}));
+                return;
+            }
+            if (person.allowance.limit.has_value() && person.allowance.limit->unit == "cost" &&
+                !entry->price.has_value()) {
+                add(report, Status::Warn, "Secrets", "Cloud allowance",
+                    person.name + "'s limit is a cost, and '" + backend +
+                        "' has no price -- their calls on it are refused until it has one",
+                    harness::render(harness::SuggestedCommand{
+                        .verbs = {"config", "set-backend"},
+                        .parts = {harness::operand(backend),
+                                  harness::option("--price", "INPUT/OUTPUT")}}));
+                return;
+            }
+        }
+    }
+    if (granted > 0) {
+        add(report, Status::Ok, "Secrets", "Cloud allowance",
+            std::to_string(granted) + " member(s) with a cloud grant, each held to a limit");
+    }
+}
+
 /// The device registry and the TLS identity's key (59a): never seeded --
 /// `devices pair` and a TLS `serve` make them -- and private when present.
 void check_device_secrets(CheckReport& report, const CheckInputs& inputs) {
@@ -1721,6 +1771,7 @@ void check_device_secrets(CheckReport& report, const CheckInputs& inputs) {
         }
     }
     check_people(report, inputs);
+    check_allowances(report, inputs);
     const std::filesystem::path key = tls::identity_key_path(inputs.config_path);
     if (private_secret_row(
             report, key, "TLS key",

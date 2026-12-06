@@ -28,8 +28,13 @@ class ModelChannelHost {
 public:
     /// Serves `backends` of `harness` over `pipe` as `caller`. Describes
     /// them at once, then answers until the child's side ends or `stop`.
+    /// `gate`, when set, is the session's meter (63c): asked before every
+    /// call the child makes and told what each used; a refusal goes back as
+    /// an `allowance` error the child's provider throws as
+    /// `AllowanceExhaustedError`.
     ModelChannelHost(const harness::Harness& harness, backends::channel::Pipe pipe,
-                     std::string caller, std::vector<std::string> backends);
+                     std::string caller, std::vector<std::string> backends,
+                     std::shared_ptr<harness::CallGate> gate = nullptr);
     /// Stops: every call in flight cancelled, every thread joined.
     ~ModelChannelHost();
 
@@ -53,6 +58,7 @@ private:
     backends::channel::Pipe pipe_;
     std::string caller_;
     std::vector<std::string> backends_;
+    std::shared_ptr<harness::CallGate> gate_;
     std::mutex write_mutex_;
     std::mutex calls_mutex_;
     std::map<std::int64_t, harness::CancellationToken> calls_;

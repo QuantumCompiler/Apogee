@@ -1280,6 +1280,7 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
             result.completed = chat.completed;
             result.cancelled = chat.cancelled;
             result.error = chat.error;
+            result.allowance = chat.allowance;
             provider_failed = provider_failed || !chat.error.empty();
             result.answer = chat.run.answer;
             result.tokens = chat.run.tokens.tokens;

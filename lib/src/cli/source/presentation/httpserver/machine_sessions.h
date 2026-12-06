@@ -15,6 +15,7 @@
 #include <string_view>
 #include <vector>
 
+#include "contracts/provider.h"
 #include "httpserver/activity.h"
 #include "httpserver/machine_link.h"
 #include "platform/child_process.h"
@@ -82,8 +83,16 @@ struct MachineSessionsOptions {
     /// Set, each child is started with `--model-channel` and a pipe pair of
     /// its own, so it uses the server's resident models and holds no key;
     /// unset, a child loads its own, as before.
-    std::function<std::shared_ptr<void>(platform::ChildProcess&, const std::string& caller)>
+    /// `gate` is the session's meter (63c), or null: every model call the
+    /// child makes through the channel is asked of it and counted, so a
+    /// member's network session spends their allowance as a served turn does.
+    std::function<std::shared_ptr<void>(platform::ChildProcess&, const std::string& caller,
+                                        std::shared_ptr<harness::CallGate> gate)>
         channel{};
+    /// The meter a device's session runs under (63c), or null: `serve`
+    /// hands in the inference plane's `meter_for`. Unset, nothing is metered.
+    std::function<std::shared_ptr<harness::CallGate>(const secrets::DeviceView& caller)>
+        meter_for{};
     /// The variables a channel's child does not inherit (59c): the
     /// conventional key variables, so a child on the channel holds no key in
     /// its environment either. `serve` names them from the one key resolver.

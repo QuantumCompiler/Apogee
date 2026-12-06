@@ -162,6 +162,27 @@ std::vector<MockTurn> parse_mock_script(const nlohmann::json& script) {
         turn.delay = std::chrono::milliseconds{entry.value("delay_ms", 0)};
         turn.reasoning = entry.value("reasoning", std::string{});
         turn.until_cancelled = entry.value("until_cancelled", false);
+        // What the turn reports it used (63c): with a script's `"metered":
+        // true`, a stand-in cloud backend whose spend a test can count.
+        if (const auto usage = entry.find("usage"); usage != entry.end()) {
+            if (!usage->is_object()) {
+                throw std::runtime_error(
+                    "mock script: usage must be {\"prompt_tokens\": N, \"completion_tokens\": M}");
+            }
+            const auto count = [&](const char* key) -> std::int64_t {
+                const auto field = usage->find(key);
+                if (field == usage->end()) {
+                    return 0;
+                }
+                if (!field->is_number_integer() || field->get<std::int64_t>() < 0) {
+                    throw std::runtime_error(std::string{"mock script: usage."} + key +
+                                             " must be a whole number, 0 or more");
+                }
+                return field->get<std::int64_t>();
+            };
+            turn.usage.prompt_tokens = count("prompt_tokens");
+            turn.usage.completion_tokens = count("completion_tokens");
+        }
         if (const auto calls = entry.find("tool_calls"); calls != entry.end()) {
             if (!calls->is_array()) {
                 throw std::runtime_error("mock script: tool_calls must be a list");

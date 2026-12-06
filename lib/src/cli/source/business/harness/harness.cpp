@@ -89,6 +89,52 @@ void mend(ChatMessage& message) {
     return response;
 }
 
+/// Characters per token for an estimate (63c): the same crude rule as
+/// `agentloop::estimate_tokens` and the served token-count frame, which the
+/// Harness cannot link -- about four characters to a token, rounded up.
+constexpr std::size_t kCharactersPerToken = 4;
+
+[[nodiscard]] std::int64_t estimated_tokens(std::size_t characters) {
+    return static_cast<std::int64_t>((characters + kCharactersPerToken - 1) / kCharactersPerToken);
+}
+
+/// What a call cost when its provider reported nothing (63c): the prompt and
+/// the answer estimated, so a metered call is never counted as free.
+[[nodiscard]] Usage estimate_usage(const ChatRequest& request, const ChatResponse& response) {
+    std::size_t prompt = 0;
+    for (const ChatMessage& message : request.messages) {
+        prompt += message.content.plain_text().size() + 1;
+    }
+    return Usage{
+        .prompt_tokens = estimated_tokens(prompt),
+        .completion_tokens = estimated_tokens(response.message.content.plain_text().size())};
+}
+
+/// Asks `gate` before a call; a refusal becomes the typed error every door
+/// maps (`429 allowance_exhausted`, a task's `allowance` halt).
+void admit_or_throw(CallGate& gate, const std::string& backend, bool metered,
+                    ChatRequest* request) {
+    if (const std::optional<GateRefusal> refusal = gate.admit(backend, metered, request);
+        refusal.has_value()) {
+        throw AllowanceExhaustedError(refusal->backend.empty() ? backend : refusal->backend,
+                                      refusal->message, refusal->retry_after_seconds,
+                                      refusal->resets_on);
+    }
+}
+
+/// Tells `gate` what a returned call used, estimated when unreported.
+void record_call(CallGate& gate, const std::string& backend, bool metered,
+                 const ChatRequest& request, const ChatResponse& response) noexcept {
+    try {
+        if (response.usage.reported()) {
+            gate.record(backend, metered, response.usage, false);
+        } else {
+            gate.record(backend, metered, estimate_usage(request, response), true);
+        }
+    } catch (...) {  // NOLINT(bugprone-empty-catch): a count is never worth a turn
+    }
+}
+
 std::string join_names(const std::vector<std::string>& names) {
     std::string out;
     for (const std::string& name : names) {
@@ -306,8 +352,29 @@ public:
 
     [[nodiscard]] std::vector<std::vector<float>> embed(
         const std::vector<std::string>& inputs, const CancellationToken& cancellation) override {
-        const Lanes::Ticket ticket = harness_.take_lane(provider_, {}, cancellation);
-        return inner_.embed(inputs, cancellation);
+        // An embedding is a model call too (63c): asked of the gate in force
+        // before it is made, and counted -- its inputs estimated, since no
+        // embedder reports tokens -- after it returns.
+        const std::shared_ptr<CallGate> gate = harness_.active_gate();
+        const std::string backend = gate != nullptr ? harness_.registered_name(provider_) : "";
+        const bool metered = gate != nullptr && inner_.embedding_is_metered();
+        if (gate != nullptr) {
+            admit_or_throw(*gate, backend, metered, nullptr);
+        }
+        std::vector<std::vector<float>> vectors;
+        {
+            const Lanes::Ticket ticket = harness_.take_lane(provider_, {}, cancellation);
+            vectors = inner_.embed(inputs, cancellation);
+        }
+        if (gate != nullptr) {
+            std::size_t characters = 0;
+            for (const std::string& input : inputs) {
+                characters += input.size();
+            }
+            gate->record(backend, metered, Usage{.prompt_tokens = estimated_tokens(characters)},
+                         true);
+        }
+        return vectors;
     }
 
     [[nodiscard]] std::size_t embedding_dimensions() const noexcept override {
@@ -511,13 +578,44 @@ void Harness::heard(const LLMProvider& provider) const noexcept {
     }
 }
 
+void Harness::set_call_gate(std::shared_ptr<CallGate> gate) {
+    call_gate_ = std::move(gate);
+}
+
+std::shared_ptr<CallGate> Harness::active_gate() const {
+    // A thread's scope (a served request's) wins; then this Harness's own;
+    // then the process's (a member's child). None: nothing is asked.
+    std::shared_ptr<CallGate> scoped = scoped_call_gate();
+    return scoped != nullptr ? scoped : call_gate_;
+}
+
+Harness::Gated Harness::gate_call(const LLMProvider& provider, const ChatRequest& request,
+                                  std::optional<ChatRequest>& sent) const {
+    Gated gated;
+    gated.gate = active_gate();
+    if (gated.gate == nullptr) {
+        return gated;  // byte for byte as before: no copy, no question
+    }
+    if (!sent.has_value()) {
+        sent = request;
+    }
+    gated.backend = registered_name(provider);
+    gated.metered = provider.generation_is_metered();
+    admit_or_throw(*gated.gate, gated.backend, gated.metered, &*sent);
+    return gated;
+}
+
 ChatResponse Harness::chat(const ChatRequest& request,
                            const CancellationToken& cancellation) const {
-    const std::optional<ChatRequest> sent = mended(request);
+    std::optional<ChatRequest> sent = mended(request);
     LLMProvider& provider = route(request.model);
+    const Gated gated = gate_call(provider, request, sent);
     const Lanes::Ticket lane = take_lane(provider, {}, cancellation);
     ChatResponse response =
         as_text(provider.chat(sent.has_value() ? *sent : request, cancellation));
+    if (gated.gate != nullptr) {
+        record_call(*gated.gate, gated.backend, gated.metered, *sent, response);
+    }
     heard(provider);
     return response;
 }
@@ -550,8 +648,9 @@ ChatResponse Harness::stream_chat(const ChatRequest& request, const StreamOption
             say(options.on_token, answer.feed(piece));
         };
     }
-    const std::optional<ChatRequest> sent = mended(request);
+    std::optional<ChatRequest> sent = mended(request);
     LLMProvider& provider = route(request.model);
+    const Gated gated = gate_call(provider, request, sent);
     const Lanes::Ticket lane = take_lane(provider, options.on_status, options.cancellation);
     ChatResponse response = provider.stream_chat(sent.has_value() ? *sent : request, whole);
     // A stream that ended inside a character ends in U+FFFD, said as its
@@ -562,17 +661,24 @@ ChatResponse Harness::stream_chat(const ChatRequest& request, const StreamOption
     if (options.on_token) {
         say(options.on_token, answer.flush());
     }
+    if (gated.gate != nullptr) {
+        record_call(*gated.gate, gated.backend, gated.metered, *sent, response);
+    }
     heard(provider);
     return as_text(std::move(response));
 }
 
 ChatResponse Harness::complete(const ChatRequest& request,
                                const CancellationToken& cancellation) const {
-    const std::optional<ChatRequest> sent = mended(request);
+    std::optional<ChatRequest> sent = mended(request);
     LLMProvider& provider = route(request.model);
+    const Gated gated = gate_call(provider, request, sent);
     const Lanes::Ticket lane = take_lane(provider, {}, cancellation);
     ChatResponse response =
         as_text(provider.complete(sent.has_value() ? *sent : request, cancellation));
+    if (gated.gate != nullptr) {
+        record_call(*gated.gate, gated.backend, gated.metered, *sent, response);
+    }
     heard(provider);
     return response;
 }
@@ -605,10 +711,11 @@ EmbeddingCapable* Harness::embedder_for(std::string_view model) const noexcept {
         // embedder_for() and never learn that a cast was involved.
         LLMProvider& provider = route(model);
         auto* embedder = dynamic_cast<EmbeddingCapable*>(&provider);
-        if (embedder == nullptr || lanes_ == nullptr) {
+        if (embedder == nullptr || (lanes_ == nullptr && active_gate() == nullptr)) {
             return embedder;
         }
-        // Served: the same embedder behind its lane (59c), one per backend.
+        // Served: the same embedder behind its lane (59c), one per backend,
+        // and asked of the call gate in force at each embedding (63c).
         const std::string name = registered_name(provider);
         const std::lock_guard lock{*state_};
         std::unique_ptr<LanedEmbedder>& laned = laned_embedders_[name];

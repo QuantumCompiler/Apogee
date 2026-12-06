@@ -50,6 +50,10 @@ struct TurnResult {
     bool cancelled = false;
     /// Why it failed: a provider's error.
     std::string error;
+    /// The failure was the person's cloud allowance used up (63c): the task
+    /// halts with reason `allowance`, resumable after the reset or a raised
+    /// limit.
+    bool allowance = false;
     /// The question the model asked with nobody present to answer it.
     std::string question;
     std::string answer;

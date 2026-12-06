@@ -756,6 +756,9 @@ HttpResponse CommandDoor::start_task(const nlohmann::json& body, std::vector<std
     if (device.scope.has_value()) {
         asked.grant = grant_of(device);
     }
+    if (options_.meter_for) {
+        asked.gate = options_.meter_for(device);
+    }
     const ServedTaskStart started = options_.task(asked);
     if (started.task_id.empty()) {
         // Refused before it began: the command's exit and words, as `run`

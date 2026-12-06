@@ -466,6 +466,41 @@ std::string Handler::resolve_for(std::string_view model, const Caller& caller) c
     return resolve_for(*held, model, caller);
 }
 
+void Handler::set_meters(std::shared_ptr<const scope::MeterShared> meters) {
+    meters_ = std::move(meters);
+}
+
+std::shared_ptr<scope::PersonMeter> Handler::meter_for(const Caller& caller,
+                                                       const ServedSnapshot& snap) const {
+    if (meters_ == nullptr || meters_->ledger == nullptr) {
+        return nullptr;
+    }
+    scope::MeterCaller who;
+    if (!caller.has_value()) {
+        who.person = std::string{usage::kAnonymousPerson};
+        who.credential_kind = std::string{kCallerAnonymous};
+    } else {
+        who.person =
+            members_record(caller->person) ? caller->person : std::string{usage::kOwnerPerson};
+        who.person_name = caller->person_name;
+        who.credential = caller->name;
+        who.credential_kind =
+            caller->is_app() ? std::string{kCallerApp} : std::string{kCallerDevice};
+        if (members_record(caller->person)) {
+            who.allowance = caller->allowance;
+            // The local models still theirs, for a refusal's last words.
+            for (const std::string& backend :
+                 caller->scope.value_or(secrets::AppScope{}).backends) {
+                if (!snap.engine->generation_is_metered(backend)) {
+                    who.local_backends.push_back(backend);
+                }
+            }
+        }
+    }
+    return std::make_shared<scope::PersonMeter>(meters_, std::move(who),
+                                                scope::prices_of(snap.engine->config()));
+}
+
 // ---------------------------------------------------------------------------
 // Backend resolution
 // ---------------------------------------------------------------------------
@@ -540,6 +575,19 @@ std::string Handler::resolve_for(const ServedSnapshot& snap, std::string_view mo
     }
     const std::string key = commands::configured_backend_key(snap.engine->config(), model);
     if (key.empty() || !scope::has_backend(*scope, key)) {
+        // A member's device naming a metered backend outside their grant
+        // (63c): the line that grants one is --cloud with a limit, never
+        // --allow, so that is the line named.
+        if (!caller->is_app() && members_record(caller->person) && !key.empty() &&
+            snap.engine->generation_is_metered(key)) {
+            throw HttpError{.status = kForbidden,
+                            .message = "backend '" + std::string{model} + "' is outside " +
+                                       caller->person_name +
+                                       "'s access -- the owner grants a metered backend on the "
+                                       "server, with a limit: " +
+                                       scope::cloud_line(caller->person_name, key),
+                            .type = std::string{kScopeRefused}};
+        }
         // The same words whether or not it exists: a refusal tells an app
         // nothing about what else the server holds.
         throw scope_error(*caller, "backend '" + std::string{model} + "'",
@@ -968,6 +1016,15 @@ Handler::TurnOutcome Handler::run_turn(TurnPlan& plan, agentloop::Reporter& repo
                 reporter.on_notice(event.detail);
             }
         }};
+    // One meter, at the Harness (63c): every model call this turn makes --
+    // the answer, a tool loop's steps, a compaction, a retrieval's rewrite
+    // and embeddings -- asked and counted for the caller's person.
+    const std::shared_ptr<scope::PersonMeter> meter = meter_for(plan.caller, snap);
+    std::optional<harness::CallGateScope> gated;
+    if (meter != nullptr) {
+        meter->count_request(plan.backend, snap.engine->generation_is_metered(plan.backend));
+        gated.emplace(meter);
+    }
     // The session as it stands NOW, under the lock (57n): the copy the plan
     // took predates any turn this request waited behind, and building on it
     // dropped that turn's exchange from context and from the commit. Turns
@@ -1109,7 +1166,7 @@ Handler::TurnOutcome Handler::run_turn(TurnPlan& plan, agentloop::Reporter& repo
             limits.disabled = config.tools.disabled;
             personal.emplace(tools::with_person_folders(
                 *offered,
-                tools::PersonFolders{.files = harness::files_dir_of(person),
+                tools::PersonFolders{.files = scope::files_root_of(person, plan.caller->allowance),
                                      .notes = harness::notes_dir_of(person),
                                      .keeps = keeps},
                 std::move(limits)));
@@ -1417,6 +1474,12 @@ void Handler::stream_turn(TurnPlan& plan, const WriteFn& write) {
         // Turned away at a lane's bound, or by memory (59c).
         failed();
         (void)writer.send(error_body(e.what(), kServerBusy));
+    } catch (const harness::AllowanceExhaustedError& e) {
+        // A later call of the turn past the allowance (63c): the stream has
+        // begun, so the error rides it, as server_busy's does.
+        failed();
+        (void)writer.send(error_json(
+            allowance_error(e.what(), e.backend(), e.retry_after_seconds(), e.resets_on())));
     } catch (const harness::CancelledError&) {
         // The client went away mid-turn. There is nobody to tell, but the
         // operator may want to know the slot was spent on nothing.
@@ -1507,6 +1570,10 @@ HttpResponse Handler::chat_completions(const HttpRequest& request) {
             } catch (const harness::ServerBusyError& e) {
                 throw HttpError{
                     .status = kUnavailable, .message = e.what(), .type = std::string{kServerBusy}};
+            } catch (const harness::AllowanceExhaustedError& e) {
+                // A member's cloud allowance used up (63c): 429 with when.
+                throw allowance_error(e.what(), e.backend(), e.retry_after_seconds(),
+                                      e.resets_on());
             } catch (const harness::NoAvailableBackendError& e) {
                 throw HttpError{.message = e.what()};
             } catch (const harness::HarnessError& e) {
@@ -1563,6 +1630,19 @@ HttpResponse Handler::chat_completions(const HttpRequest& request) {
                 out.headers[std::string{kToolsHeader}] = join(outcome.tools_used, ",");
             }
             return out;
+        }
+
+        // A streamed answer's status is sent before its first model call, so
+        // a member already past their allowance is told now (63c), as a
+        // stock client reads a 429 -- and counted as the refusal it is.
+        if (const std::shared_ptr<scope::PersonMeter> meter = meter_for(plan.caller, snap);
+            meter != nullptr) {
+            if (const std::optional<harness::GateRefusal> refused = meter->admit(
+                    plan.backend, snap.engine->generation_is_metered(plan.backend), nullptr);
+                refused.has_value()) {
+                throw allowance_error(refused->message, refused->backend,
+                                      refused->retry_after_seconds, refused->resets_on);
+            }
         }
 
         HttpResponse out;
@@ -1646,15 +1726,24 @@ HttpResponse Handler::completions(const HttpRequest& request) {
         identity.model = backend;
         identity.created = now_seconds();
 
+        // The legacy door is metered as the chat door is (63c).
+        const std::shared_ptr<scope::PersonMeter> meter = meter_for(request.caller, snap);
+        if (meter != nullptr) {
+            meter->count_request(backend, snap.engine->generation_is_metered(backend));
+        }
         if (!stream) {
             harness::ChatResponse response;
             try {
                 // Its own caller (59c): it waits for nobody but its lane.
                 const harness::CallerScope caller{"request:" + identity.id};
+                const harness::CallGateScope gated{meter};
                 response = snap.engine->chat(chat_request, {});
             } catch (const harness::ServerBusyError& e) {
                 throw HttpError{
                     .status = kUnavailable, .message = e.what(), .type = std::string{kServerBusy}};
+            } catch (const harness::AllowanceExhaustedError& e) {
+                throw allowance_error(e.what(), e.backend(), e.retry_after_seconds(),
+                                      e.resets_on());
             } catch (const harness::NoAvailableBackendError& e) {
                 throw HttpError{.message = e.what()};
             } catch (const harness::HarnessError& e) {
@@ -1684,13 +1773,22 @@ HttpResponse Handler::completions(const HttpRequest& request) {
         out.status = 200;
         out.content_type = "text/event-stream";
         out.headers["Cache-Control"] = "no-cache";
-        out.stream = [held, chat_request, identity, activity, backend,
-                      prompt](const WriteFn& write) {
+        if (meter != nullptr) {
+            if (const std::optional<harness::GateRefusal> refused =
+                    meter->admit(backend, snap.engine->generation_is_metered(backend), nullptr);
+                refused.has_value()) {
+                throw allowance_error(refused->message, refused->backend,
+                                      refused->retry_after_seconds, refused->resets_on);
+            }
+        }
+        out.stream = [held, chat_request, identity, activity, backend, prompt,
+                      meter](const WriteFn& write) {
             const ServedSnapshot& streamed = *held;
             const harness::CancellationToken cancellation = harness::CancellationToken::create();
             SseWriter writer{write, cancellation};
             try {
                 const harness::CallerScope caller{"request:" + identity.id};
+                const harness::CallGateScope gated{meter};
                 harness::StreamOptions stream_options;
                 stream_options.cancellation = cancellation;
                 stream_options.on_token = [&](std::string_view chunk) {
@@ -1712,6 +1810,10 @@ HttpResponse Handler::completions(const HttpRequest& request) {
             } catch (const harness::ServerBusyError& e) {
                 ended(activity, false);
                 (void)writer.send(error_body(e.what(), kServerBusy));
+            } catch (const harness::AllowanceExhaustedError& e) {
+                ended(activity, false);
+                (void)writer.send(error_json(allowance_error(
+                    e.what(), e.backend(), e.retry_after_seconds(), e.resets_on())));
             } catch (const harness::CancelledError&) {
                 ended(activity, true);
                 logger::log(logger::Level::Info, "serve",

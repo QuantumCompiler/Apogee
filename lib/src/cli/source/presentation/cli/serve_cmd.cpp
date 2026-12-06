@@ -77,6 +77,7 @@
 #include "platform/child_process.h"
 #include "platform/platform.h"
 #include "runtime/serve_record.h"
+#include "scope/meter.h"
 #include "secrets/devices.h"
 #include "secrets/people.h"
 #include "secrets/resolve.h"
@@ -85,6 +86,7 @@
 #include "tls/identity.h"
 #include "tools/todo.h"
 #include "tools/toolsets.h"
+#include "usage/ledger.h"
 #include "version/version.h"
 
 namespace apogee::commands {
@@ -817,6 +819,37 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         // The people registry (63a), read fresh by mtime: a member's row
         // resolves through it, and an unknown person fails closed.
         const secrets::PeopleRegistry people{secrets::people_path(config_path)};
+        // One meter per caller over one usage ledger (63c): what each person
+        // served used, counted at the Harness, and a member held to their
+        // cloud allowance. The 80% notice is said once a period (the people
+        // registry's mark), and a person's first refusal of a period is told
+        // to the audit -- the backend by name, never more.
+        {
+            auto meters = std::make_shared<scope::MeterShared>();
+            meters->ledger = std::make_shared<usage::Ledger>(harness::usage_dir());
+            auto marks =
+                std::make_shared<secrets::PeopleRegistry>(secrets::people_path(config_path));
+            auto marks_mutex = std::make_shared<std::mutex>();
+            meters->notify_once = [marks, marks_mutex](std::string_view id,
+                                                       std::string_view period) {
+                const std::lock_guard lock{*marks_mutex};
+                return marks->mark_notified(id, period);
+            };
+            meters->on_first_refusal = [](std::string_view id, std::string_view backend) {
+                audit::AuditEntry entry;
+                entry.action = "allowance refused";
+                entry.target = {std::string{backend}};
+                entry.outcome = std::string{audit::kRefused};
+                entry.reason = "allowance_exhausted";
+                entry.backend = std::string{backend};
+                entry = audit::in_scope(std::move(entry));
+                if (entry.actor.person.empty()) {
+                    entry.actor.person = std::string{id};
+                }
+                audit::record(std::move(entry));
+            };
+            handler.set_meters(std::move(meters));
+        }
         admin_options.devices = &devices;
         // An app's scope is approved against the network door's families and
         // the recipe book, as `apps scope` approves it (59f).
@@ -907,8 +940,9 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
                 machine_options.channel_unset.emplace_back(variable);
             }
         }
-        machine_options.channel = [&holder](platform::ChildProcess& child,
-                                            const std::string& caller) -> std::shared_ptr<void> {
+        machine_options.channel =
+            [&holder](platform::ChildProcess& child, const std::string& caller,
+                      std::shared_ptr<harness::CallGate> gate) -> std::shared_ptr<void> {
             struct Held {
                 std::shared_ptr<const ServedBuild> served;
                 std::shared_ptr<httpserver::ModelChannelHost> host;
@@ -924,8 +958,14 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
                         [&child](std::string& out, std::chrono::milliseconds timeout) {
                             return child.read_channel(out, timeout);
                         }},
-                caller, held->served->channel_backends);
+                caller, held->served->channel_backends, std::move(gate));
             return held;
+        };
+        // A device's session is metered as its served turns are (63c).
+        machine_options.meter_for =
+            [&handler,
+             &holder](const secrets::DeviceView& caller) -> std::shared_ptr<harness::CallGate> {
+            return handler.meter_for(caller, *holder->current());
         };
         if (flags->verbose) {
             machine_options.on_log = [](std::string_view line) {
@@ -982,6 +1022,12 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         // this binary under this root, in the folder serve started in or one
         // a --workspace names, classified by the network door's one table.
         httpserver::CommandDoorOptions door_options;
+        // A device's served task is metered as its served turns are (63c).
+        door_options.meter_for =
+            [&handler,
+             &holder](const secrets::DeviceView& caller) -> std::shared_ptr<harness::CallGate> {
+            return handler.meter_for(caller, *holder->current());
+        };
         door_options.child = self_command(context, platform::executable_path(), {});
         door_options.classify = [](const std::vector<std::string>& argv) {
             return remote_door(argv);
@@ -1243,6 +1289,32 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
                            ": a scope binds only the requests that present the app's token -- "
                            "--devices-only makes the inference plane admit paired devices "
                            "and apps alone");
+        }
+        // Who may spend (63c): the members holding a cloud grant, counted;
+        // and on an open inference plane with a metered backend served, the
+        // anonymous calls said to spend without a limit.
+        {
+            std::size_t granted = 0;
+            for (const secrets::Person& person : people.list()) {
+                if (!person.allowance.cloud.empty()) {
+                    ++granted;
+                }
+            }
+            if (granted > 0) {
+                note(std::to_string(granted) + " member" + (granted == 1 ? "" : "s") +
+                     " with a cloud allowance -- '" + harness::printed_program() +
+                     " usage' says what each used");
+            }
+            const bool metered_served =
+                std::ranges::any_of(initial->options.served, [&initial](const std::string& name) {
+                    return initial->harness->generation_is_metered(name);
+                });
+            if (metered_served && !flags->devices_only && flags->openai_door) {
+                note(
+                    "a metered backend is served on an open inference plane: anonymous calls "
+                    "are counted but never limited -- --devices-only admits paired devices "
+                    "and apps alone");
+            }
         }
         logger::log(logger::Level::Info, "serve", summary);
 

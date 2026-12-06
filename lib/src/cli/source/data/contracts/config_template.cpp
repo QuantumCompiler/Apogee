@@ -358,6 +358,12 @@ constexpr std::string_view kConfigTemplate = R"APOGEE(// Apogee configuration.
     //   // "embedding_model": "gemini-embedding-001"
     // },
 
+    // Any API entry above may also carry a price: what you pay its vendor per
+    // million tokens, in usage.currency. A member's cost limit is estimated
+    // from it, never a bill, and Apogee carries no price list.
+    // `apogee config set-backend <name> --price 3/15` writes it:
+    //   "price": {"input_per_million": 3, "output_per_million": 15}
+
     // ── Claude through the official CLI (subscription plan) ────────────────────
     // The subscription-auth path: Apogee spawns the `claude` binary you already
     // installed and logged into, as a long-lived child process. It never reads
@@ -716,6 +722,16 @@ constexpr std::string_view kConfigTemplate = R"APOGEE(// Apogee configuration.
   // many days are kept (1 to 3650); there is no off switch.
   // "audit": {
   //   "keep_days": 90
+  // },
+
+  // ── Usage (what each person served used) ─────────────────────────────────────
+  // `apogee serve` counts what each person it serves used, one private file a
+  // month under usage/, and holds a member to the cloud limit you grant
+  // (`apogee people access NAME --cloud BACKEND --limit tokens:N/day`).
+  // `apogee usage` reads it. currency labels every price; it is never
+  // converted.
+  // "usage": {
+  //   "currency": "USD"
   // },
 
   // ── Serving (apogee serve) ───────────────────────────────────────────────────

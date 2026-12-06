@@ -1018,8 +1018,10 @@ void MachineSessions::connect(MachineLink& link, const nlohmann::json& line,
     const std::string first_id =
         requested != "new" ? requested : mint_id(private_chat ? kPrivatePrefix : kNewPrefix);
     // Served before the child opens: it waits for the describe to start.
+    std::shared_ptr<harness::CallGate> gate =
+        caller.has_value() && options_.meter_for ? options_.meter_for(*caller) : nullptr;
     std::shared_ptr<void> channel =
-        options_.channel ? options_.channel(*process, "net:" + first_id) : nullptr;
+        options_.channel ? options_.channel(*process, "net:" + first_id, std::move(gate)) : nullptr;
     auto session = std::make_shared<NetworkSession>(
         first_id, command, private_chat, std::move(process), options_, std::move(channel));
     std::string why;

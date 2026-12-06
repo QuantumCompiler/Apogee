@@ -14,6 +14,7 @@
 #include "httpserver/admin_audit.h"
 #include "httpserver/admin_auth.h"
 #include "httpserver/admin_served.h"
+#include "httpserver/admin_usage.h"
 #include "httpserver/request_audit.h"
 
 namespace apogee::httpserver {
@@ -35,7 +36,7 @@ constexpr std::string_view kAdminPrefix = "/v1/admin";
 /// `documentation/reference/cli/http-api.md`, and each documented route to be
 /// here -- so the reference a client author trusts cannot drift from the
 /// routes that exist. Admin rows are only reachable through the gate.
-constexpr std::array<Route, 117> kRoutes{{
+constexpr std::array<Route, 118> kRoutes{{
     {"POST", "/v1/chat/completions", false,
      +[](Handler& h, AdminHandler*, const HttpRequest& r, const std::string&) {
          return h.chat_completions(r);
@@ -456,6 +457,12 @@ constexpr std::array<Route, 117> kRoutes{{
      +[](Handler&, AdminHandler* a, const HttpRequest& request, const std::string&) {
          return admin_audit(request, a->options().config_path);
      }},
+    // What each person served used (63c): the twin of `usage
+    // --output-format json`.
+    {"GET", "/v1/admin/usage", true,
+     +[](Handler&, AdminHandler* a, const HttpRequest& request, const std::string&) {
+         return admin_usage(request, a->options().config_path);
+     }},
     // Reload the running server, and what it serves against the file (62b).
     {"POST", "/v1/admin/reload", true,
      +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
@@ -553,6 +560,8 @@ struct HarnessPlane {
     MachineSessions* machine;
     CommandDoor* door;
     const CapabilityRoute* capabilities;
+    /// For the config's path a usage read names people by (63c).
+    const AdminHandler* admin;
 };
 
 using HarnessFn = HttpResponse (*)(const HarnessPlane&, const secrets::DeviceView&,
@@ -578,7 +587,7 @@ struct HarnessRoute {
     HarnessFn call;
 };
 
-constexpr std::array<HarnessRoute, 12> kHarnessRoutes{{
+constexpr std::array<HarnessRoute, 13> kHarnessRoutes{{
     {"POST", "/v1/pair", false,
      +[](const HarnessPlane& p, const secrets::DeviceView&, const HttpRequest& r,
          const std::string&) { return p.gate->pair(r); }},
@@ -651,6 +660,14 @@ constexpr std::array<HarnessRoute, 12> kHarnessRoutes{{
                     ? error_response(404, "the capability document is not served here",
                                      kNotFoundError)
                     : p.capabilities->read(d);
+     }},
+    // What I used (63c): the caller's own person's row of the usage
+    // document, never anyone else's.
+    {"GET", "/v1/harness/usage", true,
+     +[](const HarnessPlane& p, const secrets::DeviceView& d, const HttpRequest& r,
+         const std::string&) {
+         return p.admin == nullptr ? error_response(404, "usage is not served here", kNotFoundError)
+                                   : harness_usage(r, d, p.admin->options().config_path);
      }},
 }};
 
@@ -1144,7 +1161,8 @@ HttpResponse Mux::route(const HttpRequest& request, const Resolved& resolved) co
             return route.call(HarnessPlane{.gate = devices_,
                                            .machine = machine_,
                                            .door = door_,
-                                           .capabilities = capabilities_},
+                                           .capabilities = capabilities_,
+                                           .admin = admin_},
                               device.value_or(secrets::DeviceView{}), request, *captured);
         }
         if (!allowed.empty()) {

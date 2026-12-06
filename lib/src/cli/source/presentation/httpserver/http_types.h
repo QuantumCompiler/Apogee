@@ -87,6 +87,9 @@ inline constexpr std::string_view kBackendUnavailable = "backend_unavailable";
 /// come free in time (59c): `503`, try again.
 inline constexpr std::string_view kServerBusy = "server_busy";
 inline constexpr std::string_view kServerError = "server_error";
+/// A member's metered call past their allowance (63c): `429`, with
+/// `Retry-After` set to the seconds until the period resets.
+inline constexpr std::string_view kAllowanceExhausted = "allowance_exhausted";
 
 /// Whether `host` -- a bind host or a peer address -- can only be this machine:
 /// `127.x.x.x`, `::1` (bracketed or not), `localhost`, and since 62g the
@@ -115,6 +118,8 @@ struct HttpError {
     std::string type{kInvalidRequestError};
     /// Extra fields beside `message` and `type` -- the session id on a 404.
     nlohmann::json extra = nlohmann::json::object();
+    /// Response headers beside the body -- `Retry-After` on a `429` (63c).
+    std::map<std::string, std::string> headers{};
 };
 
 /// The error envelope for `error`, extras included.
@@ -122,5 +127,10 @@ struct HttpError {
 
 /// `error` as a response.
 [[nodiscard]] HttpResponse to_response(const HttpError& error);
+
+/// The `429 allowance_exhausted` a door answers for `error`: its words, the
+/// backend and the reset day beside them, and `Retry-After`.
+[[nodiscard]] HttpError allowance_error(std::string_view message, std::string_view backend,
+                                        long long retry_after_seconds, std::string_view resets_on);
 
 }  // namespace apogee::httpserver

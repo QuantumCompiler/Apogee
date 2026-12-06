@@ -25,6 +25,58 @@ std::string random_hex(std::size_t digits) {
     return out.str().substr(0, digits);
 }
 
+/// A member's allowance (63c); none for the owner's caller.
+std::optional<secrets::Allowance> member_allowance(const secrets::DeviceView& caller) {
+    if (caller.person.empty()) {
+        return std::nullopt;
+    }
+    return caller.allowance;
+}
+
+nlohmann::json allowance_to_json(const secrets::Allowance& allowance) {
+    nlohmann::json out{{"cloud", allowance.cloud}, {"files_root", allowance.files_root}};
+    if (allowance.limit.has_value()) {
+        out["limit"] = {{"unit", allowance.limit->unit},
+                        {"amount", allowance.limit->amount},
+                        {"period", allowance.limit->period}};
+    }
+    return out;
+}
+
+/// Read leniently, as the scope beside it: a part not of its shape is empty.
+secrets::Allowance allowance_from_json(const nlohmann::json& in) {
+    secrets::Allowance out;
+    if (!in.is_object()) {
+        return out;
+    }
+    if (const auto cloud = in.find("cloud"); cloud != in.end() && cloud->is_array()) {
+        for (const nlohmann::json& name : *cloud) {
+            if (name.is_string()) {
+                out.cloud.push_back(name.get<std::string>());
+            }
+        }
+    }
+    if (const auto root = in.find("files_root"); root != in.end() && root->is_string()) {
+        out.files_root = root->get<std::string>();
+    }
+    if (const auto limit = in.find("limit"); limit != in.end() && limit->is_object()) {
+        const auto amount = limit->find("amount");
+        if (amount != limit->end() && amount->is_number()) {
+            out.limit = secrets::AllowanceLimit{.unit = limit->value("unit", std::string{}),
+                                                .amount = amount->get<double>(),
+                                                .period = limit->value("period", std::string{})};
+        }
+    }
+    return out;
+}
+
+void read_member(const nlohmann::json& document, ScopeGrant& grant) {
+    grant.person_name = document.value("person_name", std::string{});
+    if (const auto allowance = document.find("allowance"); allowance != document.end()) {
+        grant.allowance = allowance_from_json(*allowance);
+    }
+}
+
 }  // namespace
 
 ScopeGrant grant_of(const secrets::DeviceView& caller, std::string_view door) {
@@ -39,7 +91,9 @@ ScopeGrant grant_of(const secrets::DeviceView& caller, std::string_view door) {
                           .aliases = caller.aliases,
                           .person = caller.person,
                           .held = caller.scope.has_value(),
-                          .keeps = caller.keeps};
+                          .keeps = caller.keeps,
+                          .person_name = caller.person_name,
+                          .allowance = member_allowance(caller)};
     }
     return ScopeGrant{.app = caller.name,
                       .device = caller.device,
@@ -50,7 +104,9 @@ ScopeGrant grant_of(const secrets::DeviceView& caller, std::string_view door) {
                       .aliases = caller.aliases,
                       .person = caller.person,
                       .held = true,
-                      .keeps = caller.keeps};
+                      .keeps = caller.keeps,
+                      .person_name = caller.person_name,
+                      .allowance = member_allowance(caller)};
 }
 
 secrets::DeviceView grant_row(const ScopeGrant& grant) {
@@ -91,6 +147,12 @@ std::unique_ptr<ScopeFile> ScopeFile::write(const ScopeGrant& grant,
     if (!grant.person.empty()) {
         document["person"] = grant.person;
         document["keeps"] = grant.keeps;
+        if (!grant.person_name.empty()) {
+            document["person_name"] = grant.person_name;
+        }
+        if (grant.allowance.has_value()) {
+            document["allowance"] = allowance_to_json(*grant.allowance);
+        }
     }
     if (grant.held && !grant.is_app()) {
         document["scope"] = secrets::app_scope_to_json(grant.scope);
@@ -151,6 +213,7 @@ std::optional<ScopeGrant> read_scope_file(const std::filesystem::path& path, std
         ScopeGrant grant{.app = {}, .device = device, .scope = {}, .kind = kind, .door = door};
         grant.person = document.value("person", std::string{});
         grant.keeps = document.value("keeps", true);
+        read_member(document, grant);
         if (const auto scope = document.find("scope"); scope != document.end()) {
             // A member's device (63a): held to the access it carries.
             grant.held = true;
@@ -175,6 +238,7 @@ std::optional<ScopeGrant> read_scope_file(const std::filesystem::path& path, std
         .person = document.value("person", std::string{}),
         .held = true,
         .keeps = document.value("keeps", true)};
+    read_member(document, grant);
     if (const auto aliases = document.find("aliases");
         aliases != document.end() && aliases->is_array()) {
         for (const nlohmann::json& alias : *aliases) {

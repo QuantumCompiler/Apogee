@@ -138,6 +138,10 @@ std::unique_ptr<PeopleRegistry::State> read_state(const std::filesystem::path& p
                          "it is repaired or removed";
         return state;
     }
+    const auto version_field = root.find("version");
+    const int version = version_field != root.end() && version_field->is_number_integer()
+                            ? version_field->get<int>()
+                            : 1;
     for (const nlohmann::json& entry : *people) {
         if (!entry.is_object() || !entry.contains("id") || !entry["id"].is_string() ||
             !entry.contains("name") || !entry["name"].is_string()) {
@@ -151,6 +155,34 @@ std::unique_ptr<PeopleRegistry::State> read_state(const std::filesystem::path& p
         person.access = app_scope_from_json(entry.value("access", nlohmann::json::object()));
         person.keeps = entry.value("keeps", true);
         person.added_at = entry.value("added_at", std::string{});
+        if (const auto cloud = entry.find("cloud"); cloud != entry.end() && cloud->is_array()) {
+            for (const nlohmann::json& name : *cloud) {
+                if (name.is_string()) {
+                    person.allowance.cloud.push_back(name.get<std::string>());
+                }
+            }
+        }
+        if (const auto limit = entry.find("limit"); limit != entry.end() && limit->is_object()) {
+            AllowanceLimit read;
+            read.unit = limit->value("unit", std::string{});
+            read.period = limit->value("period", std::string{});
+            if (const auto amount = limit->find("amount");
+                amount != limit->end() && amount->is_number()) {
+                read.amount = amount->get<double>();
+            }
+            person.allowance.limit = read;
+        }
+        person.allowance.files_root = entry.value("files_root", std::string{});
+        person.notified = entry.value("notified", std::string{});
+        person.shell_from_write = entry.value("shell_from_write", false);
+        // Written before `shell` was its own class (63c): `write` granted the
+        // shell then, so it still does until the owner removes it.
+        std::vector<std::string>& tools = person.access.tools;
+        if (version < 2 && std::ranges::find(tools, "write") != tools.end() &&
+            std::ranges::find(tools, "shell") == tools.end()) {
+            tools.emplace_back("shell");
+            person.shell_from_write = true;
+        }
         state->people.push_back(std::move(person));
     }
     if (const auto retired = root.find("retired"); retired != root.end() && retired->is_array()) {
@@ -169,13 +201,32 @@ std::unique_ptr<PeopleRegistry::State> read_state(const std::filesystem::path& p
 void write_state(const std::filesystem::path& path, const PeopleRegistry::State& state) {
     nlohmann::json people = nlohmann::json::array();
     for (const Person& person : state.people) {
-        people.push_back(nlohmann::json{{"id", person.id},
-                                        {"name", person.name},
-                                        {"preset", person.preset},
-                                        {"edited", person.edited},
-                                        {"access", app_scope_to_json(person.access)},
-                                        {"keeps", person.keeps},
-                                        {"added_at", person.added_at}});
+        nlohmann::json row{{"id", person.id},
+                           {"name", person.name},
+                           {"preset", person.preset},
+                           {"edited", person.edited},
+                           {"access", app_scope_to_json(person.access)},
+                           {"keeps", person.keeps},
+                           {"added_at", person.added_at}};
+        // 63c's fields, each written only when set.
+        if (!person.allowance.cloud.empty()) {
+            row["cloud"] = person.allowance.cloud;
+        }
+        if (person.allowance.limit.has_value()) {
+            row["limit"] = nlohmann::json{{"unit", person.allowance.limit->unit},
+                                          {"amount", person.allowance.limit->amount},
+                                          {"period", person.allowance.limit->period}};
+        }
+        if (!person.allowance.files_root.empty()) {
+            row["files_root"] = person.allowance.files_root;
+        }
+        if (!person.notified.empty()) {
+            row["notified"] = person.notified;
+        }
+        if (person.shell_from_write) {
+            row["shell_from_write"] = true;
+        }
+        people.push_back(std::move(row));
     }
     nlohmann::json root{{"version", kPeopleVersion}, {"people", people}};
     if (!state.retired.empty()) {
@@ -480,6 +531,9 @@ PeopleResult PeopleRegistry::set_access(std::string_view name, std::string_view 
         next.access = access;
         next.edited = edited;
         next.keeps = keeps;
+        if (std::ranges::find(access.tools, "shell") == access.tools.end()) {
+            next.shell_from_write = false;  // the owner took it away
+        }
         made.person = next;
         if (next.access == row->access && next.preset == row->preset &&
             next.edited == row->edited && next.keeps == row->keeps) {
@@ -496,6 +550,58 @@ PeopleResult PeopleRegistry::set_access(std::string_view name, std::string_view 
             .act = "access changed", .id = result.person.id, .names = {result.person.name}});
     }
     return result;
+}
+
+PeopleResult PeopleRegistry::set_allowance(std::string_view name, const Allowance& allowance) {
+    const std::lock_guard guard{mutex_};
+    PeopleResult result = mutate([&](State& state, bool& write) {
+        PeopleResult made;
+        Person* row = find_named(state, name);
+        if (row == nullptr) {
+            write = false;
+            return made;
+        }
+        if (row->allowance == allowance) {
+            made.person = *row;
+            made.outcome = PeopleOutcome::Unchanged;
+            write = false;
+            return made;
+        }
+        // A changed limit or grant starts the period's notice afresh.
+        if (row->allowance.limit != allowance.limit || row->allowance.cloud != allowance.cloud) {
+            row->notified.clear();
+        }
+        row->allowance = allowance;
+        made.person = *row;
+        made.outcome = PeopleOutcome::Done;
+        return made;
+    });
+    if (result.outcome == PeopleOutcome::Done) {
+        tell(PeopleChange{
+            .act = "allowance changed", .id = result.person.id, .names = {result.person.name}});
+    }
+    return result;
+}
+
+bool PeopleRegistry::mark_notified(std::string_view id, std::string_view period) {
+    const std::lock_guard guard{mutex_};
+    bool marked = false;
+    (void)mutate([&](State& state, bool& write) {
+        PeopleResult made;
+        for (Person& person : state.people) {
+            if (person.id == id) {
+                if (person.notified == period) {
+                    break;
+                }
+                person.notified = std::string{period};
+                marked = true;
+                return made;
+            }
+        }
+        write = false;
+        return made;
+    });
+    return marked;
 }
 
 PeopleResult PeopleRegistry::remove(std::string_view name,

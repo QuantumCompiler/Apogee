@@ -299,6 +299,18 @@ std::unique_ptr<DeviceRegistry::State> read_state(const std::filesystem::path& p
                          "admitted, and nothing is overwritten until it is repaired or removed";
         return state;
     }
+    // A file written before 63c split `shell` from `write`: an app scope
+    // naming `write` then granted the shell, so it still does (ADR 0006).
+    const auto version_field = root.find("version");
+    const bool before_shell = !(version_field != root.end() && version_field->is_number_integer() &&
+                                version_field->get<int>() >= 2);
+    const auto keep_shell = [before_shell](AppScope scope) {
+        if (before_shell && std::ranges::find(scope.tools, "write") != scope.tools.end() &&
+            std::ranges::find(scope.tools, "shell") == scope.tools.end()) {
+            scope.tools.emplace_back("shell");
+        }
+        return scope;
+    };
     for (const nlohmann::json& entry : *devices) {
         if (!entry.is_object() || !entry.contains("token_sha256") ||
             !entry["token_sha256"].is_string() || !entry.contains("name") ||
@@ -327,7 +339,8 @@ std::unique_ptr<DeviceRegistry::State> read_state(const std::filesystem::path& p
         }
         if (device.kind == kAppKind) {
             device.device = entry.value("device", std::string{});
-            device.scope = app_scope_from_json(entry.value("scope", nlohmann::json::object()));
+            device.scope =
+                keep_shell(app_scope_from_json(entry.value("scope", nlohmann::json::object())));
             if (const auto asked = entry.find("requested"); asked != entry.end()) {
                 device.requested = app_scope_from_json(*asked);
             }
@@ -341,7 +354,7 @@ std::unique_ptr<DeviceRegistry::State> read_state(const std::filesystem::path& p
         }
         state->devices.push_back(std::move(device));
     }
-    const auto read_pending = [](const nlohmann::json& entry) {
+    const auto read_pending = [&keep_shell](const nlohmann::json& entry) {
         StoredPending pending{.id = entry.value("id", std::string{}),
                               .code_sha256 = entry.value("code_sha256", std::string{}),
                               .secret_sha256 = entry.value("secret_sha256", std::string{}),
@@ -356,7 +369,8 @@ std::unique_ptr<DeviceRegistry::State> read_state(const std::filesystem::path& p
                               .paired_as = entry.value("paired_as", std::string{}),
                               .person = entry.value("person", std::string{})};
         if (pending.kind == kAppKind) {
-            pending.scope = app_scope_from_json(entry.value("scope", nlohmann::json::object()));
+            pending.scope =
+                keep_shell(app_scope_from_json(entry.value("scope", nlohmann::json::object())));
         }
         return pending;
     };

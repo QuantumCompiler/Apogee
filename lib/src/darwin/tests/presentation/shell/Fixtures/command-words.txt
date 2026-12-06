@@ -30,6 +30,7 @@ train
 tui
 uninstall
 update
+usage
 version
 video
 voice

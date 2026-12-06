@@ -159,6 +159,7 @@ add_library(apogee_tests_data OBJECT
     data/tls/identity_test.cpp
     data/runtime/serve_record_test.cpp
     data/audit/audit_test.cpp
+    data/usage/ledger_test.cpp
     data/secrets/resolve_test.cpp
     data/contracts/assets_test.cpp
     data/embedstore/metadata_test.cpp
@@ -181,6 +182,7 @@ target_link_libraries(apogee_tests_data PRIVATE apogee_data apogee_infrastructur
 
 add_library(apogee_tests_business OBJECT
     business/harness/harness_test.cpp
+    business/harness/call_gate_test.cpp
     business/harness/lanes_test.cpp
     business/harness/admission_test.cpp
     business/harness/factory_harness_test.cpp
@@ -315,6 +317,7 @@ add_library(apogee_tests_business OBJECT
     business/tasks/view_test.cpp
     business/tasks/recipe_test.cpp
     business/scope/scope_test.cpp
+    business/scope/meter_test.cpp
     business/symphony/definition_test.cpp
     business/symphony/runner_test.cpp
     business/symphony/tools_test.cpp
@@ -418,6 +421,7 @@ add_library(apogee_tests_presentation OBJECT
     presentation/cli/capabilities_cmd_test.cpp
     presentation/cli/devices_cmd_test.cpp
     presentation/cli/people_cmd_test.cpp
+    presentation/cli/usage_cmd_test.cpp
     presentation/cli/private_writers_test.cpp
     presentation/cli/lifecycle_test.cpp
     presentation/cli/reset_test.cpp
@@ -1209,6 +1213,20 @@ if(UNIX)
             ${CMAKE_CURRENT_BINARY_DIR}/people-access-home
     )
     set_tests_properties(cli.people_access PROPERTIES TIMEOUT 120)
+
+    # What each person may use (63c) on the real binary: a metered backend
+    # refused as plain access and a cloud grant without a limit, the grant
+    # said in plain words, a member's calls on a metered mock answered until
+    # the day's tokens pass the limit and then 429 allowance_exhausted with
+    # Retry-After, the free mock still his and the owner never refused, and
+    # `usage --output-format json`, GET /v1/admin/usage and his own
+    # GET /v1/harness/usage saying the same. Needs curl and python3.
+    add_test(NAME cli.allowance_limits
+        COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sh/allowance_limits.sh"
+            $<TARGET_FILE:apogee>
+            ${CMAKE_CURRENT_BINARY_DIR}/allowance-limits-home
+    )
+    set_tests_properties(cli.allowance_limits PROPERTIES TIMEOUT 120)
 
     # Sessions carry their person (63b) on the real binary: a member's served
     # chat written to people/<id>/sessions at 0600 under a 0700 root and never

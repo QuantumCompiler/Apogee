@@ -100,6 +100,10 @@ constexpr std::array kSurfaces{
     ShellSurface{"audit", RunnerCovered,
                  "the audit log (62f): audit list runs on the exec line (37h) as typed, with its "
                  "filters"},
+    // `usage` (63c): a read, a row per person.
+    ShellSurface{"usage", RunnerCovered,
+                 "what each person used (63c): usage runs on the exec line (37h) as typed, "
+                 "with its period and grouping"},
     ShellSurface{"bootstrap", RunnerCovered,
                  "the runtimes installed and what the machine has registered (51): the exec "
                  "line (37h) runs it as typed, each step said"},

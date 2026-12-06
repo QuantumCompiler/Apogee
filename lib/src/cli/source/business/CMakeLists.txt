@@ -311,6 +311,8 @@ target_link_libraries(apogee_business_tasks PUBLIC nlohmann_json::nlohmann_json
 apogee_add_module(scope
     scope/scope.h
     scope/scope.cpp
+    scope/meter.h
+    scope/meter.cpp
 )
 
 # Symphonies (27q): a definition's sources and its validation, the stage

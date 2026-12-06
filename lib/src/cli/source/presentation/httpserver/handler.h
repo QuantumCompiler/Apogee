@@ -21,6 +21,7 @@
 #include "httpserver/http_types.h"
 #include "httpserver/session.h"
 #include "operations/retrieval.h"
+#include "scope/meter.h"
 
 /// The OpenAI-compatible inference plane, one handler per route.
 ///
@@ -185,6 +186,18 @@ public:
     [[nodiscard]] std::string resolve_for(std::string_view model,
                                           const std::optional<secrets::DeviceView>& caller) const;
 
+    /// Meters every request from now on (63c): what each person used goes to
+    /// the ledger `meters` holds, and a member's metered calls are held to
+    /// their allowance. Null (a plane made for a test, or before `serve`
+    /// sets it) meters nothing, byte for byte as before. Set before serving.
+    void set_meters(std::shared_ptr<const scope::MeterShared> meters);
+
+    /// The meter a request by `caller` runs under, or null with none set:
+    /// the person's (a member's `p_` id, `owner` for the owner's
+    /// credentials, `anonymous` for none), held to a member's allowance.
+    [[nodiscard]] std::shared_ptr<scope::PersonMeter> meter_for(
+        const std::optional<secrets::DeviceView>& caller, const ServedSnapshot& snap) const;
+
 private:
     struct ChatCall;
     struct TurnPlan;
@@ -213,6 +226,7 @@ private:
     void add_lane_load(const ServedSnapshot& snap, nlohmann::json& entry,
                        const std::string& backend) const;
 
+    std::shared_ptr<const scope::MeterShared> meters_;
     SessionStore sessions_;
     std::mutex session_locks_mutex_;
     std::map<std::string, std::weak_ptr<std::mutex>, std::less<>> session_locks_;

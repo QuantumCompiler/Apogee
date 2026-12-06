@@ -123,6 +123,8 @@ apogee_add_module(operations
     operations/system_view.cpp
     operations/training_reads.h
     operations/training_reads.cpp
+    operations/usage_view.h
+    operations/usage_view.cpp
     operations/pipeline_events.h
     operations/pipeline_events.cpp
 )
@@ -132,6 +134,8 @@ apogee_add_module(httpserver
     httpserver/httpserver.h
     httpserver/http_types.h
     httpserver/http_types.cpp
+    httpserver/admin_usage.h
+    httpserver/admin_usage.cpp
     httpserver/sse_writer.h
     httpserver/sse_writer.cpp
     httpserver/sse_reporter.h
@@ -334,6 +338,8 @@ apogee_add_module(cli
     cli/audit_scope.cpp
     cli/audit_cmd.h
     cli/audit_cmd.cpp
+    cli/usage_cmd.h
+    cli/usage_cmd.cpp
     cli/serve_service_cmd.h
     cli/serve_service_cmd.cpp
     cli/mcp_cmd.h

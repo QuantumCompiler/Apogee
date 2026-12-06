@@ -138,7 +138,7 @@ All hermetic: a temp `APOGEE_HOME`, the mock backend with a script that calls `w
 | What happens to an `always` from a person whose access keeps nothing? | `[default]` | A person whose access keeps nothing (63a's `keeps: false`, the Limited preset, the guest) never gets a grants file. An `always` from them is held as `session`, and the `notice` says so ("remembered for this session only"). |
 | How does a credential resolve to a person, who is the owner, and how does a served child learn its person? | `(consumed decision)` | [63a](../../../assistant/cli/MILESTONES.md#2026-12-06--people-on-one-server-backlog-item-63a-every-credential-belongs-to-a-person)'s. |
 | Which person is stamped on a saved session and a task on disk, and who may list, read and attach? | `(consumed decision)` | [63b](../../../assistant/cli/MILESTONES.md#2026-12-06--sessions-and-tasks-have-a-person-backlog-item-63b-a-members-chats-recall-and-tasks-are-theirs)'s. |
-| Which tool classes and hosts is a person offered at all? | `(consumed decision)` | [63c](allowances-keys-and-usage.md)'s. A grant never widens it. |
+| Which tool classes and hosts is a person offered at all? | `(consumed decision)` | [63c](../../../assistant/cli/MILESTONES.md#2026-12-06--allowances-keys-and-usage-backlog-item-63c-what-each-person-may-use-whose-key-pays-and-what-they-used)'s. A grant never widens it. |
 | What are the audit's file, retention (90 days) and format? | `(consumed decision)` | [62f](../../../assistant/cli/MILESTONES.md#2026-12-05--audit-log-backlog-item-62f-who-changed-approved-or-used-what)'s. This item supplies its entries. |
 
 ## Decision log
@@ -168,7 +168,7 @@ All hermetic: a temp `APOGEE_HOME`, the mock backend with a script that calls `w
 - **Blocked by:** — (63a shipped 2026-12-06, [Milestone AY](../../../assistant/cli/MILESTONES.md#2026-12-06--people-on-one-server-backlog-item-63a-every-credential-belongs-to-a-person)): the person behind each credential, and the child's handoff · **Blocks:** —
 - **Relates to:**
   - [63b](../../../assistant/cli/MILESTONES.md#2026-12-06--sessions-and-tasks-have-a-person-backlog-item-63b-a-members-chats-recall-and-tasks-are-theirs), personal data at every door: the session's and task's person on disk, and who may list and attach.
-  - [63c](allowances-keys-and-usage.md), allowances: the tool classes a person is offered, which bound every grant.
+  - [63c](../../../assistant/cli/MILESTONES.md#2026-12-06--allowances-keys-and-usage-backlog-item-63c-what-each-person-may-use-whose-key-pays-and-what-they-used), allowances: the tool classes a person is offered, which bound every grant.
   - [63e](task-slots-per-person.md), a task queue per person: a queued task's cancel follows the same rule as a running one's.
   - [59b](../../../assistant/cli/MILESTONES.md#2026-11-29--machine-mode-over-the-network-backlog-item-59b-one-protocol-two-transports), the relay whose first-answer default this narrows to one person's devices.
   - [59e](../../../assistant/cli/MILESTONES.md#2026-11-30--tasks-outlive-the-connection-backlog-item-59e-a-task-runs-on-the-server-whatever-becomes-of-the-connection), the served task whose any-device control this narrows.

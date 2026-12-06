@@ -50,6 +50,11 @@ struct ScopeGrant {
     bool held = false;
     /// False for a Limited guest: the child keeps nothing of theirs.
     bool keeps = true;
+    /// A member's name and allowance (63c): the child's own model calls --
+    /// `embed ingest`, `graph build` -- are metered against it, as `serve`'s
+    /// are. Null for the owner's caller and an app nobody holds.
+    std::string person_name{};
+    std::optional<secrets::Allowance> allowance{};
 
     [[nodiscard]] bool is_app() const noexcept {
         return kind == "app";

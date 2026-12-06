@@ -139,6 +139,15 @@ struct AdapterConfig {
 /// because the file is hand-edited: a user who moves an entry from `llamacpp`
 /// to `anthropic` should get a clear "this field does nothing here" story
 /// later, not a parse failure now.
+/// A backend entry's price (63c): `{input_per_million, output_per_million}`,
+/// each finite and not negative.
+struct BackendPrice {
+    double input_per_million = 0.0;
+    double output_per_million = 0.0;
+
+    friend bool operator==(const BackendPrice&, const BackendPrice&) = default;
+};
+
 struct BackendConfig {
     BackendType type = BackendType::Mock;
 
@@ -273,6 +282,12 @@ struct BackendConfig {
     /// as its `config.json` states it, else mlx-vlm's default. An mlx entry's
     /// alone; it means nothing without `draft`.
     std::optional<std::int64_t> draft_block_size;
+
+    /// What the owner pays this entry's vendor per million tokens (63c), in
+    /// `usage.currency`: the only source of a cost figure, always said as an
+    /// estimate. Apogee carries no price list (ADR 0009). Unset: no cost is
+    /// estimated for the entry, and no cost limit may cover it.
+    std::optional<BackendPrice> price;
 
     /// The keys the entry holds that no backend reads (55g), in the file's
     /// order -- a typo's `adaptors:` or `temprature:`. Loading stays tolerant
@@ -961,6 +976,13 @@ struct AuditConfig {
     int keep_days = kAuditKeepDaysDefault;
 };
 
+/// The `usage:` section (63c): how the owner's own estimate of spend is
+/// labelled. Prices live on each backend entry (`price`).
+struct UsageConfig {
+    /// The currency every `price` is stated in; a label, never converted.
+    std::string currency = "USD";
+};
+
 /// The built-in defaults of `serve:` (62c): each the flag's default, so a
 /// config without the section serves exactly what `serve` always served.
 struct ServeDefaults {
@@ -1304,6 +1326,7 @@ struct Config {
     MemoryConfig memory;
     UpdateConfig update;
     AuditConfig audit;
+    UsageConfig usage;
     ServeConfig serve;
     AttachmentsConfig attachments;
     UiConfig ui;

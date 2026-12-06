@@ -363,6 +363,37 @@ TEST_CASE("a 59a registry with no kinds reads as devices", "[secrets][devices][5
     CHECK_FALSE(admitted->scope.has_value());
 }
 
+TEST_CASE("an app scope written before 63c that names write keeps the shell",
+          "[secrets][devices][63c]") {
+    Fixture fixture;
+    (void)fixture.registry.add("Taylor's Mac", "desktop", kToken);
+    apogee::secrets::AppScope writer = mock_only();
+    writer.tools = {"read", "write"};
+    (void)fixture.registry.add_app("portfolio", "Taylor's Mac", writer, kAppToken);
+    // The same file as an earlier build wrote it: version 1.
+    const auto as_version = [&](int version) {
+        nlohmann::json root = nlohmann::json::parse(bytes(fixture.registry.path()));
+        root["version"] = version;
+        std::ofstream out{fixture.registry.path(), std::ios::trunc};
+        out << root.dump();
+    };
+    as_version(1);
+    DeviceRegistry older{devices_path(fixture.config)};
+    auto admitted = older.authenticate(kAppToken);
+    REQUIRE(admitted.has_value());
+    REQUIRE(admitted->scope.has_value());
+    CHECK(admitted->scope->tools == std::vector<std::string>{"read", "write", "shell"});
+
+    // Written by this build: `write` alone is what it says.
+    Fixture current;
+    (void)current.registry.add("Taylor's Mac", "desktop", kToken);
+    (void)current.registry.add_app("portfolio", "Taylor's Mac", writer, kAppToken);
+    DeviceRegistry fresh{devices_path(current.config)};
+    admitted = fresh.authenticate(kAppToken);
+    REQUIRE(admitted.has_value());
+    CHECK(admitted->scope->tools == std::vector<std::string>{"read", "write"});
+}
+
 TEST_CASE("an app pairing mints an app row, its asked-for scope recorded and never applied",
           "[secrets][devices][59f]") {
     Fixture fixture;

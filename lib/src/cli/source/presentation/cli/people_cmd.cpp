@@ -115,7 +115,29 @@ std::string render_people(const nlohmann::json& document) {
         << column("DEVICES", 24) << "APPS\n";
     std::string drift;
     std::string kept;
+    std::string spend;
     for (const nlohmann::json& row : data) {
+        // What a member may spend (63c), and a shell kept from a pre-63c
+        // `write`.
+        if (const auto cloud = row.find("cloud");
+            cloud != row.end() && cloud->is_array() && !cloud->empty()) {
+            const auto limit = row.find("limit");
+            spend += row.value("name", std::string{}) + " may use " + joined(*cloud) +
+                     (limit != row.end() && limit->is_object()
+                          ? " up to " + limit->value("text", std::string{})
+                          : std::string{}) +
+                     "\n";
+        }
+        if (row.value("shell_from_write", false)) {
+            spend += row.value("name", std::string{}) +
+                     " has shell, from write (granted before shell was its own class -- "
+                     "'" +
+                     harness::render(harness::SuggestedCommand{
+                         .verbs = {"people", "access"},
+                         .parts = {harness::operand(row.value("name", std::string{})),
+                                   harness::option("--deny", "tools:shell")}}) +
+                     "' takes it away)\n";
+        }
         // What a member keeps of their own (63f): counts and a size, never a
         // name.
         if (const auto own = row.find("kept"); own != row.end() && own->is_object()) {
@@ -155,7 +177,7 @@ std::string render_people(const nlohmann::json& document) {
             }
         }
     }
-    return out.str() + kept + drift;
+    return out.str() + kept + spend + drift;
 }
 
 std::vector<operations::PersonRef> people_for_metadata(const RootContext& context,
@@ -401,11 +423,29 @@ void PeopleCommand::bind(CLI::App& root, const RootContext& context) {
         ->type_name(kScopeItemValue);
     access->add_option("--deny", access_flags->deny, "Take away " + item_help)
         ->type_name(kScopeItemValue);
+    auto spend = std::make_shared<httpserver::AllowanceEdit>();
+    access
+        ->add_option("--cloud", spend->cloud,
+                     "Grant a metered backend, on the key its entry resolves, held to --limit; "
+                     "repeatable")
+        ->type_name(kBackendValue);
+    access
+        ->add_option("--limit", spend->limit,
+                     "The ceiling on their cloud use, every granted backend together: "
+                     "tokens:N/PERIOD or cost:N/PERIOD (PERIOD day, week or month)")
+        ->type_name("LIMIT");
+    access->add_flag("--no-cloud", spend->no_cloud,
+                     "Take the cloud grant and its limit away: local models only");
+    access
+        ->add_option("--files-root", spend->files_root,
+                     "Where their served file tools, git walk and shell work: an absolute "
+                     "folder, or default (people/<id>/files/)")
+        ->type_name(kPathValue);
     access->add_flag("--json", access_flags->json,
                      "Print the person as JSON, as PATCH /v1/admin/people/{id} answers (as "
                      "--output-format json)");
     add_read_format(access, access_format);
-    access->callback([&context, access_flags, access_format]() {
+    access->callback([&context, access_flags, access_format, spend]() {
         const std::filesystem::path config_path = config_path_for(context);
         const harness::Config config = load_or_fail(config_path);
         const httpserver::PeopleContext people_context = httpserver::people_context(
@@ -413,7 +453,7 @@ void PeopleCommand::bind(CLI::App& root, const RootContext& context) {
         secrets::PeopleRegistry people{secrets::people_path(config_path)};
         const httpserver::PeopleAct act = httpserver::change_access(
             people, people_context, access_flags->name, access_flags->preset, access_flags->allow,
-            access_flags->deny);
+            access_flags->deny, *spend);
         check(act);
         if (access_flags->json || *access_format == ReadFormat::Json) {
             write_document(std::cout, act.body);

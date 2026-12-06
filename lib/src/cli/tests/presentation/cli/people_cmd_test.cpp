@@ -463,3 +463,21 @@ TEST_CASE("the owner sees a member's own notes and collections as counts and a s
           std::string::npos);
     CHECK(out.find("SECRET") == std::string::npos);
 }
+
+TEST_CASE(
+    "a member's file tools and shell are said in their own files folder, never the launch one",
+    "[people][63c]") {
+    const apogee::testing::CliHome home{std::string{kConfig}};
+    const Run added = run(home, {"people", "add", "bob"});
+    REQUIRE(added.code == 0);
+    const std::string launch = std::filesystem::current_path().string();
+    const Run shell =
+        run(home, {"people", "access", "bob", "--allow", "tools:write", "--allow", "tools:shell"});
+    REQUIRE(shell.code == 0);
+    const apogee::secrets::PeopleRegistry people{apogee::secrets::people_path(home.config_path())};
+    const std::string files = apogee::harness::files_dir_of(people.by_name("bob")->id).string();
+    CHECK(has(shell.out, "files and notes under " + files));
+    CHECK(has(shell.out, "can reach anything that account can, not only " + files));
+    CHECK_FALSE(has(shell.out, "under " + launch + " "));
+    CHECK_FALSE(has(shell.out, "under " + launch + ","));
+}

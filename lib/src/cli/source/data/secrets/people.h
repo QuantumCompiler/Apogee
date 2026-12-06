@@ -38,7 +38,10 @@
 namespace apogee::secrets {
 
 inline constexpr std::string_view kPeopleFileName = "people.json";
-inline constexpr int kPeopleVersion = 1;
+/// 2 since 63c: a file of an earlier version was written before `shell` was a
+/// tool class of its own, so an access naming `write` there is read as
+/// `write` plus `shell` (ADR 0006: nothing narrows behind anyone's back).
+inline constexpr int kPeopleVersion = 2;
 /// The word for the owner: a name no member may take, and the person every
 /// record of the owner's names (an id never `p_`-prefixed).
 inline constexpr std::string_view kOwnerWord = "owner";
@@ -72,6 +75,14 @@ struct Person {
     bool keeps = true;
     /// RFC 3339 UTC.
     std::string added_at{};
+    /// The cloud grant, its limit and the files root (63c).
+    Allowance allowance{};
+    /// The period (`day:2026-12-06`, `week:2026-11-30`, `month:2026-12-01`)
+    /// in which the 80% notice was last said, so it is said once a period.
+    std::string notified{};
+    /// True when `shell` in the access came from a `write` stored before
+    /// 63c split the two (`people list` says so, so the owner can remove it).
+    bool shell_from_write = false;
 };
 
 /// What a people write came to.
@@ -165,6 +176,14 @@ public:
     /// keep the row's), whether it is now `edited`, and `keeps`.
     PeopleResult set_access(std::string_view name, std::string_view preset, const AppScope& access,
                             bool edited, bool keeps);
+
+    /// Replaces the member `name`'s allowance whole (63c): the cloud grant,
+    /// its limit and the files root. `Unchanged` when it already stood.
+    PeopleResult set_allowance(std::string_view name, const Allowance& allowance);
+
+    /// Records that member `id`'s 80% notice was said in `period`. False
+    /// when it already was (so exactly one caller says it) or no such member.
+    bool mark_notified(std::string_view id, std::string_view period);
 
     /// Removes the member `name`. `cascade` runs under this registry's lock,
     /// before the row goes, with the member as it stood -- the device

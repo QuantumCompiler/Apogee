@@ -312,6 +312,11 @@ private:
                                 ? "cancelled by 'apogee task cancel'"
                                 : std::string{"interrupted"}) +
                            " during " + label(round_index);
+        } else if (result.allowance) {
+            // The person's cloud allowance (63c): halted, not failed -- it
+            // resumes once the period resets or the owner raises the limit.
+            task_.status = std::string{kHalted};
+            task_.reason = "allowance: " + label(round_index) + " -- " + result.error;
         } else {
             task_.status = std::string{kFailed};
             task_.reason =

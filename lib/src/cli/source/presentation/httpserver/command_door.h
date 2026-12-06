@@ -150,6 +150,10 @@ struct DoorLimits {
                                           const std::function<bool()>& stopped = {});
 
 struct CommandDoorOptions {
+    /// The meter a device's served task runs under (63c), or null: `serve`
+    /// hands in the inference plane's `meter_for`. Unset, nothing is metered.
+    std::function<std::shared_ptr<harness::CallGate>(const secrets::DeviceView& caller)>
+        meter_for{};
     /// The binary itself under serve's root (`cli/tui_child`'s
     /// `self_command`); a request's argv is appended to its arguments.
     platform::ChildCommand child{};

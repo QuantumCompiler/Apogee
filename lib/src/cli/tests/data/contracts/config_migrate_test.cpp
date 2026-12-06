@@ -867,7 +867,7 @@ TEST_CASE("an object written on one line takes no commented option, and none is 
     REQUIRE(at != std::string::npos);
     old.replace(at, std::string_view{"\"backends\": {\n  }"}.size(), "\"backends\": {}");
     const std::vector<std::string> missing = apogee::harness::missing_template_options(old);
-    CHECK(missing == std::vector<std::string>{"models.default_video", "review", "serve"});
+    CHECK(missing == std::vector<std::string>{"models.default_video", "review", "usage", "serve"});
     const apogee::harness::Upgrade upgraded = apogee::harness::upgrade_config_text(old, written);
     CHECK(upgraded.added == missing);
     CHECK(upgraded.text.find("\"backends\": {}") != std::string::npos);
@@ -903,7 +903,7 @@ TEST_CASE("a commented option that is one key names it, and its block's example 
         }
         CHECK(found);
     }
-    CHECK(keyed == 3);
+    CHECK(keyed == 4);
 }
 
 TEST_CASE("a file that writes a commented option's key has it: nothing added, nothing counted",

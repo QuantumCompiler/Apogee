@@ -74,6 +74,8 @@ public:
             };
             int code = 1;
             try {
+                // Every model call of the run is its person's (63c).
+                const harness::CallGateScope gated{request.gate};
                 code = options.run(request, hooks);
             } catch (const std::exception& e) {
                 diagnostics_ << "apogee task: " << e.what() << "\n";

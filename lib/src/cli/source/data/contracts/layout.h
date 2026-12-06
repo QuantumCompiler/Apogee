@@ -264,6 +264,9 @@ private:
 [[nodiscard]] std::filesystem::path logs_dir();
 /// `<root>/audit` (62f): the audit log's day files, `0700`, each `0600`.
 [[nodiscard]] std::filesystem::path audit_dir();
+/// `<root>/usage` (63c): the usage ledger's month files, `0700`, each
+/// `0600` -- the server's own, never under a person's root.
+[[nodiscard]] std::filesystem::path usage_dir();
 [[nodiscard]] std::filesystem::path models_dir();
 [[nodiscard]] std::filesystem::path embeddings_dir();
 

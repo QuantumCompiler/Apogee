@@ -75,7 +75,7 @@ constexpr std::array<std::pair<std::string_view, AgentOutputFormat>, 3> kAgentOu
 /// `api_key`, then the rest of the fields `config set-backend` writes, in the
 /// order `config get` completes them. A field added to the loader is a row
 /// here, or `check` names it as a key no backend reads.
-constexpr std::array<std::string_view, 28> kBackendEntryKeys{
+constexpr std::array<std::string_view, 29> kBackendEntryKeys{
     "type",
     "api_key",
     "model",
@@ -104,6 +104,7 @@ constexpr std::array<std::string_view, 28> kBackendEntryKeys{
     "adapters",
     "draft",
     "draft_block_size",
+    "price",
 };
 
 /// The edits between `a` and `b` when a character may be added, dropped,
@@ -408,6 +409,24 @@ BackendConfig parse_backend(const YAML::Node& node, std::string_view origin,
                          ": a backend of type " + std::string{to_string(backend.type)} +
                          " drafts with nothing -- a drafter runs beside an mlx entry's model, "
                          "through mlx-vlm's speculative path");
+    }
+    // The owner's own price for the entry (63c): what a cost estimate and a
+    // cost limit read. Both halves, each finite and not negative.
+    if (const YAML::Node price = node["price"]; price.IsDefined() && !price.IsNull()) {
+        if (!price.IsMap()) {
+            fail(origin, where + ".price: expected {input_per_million: N, output_per_million: M}");
+        }
+        const auto half = [&](const char* key) {
+            const std::optional<double> value = number_in(
+                price[key], origin, where + ".price." + key,
+                [](double v) { return std::isfinite(v) && v >= 0.0; }, "a number, 0 or more");
+            if (!value.has_value()) {
+                fail(origin, where + ".price." + key + ": required beside the other half");
+            }
+            return *value;
+        };
+        backend.price = BackendPrice{.input_per_million = half("input_per_million"),
+                                     .output_per_million = half("output_per_million")};
     }
 
     return backend;
@@ -2582,6 +2601,16 @@ Config parse_config(std::string_view content, std::string_view origin) {
                                  std::to_string(*days));
             }
             config.audit.keep_days = static_cast<int>(*days);
+        }
+    }
+
+    if (const YAML::Node usage = root["usage"]; usage.IsDefined() && !usage.IsNull()) {
+        if (!usage.IsMap()) {
+            fail(origin, "usage: expected a mapping");
+        }
+        if (const std::string currency = scalar(usage["currency"], origin, "usage.currency");
+            !currency.empty()) {
+            config.usage.currency = currency;
         }
     }
 
