@@ -15,8 +15,10 @@
 #include "contracts/config_edit.h"
 #include "contracts/paths.h"
 #include "contracts/suggested_command.h"
+#include "httpserver/admin_devices.h"
 #include "httpserver/device_auth.h"
 #include "machine/json_reporter.h"
+#include "operations/read_views.h"
 #include "platform/network.h"
 #include "platform/platform.h"
 
@@ -64,6 +66,24 @@ std::string column(std::string text, std::size_t width) {
         text.append(width - text.size(), ' ');
     }
     return text;
+}
+
+/// The line that withdraws pending pairing `id` (62h).
+std::string cancel_line(std::string_view id) {
+    return harness::render(harness::SuggestedCommand{.verbs = {"devices", "pending", "cancel"},
+                                                     .parts = {harness::operand(id)}});
+}
+
+/// The registry's act said as a refusal, or its body as JSON or `text`.
+void finish_act(const httpserver::RegistryAct& act, bool json, const std::string& text) {
+    if (act.status != 200) {
+        fail(act.error);
+    }
+    if (json) {
+        write_document(std::cout, act.body);
+        return;
+    }
+    std::cout << text;
 }
 
 }  // namespace
@@ -146,25 +166,71 @@ std::string render_pairing(const PairingOffer& offer, bool draw_qr) {
     if (!offer.name.empty()) {
         out << "  name     " << offer.name << "\n";
     }
-    if (draw_qr) {
+    if (draw_qr && !offer.secret.empty()) {
         out << "\n" << render_qr(qr_payload(offer));
     }
     out << "\nOn the device, scan the code or type the address, port and code; when typed, "
            "check that the pin the device shows begins "
         << offer.pin.substr(0, std::min<std::size_t>(offer.pin.size(), 20)) << ".\n";
+    if (offer.pending.has_value()) {
+        // A new line after the rest (62h): the one that withdraws this code.
+        out << "'" << cancel_line(offer.pending->id) << "' withdraws this code.\n";
+    }
     return out.str();
 }
 
 nlohmann::json pairing_document(const PairingOffer& offer) {
+    // No secret minted (`--no-qr`, 62h): no QR to draw, and nothing to say.
+    const bool qr = !offer.secret.empty();
     return {{"object", "device.pairing_offer"},
             {"code", offer.code},
-            {"secret", offer.secret},
+            {"secret", qr ? nlohmann::json(offer.secret) : nlohmann::json(nullptr)},
             {"addresses", offer.addresses},
             {"port", offer.port},
             {"pin", offer.pin},
             {"name", offer.name},
             {"expires_at", offer.expires_at},
-            {"qr_payload", qr_payload(offer)}};
+            {"expires", offer.expires_at},
+            {"pending", offer.pending.has_value() ? operations::pending_json(*offer.pending)
+                                                  : nlohmann::json(nullptr)},
+            {"qr_payload", qr ? nlohmann::json(qr_payload(offer)) : nlohmann::json(nullptr)}};
+}
+
+std::string render_pairings(const std::vector<secrets::PendingView>& pairings) {
+    if (pairings.empty()) {
+        return "no pending pairings -- '" + pair_command() + "' begins one\n";
+    }
+    std::size_t name_width = 4;
+    for (const secrets::PendingView& row : pairings) {
+        name_width = std::max(name_width, row.name.size());
+    }
+    std::ostringstream out;
+    out << column("ID", 10) << column("KIND", 8) << column("NAME", name_width + 2)
+        << column("STATE", 11) << "EXPIRES\n";
+    for (const secrets::PendingView& row : pairings) {
+        out << column(row.id, 10) << column(row.kind, 8)
+            << column(row.name.empty() ? "-" : row.name, name_width + 2) << column(row.state, 11)
+            << row.expires_at;
+        if (!row.paired_as.empty()) {
+            out << "  (paired as " << row.paired_as << ")";
+        }
+        out << "\n";
+    }
+    return out.str();
+}
+
+std::string render_waiting(const std::vector<secrets::PendingView>& pairings) {
+    std::ostringstream out;
+    for (const secrets::PendingView& row : pairings) {
+        if (row.state != secrets::kPairingWaiting) {
+            continue;
+        }
+        out << "  " << row.id << "  " << row.kind << "  "
+            << (row.name.empty() ? std::string{"(its own name)"} : row.name) << "  expires "
+            << row.expires_at << "  -- '" << cancel_line(row.id) << "' withdraws it\n";
+    }
+    const std::string rows = out.str();
+    return rows.empty() ? std::string{} : "\nwaiting for a code:\n" + rows;
 }
 
 std::string render_device_list(const std::vector<secrets::DeviceView>& devices) {
@@ -187,14 +253,6 @@ std::string render_device_list(const std::vector<secrets::DeviceView>& devices) 
             << column(device.paired_at, 22) << column(device.last_seen, 22) << admin << "\n";
     }
     return out.str();
-}
-
-nlohmann::json devices_document(const std::vector<secrets::DeviceView>& devices) {
-    nlohmann::json data = nlohmann::json::array();
-    for (const secrets::DeviceView& device : devices) {
-        data.push_back(httpserver::device_json(device));
-    }
-    return {{"object", "list"}, {"data", data}};
 }
 
 std::optional<SuppliedTls> supplied_tls(const harness::Config& config,
@@ -234,7 +292,8 @@ std::string_view DevicesCommand::name() const noexcept {
 }
 
 std::string_view DevicesCommand::summary() const noexcept {
-    return "Pair, list, mark and revoke the devices the server admits";
+    return "Pair, list, rename, mark and revoke the devices the server admits, and the codes "
+           "still waiting";
 }
 
 std::string render_admin_mark(const secrets::AdminMark& mark, bool on) {
@@ -276,6 +335,7 @@ void DevicesCommand::bind(CLI::App& root, const RootContext& context) {
     };
 
     auto pair_flags = std::make_shared<PairFlags>();
+    auto pair_format = std::make_shared<ReadFormat>(ReadFormat::Text);
     CLI::App* pair = cmd->add_subcommand(
         "pair",
         "Begin pairing a device: print a one-time code, a QR code, the addresses, port and pin");
@@ -288,9 +348,12 @@ void DevicesCommand::bind(CLI::App& root, const RootContext& context) {
         ->type_name("HOST");
     pair->add_option("--port", pair_flags->port,
                      "The port serve listens on (default 8080, serve's own)");
-    pair->add_flag("--no-qr", pair_flags->no_qr, "Print the code and the address lines only");
+    pair->add_flag("--no-qr", pair_flags->no_qr,
+                   "Print the code and the address lines only; no QR secret is minted");
     pair->add_flag("--json", pair_flags->json,
-                   "Print the offer as JSON, for a local front end over pipes");
+                   "Print the offer as JSON, for a local front end over pipes (as "
+                   "--output-format json)");
+    add_read_format(pair, pair_format);
     pair->add_flag("--print-token", pair_flags->print_token,
                    "Pair a script on this terminal: store a device under --name and print its "
                    "token once, with no code");
@@ -301,7 +364,8 @@ void DevicesCommand::bind(CLI::App& root, const RootContext& context) {
     pair->add_option("--tls-key", pair_flags->tls_key,
                      "That certificate's private key, readable by its owner alone")
         ->type_name(kPathValue);
-    pair->callback([&context, pair_flags]() {
+    pair->callback([&context, pair_flags, pair_format]() {
+        const bool json = pair_flags->json || *pair_format == ReadFormat::Json;
         const std::filesystem::path config_path = config_path_for(context);
         secrets::DeviceRegistry registry{secrets::devices_path(config_path)};
         if (pair_flags->print_token) {
@@ -341,47 +405,161 @@ void DevicesCommand::bind(CLI::App& root, const RootContext& context) {
                                 " -- serve presents it, and devices pin it");
         }
 
+        // A QR secret is one more live credential: minted only for a QR that
+        // will be drawn here or by the front end reading the JSON (62h).
+        const bool draw_qr =
+            !json && !pair_flags->no_qr && platform::is_terminal(platform::StandardStream::Out);
         PairingOffer offer;
         offer.code = new_pairing_code();
-        offer.secret = new_pairing_secret();
+        offer.secret = (draw_qr || (json && !pair_flags->no_qr)) ? new_pairing_secret() : "";
         offer.addresses =
             pair_flags->addresses.empty() ? platform::local_addresses() : pair_flags->addresses;
         offer.port = pair_flags->port;
         offer.pin = identity->pin;
         offer.name = secrets::clean_device_name(pair_flags->name);
         try {
-            registry.begin_pairing(offer.code, offer.secret, offer.name);
+            offer.pending = registry.begin_pairing(offer.code, offer.secret, offer.name);
         } catch (const std::runtime_error& e) {
             fail(e.what());
         }
-        if (const std::optional<secrets::PendingView> pending = registry.pending()) {
-            offer.expires_at = pending->expires_at;
-        }
-        if (pair_flags->json) {
+        offer.expires_at = offer.pending->expires_at;
+        if (json) {
             write_document(std::cout, pairing_document(offer));
             return;
         }
-        const bool draw_qr =
-            !pair_flags->no_qr && platform::is_terminal(platform::StandardStream::Out);
         std::cout << render_pairing(offer, draw_qr);
     });
 
     // --- list --------------------------------------------------------------
     auto list_json = std::make_shared<bool>(false);
-    CLI::App* list =
-        cmd->add_subcommand("list", "Show the paired devices: name, kind, paired, last seen");
-    list->add_flag("--json", *list_json, "Print the list as JSON, as GET /v1/admin/devices does");
-    list->callback([&context, list_json]() {
+    auto list_format = std::make_shared<ReadFormat>(ReadFormat::Text);
+    CLI::App* list = cmd->add_subcommand(
+        "list", "Show the paired devices: name, kind, paired, last seen; then the codes waiting");
+    list->add_flag("--json", *list_json,
+                   "Print the list as JSON, as GET /v1/admin/devices does (as --output-format "
+                   "json)");
+    add_read_format(list, list_format);
+    list->callback([&context, list_json, list_format]() {
         const secrets::DeviceRegistry registry{secrets::devices_path(config_path_for(context))};
-        const std::vector<secrets::DeviceView> devices = registry.list();
         if (const std::string warning = registry.warning(); !warning.empty()) {
             say_note(kVerb, warning);
         }
-        if (*list_json) {
-            write_document(std::cout, devices_document(devices));
+        if (*list_json || *list_format == ReadFormat::Json) {
+            // The route's very body (62h): `data` as 59a's, `pending` beside.
+            write_document(std::cout, operations::devices_document(registry));
             return;
         }
-        std::cout << render_device_list(devices);
+        std::cout << render_device_list(registry.list()) << render_waiting(registry.pairings());
+    });
+
+    // --- pending (62h) -------------------------------------------------------
+    auto pending_format = std::make_shared<ReadFormat>(ReadFormat::Text);
+    CLI::App* pending = cmd->add_subcommand(
+        "pending",
+        "Show the pairing codes still waiting, and how the latest ended (redeemed, cancelled, "
+        "expired, burned) -- never a code");
+    add_read_format(pending, pending_format);
+
+    struct CancelFlags {
+        std::string id;
+        bool all = false;
+    };
+
+    auto cancel_flags = std::make_shared<CancelFlags>();
+    auto cancel_format = std::make_shared<ReadFormat>(ReadFormat::Text);
+    CLI::App* cancel = pending->add_subcommand(
+        "cancel", "Withdraw a waiting code: the exchange then refuses it as one never minted");
+    cancel->add_option("id", cancel_flags->id, "The pending pairing's id, as pending shows it")
+        ->type_name(kPendingPairingValue);
+    cancel->add_flag("--all", cancel_flags->all, "Withdraw every code still waiting");
+    add_read_format(cancel, cancel_format);
+    cancel->callback([&context, cancel_flags, cancel_format]() {
+        if (cancel_flags->id.empty() == !cancel_flags->all) {
+            fail("give a pending pairing's id, or --all -- '" +
+                 harness::render(harness::SuggestedCommand{.verbs = {"devices", "pending"}}) +
+                 "' shows them");
+        }
+        const bool json = *cancel_format == ReadFormat::Json;
+        secrets::DeviceRegistry registry{secrets::devices_path(config_path_for(context))};
+        if (cancel_flags->all) {
+            const httpserver::RegistryAct act = httpserver::cancel_pairings(registry);
+            std::string text;
+            if (act.status == 200) {
+                std::string ids;
+                for (const nlohmann::json& row : act.body["data"]) {
+                    ids += (ids.empty() ? "" : ", ") + row["id"].get<std::string>();
+                }
+                text = ids.empty() ? "no pairing is waiting\n"
+                                   : "cancelled " + ids + " -- those codes complete nothing now\n";
+            }
+            finish_act(act, json, text);
+            return;
+        }
+        const httpserver::RegistryAct act = httpserver::cancel_pairing(registry, cancel_flags->id);
+        finish_act(
+            act, json,
+            "cancelled pairing " + cancel_flags->id + " -- its code completes nothing now\n");
+    });
+    pending->callback([&context, pending_format, cancel]() {
+        if (cancel->parsed()) {
+            return;  // `pending cancel` answered
+        }
+        const secrets::DeviceRegistry registry{secrets::devices_path(config_path_for(context))};
+        if (const std::string warning = registry.warning(); !warning.empty()) {
+            say_note(kVerb, warning);
+        }
+        if (*pending_format == ReadFormat::Json) {
+            // The very body `GET /v1/admin/pairings` serves.
+            write_document(std::cout, operations::pairings_document(registry));
+            return;
+        }
+        std::cout << render_pairings(registry.pairings());
+    });
+
+    // --- rename (62h) --------------------------------------------------------
+    struct RenameFlags {
+        std::string from;
+        std::string to;
+    };
+
+    auto rename_flags = std::make_shared<RenameFlags>();
+    auto rename_format = std::make_shared<ReadFormat>(ReadFormat::Text);
+    CLI::App* rename = cmd->add_subcommand(
+        "rename",
+        "Rename a paired device: from its next request, its token unchanged, its apps naming it "
+        "anew");
+    rename
+        ->add_option("name", rename_flags->from,
+                     "The device's name, as list shows it (case "
+                     "ignored)")
+        ->type_name(kPairedDeviceValue)
+        ->required();
+    rename->add_option("new_name", rename_flags->to, "Its new name: unique, ignoring case")
+        ->required();
+    add_read_format(rename, rename_format);
+    rename->callback([&context, rename_flags, rename_format]() {
+        secrets::DeviceRegistry registry{secrets::devices_path(config_path_for(context))};
+        const httpserver::RegistryAct act =
+            httpserver::rename_row(registry, rename_flags->from, rename_flags->to, "device");
+        std::string text;
+        if (act.status == 200) {
+            const std::string from = act.body["renamed_from"].get<std::string>();
+            const std::string to = act.body["name"].get<std::string>();
+            if (!act.body["changed"].get<bool>()) {
+                text = from + " is already named so\n";
+            } else {
+                text = "renamed " + from + " to " + to +
+                       " -- from its next request; its token is unchanged\n";
+                std::string apps;
+                for (const nlohmann::json& app : act.body["apps"]) {
+                    apps += (apps.empty() ? "" : ", ") + app.get<std::string>();
+                }
+                if (!apps.empty()) {
+                    text += "its apps now name it: " + apps + "\n";
+                }
+            }
+        }
+        finish_act(act, *rename_format == ReadFormat::Json, text);
     });
 
     // --- admin (62g) ---------------------------------------------------------
@@ -392,6 +570,7 @@ void DevicesCommand::bind(CLI::App& root, const RootContext& context) {
     };
 
     auto admin_flags = std::make_shared<AdminFlags>();
+    auto admin_format = std::make_shared<ReadFormat>(ReadFormat::Text);
     CLI::App* admin = cmd->add_subcommand(
         "admin",
         "Mark (on) or unmark (off) a paired device as one that may administer this server "
@@ -406,8 +585,9 @@ void DevicesCommand::bind(CLI::App& root, const RootContext& context) {
         ->required();
     admin->add_flag("--json", admin_flags->json,
                     "Print the device as JSON, as devices list --json does, with whether it "
-                    "changed");
-    admin->callback([&context, admin_flags]() {
+                    "changed (as --output-format json)");
+    add_read_format(admin, admin_format);
+    admin->callback([&context, admin_flags, admin_format]() {
         if (std::ranges::find(kAdminStates, admin_flags->state) == kAdminStates.end()) {
             fail("'" + admin_flags->state + "' is not on or off");
         }
@@ -432,7 +612,7 @@ void DevicesCommand::bind(CLI::App& root, const RootContext& context) {
                      harness::SuggestedCommand{.verbs = {"apps", "scope", mark.device.name}}) +
                  "' sets");
         }
-        if (admin_flags->json) {
+        if (admin_flags->json || *admin_format == ReadFormat::Json) {
             nlohmann::json document = httpserver::device_json(mark.device);
             document["changed"] = mark.changed;
             write_document(std::cout, document);

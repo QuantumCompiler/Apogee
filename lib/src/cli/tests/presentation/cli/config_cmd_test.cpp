@@ -21,6 +21,7 @@
 #include "contracts/config.h"
 #include "contracts/config_edit.h"
 #include "contracts/host.h"
+#include "httpserver/admin_config.h"
 #include "support/cli_home.h"
 #include "support/gguf_builder.h"
 
@@ -1218,4 +1219,59 @@ TEST_CASE("a malformed serve section stops neither chat nor complete, and check 
     const nlohmann::json document = nlohmann::json::parse(out);
     CHECK(document.at("value").at("port") == 8080);
     CHECK(document.at("problems").size() == 2);
+}
+
+TEST_CASE(
+    "config get permissions and tools.allowed_hosts answer JSON byte for byte as their routes",
+    "[cli][config][62h]") {
+    // The spike's drift fixture: write_file absent, an invalid host listed.
+    const CliHome home{R"(
+models:
+  default: mock
+backends:
+  mock:
+    type: mock
+permissions:
+  run_shell: deny
+  delete_note: allow
+tools:
+  allowed_hosts:
+    - docs.python.org
+    - https://example.com/path
+)"};
+    const apogee::httpserver::AdminConfigContext route{.config_path = home.config_path()};
+    std::string out;
+    std::string err;
+    REQUIRE(home.run({"config", "get", "permissions", "--output-format", "json"}, &out, &err) == 0);
+    CHECK(out == apogee::httpserver::admin_list_permissions(route).body + "\n");
+    const nlohmann::json permissions = nlohmann::json::parse(out);
+    CHECK(permissions["data"][0] == nlohmann::json{{"level", "ask"}, {"tool", "write_file"}});
+    out.clear();
+    REQUIRE(home.run({"config", "get", "tools.allowed_hosts", "--output-format", "json"}, &out,
+                     &err) == 0);
+    CHECK(out == apogee::httpserver::admin_list_allowed_hosts(route).body + "\n");
+    CHECK(out.find(R"({"host":"https://example.com/path","valid":false})") != std::string::npos);
+
+    // Text is unchanged: the file's own levels, sorted, and the hosts as
+    // written.
+    out.clear();
+    REQUIRE(home.run({"config", "get", "permissions"}, &out) == 0);
+    CHECK(out.find("write_file") == std::string::npos);
+    CHECK(out.find("run_shell") != std::string::npos);
+    out.clear();
+    REQUIRE(home.run({"config", "get", "tools.allowed_hosts"}, &out) == 0);
+    CHECK(out == "docs.python.org\nhttps://example.com/path\n");
+
+    // Another key is refused naming the keys that take JSON; --reveal with
+    // JSON is refused, so a JSON read never carries a key.
+    err.clear();
+    CHECK(home.run({"config", "get", "backends", "--output-format", "json"}, &out, &err) != 0);
+    CHECK(err.find("permissions") != std::string::npos);
+    CHECK(err.find("tools.allowed_hosts") != std::string::npos);
+    err.clear();
+    CHECK(home.run({"config", "get", "permissions", "--output-format", "json", "--reveal"}, &out,
+                   &err) != 0);
+    CHECK(err.find("--reveal") != std::string::npos);
+    // A read: no server, no registry, nothing written.
+    CHECK_FALSE(std::filesystem::exists(home.config_path().parent_path() / "devices.json"));
 }

@@ -63,12 +63,13 @@ using Caller = std::optional<secrets::DeviceView>;
                                                                                : nullptr;
 }
 
-/// Who a session is recorded as minted by.
+/// Who a session is recorded as minted by: the row's id (62h), so a rename
+/// never orphans it.
 [[nodiscard]] std::string owner_of(const Caller& caller) {
     if (!caller.has_value()) {
         return {};
     }
-    return (caller->is_app() ? "app:" : "device:") + caller->name;
+    return secrets::record_owner(*caller);
 }
 
 /// Whether `caller` may see a session `owner` minted (59f): an app its own
@@ -79,7 +80,7 @@ using Caller = std::optional<secrets::DeviceView>;
         return owner.empty();
     }
     if (caller->is_app()) {
-        return owner == owner_of(caller);
+        return secrets::owns_record(owner, *caller);
     }
     return true;
 }

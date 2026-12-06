@@ -155,8 +155,14 @@ constexpr std::array kRows{
     RemoteRow{"auth clear", Administer, kAdminister},
     RemoteRow{"devices list", Administer, kAdminister},
     RemoteRow{"devices revoke", Administer, kAdminister},
+    // What a local admin screen reads (62h): the waiting codes as views and
+    // their cancel, and the renames -- never a mint, which pair alone does.
+    RemoteRow{"devices pending", Administer, kAdminister},
+    RemoteRow{"devices pending cancel", Administer, kAdminister},
+    RemoteRow{"devices rename", Administer, kAdminister},
     RemoteRow{"apps list", Administer, kAdminister},
     RemoteRow{"apps scope", Administer, kAdminister},
+    RemoteRow{"apps rename", Administer, kAdminister},
     RemoteRow{"apps revoke", Administer, kAdminister},
     // --- their own doors -----------------------------------------------------
     RemoteRow{"chat", Session, kSession},

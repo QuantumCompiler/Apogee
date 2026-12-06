@@ -883,6 +883,17 @@ NameList list_names(std::string_view kind, const CompletionContext& context) {
             }
         }
         list.none = "no paired apps -- 'apogee apps pair --name NAME' pairs one";
+    } else if (kind == kPendingPairingValue) {
+        // The codes still waiting (62h), by id alone -- never a code.
+        if (!context.config_path.empty()) {
+            const secrets::DeviceRegistry registry{secrets::devices_path(context.config_path)};
+            for (const secrets::PendingView& pending : registry.pairings()) {
+                if (pending.state == secrets::kPairingWaiting) {
+                    list.names.push_back(pending.id);
+                }
+            }
+        }
+        list.none = "no pairing is waiting -- 'apogee devices pair' begins one";
     } else if (kind == kScopeItemValue) {
         // Each part of a scope from live state (59f): the backends serve
         // could serve, the collections, the classes, the command families

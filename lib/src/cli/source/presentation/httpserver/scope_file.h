@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "secrets/app_scope.h"
 #include "secrets/devices.h"
@@ -38,11 +39,19 @@ struct ScopeGrant {
     std::string kind = "app";
     /// The door the child serves: `command` (59d) or `harness` (59b).
     std::string door = "command";
+    /// The app's stable id and former names (62h), so a task it starts is
+    /// recorded as `app:<id>`, and one recorded by an older name is still its.
+    std::string id{};
+    std::vector<std::string> aliases{};
 
     [[nodiscard]] bool is_app() const noexcept {
         return kind == "app";
     }
 };
+
+/// The grant's app as a registry row would name it (62h): its name, id and
+/// former names -- what `secrets::record_owner` and `owns_record` read.
+[[nodiscard]] secrets::DeviceView grant_row(const ScopeGrant& grant);
 
 /// The grant of a paired app's view, or a device's caller file (62f): an
 /// app's name, device and scope, or a device's name with no scope.

@@ -365,6 +365,13 @@ const std::map<std::string, Classification>& table() {
         // HTTP, so pair is carved out.
         {"devices list", served("/v1/admin/devices")},
         {"devices revoke", twin("POST", "/v1/admin/devices/revoke")},
+        // What a local admin screen reads (62h): `devices pending`, the
+        // parent of this leaf, is served as `GET /v1/admin/pairings`; the
+        // cancel's twins are `DELETE /v1/admin/pairings/{id}` and, for
+        // `--all`, `DELETE /v1/admin/pairings`. The renames carry both names
+        // in the body, as every name on this slice travels.
+        {"devices pending cancel", twin("DELETE", "/v1/admin/pairings/{id}")},
+        {"devices rename", twin("POST", "/v1/admin/devices/rename")},
         {"devices pair",
          carve_out("a pairing code is a live credential, said only on the server's own terminal "
                    "or to a local front end over pipes")},
@@ -380,6 +387,7 @@ const std::map<std::string, Classification>& table() {
         {"apps list", served("/v1/admin/apps")},
         {"apps scope", twin("POST", "/v1/admin/apps/scope")},
         {"apps revoke", twin("POST", "/v1/admin/apps/revoke")},
+        {"apps rename", twin("POST", "/v1/admin/apps/rename")},
         {"apps pair",
          carve_out("a pairing code or an app's token is a live credential, and its scope is "
                    "approved on the server's own terminal")},

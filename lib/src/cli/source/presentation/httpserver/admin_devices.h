@@ -1,5 +1,7 @@
 #pragma once
 
+#include <nlohmann/json.hpp>
+
 #include <optional>
 #include <string>
 #include <string_view>
@@ -68,6 +70,56 @@ struct ScopeChangeResult {
 /// `POST /v1/admin/apps/revoke`. Body: `{"name": "…"}`; `404` for a name no
 /// app has.
 [[nodiscard]] HttpResponse admin_revoke_app(secrets::DeviceRegistry& registry,
+                                            const HttpRequest& request);
+
+// ---- What a local admin screen reads (62h) ----------------------------------
+//
+// The pairings collection and the renames, each the twin of a CLI verb that
+// prints the very same body with `--output-format json`. No route mints a
+// code: a pairing is begun only on the server's own terminal.
+
+/// What an act on the registry came to, as both doors say it: the status,
+/// the body on success, and the error's message and type on a refusal.
+struct RegistryAct {
+    int status = 200;
+    nlohmann::json body{};
+    std::string error{};
+    std::string type{};
+};
+
+/// `devices pending cancel ID`: the row's view, `cancelled`; `404` for no
+/// such id; `409` for a row that has ended, a redeemed one naming the revoke
+/// that undoes what it paired.
+[[nodiscard]] RegistryAct cancel_pairing(secrets::DeviceRegistry& registry, std::string_view id);
+
+/// `devices pending cancel --all`: `{object: "list", data: [rows cancelled]}`.
+[[nodiscard]] RegistryAct cancel_pairings(secrets::DeviceRegistry& registry);
+
+/// `devices rename` (kind `device`) and `apps rename` (kind `app`): the row's
+/// view with `renamed_from` and `changed`, a device's with the `apps` that
+/// now name it; `404` no row so named, `400` a row of the other kind or a
+/// name that cannot be one, `409` a name another row holds or held, naming
+/// it.
+[[nodiscard]] RegistryAct rename_row(secrets::DeviceRegistry& registry, std::string_view from,
+                                     std::string_view to, std::string_view kind);
+
+/// `GET /v1/admin/pairings`: `operations::pairings_document`.
+[[nodiscard]] HttpResponse admin_list_pairings(const secrets::DeviceRegistry& registry);
+
+/// `DELETE /v1/admin/pairings/{id}`: `cancel_pairing`. The id is not a
+/// secret and not a name, so it may travel in the path.
+[[nodiscard]] HttpResponse admin_cancel_pairing(secrets::DeviceRegistry& registry,
+                                                std::string_view id);
+
+/// `DELETE /v1/admin/pairings`: `cancel_pairings`.
+[[nodiscard]] HttpResponse admin_cancel_pairings(secrets::DeviceRegistry& registry);
+
+/// `POST /v1/admin/devices/rename` and `/v1/admin/apps/rename`. Body:
+/// `{"name": "…", "new_name": "…"}` -- both names in the body, never the
+/// path, as every name on these slices travels (59a).
+[[nodiscard]] HttpResponse admin_rename_device(secrets::DeviceRegistry& registry,
+                                               const HttpRequest& request);
+[[nodiscard]] HttpResponse admin_rename_app(secrets::DeviceRegistry& registry,
                                             const HttpRequest& request);
 
 /// The paired app named `name` (case ignored), or nullopt.

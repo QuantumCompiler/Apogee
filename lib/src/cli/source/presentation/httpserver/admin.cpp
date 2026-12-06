@@ -255,6 +255,46 @@ HttpResponse AdminHandler::revoke_app(const HttpRequest& request) {
     return admin_revoke_app(registry, request);
 }
 
+HttpResponse AdminHandler::list_pairings(const HttpRequest& /*request*/) {
+    if (options_.devices != nullptr) {
+        return admin_list_pairings(*options_.devices);
+    }
+    const secrets::DeviceRegistry registry{secrets::devices_path(options_.config_path)};
+    return admin_list_pairings(registry);
+}
+
+HttpResponse AdminHandler::cancel_pairing(const HttpRequest& /*request*/, const std::string& id) {
+    if (options_.devices != nullptr) {
+        return admin_cancel_pairing(*options_.devices, id);
+    }
+    secrets::DeviceRegistry registry{secrets::devices_path(options_.config_path)};
+    return admin_cancel_pairing(registry, id);
+}
+
+HttpResponse AdminHandler::cancel_pairings(const HttpRequest& /*request*/) {
+    if (options_.devices != nullptr) {
+        return admin_cancel_pairings(*options_.devices);
+    }
+    secrets::DeviceRegistry registry{secrets::devices_path(options_.config_path)};
+    return admin_cancel_pairings(registry);
+}
+
+HttpResponse AdminHandler::rename_device(const HttpRequest& request) {
+    if (options_.devices != nullptr) {
+        return admin_rename_device(*options_.devices, request);
+    }
+    secrets::DeviceRegistry registry{secrets::devices_path(options_.config_path)};
+    return admin_rename_device(registry, request);
+}
+
+HttpResponse AdminHandler::rename_app(const HttpRequest& request) {
+    if (options_.devices != nullptr) {
+        return admin_rename_app(*options_.devices, request);
+    }
+    secrets::DeviceRegistry registry{secrets::devices_path(options_.config_path)};
+    return admin_rename_app(registry, request);
+}
+
 HttpResponse AdminHandler::events_stream(const HttpRequest& /*request*/) {
     return event_stream(*bus_, options_.events);
 }

@@ -74,37 +74,6 @@ HttpResponse device_unauthorized_response() {
     return response;
 }
 
-nlohmann::json device_json(const secrets::DeviceView& device) {
-    nlohmann::json out{{"object", "device"},
-                       {"name", device.name},
-                       {"kind", device.kind},
-                       {"paired_at", device.paired_at},
-                       {"last_seen", device.last_seen}};
-    if (!device.is_app()) {
-        // The owner's mark (62g), additive: whether this device may
-        // administer the server through the command door, and since when.
-        out["admin"] = device.admin;
-        if (device.admin) {
-            out["admin_since"] = device.admin_since;
-        }
-    }
-    if (device.is_app()) {
-        // Additive, on an app's row alone: a device's view is unchanged.
-        out["device"] = device.device;
-        out["scope"] = secrets::app_scope_to_json(device.scope.value_or(secrets::AppScope{}));
-        if (device.requested.has_value()) {
-            out["requested_scope"] = secrets::app_scope_to_json(*device.requested);
-        }
-    }
-    return out;
-}
-
-nlohmann::json app_json(const secrets::DeviceView& app) {
-    nlohmann::json out = device_json(app);
-    out["object"] = "app";
-    return out;
-}
-
 DeviceGate::DeviceGate(secrets::DeviceRegistry& registry, std::string pin)
     : registry_{&registry}, pin_{std::move(pin)} {}
 

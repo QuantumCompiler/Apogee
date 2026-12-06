@@ -290,6 +290,24 @@ bool still_covers(const AppScope& now, const AppScope& granted) {
            all_in(granted.tasks, now.tasks);
 }
 
+AppScope asks_for(const AppScope& requested, const AppScope& scope) {
+    const auto beyond = [](const std::vector<std::string>& asked,
+                           const std::vector<std::string>& held) {
+        std::vector<std::string> out;
+        for (const std::string& item : asked) {
+            if (!contains(held, item) && !contains(out, item)) {
+                out.push_back(item);
+            }
+        }
+        return out;
+    };
+    return AppScope{.backends = beyond(requested.backends, scope.backends),
+                    .collections = beyond(requested.collections, scope.collections),
+                    .tools = beyond(requested.tools, scope.tools),
+                    .commands = beyond(requested.commands, scope.commands),
+                    .tasks = beyond(requested.tasks, scope.tasks)};
+}
+
 harness::Config narrow_config(const harness::Config& config, const AppScope& scope) {
     harness::Config out = config;
     std::erase_if(out.backends,

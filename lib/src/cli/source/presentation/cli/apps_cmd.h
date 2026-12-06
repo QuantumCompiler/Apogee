@@ -20,8 +20,12 @@
 /// server's own terminal, where the person approves it; it writes the
 /// registry and opens no socket. `apps list`, `apps scope` and `apps revoke`
 /// are the admin plane's `GET /v1/admin/apps`, `POST /v1/admin/apps/scope`
-/// and `POST /v1/admin/apps/revoke`, views only. Standalone Apogee never
-/// reads any of it.
+/// and `POST /v1/admin/apps/revoke`, views only. Since 62h `apps rename OLD
+/// NEW` is `POST /v1/admin/apps/rename`, `apps list --output-format json`
+/// (`operations::apps_document`, the route's body) says what each app asked
+/// for beside what was approved, with the app-kind pending rows, and every
+/// verb that prints a document takes `--output-format json`. Standalone
+/// Apogee never reads any of it.
 namespace apogee::commands {
 
 /// What an app's scope is approved against beyond the config: the network
@@ -40,9 +44,6 @@ namespace apogee::commands {
 /// `apps list`'s text face.
 [[nodiscard]] std::string render_app_list(const std::vector<secrets::DeviceView>& apps,
                                           const harness::Config& config);
-
-/// `apps list --json`, the body `GET /v1/admin/apps` serves.
-[[nodiscard]] nlohmann::json apps_document(const std::vector<secrets::DeviceView>& apps);
 
 class AppsCommand final : public Command {
 public:

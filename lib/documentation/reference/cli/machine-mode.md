@@ -2117,6 +2117,18 @@ apogee serve service restart --output-format json   # the serve.service document
 apogee serve service uninstall --output-format json # the serve.service document after the act, plus "act":{"verb","changed","exit","said","warnings":[…]}
 apogee config get serve --output-format json         # {"key":"serve","value":{"bind","port",…},"source":{"bind":"default"|"config",…},"problems"?:[{"key","message","unknown"}]}
 apogee config get serve.<key> --output-format json   # {"key":"serve.port","value":8080,"source":"default"}
+apogee config get permissions --output-format json          # byte for byte GET /v1/admin/permissions, "drift":[] (62h)
+apogee config get tools.allowed_hosts --output-format json  # byte for byte GET /v1/admin/allowed-hosts, "drift":[] (62h)
+apogee devices list --output-format json    # byte for byte GET /v1/admin/devices: {"object":"list","data":[…],"pending":[pairing…],"warning"?}
+apogee devices pending --output-format json # byte for byte GET /v1/admin/pairings: {"object":"list","data":[{"object":"pairing","id","kind","name","on","scope","created","expires","attempts_left","state","paired_as"}]}
+apogee devices pending cancel <id> --output-format json  # the pairing, "state":"cancelled"; --all: {"object":"list","data":[pairing…]}
+apogee devices pair --output-format json    # {"object":"device.pairing_offer","code","secret"|null,"qr_payload"|null,"expires","expires_at","pending":{pairing},"addresses",…} -- the code said here alone
+apogee devices rename <name> <new> --output-format json  # the device's view plus "renamed_from","changed","apps"
+apogee devices admin <name> on|off --output-format json  # the device's view after the mark, plus "changed" (62g)
+apogee apps list --output-format json       # byte for byte GET /v1/admin/apps: each app with "scope","requested","asks_for"; "pending":[app pairings]
+apogee apps pair --output-format json       # as devices pair ("object":"app.pairing_offer"), its pending row carrying "on" and "scope"; --print-token: "app.pairing"
+apogee apps scope <name> --output-format json   # the app's view after the edit
+apogee apps rename <name> <new> --output-format json    # the app's view plus "renamed_from","changed"
 apogee knowledge list --output-format json  # {"object":"list","db":…,"data":[records]}
 apogee knowledge info <id> --output-format json      # the record, as --json prints it
 apogee knowledge query "<question>" --output-format json   # {"object":"knowledge.query","db",…,"records":[{"record","score"}],"retriever","reranked"}

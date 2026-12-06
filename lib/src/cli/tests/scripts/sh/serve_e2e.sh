@@ -70,6 +70,11 @@ for entry in so-late so-never so-echo so-sdk; do
         >/dev/null || fail "add-backend $entry"
 done
 
+# The policy the two JSON reads hold to their routes (62h): one tool set, the
+# rest at their defaults (write_file reads `ask`), and one allowed host.
+"$APOGEE_BIN" config set-permission run_shell deny >/dev/null || fail "set-permission"
+"$APOGEE_BIN" config add-allowed-host docs.python.org >/dev/null || fail "add-allowed-host"
+
 # --- fail-closed: a non-loopback bind needs --allow-remote ------------------
 if "$APOGEE_BIN" serve --bind 0.0.0.0 --port 0 >"$WORK_DIR/closed.out" 2>"$WORK_DIR/closed.err" </dev/null; then
     fail "a non-loopback bind without --allow-remote was accepted"
@@ -237,6 +242,20 @@ TOKEN="$("$APOGEE_BIN" serve --print-admin-token </dev/null 2>/dev/null)"
 [ -n "$TOKEN" ] || fail "--print-admin-token printed nothing"
 [ "$(mode_of "$WORK_DIR/config/admin-token")" = "600" ] \
     || fail "the admin token is not 0600"
+
+# The policy reads (62h): `config get … --output-format json` prints the very
+# body the running server's route serves over the same home, plus a newline.
+for pair in "permissions:/v1/admin/permissions" "tools.allowed_hosts:/v1/admin/allowed-hosts"; do
+    key="${pair%%:*}"
+    route="${pair#*:}"
+    CODE="$(curl -s -o "$WORK_DIR/policy-route.json" -w '%{http_code}' -H "Authorization: Bearer $TOKEN" "$BASE$route")"
+    [ "$CODE" = "200" ] || fail "GET $route failed (got $CODE): $(cat "$WORK_DIR/policy-route.json")"
+    printf '\n' >>"$WORK_DIR/policy-route.json"
+    "$APOGEE_BIN" config get "$key" --output-format json >"$WORK_DIR/policy-cli.json" </dev/null \
+        || fail "config get $key --output-format json failed"
+    cmp -s "$WORK_DIR/policy-route.json" "$WORK_DIR/policy-cli.json" \
+        || fail "config get $key's JSON is not $route's body: $(cat "$WORK_DIR/policy-cli.json") vs $(cat "$WORK_DIR/policy-route.json")"
+done
 
 CODE="$(curl -s -o "$WORK_DIR/noauth.json" -w '%{http_code}' "$BASE/v1/admin/backends")"
 [ "$CODE" = "401" ] || fail "an unauthenticated admin request was not a 401 (got $CODE)"

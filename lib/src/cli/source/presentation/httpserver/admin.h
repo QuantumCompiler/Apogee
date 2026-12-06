@@ -215,6 +215,14 @@ public:
     [[nodiscard]] HttpResponse scope_app(const HttpRequest& request);
     [[nodiscard]] HttpResponse revoke_app(const HttpRequest& request);
 
+    /// What a local admin screen reads (62h): the pending pairings, a cancel
+    /// of one or all, and the renames -- never a mint.
+    [[nodiscard]] HttpResponse list_pairings(const HttpRequest& request);
+    [[nodiscard]] HttpResponse cancel_pairing(const HttpRequest& request, const std::string& id);
+    [[nodiscard]] HttpResponse cancel_pairings(const HttpRequest& request);
+    [[nodiscard]] HttpResponse rename_device(const HttpRequest& request);
+    [[nodiscard]] HttpResponse rename_app(const HttpRequest& request);
+
     [[nodiscard]] HttpResponse events_stream(const HttpRequest& request);
 
     [[nodiscard]] HttpResponse list_jobs(const HttpRequest& request);

@@ -2,11 +2,13 @@
 
 #include <nlohmann/json_fwd.hpp>
 
+#include <span>
 #include <string_view>
 
 #include "contracts/assets.h"
 #include "contracts/config.h"
 #include "harness/roles.h"
+#include "secrets/devices.h"
 
 /// The read views the command line and the control plane share (28h): how an
 /// agent and an MCP server are serialized, and the list documents built from
@@ -60,5 +62,61 @@ namespace apogee::operations {
 /// already hold.
 [[nodiscard]] nlohmann::json role_entry(const harness::Config& config, harness::ModelRole role,
                                         const harness::Resolution& resolution);
+
+// ---- The paired devices and apps (59a, 59f; 62h) ---------------------------
+//
+// The documents `devices list|pending` and `apps list` print with
+// `--output-format json`, and the very bodies `GET /v1/admin/devices`,
+// `/pairings` and `/apps` serve. Views only: `secrets::DeviceView` and
+// `secrets::PendingView` have no field for a token, a code, a QR secret or a
+// hash, so none of these can carry one.
+
+/// A paired row as both surfaces serialize it (59a): `object: "device"`,
+/// name, kind, times; a device's admin mark (62g); an app's device, scope and
+/// `requested_scope` (59f).
+[[nodiscard]] nlohmann::json device_json(const secrets::DeviceView& device);
+
+/// An app's view (59f): `device_json` with `object: "app"`, and since 62h
+/// `requested` (what it asked for at its exchange, or null) and `asks_for`
+/// (`scope::asks_for`: the part of `requested` not yet approved).
+[[nodiscard]] nlohmann::json app_json(const secrets::DeviceView& app);
+
+/// A pending pairing (62h): `{object: "pairing", id, kind, name|null,
+/// on|null, scope|null, created, expires, attempts_left, state,
+/// paired_as|null}` -- no code, secret or hash.
+[[nodiscard]] nlohmann::json pending_json(const secrets::PendingView& pending);
+
+/// `{object: "list", data: [device_json...], pending: [pending_json...]}`:
+/// 59a's list with every pending row kept beside `data`, never mixed into it
+/// (62h); `warning` when the registry could not be read. A read: an absent
+/// registry is two empty arrays, and no file is made.
+[[nodiscard]] nlohmann::json devices_document(const secrets::DeviceRegistry& registry);
+
+/// The apps' list (59f): `data` the apps' `app_json`, `pending` the app-kind
+/// pending rows (62h).
+[[nodiscard]] nlohmann::json apps_document(const secrets::DeviceRegistry& registry);
+
+/// `{object: "list", data: [pending_json...]}`: every pending row kept, of
+/// both kinds (62h) -- `devices pending` and `GET /v1/admin/pairings`.
+[[nodiscard]] nlohmann::json pairings_document(const secrets::DeviceRegistry& registry);
+
+// ---- The policy reads (62h) -------------------------------------------------
+
+/// `{object: "list", data: [{tool, level}...], drift}`: every tool of
+/// `destructive` (the tool registry's own list, `tools::destructive_tool_names`)
+/// at its effective level first, in that order, then every other key the
+/// file lists -- the body `GET /v1/admin/permissions` serves and `config get
+/// permissions --output-format json` prints. `drift` is the running server's
+/// served-against-file entries (62b); the CLI reads the file and has none.
+[[nodiscard]] nlohmann::json permissions_document(const harness::Config& config,
+                                                  std::span<const std::string_view> destructive,
+                                                  const nlohmann::json& drift);
+
+/// `{object: "list", data: [{host, valid}...], drift}`: `tools.allowed_hosts`
+/// as written, each marked whether it parses as a host -- `GET
+/// /v1/admin/allowed-hosts` and `config get tools.allowed_hosts
+/// --output-format json`.
+[[nodiscard]] nlohmann::json allowed_hosts_document(const harness::Config& config,
+                                                    const nlohmann::json& drift);
 
 }  // namespace apogee::operations

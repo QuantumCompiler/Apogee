@@ -70,7 +70,7 @@ agent::PermissionChecker scoped_for_app(agent::PermissionChecker checker) {
 
 std::string task_starter() {
     const httpserver::ScopeGrant* grant = app_grant();
-    return grant == nullptr ? std::string{} : "app:" + grant->app;
+    return grant == nullptr ? std::string{} : secrets::record_owner(httpserver::grant_row(*grant));
 }
 
 }  // namespace apogee::commands

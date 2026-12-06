@@ -349,7 +349,7 @@ TEST_CASE(
 
     // The listings, both faces, and the completion menu's names.
     clean("devices list", apogee::commands::render_device_list(registry.list()));
-    clean("devices list --json", apogee::commands::devices_document(registry.list()).dump());
+    clean("devices list --json", apogee::operations::devices_document(registry).dump());
     clean("GET /v1/admin/devices", apogee::httpserver::admin_list_devices(registry).body);
     clean("GET /v1/harness/device",
           apogee::httpserver::DeviceGate::own_view(*registry.authenticate(token)).body);
@@ -433,7 +433,7 @@ TEST_CASE("an app token reaches no listing, scope, response, scope file, event o
     };
 
     clean("apps list", apogee::commands::render_app_list({*app}, world.config));
-    clean("apps list --json", apogee::commands::apps_document({*app}).dump());
+    clean("apps list --json", apogee::operations::apps_document(registry).dump());
     clean("devices list", apogee::commands::render_device_list(registry.list()));
     clean("GET /v1/admin/apps", apogee::httpserver::admin_list_apps(registry).body);
     clean("GET /v1/admin/devices", apogee::httpserver::admin_list_devices(registry).body);
@@ -1607,4 +1607,60 @@ TEST_CASE(
         CHECK(everything.find(secret) == std::string::npos);
         CHECK(everything.find(apogee::models::sha256_hex(secret)) == std::string::npos);
     }
+}
+
+TEST_CASE(
+    "a pairing code and its QR secret reach only the minting pair's stdout, never a pending "
+    "view, list, route, rename, cancel, audit record or log (62h)",
+    "[secrets][leak][audit][62h]") {
+    const apogee::testing::CliHome home{"backends:\n  mock:\n    type: mock\n"};
+    std::string out;
+    std::string err;
+    REQUIRE(home.run({"devices", "pair", "--name", "phone", "--address", "10.0.0.5",
+                      "--output-format", "json"},
+                     &out, &err) == 0);
+    const nlohmann::json offer = nlohmann::json::parse(out);
+    const std::string code = offer["code"].get<std::string>();
+    const std::string secret = offer["secret"].get<std::string>();
+    REQUIRE(code.size() == 11);
+    REQUIRE_FALSE(secret.empty());
+    std::string said = err;
+
+    // Every CLI face that reads or changes the waiting row.
+    const auto run = [&](std::vector<std::string> argv, int want) {
+        std::string o;
+        std::string e;
+        CHECK(home.run(argv, &o, &e) == want);
+        said += o + e;
+    };
+    run({"devices", "pending"}, 0);
+    run({"devices", "pending", "--output-format", "json"}, 0);
+    run({"devices", "list"}, 0);
+    run({"devices", "list", "--output-format", "json"}, 0);
+    run({"apps", "list", "--output-format", "json"}, 0);
+
+    // The served twins over the same registry.
+    apogee::secrets::DeviceRegistry registry{apogee::secrets::devices_path(home.config_path())};
+    (void)registry.add("desk", "desktop", "apd_62h0000111122223333444455556666777788889999aaaa");
+    said += apogee::httpserver::admin_list_pairings(registry).body;
+    said += apogee::httpserver::admin_list_devices(registry).body;
+    apogee::httpserver::HttpRequest rename;
+    rename.method = "POST";
+    rename.body = R"({"name":"desk","new_name":"study"})";
+    said += apogee::httpserver::admin_rename_device(registry, rename).body;
+    run({"devices", "rename", "study", "office", "--output-format", "json"}, 0);
+    const std::string id = registry.pairings().at(0).id;
+    run({"devices", "pending", "cancel", id}, 0);
+    said += apogee::httpserver::admin_cancel_pairing(registry, id).body;
+    run({"devices", "pending", "cancel", "--all", "--output-format", "json"}, 0);
+
+    const std::string stored = every_byte(home.home());
+    REQUIRE(stored.find("pairing cancelled") != std::string::npos);
+    REQUIRE(stored.find("renamed") != std::string::npos);
+    for (const std::string& planted : {code, secret}) {
+        INFO(planted);
+        CHECK(said.find(planted) == std::string::npos);
+        CHECK(stored.find(planted) == std::string::npos);
+    }
+    CHECK(said.find(apogee::secrets::pairing_verifier(code)) == std::string::npos);
 }

@@ -35,7 +35,7 @@ constexpr std::string_view kAdminPrefix = "/v1/admin";
 /// `documentation/reference/cli/http-api.md`, and each documented route to be
 /// here -- so the reference a client author trusts cannot drift from the
 /// routes that exist. Admin rows are only reachable through the gate.
-constexpr std::array<Route, 108> kRoutes{{
+constexpr std::array<Route, 113> kRoutes{{
     {"POST", "/v1/chat/completions", false,
      +[](Handler& h, AdminHandler*, const HttpRequest& r, const std::string&) {
          return h.chat_completions(r);
@@ -498,6 +498,29 @@ constexpr std::array<Route, 108> kRoutes{{
     {"POST", "/v1/admin/apps/revoke", true,
      +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
          return a->revoke_app(r);
+     }},
+    // What a local admin screen reads (62h): renames with both names in the
+    // body, and the pending pairings as their own collection, so a device
+    // named `pending` cannot collide with a route. Nothing here mints a code.
+    {"POST", "/v1/admin/devices/rename", true,
+     +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
+         return a->rename_device(r);
+     }},
+    {"POST", "/v1/admin/apps/rename", true,
+     +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
+         return a->rename_app(r);
+     }},
+    {"GET", "/v1/admin/pairings", true,
+     +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
+         return a->list_pairings(r);
+     }},
+    {"DELETE", "/v1/admin/pairings", true,
+     +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
+         return a->cancel_pairings(r);
+     }},
+    {"DELETE", "/v1/admin/pairings/{id}", true,
+     +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string& id) {
+         return a->cancel_pairing(r, id);
      }},
 }};
 

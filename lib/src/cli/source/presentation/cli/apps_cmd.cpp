@@ -19,6 +19,7 @@
 #include "httpserver/admin_devices.h"
 #include "httpserver/device_auth.h"
 #include "machine/json_reporter.h"
+#include "operations/read_views.h"
 #include "platform/network.h"
 #include "platform/platform.h"
 #include "tasks/recipe.h"
@@ -207,20 +208,12 @@ std::string render_app_list(const std::vector<secrets::DeviceView>& apps,
     return out.str();
 }
 
-nlohmann::json apps_document(const std::vector<secrets::DeviceView>& apps) {
-    nlohmann::json data = nlohmann::json::array();
-    for (const secrets::DeviceView& app : apps) {
-        data.push_back(httpserver::app_json(app));
-    }
-    return {{"object", "list"}, {"data", data}};
-}
-
 std::string_view AppsCommand::name() const noexcept {
     return "apps";
 }
 
 std::string_view AppsCommand::summary() const noexcept {
-    return "Pair, list, scope and revoke the apps the server admits";
+    return "Pair, list, scope, rename and revoke the apps the server admits";
 }
 
 void AppsCommand::bind(CLI::App& root, const RootContext& context) {
@@ -244,6 +237,7 @@ void AppsCommand::bind(CLI::App& root, const RootContext& context) {
     };
 
     auto pair_flags = std::make_shared<PairFlags>();
+    auto pair_format = std::make_shared<ReadFormat>(ReadFormat::Text);
     CLI::App* pair = cmd->add_subcommand(
         "pair",
         "Begin pairing an app: say its scope in plain words, then a one-time code (or, with "
@@ -262,13 +256,17 @@ void AppsCommand::bind(CLI::App& root, const RootContext& context) {
         ->type_name("HOST");
     pair->add_option("--port", pair_flags->port,
                      "The port serve listens on (default 8080, serve's own)");
-    pair->add_flag("--no-qr", pair_flags->no_qr, "Print the code and the address lines only");
+    pair->add_flag("--no-qr", pair_flags->no_qr,
+                   "Print the code and the address lines only; no QR secret is minted");
     pair->add_flag("--json", pair_flags->json,
-                   "Print the offer (or, with --print-token, the app and its token) as JSON");
+                   "Print the offer (or, with --print-token, the app and its token) as JSON (as "
+                   "--output-format json)");
+    add_read_format(pair, pair_format);
     pair->add_flag("--print-token", pair_flags->print_token,
                    "Pair an app on the server itself: store it and print its token once, with "
                    "no code");
-    pair->callback([&context, pair_flags]() {
+    pair->callback([&context, pair_flags, pair_format]() {
+        const bool json = pair_flags->json || *pair_format == ReadFormat::Json;
         const std::filesystem::path config_path = config_path_for(context);
         const harness::Config config = load_or_fail(config_path);
         secrets::DeviceRegistry registry{secrets::devices_path(config_path)};
@@ -289,7 +287,7 @@ void AppsCommand::bind(CLI::App& root, const RootContext& context) {
             } catch (const std::runtime_error& e) {
                 fail(e.what());
             }
-            if (pair_flags->json) {
+            if (json) {
                 nlohmann::json document = httpserver::app_json(app);
                 document["object"] = "app.pairing";
                 document["scope_words"] = words;
@@ -320,23 +318,25 @@ void AppsCommand::bind(CLI::App& root, const RootContext& context) {
                                 tls::tls_dir(config_path).string() +
                                 " -- serve presents it, and apps and devices pin it");
         }
+        // A QR secret only for a QR that will be drawn (62h), as devices'.
+        const bool draw_qr =
+            !json && !pair_flags->no_qr && platform::is_terminal(platform::StandardStream::Out);
         PairingOffer offer;
         offer.code = new_pairing_code();
-        offer.secret = new_pairing_secret();
+        offer.secret = (draw_qr || (json && !pair_flags->no_qr)) ? new_pairing_secret() : "";
         offer.addresses =
             pair_flags->addresses.empty() ? platform::local_addresses() : pair_flags->addresses;
         offer.port = pair_flags->port;
         offer.pin = identity->pin;
         offer.name = app_name;
         try {
-            registry.begin_app_pairing(offer.code, offer.secret, app_name, device, scope);
+            offer.pending =
+                registry.begin_app_pairing(offer.code, offer.secret, app_name, device, scope);
         } catch (const std::runtime_error& e) {
             fail(e.what());
         }
-        if (const std::optional<secrets::PendingView> pending = registry.pending()) {
-            offer.expires_at = pending->expires_at;
-        }
-        if (pair_flags->json) {
+        offer.expires_at = offer.pending->expires_at;
+        if (json) {
             nlohmann::json document = pairing_document(offer);
             document["object"] = "app.pairing_offer";
             document["kind"] = std::string{secrets::kAppKind};
@@ -346,18 +346,19 @@ void AppsCommand::bind(CLI::App& root, const RootContext& context) {
             write_document(std::cout, document);
             return;
         }
-        const bool draw_qr =
-            !pair_flags->no_qr && platform::is_terminal(platform::StandardStream::Out);
         // The scope first, in plain words: what the person approves.
         std::cout << words << "\n\n" << render_pairing(offer, draw_qr);
     });
 
     // --- list --------------------------------------------------------------
     auto list_json = std::make_shared<bool>(false);
+    auto list_format = std::make_shared<ReadFormat>(ReadFormat::Text);
     CLI::App* list = cmd->add_subcommand(
         "list", "Show the paired apps: name, device, scope, what each asks for");
-    list->add_flag("--json", *list_json, "Print the list as JSON, as GET /v1/admin/apps does");
-    list->callback([&context, list_json]() {
+    list->add_flag("--json", *list_json,
+                   "Print the list as JSON, as GET /v1/admin/apps does (as --output-format json)");
+    add_read_format(list, list_format);
+    list->callback([&context, list_json, list_format]() {
         const std::filesystem::path config_path = config_path_for(context);
         const secrets::DeviceRegistry registry{secrets::devices_path(config_path)};
         std::vector<secrets::DeviceView> apps;
@@ -369,8 +370,10 @@ void AppsCommand::bind(CLI::App& root, const RootContext& context) {
         if (const std::string warning = registry.warning(); !warning.empty()) {
             say_note(kVerb, warning);
         }
-        if (*list_json) {
-            write_document(std::cout, apps_document(apps));
+        if (*list_json || *list_format == ReadFormat::Json) {
+            // The route's very body (62h): requested and asks_for, and the
+            // app-kind pending rows beside `data`.
+            write_document(std::cout, operations::apps_document(registry));
             return;
         }
         harness::Config config;
@@ -392,6 +395,7 @@ void AppsCommand::bind(CLI::App& root, const RootContext& context) {
     };
 
     auto scope_flags = std::make_shared<ScopeFlags>();
+    auto scope_format = std::make_shared<ReadFormat>(ReadFormat::Text);
     CLI::App* scope_cmd = cmd->add_subcommand(
         "scope", "Show an app's scope, or widen or narrow it: applied at its next request");
     scope_cmd->add_option("name", scope_flags->name, "The app's name, as list shows it")
@@ -404,8 +408,10 @@ void AppsCommand::bind(CLI::App& root, const RootContext& context) {
     scope_cmd->add_flag("--grant-requested", scope_flags->grant_requested,
                         "Grant what the app asked for at its pairing");
     scope_cmd->add_flag("--json", scope_flags->json,
-                        "Print the app's view as JSON, as POST /v1/admin/apps/scope answers");
-    scope_cmd->callback([&context, scope_flags]() {
+                        "Print the app's view as JSON, as POST /v1/admin/apps/scope answers (as "
+                        "--output-format json)");
+    add_read_format(scope_cmd, scope_format);
+    scope_cmd->callback([&context, scope_flags, scope_format]() {
         const std::filesystem::path config_path = config_path_for(context);
         const harness::Config config = load_or_fail(config_path);
         secrets::DeviceRegistry registry{secrets::devices_path(config_path)};
@@ -441,7 +447,7 @@ void AppsCommand::bind(CLI::App& root, const RootContext& context) {
             }
             app = result.app;
         }
-        if (scope_flags->json) {
+        if (scope_flags->json || *scope_format == ReadFormat::Json) {
             write_document(std::cout, httpserver::app_json(*app));
             return;
         }
@@ -451,6 +457,42 @@ void AppsCommand::bind(CLI::App& root, const RootContext& context) {
         if (app->requested.has_value()) {
             std::cout << "asks for: " << scope_items(*app->requested) << "\n";
         }
+    });
+
+    // --- rename (62h) --------------------------------------------------------
+    struct RenameFlags {
+        std::string from;
+        std::string to;
+    };
+
+    auto rename_flags = std::make_shared<RenameFlags>();
+    auto rename_format = std::make_shared<ReadFormat>(ReadFormat::Text);
+    CLI::App* rename = cmd->add_subcommand(
+        "rename", "Rename a paired app: from its next request, its token and scope unchanged");
+    rename->add_option("name", rename_flags->from, "The app's name, as list shows it")
+        ->type_name(kAppValue)
+        ->required();
+    rename->add_option("new_name", rename_flags->to, "Its new name: unique, ignoring case")
+        ->required();
+    add_read_format(rename, rename_format);
+    rename->callback([&context, rename_flags, rename_format]() {
+        secrets::DeviceRegistry registry{secrets::devices_path(config_path_for(context))};
+        const httpserver::RegistryAct act = httpserver::rename_row(
+            registry, rename_flags->from, rename_flags->to, secrets::kAppKind);
+        if (act.status != 200) {
+            fail(act.error);
+        }
+        if (*rename_format == ReadFormat::Json) {
+            write_document(std::cout, act.body);
+            return;
+        }
+        const std::string from = act.body["renamed_from"].get<std::string>();
+        if (!act.body["changed"].get<bool>()) {
+            std::cout << from << " is already named so\n";
+            return;
+        }
+        std::cout << "renamed " << from << " to " << act.body["name"].get<std::string>()
+                  << " -- from its next request; its token and scope are unchanged\n";
     });
 
     // --- revoke ------------------------------------------------------------

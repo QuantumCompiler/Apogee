@@ -385,3 +385,64 @@ TEST_CASE("under an app's grant the task verbs reach only its own tasks",
     CHECK(out.find(persons.task_id) != std::string::npos);
     CHECK(out.find(mine.task_id) != std::string::npos);
 }
+
+TEST_CASE("a task is its app's by id, and a renamed app still reaches what it started by name",
+          "[commands][task][served][62h]") {
+    Server server{kSlow};
+    // An app with an id writes its id; one from before ids (no id) its name.
+    std::optional<apogee::httpserver::ScopeGrant> with_id = app_grant("portfolio", {"goal"});
+    with_id->id = "a1b2c3d4";
+    const ServedTaskStart by_id = server.tasks->start(
+        ServedTaskRequest{.argv = {"task", "run", "Find the answer", "--require", "42"},
+                          .cwd = server.folder(),
+                          .device = "portfolio",
+                          .grant = with_id});
+    REQUIRE_FALSE(by_id.task_id.empty());
+    server.wait_idle();
+    CHECK(server.task(by_id.task_id).policy.started_by == "app:a1b2c3d4");
+    const ServedTaskStart by_name = server.tasks->start(
+        ServedTaskRequest{.argv = {"task", "run", "Find the answer", "--require", "42"},
+                          .cwd = server.folder(),
+                          .device = "portfolio",
+                          .grant = app_grant("portfolio", {"goal"})});
+    REQUIRE_FALSE(by_name.task_id.empty());
+    server.wait_idle();
+    CHECK(server.task(by_name.task_id).policy.started_by == "app:portfolio");
+
+    // Renamed: the same id, the old name kept as a former one. Both tasks are
+    // still its own, through its scope file as through the server.
+    apogee::httpserver::ScopeGrant renamed = *with_id;
+    renamed.app = "job-hunter";
+    renamed.aliases = {"portfolio"};
+    std::string error;
+    const std::unique_ptr<apogee::httpserver::ScopeFile> file =
+        apogee::httpserver::ScopeFile::write(renamed, server.home.home(), error);
+    REQUIRE(file != nullptr);
+    const std::optional<apogee::httpserver::ScopeGrant> read =
+        apogee::httpserver::read_scope_file(file->path(), error);
+    REQUIRE(read.has_value());
+    CHECK(read->id == "a1b2c3d4");
+    CHECK(read->aliases == std::vector<std::string>{"portfolio"});
+    std::string out;
+    std::string err;
+    REQUIRE(server.home.run(
+                {"--scope-file", file->path().string(), "task", "list", "--output-format", "json"},
+                &out, &err) == 0);
+    CHECK(out.find(by_id.task_id) != std::string::npos);
+    CHECK(out.find(by_name.task_id) != std::string::npos);
+    const ServedTaskStart resumed = server.tasks->start(ServedTaskRequest{
+        .argv = {"task", "resume", by_name.task_id}, .device = "job-hunter", .grant = renamed});
+    CHECK(resumed.stderr_tail.find("no task") == std::string::npos);
+    server.wait_idle();
+    // Another app, never named so, reaches neither.
+    out.clear();
+    const std::unique_ptr<apogee::httpserver::ScopeFile> stranger =
+        apogee::httpserver::ScopeFile::write(*app_grant("notes", {"goal"}), server.home.home(),
+                                             error);
+    REQUIRE(stranger != nullptr);
+    REQUIRE(server.home.run({"--scope-file", stranger->path().string(), "task", "list",
+                             "--output-format", "json"},
+                            &out, &err) == 0);
+    CHECK(out.find(by_id.task_id) == std::string::npos);
+    CHECK(out.find(by_name.task_id) == std::string::npos);
+}

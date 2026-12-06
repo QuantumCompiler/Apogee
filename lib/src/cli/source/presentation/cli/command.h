@@ -115,6 +115,9 @@ inline constexpr const char* kDeviceValue = "DEVICE";
 inline constexpr const char* kPairedDeviceValue = "PAIRED_DEVICE";
 /// A paired app, by name (59f) -- what `apps scope` and `apps revoke` take.
 inline constexpr const char* kAppValue = "APP";
+/// A pending pairing still waiting for its code, by id (62h) -- what
+/// `devices pending cancel` takes.
+inline constexpr const char* kPendingPairingValue = "PENDING_PAIRING";
 /// One part of an app's scope, `KIND:NAME` (59f) -- what `apps pair
 /// --allow` and `apps scope --allow|--deny` take.
 inline constexpr const char* kScopeItemValue = "SCOPE_ITEM";
@@ -225,7 +228,7 @@ inline constexpr const char* kProviderValue = "PROVIDER";
 
 /// Every name kind above, for the protocol to recognise and a test to hold
 /// each to a source.
-inline constexpr std::array<std::string_view, 63> kNameValues{kCollectionValue,
+inline constexpr std::array<std::string_view, 64> kNameValues{kCollectionValue,
                                                               kCollectionListValue,
                                                               kGraphValue,
                                                               kNamedGraphValue,
@@ -287,6 +290,7 @@ inline constexpr std::array<std::string_view, 63> kNameValues{kCollectionValue,
                                                               kDeviceValue,
                                                               kPairedDeviceValue,
                                                               kAppValue,
+                                                              kPendingPairingValue,
                                                               kScopeItemValue};
 
 /// `{a,b}`: a set of words, as a type name spells it.

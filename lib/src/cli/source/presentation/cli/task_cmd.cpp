@@ -498,20 +498,21 @@ void print_status(std::ostream& out, const tasks::Task& task, const tasks::TaskV
 
 /// The task a command names, or the running one, or the newest one; the
 /// reason there is none thrown in the command's words (37e).
-/// Whether `task` is one `starter` may reach (59f): every task for the
-/// person (empty), else those it started.
-[[nodiscard]] bool reachable(const tasks::Task& task, std::string_view starter) {
-    return starter.empty() || task.policy.started_by == starter;
+/// Whether `task` is one `grant` may reach (59f): every task for the person
+/// (none), else those its app started -- by its id, or (62h) by its name or a
+/// former one, as a task recorded before ids or before a rename was.
+[[nodiscard]] bool reachable(const tasks::Task& task, const httpserver::ScopeGrant* grant) {
+    return grant == nullptr ||
+           secrets::owns_record(task.policy.started_by, httpserver::grant_row(*grant));
 }
 
 /// The task `id` names -- or, unnamed, the running one or the newest -- among
-/// those `starter` may reach (59f; unset, this process's own: the app its
+/// those `grant` may reach (59f; by default, this process's own: the app its
 /// `--scope-file` names, else the person). Another's is said as a task that
 /// is not there.
 [[nodiscard]] tasks::Task find_task(const fs::path& root, const std::string& id,
                                     bool prefer_running,
-                                    const std::optional<std::string>& starter = std::nullopt) {
-    const std::string who = starter.value_or(task_starter());
+                                    const httpserver::ScopeGrant* who = app_grant()) {
     std::string chosen = id;
     if (chosen.empty() && prefer_running) {
         chosen = tasks::running_task(root).value_or(std::string{});
@@ -771,7 +772,9 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
         }
         policy = policy_from_flags(flags);
         // Who started it (59f): an app's own, which it alone reaches.
-        policy.started_by = what.grant.has_value() ? "app:" + what.grant->app : task_starter();
+        policy.started_by = what.grant.has_value()
+                                ? secrets::record_owner(httpserver::grant_row(*what.grant))
+                                : task_starter();
         task_id = tasks::new_task_id(root, minted);
     }
     // The agent whose policy the task runs under, read as the config has it
@@ -1720,8 +1723,7 @@ void TaskCommand::bind(CLI::App& root, const RootContext& context) {
             std::cerr << "[task] skipped: " << problem << "\n";
         }
         // Under an app's grant (59f), the tasks it started alone.
-        std::erase_if(all,
-                      [](const tasks::Task& task) { return !reachable(task, task_starter()); });
+        std::erase_if(all, [](const tasks::Task& task) { return !reachable(task, app_grant()); });
         // One listing, for a person or as the document a host reads -- the
         // body `GET /v1/admin/tasks` serves.
         const tasks::TaskListView listed =
@@ -1867,9 +1869,7 @@ int run_task_events(const RootContext& context, const MachineBudgetSource& machi
         if (request.resuming || !request.resume.empty()) {
             // An app resumes the tasks it started alone (59f).
             what.existing = find_task(harness::tasks_dir(), request.resume, false,
-                                      request.grant.has_value()
-                                          ? std::optional<std::string>{"app:" + request.grant->app}
-                                          : std::nullopt);
+                                      request.grant.has_value() ? &*request.grant : app_grant());
             if (what.folder.empty() && request.server != nullptr) {
                 // A served resume works where the task was started.
                 what.folder = what.existing->working_directory;

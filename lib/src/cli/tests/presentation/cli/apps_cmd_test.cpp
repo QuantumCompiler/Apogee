@@ -295,3 +295,78 @@ TEST_CASE("standalone verbs read no registry: absent, unreadable, or full of app
     std::getline(in, kept);
     CHECK(kept == "{not json");
 }
+
+TEST_CASE("apps pair --output-format json carries its pending row; apps list says what it asks for",
+          "[cli][apps][62h]") {
+    const apogee::testing::CliHome home{std::string{kConfig}};
+    std::string out;
+    std::string err;
+    REQUIRE(home.run({"apps", "pair", "--name", "portfolio", "--on", "this machine",
+                      "--output-format", "json"},
+                     &out, &err) == 0);
+    const nlohmann::json offer = nlohmann::json::parse(out);
+    CHECK(offer["object"] == "app.pairing_offer");
+    CHECK(offer["pending"]["kind"] == "app");
+    CHECK(offer["pending"]["on"] == "this machine");
+    CHECK(offer["pending"]["state"] == "waiting");
+    CHECK(offer["expires"].is_string());
+    REQUIRE(offer["qr_payload"].is_string());
+    CHECK(nlohmann::json::parse(offer["qr_payload"].get<std::string>())["apogee_pair"] == 1);
+    out.clear();
+    REQUIRE(home.run({"apps", "list", "--output-format", "json"}, &out, &err) == 0);
+    CHECK(nlohmann::json::parse(out)["pending"].size() == 1);
+
+    // The exchange carries a requested scope wider than the approved one.
+    const std::string code = offer["code"].get<std::string>();
+    const std::string pin = offer["pin"].get<std::string>();
+    apogee::secrets::DeviceRegistry registry{apogee::secrets::devices_path(home.config_path())};
+    apogee::secrets::AppScope asked;
+    asked.backends = {"mock", "other"};
+    asked.tools = {"read"};
+    REQUIRE(registry
+                .redeem(
+                    [&](std::string_view verifier) {
+                        return apogee::tls::hmac_sha256_hex(verifier, pin) ==
+                               apogee::httpserver::pairing_proof(code, pin);
+                    },
+                    apogee::secrets::RedeemOffer{.requested = asked},
+                    [](bool) { return std::string{"apa_portfolio_62h"}; })
+                .paired);
+    out.clear();
+    REQUIRE(home.run({"apps", "list", "--output-format", "json"}, &out, &err) == 0);
+    const nlohmann::json listed = nlohmann::json::parse(out);
+    REQUIRE(listed["data"].size() == 1);
+    const nlohmann::json& app = listed["data"][0];
+    CHECK(app["scope"]["backends"] == nlohmann::json::array({"mock"}));
+    CHECK(app["requested"]["backends"] == nlohmann::json::array({"mock", "other"}));
+    CHECK(app["asks_for"]["backends"] == nlohmann::json::array({"other"}));
+    CHECK(app["asks_for"]["tools"] == nlohmann::json::array({"read"}));
+    CHECK(listed["pending"][0]["state"] == "redeemed");
+    CHECK(listed["pending"][0]["paired_as"] == "portfolio");
+    std::string legacy;
+    REQUIRE(home.run({"apps", "list", "--json"}, &legacy, &err) == 0);
+    CHECK(legacy == out);
+    out.clear();
+    REQUIRE(home.run({"apps", "scope", "portfolio", "--output-format", "json"}, &out, &err) == 0);
+    CHECK(nlohmann::json::parse(out)["asks_for"]["backends"] == nlohmann::json::array({"other"}));
+}
+
+TEST_CASE("apps rename keeps the token, refuses a held name and this machine", "[cli][apps][62h]") {
+    const apogee::testing::CliHome home{std::string{kConfig}};
+    std::string out;
+    std::string err;
+    REQUIRE(home.run({"apps", "pair", "--name", "portfolio", "--print-token"}, &out, &err) == 0);
+    const std::string token = out.substr(0, out.find('\n'));
+    REQUIRE(home.run({"apps", "pair", "--name", "notes", "--print-token"}, &out, &err) == 0);
+    err.clear();
+    CHECK(home.run({"apps", "rename", "portfolio", "NOTES"}, &out, &err) != 0);
+    CHECK(has(err, "held by 'notes'"));
+    CHECK(home.run({"apps", "rename", "portfolio", "this machine"}, &out, &err) != 0);
+    out.clear();
+    REQUIRE(home.run({"apps", "rename", "portfolio", "job-hunter"}, &out, &err) == 0);
+    CHECK(has(out, "renamed portfolio to job-hunter"));
+    apogee::secrets::DeviceRegistry registry{apogee::secrets::devices_path(home.config_path())};
+    CHECK(registry.authenticate(token)->name == "job-hunter");
+    // The old name is the row's still: another app cannot take it.
+    CHECK(home.run({"apps", "rename", "notes", "portfolio"}, &out, &err) != 0);
+}

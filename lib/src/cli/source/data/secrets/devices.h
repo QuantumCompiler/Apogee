@@ -79,6 +79,14 @@ struct DeviceView {
     bool admin = false;
     /// RFC 3339 UTC, when the mark was made; empty when unmarked.
     std::string admin_since{};
+    /// The row's stable id (62h): 8 hex characters, minted at the first locked
+    /// write that sees the row, kept through a rename. Empty for a row a 59a
+    /// or 59f registry holds until then. Records that refer to a row (a served
+    /// session's owner, a task's `started_by`) use it.
+    std::string id{};
+    /// The row's former names, oldest first (62h): a record written by name
+    /// before ids still resolves through one, and no other row may take one.
+    std::vector<std::string> aliases{};
 
     /// Whether the row is a paired app (59f).
     [[nodiscard]] bool is_app() const noexcept {
@@ -86,15 +94,84 @@ struct DeviceView {
     }
 };
 
-/// The pairing waiting to be traded, as `devices pair` may say it. No code,
-/// secret or hash.
+/// A pending pairing's states (62h): `waiting` for its code, or how it
+/// ended -- `redeemed`, `cancelled`, `expired` or `burned` (its last attempt
+/// failed). An ended row is kept until its original expiry, so a screen that
+/// opened on it sees how it ended, then pruned at the next locked write.
+inline constexpr std::string_view kPairingWaiting = "waiting";
+inline constexpr std::string_view kPairingRedeemed = "redeemed";
+inline constexpr std::string_view kPairingCancelled = "cancelled";
+inline constexpr std::string_view kPairingExpired = "expired";
+inline constexpr std::string_view kPairingBurned = "burned";
+
+/// A pending pairing, as a listing may say it (59a; its id, times, state and
+/// outcome since 62h). **No code, secret or hash**: the code and the QR
+/// secret reach only the stdout of the `pair` that minted them, and this
+/// view has no field for either, or for their hashes.
 struct PendingView {
+    /// 8 random hex characters, not derived from the code (62h).
+    std::string id{};
     /// The name the operator gave, or empty for the device's own.
     std::string name{};
+    /// RFC 3339 UTC.
+    std::string created_at{};
     std::string expires_at{};
     int attempts_left = 0;
     /// `device`, or `app` for an app's pairing (59f).
     std::string kind{};
+    /// An app's pairing: the device it will run on; empty for a device's.
+    std::string device{};
+    /// An app's pairing: the scope approved; absent for a device's.
+    std::optional<AppScope> scope{};
+    /// One of the states above, as of the read: a waiting row past its
+    /// expiry reads `expired`.
+    std::string state{};
+    /// The row's name once `redeemed`, else empty.
+    std::string paired_as{};
+};
+
+/// What a cancel came to (62h).
+enum class CancelOutcome {
+    Cancelled,
+    /// No pending row has the id.
+    NotFound,
+    /// The row was redeemed: what it paired is revoked, never cancelled.
+    Redeemed,
+    /// The row had already ended (cancelled, expired, burned).
+    Ended,
+};
+
+struct CancelResult {
+    CancelOutcome outcome = CancelOutcome::NotFound;
+    /// The row as it now stands (its view; nothing on NotFound).
+    PendingView pairing{};
+};
+
+/// What a rename came to (62h).
+enum class RenameOutcome {
+    Renamed,
+    /// The new name is the row's own, exactly: nothing written.
+    Unchanged,
+    /// No row of any kind is named so.
+    NotFound,
+    /// The row named is of the other kind (a device for `apps rename`).
+    WrongKind,
+    /// The new name is empty once mended, or `this machine`.
+    Invalid,
+    /// Another row holds the name, or held it (`holder`).
+    Taken,
+};
+
+struct RenameResult {
+    RenameOutcome outcome = RenameOutcome::NotFound;
+    /// The row as it now stands (or as found, on a refusal of it).
+    DeviceView row{};
+    /// Its name before.
+    std::string from{};
+    /// The row that holds the name asked for, on `Taken`.
+    std::string holder{};
+    /// A device's apps that now name it (renamed with it, in the same write).
+    std::vector<std::string> apps{};
 };
 
 /// What one exchange attempt came to.
@@ -167,6 +244,8 @@ using Clock = std::function<std::chrono::system_clock::time_point()>;
 /// never a code, a secret, a token or a hash.
 struct RegistryChange {
     std::string act{};
+    /// The row's or the pending pairing's id, when the act has one (62h).
+    std::string id{};
     /// `device` or `app`.
     std::string kind{};
     std::vector<std::string> names{};
@@ -184,6 +263,17 @@ using RegistryObserver = std::function<void(const RegistryChange&)>;
 /// replaced.
 RegistryObserver set_registry_observer(RegistryObserver observer);
 
+/// How a record refers to `row` (62h): `app:<id>` or `device:<id>`, or the
+/// name in the id's place for a row not yet given one. A served session's
+/// owner and a task's `started_by` are written so.
+[[nodiscard]] std::string record_owner(const DeviceView& row);
+
+/// Whether the record `owner` (`app:...` or `device:...`) is `row`'s: its
+/// kind's prefix, then its id, its name or a former one (case ignored) --
+/// so a record written by name before ids, or before a rename, still
+/// resolves, and a rename never orphans a session or a task.
+[[nodiscard]] bool owns_record(std::string_view owner, const DeviceView& row);
+
 class DeviceRegistry {
 public:
     /// `clock` stands in for the system clock in tests.
@@ -195,13 +285,37 @@ public:
     /// The pairing waiting, unexpired, or nullopt.
     [[nodiscard]] std::optional<PendingView> pending() const;
 
+    /// Every pending row kept (62h): the one waiting and those ended within
+    /// their lifetime, in minting order. A read: no file is made.
+    [[nodiscard]] std::vector<PendingView> pairings() const;
+
+    /// Withdraws the waiting pairing `id` (62h): `cancelled`, both hashes
+    /// dropped in the same locked write, so the exchange then refuses its
+    /// code exactly as it refuses one never minted. Throws as `begin_pairing`
+    /// does.
+    CancelResult cancel_pending(std::string_view id);
+
+    /// Withdraws every waiting pairing; returns them, as they now stand.
+    std::vector<PendingView> cancel_all_pending();
+
+    /// Renames the row `from` (case ignored) of `kind` (`device` or `app`) to
+    /// `to`, mended and bounded as a name at pairing is (62h): unique ignoring
+    /// case across every row's name and former names, never `this machine`.
+    /// A device's apps, and a waiting app pairing on it, name it anew in the
+    /// same locked write. The token, the id and the mark are unchanged; the
+    /// old name is kept as a former one. Throws as `begin_pairing` does.
+    RenameResult rename(std::string_view from, std::string_view to, std::string_view kind);
+
     /// Begins a pairing that `code` (typed) or `secret` (the QR's) can
     /// complete, replacing any pairing still waiting: one code is live at a
-    /// time. `name` is the operator's name for the device, or empty to take
-    /// the device's own. Throws std::runtime_error when the file cannot be
-    /// read (a corrupt registry is never overwritten), locked or written, or
-    /// when `name` is already a paired device's.
-    void begin_pairing(std::string_view code, std::string_view secret, std::string_view name);
+    /// time (a pairing still waiting is `cancelled`, 62h). `name` is the
+    /// operator's name for the device, or empty to take the device's own. An
+    /// empty `secret` mints no QR secret (62h: `--no-qr`), and only the code
+    /// completes it. Returns the pending row's view. Throws std::runtime_error
+    /// when the file cannot be read (a corrupt registry is never overwritten),
+    /// locked or written, or when `name` is already a paired device's.
+    PendingView begin_pairing(std::string_view code, std::string_view secret,
+                              std::string_view name);
 
     /// The exchange: when `proves` accepts the waiting pairing's code or
     /// secret, the pairing is used up and a device is stored under `token`'s
@@ -223,8 +337,9 @@ public:
     /// Begins an app's pairing (59f): as `begin_pairing`, the row it mints
     /// of kind `app`, named `name` (required, unique across the registry
     /// ignoring case), on `device`, with `scope`.
-    void begin_app_pairing(std::string_view code, std::string_view secret, std::string_view name,
-                           std::string_view device, const AppScope& scope);
+    PendingView begin_app_pairing(std::string_view code, std::string_view secret,
+                                  std::string_view name, std::string_view device,
+                                  const AppScope& scope);
 
     /// Stores an app under `token`'s hash directly (`apps pair
     /// --print-token`). Throws std::runtime_error when `name` is empty or

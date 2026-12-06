@@ -1189,7 +1189,7 @@ void MachineSessions::serve(MachineLink& link) {
             if (const std::optional<secrets::DeviceView> caller = link.credential();
                 caller.has_value() && caller->is_app() &&
                 (!options_.task_starter ||
-                 options_.task_starter(task->get<std::string>()) != "app:" + caller->name)) {
+                 !secrets::owns_record(options_.task_starter(task->get<std::string>()), *caller))) {
                 (void)link.send(refused_line("net_attach: no task of app '" + caller->name +
                                                  "' named '" + task->get<std::string>() + "'",
                                              line_id));

@@ -453,3 +453,62 @@ TEST_CASE("one app's paused session is another app's 404", "[httpserver][app_sco
     CHECK(fixture.mux->dispatch(request("POST", "/v1/chat/completions", kAppA, answer_it)).status ==
           200);
 }
+
+TEST_CASE("a session stays its app's through a rename", "[httpserver][app_scope][62h]") {
+    Fixture fixture{{says("one"), says("two")}};
+    nlohmann::json body = chat("mock", "my resume text");
+    body["session_id"] = "new";
+    const HttpResponse minted =
+        fixture.mux->dispatch(request("POST", "/v1/chat/completions", kAppA, body));
+    REQUIRE(minted.status == 200);
+    const std::string id = parsed(minted)["session_id"].get<std::string>();
+    REQUIRE(fixture.registry.rename("portfolio", "job-hunter", "app").outcome ==
+            apogee::secrets::RenameOutcome::Renamed);
+    // The token still works, and the session is still its own alone.
+    CHECK(fixture.mux->dispatch(request("GET", "/v1/sessions/" + id, kAppA)).status == 200);
+    CHECK(fixture.mux->dispatch(request("GET", "/v1/sessions/" + id, kAppB)).status == 404);
+    // A new app given the old name is not the old app: the name is held.
+    CHECK(fixture.registry.rename("notes", "portfolio", "app").outcome ==
+          apogee::secrets::RenameOutcome::Taken);
+}
+
+TEST_CASE("the pairings and rename routes answer through the mux, and no route mints a code",
+          "[httpserver][admin][devices][62h]") {
+    Fixture fixture;
+    const auto minted = fixture.registry.begin_pairing("ABCDE-FGHJK", "SECRETSECRETSECRET", "");
+    const HttpResponse listed =
+        fixture.mux->dispatch(request("GET", "/v1/admin/pairings", kAdminToken));
+    REQUIRE(listed.status == 200);
+    CHECK(parsed(listed)["data"][0]["id"] == minted.id);
+    CHECK(listed.body.find("ABCDE") == std::string::npos);
+    // A device's token opens no admin route.
+    CHECK(fixture.mux->dispatch(request("GET", "/v1/admin/pairings", kPhone)).status == 401);
+    const HttpResponse renamed =
+        fixture.mux->dispatch(request("POST", "/v1/admin/apps/rename", kAdminToken,
+                                      {{"name", "notes"}, {"new_name", "journal"}}));
+    REQUIRE(renamed.status == 200);
+    CHECK(parsed(renamed)["name"] == "journal");
+    CHECK(fixture.mux
+              ->dispatch(request("POST", "/v1/admin/devices/rename", kAdminToken,
+                                 {{"name", "phone"}, {"new_name", "iPhone"}}))
+              .status == 200);
+    const HttpResponse cancelled =
+        fixture.mux->dispatch(request("DELETE", "/v1/admin/pairings/" + minted.id, kAdminToken));
+    REQUIRE(cancelled.status == 200);
+    CHECK(parsed(cancelled)["state"] == "cancelled");
+    CHECK(fixture.mux->dispatch(request("DELETE", "/v1/admin/pairings", kAdminToken)).status ==
+          200);
+    // Nothing mints a code over HTTP, under any path a client might try.
+    const auto before = fixture.registry.pairings().size();
+    for (const auto& [method, path] :
+         std::vector<std::pair<std::string, std::string>>{{"POST", "/v1/admin/pairings"},
+                                                          {"PUT", "/v1/admin/pairings"},
+                                                          {"POST", "/v1/admin/devices/pair"},
+                                                          {"POST", "/v1/admin/apps/pair"},
+                                                          {"POST", "/v1/admin/pairings/new"}}) {
+        INFO(method << " " << path);
+        const HttpResponse tried = fixture.mux->dispatch(request(method, path, kAdminToken));
+        CHECK((tried.status == 404 || tried.status == 405));
+    }
+    CHECK(fixture.registry.pairings().size() == before);
+}

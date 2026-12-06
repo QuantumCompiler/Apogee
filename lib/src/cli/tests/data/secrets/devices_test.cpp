@@ -545,3 +545,287 @@ TEST_CASE("the registry tells its observer a mark and an unmark by name",
     CHECK(heard.at(0).names == std::vector<std::string>{"dev"});
     CHECK(heard.at(1).act == "admin off");
 }
+
+// ---------------------------------------------------------------------------
+// What a local admin screen reads (62h): pending rows with ids and states,
+// cancel, rename, and a stable id for every row.
+// ---------------------------------------------------------------------------
+
+namespace {
+
+bool hex8(const std::string& id) {
+    return id.size() == 8 && id.find_first_not_of("0123456789abcdef") == std::string::npos;
+}
+
+}  // namespace
+
+TEST_CASE("a pending row has an id and a state, and its view carries no code, secret or hash",
+          "[secrets][devices][62h]") {
+    Fixture fixture;
+    const apogee::secrets::PendingView minted =
+        fixture.registry.begin_pairing(kCode, kSecret, "phone");
+    CHECK(hex8(minted.id));
+    CHECK(minted.state == "waiting");
+    CHECK(minted.name == "phone");
+    CHECK(minted.kind == "device");
+    CHECK(minted.paired_as.empty());
+    CHECK_FALSE(minted.created_at.empty());
+    CHECK_FALSE(minted.expires_at.empty());
+    CHECK(minted.attempts_left == apogee::secrets::kPairingAttempts);
+    const std::vector<apogee::secrets::PendingView> rows = fixture.registry.pairings();
+    REQUIRE(rows.size() == 1);
+    CHECK(rows[0].id == minted.id);
+    CHECK(rows[0].state == "waiting");
+    // The id is not the code's: neither the code nor its hash holds it.
+    CHECK(pairing_verifier(kCode).find(minted.id) == std::string::npos);
+    const std::string file = bytes(fixture.registry.path());
+    CHECK(file.find("ABCDE") == std::string::npos);
+    CHECK(file.find(kSecret) == std::string::npos);
+}
+
+TEST_CASE("a redeemed row stays, naming what it paired as, until its expiry has passed",
+          "[secrets][devices][62h]") {
+    Fixture fixture;
+    const auto minted = fixture.registry.begin_pairing(kCode, kSecret, "phone");
+    REQUIRE(fixture.registry.redeem(proves(kCode), "", "phone", kToken).paired);
+    CHECK_FALSE(fixture.registry.pending().has_value());
+    auto rows = fixture.registry.pairings();
+    REQUIRE(rows.size() == 1);
+    CHECK(rows[0].id == minted.id);
+    CHECK(rows[0].state == "redeemed");
+    CHECK(rows[0].paired_as == "phone");
+    // Its hashes are gone with its use.
+    const std::string file = bytes(fixture.registry.path());
+    CHECK(file.find(pairing_verifier(kCode)) == std::string::npos);
+    CHECK(file.find(pairing_verifier(kSecret)) == std::string::npos);
+
+    // Kept until its original expiry, then pruned at the next locked write.
+    fixture.at += apogee::secrets::kPairingLifetime + std::chrono::seconds{1};
+    CHECK(fixture.registry.pairings().size() == 1);
+    (void)fixture.registry.add("another", "", "apd_another");
+    CHECK(fixture.registry.pairings().empty());
+}
+
+TEST_CASE("a cancelled code drops both hashes and is refused as an unknown one",
+          "[secrets][devices][62h]") {
+    Fixture fixture;
+    const auto minted = fixture.registry.begin_pairing(kCode, kSecret, "phone");
+    const apogee::secrets::CancelResult cancelled = fixture.registry.cancel_pending(minted.id);
+    CHECK(cancelled.outcome == apogee::secrets::CancelOutcome::Cancelled);
+    CHECK(cancelled.pairing.state == "cancelled");
+    const std::string file = bytes(fixture.registry.path());
+    CHECK(file.find(pairing_verifier(kCode)) == std::string::npos);
+    CHECK(file.find(pairing_verifier(kSecret)) == std::string::npos);
+    if (apogee::harness::supports_private_modes()) {
+        CHECK(private_file(fixture.registry.path()));
+    }
+    CHECK_FALSE(fixture.registry.pending().has_value());
+    // The exchange refuses it exactly as it refuses a code it never minted.
+    const auto refused = fixture.registry.redeem(proves(kCode), "", "", kToken);
+    const auto unknown = fixture.registry.redeem(proves("ZZZZZ-ZZZZZ"), "", "", kToken);
+    CHECK_FALSE(refused.paired);
+    CHECK(refused.refusal == unknown.refusal);
+    CHECK(fixture.registry.list().empty());
+    // The row says how it ended; a second cancel says it already had.
+    CHECK(fixture.registry.pairings().at(0).state == "cancelled");
+    CHECK(fixture.registry.cancel_pending(minted.id).outcome ==
+          apogee::secrets::CancelOutcome::Ended);
+    CHECK(fixture.registry.cancel_pending("ffffffff").outcome ==
+          apogee::secrets::CancelOutcome::NotFound);
+}
+
+TEST_CASE("a redeemed row is not cancelled, and all waiting codes cancel at once",
+          "[secrets][devices][62h]") {
+    Fixture fixture;
+    const auto first = fixture.registry.begin_pairing(kCode, kSecret, "phone");
+    REQUIRE(fixture.registry.redeem(proves(kCode), "", "", kToken).paired);
+    const auto refused = fixture.registry.cancel_pending(first.id);
+    CHECK(refused.outcome == apogee::secrets::CancelOutcome::Redeemed);
+    CHECK(refused.pairing.paired_as == "phone");
+
+    const auto second = fixture.registry.begin_pairing("22222-22222", "SECOND", "tablet");
+    const std::vector<apogee::secrets::PendingView> all = fixture.registry.cancel_all_pending();
+    REQUIRE(all.size() == 1);
+    CHECK(all[0].id == second.id);
+    CHECK_FALSE(fixture.registry.pending().has_value());
+    CHECK(fixture.registry.cancel_all_pending().empty());
+}
+
+TEST_CASE("a new pairing cancels the one waiting, and a burned or expired row says so",
+          "[secrets][devices][62h]") {
+    Fixture fixture;
+    const auto first = fixture.registry.begin_pairing(kCode, kSecret, "");
+    const auto second = fixture.registry.begin_pairing("22222-22222", "SECOND", "");
+    CHECK(first.id != second.id);
+    auto rows = fixture.registry.pairings();
+    REQUIRE(rows.size() == 2);
+    CHECK(rows[0].state == "cancelled");
+    CHECK(rows[1].state == "waiting");
+    for (int i = 0; i < apogee::secrets::kPairingAttempts; ++i) {
+        (void)fixture.registry.redeem(proves("ZZZZZ-ZZZZZ"), "", "", kToken);
+    }
+    CHECK(fixture.registry.pairings().at(1).state == "burned");
+    CHECK(fixture.registry.pairings().at(1).attempts_left == 0);
+
+    const auto third = fixture.registry.begin_pairing("33333-33333", "THIRD", "");
+    fixture.at += apogee::secrets::kPairingLifetime + std::chrono::seconds{1};
+    // Past its expiry, unwritten, the row reads expired.
+    const auto late = fixture.registry.pairings();
+    REQUIRE_FALSE(late.empty());
+    CHECK(late.back().id == third.id);
+    CHECK(late.back().state == "expired");
+}
+
+TEST_CASE("a pairing with no QR secret is completed by its code alone", "[secrets][devices][62h]") {
+    Fixture fixture;
+    (void)fixture.registry.begin_pairing(kCode, "", "phone");
+    const nlohmann::json stored = nlohmann::json::parse(bytes(fixture.registry.path()));
+    CHECK(stored["pairings"][0]["secret_sha256"] == "");
+    // An empty proof completes nothing.
+    CHECK_FALSE(fixture.registry.redeem(proves(""), "", "", kToken).paired);
+    CHECK(fixture.registry.redeem(proves(kCode), "", "", kToken).paired);
+}
+
+TEST_CASE("a rename is unique ignoring case, refuses a name held, and keeps the token",
+          "[secrets][devices][62h]") {
+    Fixture fixture;
+    (void)fixture.registry.add("phone", "phone", kToken);
+    (void)fixture.registry.add("tablet", "tablet", "apd_tablet");
+    (void)fixture.registry.add_app("portfolio", "phone", mock_only(), kAppToken);
+    using apogee::secrets::RenameOutcome;
+
+    const auto taken = fixture.registry.rename("phone", "TABLET", "device");
+    CHECK(taken.outcome == RenameOutcome::Taken);
+    CHECK(taken.holder == "tablet");
+    CHECK(fixture.registry.rename("phone", "portfolio", "device").holder == "portfolio");
+    CHECK(fixture.registry.rename("phone", "This Machine", "device").outcome ==
+          RenameOutcome::Invalid);
+    CHECK(fixture.registry.rename("phone", " \t", "device").outcome == RenameOutcome::Invalid);
+    CHECK(fixture.registry.rename("nobody", "x", "device").outcome == RenameOutcome::NotFound);
+    CHECK(fixture.registry.rename("portfolio", "x", "device").outcome == RenameOutcome::WrongKind);
+    CHECK(fixture.registry.rename("phone", "x", "app").outcome == RenameOutcome::WrongKind);
+
+    const auto renamed = fixture.registry.rename("PHONE", "Taylor's iPhone", "device");
+    REQUIRE(renamed.outcome == RenameOutcome::Renamed);
+    CHECK(renamed.from == "phone");
+    CHECK(renamed.row.name == "Taylor's iPhone");
+    CHECK(renamed.apps == std::vector<std::string>{"portfolio"});
+    if (apogee::harness::supports_private_modes()) {
+        CHECK(private_file(fixture.registry.path()));
+    }
+    // The token still opens the row, under its new name; its apps name it.
+    DeviceRegistry server{devices_path(fixture.config)};
+    CHECK(server.authenticate(kToken)->name == "Taylor's iPhone");
+    CHECK(server.authenticate(kAppToken)->device == "Taylor's iPhone");
+    // A case-only rename is the row's own name, never a clash.
+    CHECK(fixture.registry.rename("taylor's iphone", "Taylor's IPHONE", "device").outcome ==
+          RenameOutcome::Renamed);
+    // The same name again changes nothing.
+    CHECK(fixture.registry.rename("Taylor's IPHONE", "Taylor's IPHONE", "device").outcome ==
+          RenameOutcome::Unchanged);
+    // A former name is held: no other row may take it, so its old records
+    // never pass to another.
+    const auto former = fixture.registry.rename("tablet", "phone", "device");
+    CHECK(former.outcome == RenameOutcome::Taken);
+    CHECK(former.holder == "Taylor's IPHONE");
+}
+
+TEST_CASE("a device's rename moves a waiting app pairing on it too", "[secrets][devices][62h]") {
+    Fixture fixture;
+    (void)fixture.registry.add("phone", "phone", kToken);
+    (void)fixture.registry.begin_app_pairing(kCode, kSecret, "portfolio", "phone", mock_only());
+    REQUIRE(fixture.registry.rename("phone", "iPhone", "device").outcome ==
+            apogee::secrets::RenameOutcome::Renamed);
+    CHECK(fixture.registry.pairings().at(0).device == "iPhone");
+    const auto result = fixture.registry.redeem(proves(kCode), apogee::secrets::RedeemOffer{},
+                                                [](bool) { return std::string{kAppToken}; });
+    REQUIRE(result.paired);
+    CHECK(result.device.device == "iPhone");
+}
+
+TEST_CASE("every row gains a stable id at the first write; a record by id or former name is its",
+          "[secrets][devices][62h]") {
+    Fixture fixture;
+    std::filesystem::create_directories(fixture.registry.path().parent_path());
+    const std::string older =
+        R"({"version":1,"devices":[{"name":"phone","kind":"phone","paired_at":"2026-11-29T00:00:00Z","last_seen":"2026-11-29T00:00:00Z","token_sha256":")" +
+        apogee::models::sha256_hex(kToken) +
+        R"("},{"name":"portfolio","kind":"app","paired_at":"2026-11-30T00:00:00Z","last_seen":"2026-11-30T00:00:00Z","token_sha256":")" +
+        apogee::models::sha256_hex(kAppToken) +
+        R"(","device":"phone","scope":{"backends":["mock"],"collections":[],"tools":[],"commands":[],"tasks":[]}}]})";
+    {
+        std::ofstream out{fixture.registry.path(), std::ios::binary};
+        out << older;
+    }
+    // Read, the 59a/59f file is what it was: no id yet, nothing written.
+    const auto before = fixture.registry.list();
+    REQUIRE(before.size() == 2);
+    CHECK(before[0].id.empty());
+    CHECK(bytes(fixture.registry.path()) == older);
+    // A record made before ids, by name, is the row's.
+    CHECK(apogee::secrets::owns_record("app:portfolio", before[1]));
+    CHECK_FALSE(apogee::secrets::owns_record("app:other", before[1]));
+    CHECK_FALSE(apogee::secrets::owns_record("device:portfolio", before[1]));
+
+    // The first locked write mints every row's id.
+    (void)fixture.registry.add("tablet", "tablet", "apd_tablet");
+    const auto after = fixture.registry.list();
+    REQUIRE(after.size() == 3);
+    for (const DeviceView& row : after) {
+        CHECK(hex8(row.id));
+    }
+    CHECK(after[0].name == "phone");
+    const std::string id = after[1].id;
+    CHECK(apogee::secrets::record_owner(after[1]) == "app:" + id);
+    CHECK(apogee::secrets::record_owner(after[0]) == "device:" + after[0].id);
+
+    // A rename keeps the id, and a record by the former name still resolves.
+    REQUIRE(fixture.registry.rename("portfolio", "job-hunter", "app").outcome ==
+            apogee::secrets::RenameOutcome::Renamed);
+    const DeviceView renamed = fixture.registry.list()[1];
+    CHECK(renamed.id == id);
+    CHECK(renamed.aliases == std::vector<std::string>{"portfolio"});
+    CHECK(apogee::secrets::owns_record("app:" + id, renamed));
+    CHECK(apogee::secrets::owns_record("app:portfolio", renamed));
+    CHECK(apogee::secrets::owns_record("app:job-hunter", renamed));
+    CHECK(fixture.registry.authenticate(kAppToken)->id == id);
+}
+
+TEST_CASE("a legacy waiting pairing is read as a waiting row", "[secrets][devices][62h]") {
+    Fixture fixture;
+    std::filesystem::create_directories(fixture.registry.path().parent_path());
+    const auto expires = std::chrono::duration_cast<std::chrono::seconds>(
+                             (fixture.at + std::chrono::minutes{5}).time_since_epoch())
+                             .count();
+    {
+        std::ofstream out{fixture.registry.path(), std::ios::binary};
+        out << R"({"version":1,"devices":[],"pending":{"code_sha256":")" << pairing_verifier(kCode)
+            << R"(","secret_sha256":"","name":"phone","expires_unix":)" << expires
+            << R"(,"attempts_left":5}})";
+    }
+    const auto rows = fixture.registry.pairings();
+    REQUIRE(rows.size() == 1);
+    CHECK(rows[0].state == "waiting");
+    CHECK(hex8(rows[0].id));
+    CHECK(fixture.registry.pairings()[0].id == rows[0].id);
+    CHECK(fixture.registry.redeem(proves(kCode), "", "", kToken).paired);
+}
+
+TEST_CASE("the registry tells its observer a cancel and a rename by id and names",
+          "[secrets][devices][audit][62h]") {
+    Fixture fixture;
+    (void)fixture.registry.add("phone", "phone", kToken);
+    const auto minted = fixture.registry.begin_pairing(kCode, kSecret, "tablet");
+    std::vector<apogee::secrets::RegistryChange> heard;
+    (void)apogee::secrets::set_registry_observer(
+        [&heard](const apogee::secrets::RegistryChange& change) { heard.push_back(change); });
+    (void)fixture.registry.cancel_pending(minted.id);
+    (void)fixture.registry.rename("phone", "iPhone", "device");
+    (void)apogee::secrets::set_registry_observer({});
+    REQUIRE(heard.size() == 2);
+    CHECK(heard.at(0).act == "pairing cancelled");
+    CHECK(heard.at(0).id == minted.id);
+    CHECK(heard.at(1).act == "renamed");
+    CHECK(heard.at(1).names == std::vector<std::string>{"phone", "iPhone"});
+    CHECK(hex8(heard.at(1).id));
+}

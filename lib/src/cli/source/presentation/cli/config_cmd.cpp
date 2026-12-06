@@ -35,10 +35,12 @@
 #include "contracts/suggested_command.h"
 #include "graph/code_languages.h"
 #include "httpserver/http_types.h"
+#include "machine/json_reporter.h"
 #include "modelstore/mlx_info.h"
 #include "modelstore/store.h"
 #include "operations/backend_fields.h"
 #include "operations/graph_sources.h"
+#include "operations/read_views.h"
 #include "operations/renames.h"
 #include "operations/serve_settings.h"
 #include "operations/store_references.h"
@@ -1596,13 +1598,22 @@ void bind_get(CLI::App& parent, const RootContext& context) {
         ->required();
     cmd->add_flag("--reveal", *reveal, "Print api_key values instead of redacting them");
     // A JSON face for serve's keys (62c), each value typed and its source
-    // said: what the server window reads over pipes.
+    // said, and (62h) for the two policy reads, the admin plane's own
+    // documents: what the server window reads over pipes.
     auto format = std::make_shared<ReadFormat>(ReadFormat::Text);
     add_read_format(cmd, format);
     cmd->callback([&context, key, reveal, format]() {
-        if (*format == ReadFormat::Json && *key != "serve" && !key->starts_with("serve.")) {
-            fail("--output-format json reads the serve keys alone -- '" + *key +
-                 "' answers as text (drop --output-format json)");
+        const bool policy = *key == "permissions" || *key == "tools.allowed_hosts";
+        if (*format == ReadFormat::Json && *key != "serve" && !key->starts_with("serve.") &&
+            !policy) {
+            fail(
+                "--output-format json reads the serve keys, permissions and "
+                "tools.allowed_hosts alone -- '" +
+                *key + "' answers as text (drop --output-format json)");
+        }
+        if (*format == ReadFormat::Json && *reveal) {
+            // A JSON read never carries a key (62h).
+            fail("--reveal is text only: a JSON read never carries a key");
         }
         const std::filesystem::path path = config_path_for(context);
         Config config;
@@ -1610,6 +1621,19 @@ void bind_get(CLI::App& parent, const RootContext& context) {
             config = harness::load_config(path);
         } catch (const ConfigError& e) {
             fail(e.what());
+        }
+        if (*format == ReadFormat::Json && policy) {
+            // The very bodies `GET /v1/admin/permissions` and
+            // `/allowed-hosts` serve, from the one builder (62h). This reads
+            // the file: what a running server serves against it is 62b's
+            // `drift`, which only the server can say, so it is empty here.
+            write_document(
+                std::cout,
+                *key == "permissions"
+                    ? operations::permissions_document(config, tools::destructive_tool_names(),
+                                                       nlohmann::json::array())
+                    : operations::allowed_hosts_document(config, nlohmann::json::array()));
+            return;
         }
         if (*format == ReadFormat::Json) {
             const std::optional<nlohmann::json> document = serve_document(config, *key);

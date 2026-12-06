@@ -2626,6 +2626,12 @@ that declares itself destructive (`write_file`, `edit_file`, `delete_file`,
 the config does not list it, plus any other key the config carries (a
 namespaced MCP tool, once the MCP client lands).
 
+Its CLI twin is `apogee config get permissions --output-format json` (62h),
+which prints this very body and one newline, from one builder
+(`operations::permissions_document`). The CLI reads the file, so its
+`drift` is always `[]`: the two agree byte for byte whenever the running
+server applies what the file says.
+
 ### `PUT /v1/admin/permissions/{id}`
 
 The twin of `apogee config set-permission <tool> <level>`. `{id}` is a tool
@@ -2686,6 +2692,11 @@ written — as `{"object":"list","data":[{host, valid}]}`. Its CLI read is
 an entry that is not a bare host name (a pasted URL, a pattern): it allows
 nothing, and `apogee check` names it. Hosts are compared exactly:
 `docs.python.org` admits neither `python.org` nor any other subdomain.
+
+Its JSON twin is `apogee config get tools.allowed_hosts --output-format json`
+(62h): this very body and one newline, from one builder
+(`operations::allowed_hosts_document`), with `drift` `[]` as the
+permissions read has it.
 
 ### `PUT /v1/admin/allowed-hosts/{id}`
 
@@ -2762,6 +2773,13 @@ app's row has neither, since an app never administers. The mark is made
 only by `apogee devices admin NAME on|off` at the server's Mac: it has no
 twin here, so nothing reachable by a token sets it.
 
+Since 62h the document carries a top-level `pending` array beside `data`,
+never mixed into it: the pairings of both kinds, each the view
+[`GET /v1/admin/pairings`](#get-v1adminpairings) lists. A reader counting
+`data` counts paired rows, as it did. `apogee devices list
+--output-format json` prints this body and one newline (`--json` is its
+alias).
+
 ### `POST /v1/admin/devices/revoke`
 
 The twin of `apogee devices revoke NAME`. Body: `{"name": "…"}`, case
@@ -2774,7 +2792,11 @@ device takes the apps recorded on it, named in `"apps": […]`.
 ### `GET /v1/admin/apps`
 
 The twin of `apogee apps list --json` (59f): `{"object":"list","data":[{"object":"app","name","kind":"app","device","scope":{"backends","collections","tools","commands","tasks"},"requested_scope"?,"paired_at","last_seen"}, …]}`,
-views only, as the device listing is.
+views only, as the device listing is. Since 62h each app also carries
+`requested` (the scope its exchange asked for, or `null`) and `asks_for`
+(the part of `requested` not already approved, in the scope's shape; empty
+lists when nothing more is asked), beside `requested_scope`, kept for older
+readers; and the document carries `pending`, the app-kind pairings.
 
 ### `POST /v1/admin/apps/scope`
 
@@ -2792,6 +2814,52 @@ The twin of `apogee apps revoke NAME`. Body: `{"name": "…"}`. `200
 {"object":"app.revoked","name":"…"}`; `404` for a name no app has. `apps
 pair` is CLI-only, as `devices pair` is: an app's scope is approved on the
 server's own terminal.
+
+### `POST /v1/admin/devices/rename`
+
+The twin of `apogee devices rename NAME NEW` (62h). Body: `{"name": "…",
+"new_name": "…"}` -- both names in the body, never the path, as every name
+on these routes travels. `200` with the device's view plus `renamed_from`,
+`changed` (`false` when the name was already the new one) and `apps` (the
+apps recorded on it, whose `device` now names it). The token is unchanged
+and the rename applies at the device's next request; its old name is kept
+as a former one, so a session or task it started stays its own. `404` for a
+name no device has; `400` for an app's name (naming `apps rename`) or a name
+that cannot be one (empty, or `this machine`, which `--on` reads); `409`
+(`type` `conflict`) for a name another row holds now or held before, naming
+the holder.
+
+### `POST /v1/admin/apps/rename`
+
+The twin of `apogee apps rename NAME NEW` (62h): as the device rename, for
+an app, with the app's view; its token and scope are unchanged. A device's
+name is refused `400`, naming `devices rename`.
+
+### `GET /v1/admin/pairings`
+
+The twin of `apogee devices pending --output-format json` (62h):
+`{"object":"list","data":[{"object":"pairing","id","kind","name","on","scope","created","expires","attempts_left","state","paired_as"}, …]}`.
+`id` is 8 random hex characters, not derived from the code; `state` is
+`waiting`, `redeemed`, `cancelled`, `expired` or `burned`; a redeemed row
+names what it paired in `paired_as`. A row that has ended is kept until its
+original expiry, so a window that opened a pairing sees how it ended. Views
+only: a pairing row has no field for its code, its QR secret or either's
+hash. No route mints a code: `devices pair` and `apps pair` are CLI-only.
+
+### `DELETE /v1/admin/pairings`
+
+The twin of `apogee devices pending cancel --all` (62h): cancels every
+waiting pairing. `200 {"object":"list","data":[…]}`, the rows it cancelled
+(none is fine).
+
+### `DELETE /v1/admin/pairings/{id}`
+
+The twin of `apogee devices pending cancel ID` (62h). The id is neither a
+secret nor a name, so it travels in the path. `200` with the pairing's view,
+`state` `cancelled`; the exchange then refuses its code exactly as it
+refuses one never minted. `404` for no such id; `409` (`type` `conflict`)
+for a pairing already redeemed (naming `devices revoke NAME` or `apps
+revoke NAME`) or already ended.
 
 ### `GET /v1/admin/events`
 

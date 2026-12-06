@@ -8,8 +8,8 @@ The branch is `v0.2.4`; the last published release is [v0.2.3](https://github.co
 
 **Being built now:** nothing.
 
-**Still to build: 24 items.**
-- **The CLI:** 10. Track 60, one tool definition and device tools (60d–60e); track 62, the server console (62h); and track 63, people and access (63a–63g).
+**Still to build: 23 items.**
+- **The CLI:** 9. Track 60, one tool definition and device tools (60d–60e), and track 63, people and access (63a–63g).
 - **The Apple apps:** 8. Track 7, the Mac as a client (7a–7e), and track 10, the server window and its People place (10a–10c, macOS).
 - **The mod:** 5. Track 3, Apogee in the browser (3a–3e).
 - **The design:** 1. Track 2, the browser UI's screens (2a).
@@ -18,7 +18,7 @@ Outside the release, no maintenance item is waiting in any queue.
 
 **No decision of yours blocks an item.**
 
-**Can start today** (nothing gates them): CLI 62h and 63a; the Apple apps' 7a and 10a; the mod's 3a; and the design's 2a. The writer half of CLI [63g](cli/v0.2.4/private-at-every-writer.md) may start today too: its gate, CLI 63b, holds only its training half.
+**Can start today** (nothing gates them): CLI 63a; the Apple apps' 7a and 10a; the mod's 3a; and the design's 2a. The writer half of CLI [63g](cli/v0.2.4/private-at-every-writer.md) may start today too: its gate, CLI 63b, holds only its training half.
 
 ### The build order
 
@@ -26,7 +26,6 @@ Every item planned for this release, across every product, in the order the work
 
 | Step | Product | # | Item | Status | Waits on |
 |---|---|---|---|---|---|
-| 1 | CLI | 62h | [What a local admin screen reads](cli/v0.2.4/local-admin-reads.md) | 🟢 | — |
 | 1 | CLI | 63a | [People on one server](cli/v0.2.4/people-on-one-server.md) | 🟢 | — |
 | 1 | Apple apps | 7a | [The app's connection: local or your server](darwin/v0.2.4/app-connection-local-or-server.md) | 🟢 | — |
 | 1 | Apple apps | 10a | [Design the server window](darwin/macos/v0.2.4/design-the-server-window.md) | 🟢 | — |
@@ -39,7 +38,7 @@ Every item planned for this release, across every product, in the order the work
 | 2 | Apple apps | 7b | [The Mac offers its own files and shell to a server session](darwin/macos/v0.2.4/mac-offers-its-files-and-shell.md) | 🔒 | Apple apps 7a |
 | 2 | Apple apps | 7c | [Every place works against a server](darwin/v0.2.4/every-place-against-a-server.md) | 🔒 | Apple apps 7a |
 | 2 | Apple apps | 7d | [ApogeeKit: the client core as a Swift package](darwin/v0.2.4/apogeekit-swift-package.md) | 🔒 | Apple apps 7a |
-| 2 | Apple apps | 10b | [The server window: administering this Mac's server](darwin/macos/v0.2.4/server-window.md) | 🔒 | Apple apps 10a, CLI 62h |
+| 2 | Apple apps | 10b | [The server window: administering this Mac's server](darwin/macos/v0.2.4/server-window.md) | 🔒 | Apple apps 10a |
 | 2 | Mod | 3b | [The browser UI at parity](mod/v0.2.4/web-ui-at-parity.md) | 🔒 | Mod 3a, Design 2a |
 | 2 | Mod | 3d | [The mod launches it](mod/v0.2.4/web-launched-from-the-mod.md) | 🔒 | Mod 3a |
 | 3 | CLI | 60d | [Building an app on Apogee: the guide and the compatibility promise](cli/v0.2.4/building-an-app-on-apogee.md) | 🔒 | Apple apps 7d |
@@ -55,7 +54,7 @@ Maintenance items are outside this order: they belong to no release (see [Any ti
 
 ### The CLI ([queue](cli/README.md#v024))
 
-**Track 60, one tool definition and device tools:** one description of every tool that every door speaks shipped as 60a (2026-12-05), a connected desktop's own files and shell as tools as 60b (2026-12-05), and an app's own tools on every door as 60c (2026-12-05); still to build, the guide and promise for building an app on Apogee (60d) made a standing rule (60e). **Track 62, the server console:** what a running server is doing shipped as 62a (2026-12-05), reloading it, with what it serves read against the file, as 62b (2026-12-05), how it connects kept in the config as 62c (2026-12-05), the server as a background service on the Mac as 62d (2026-12-05), connections and activity per credential as 62e (2026-12-05), the audit log of who changed, approved or used what as 62f (2026-12-05), and administering kept local plus the devices you mark as 62g (2026-12-06); still to build, what a local admin screen reads (62h). **Track 63, people and access:** an owner and members on one server (63a), sessions, attachments, recall and task ledgers carrying their person (63b), allowances and whose keys pay (63c), consent going to the session's person (63d), task slots per person (63e), notes, decisions and collections per person with shared libraries handed out (63f), and every personal file written private with training reading only the owner's chats (63g); 63f and 63g came from 63b's split on 2026-12-05.
+**Track 60, one tool definition and device tools:** one description of every tool that every door speaks shipped as 60a (2026-12-05), a connected desktop's own files and shell as tools as 60b (2026-12-05), and an app's own tools on every door as 60c (2026-12-05); still to build, the guide and promise for building an app on Apogee (60d) made a standing rule (60e). **Track 62, the server console:** what a running server is doing shipped as 62a (2026-12-05), reloading it, with what it serves read against the file, as 62b (2026-12-05), how it connects kept in the config as 62c (2026-12-05), the server as a background service on the Mac as 62d (2026-12-05), connections and activity per credential as 62e (2026-12-05), the audit log of who changed, approved or used what as 62f (2026-12-05), administering kept local plus the devices you mark as 62g (2026-12-06), and what a local admin screen reads as 62h (2026-12-06), which completed the track. **Track 63, people and access:** an owner and members on one server (63a), sessions, attachments, recall and task ledgers carrying their person (63b), allowances and whose keys pay (63c), consent going to the session's person (63d), task slots per person (63e), notes, decisions and collections per person with shared libraries handed out (63f), and every personal file written private with training reading only the owner's chats (63g); 63f and 63g came from 63b's split on 2026-12-05.
 
 ### The Apple apps ([queue](darwin/README.md#v024))
 

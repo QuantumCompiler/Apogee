@@ -539,27 +539,6 @@ HttpResponse admin_format_config(const AdminConfigContext& context) {
 
 namespace {
 
-nlohmann::json permissions_view(const harness::Config& config) {
-    nlohmann::json data = nlohmann::json::array();
-    std::vector<std::string> listed;
-    for (const std::string_view tool : tools::destructive_tool_names()) {
-        data.push_back(
-            {{"tool", std::string{tool}},
-             {"level", std::string{harness::to_string(config.permissions.level(tool))}}});
-        listed.emplace_back(tool);
-    }
-    for (const auto& [tool, level] : config.permissions.levels) {
-        if (std::find(listed.begin(), listed.end(), tool) == listed.end()) {
-            data.push_back({{"tool", tool}, {"level", std::string{harness::to_string(level)}}});
-        }
-    }
-    return data;
-}
-
-}  // namespace
-
-namespace {
-
 /// A server entry as the plane serializes it. `env` is a list of `KEY=VALUE`
 /// strings a user may well have put a token in, so only its presence is
 /// shown -- the same rule as `api_key_set`.
@@ -734,10 +713,10 @@ HttpResponse admin_list_permissions(const AdminConfigContext& context) {
     if (!loaded.config.has_value()) {
         return loaded.failure;
     }
-    return json_response(
-        200, nlohmann::json{{"object", "list"},
-                            {"data", permissions_view(*loaded.config)},
-                            {"drift", drift_for(context, *loaded.config, {"permissions."})}});
+    // One builder with `config get permissions --output-format json` (62h).
+    return json_response(200, operations::permissions_document(
+                                  *loaded.config, tools::destructive_tool_names(),
+                                  drift_for(context, *loaded.config, {"permissions."})));
 }
 
 HttpResponse admin_put_permission(const AdminConfigContext& context, std::string_view tool,
@@ -839,15 +818,11 @@ HttpResponse admin_list_allowed_hosts(const AdminConfigContext& context) {
     if (!loaded.config.has_value()) {
         return loaded.failure;
     }
-    nlohmann::json data = nlohmann::json::array();
-    for (const std::string& host : loaded.config->tools.allowed_hosts) {
-        data.push_back({{"host", host}, {"valid", harness::canonical_host(host).has_value()}});
-    }
+    // One builder with `config get tools.allowed_hosts --output-format json`
+    // (62h).
     return json_response(
-        200,
-        nlohmann::json{{"object", "list"},
-                       {"data", data},
-                       {"drift", drift_for(context, *loaded.config, {"tools.allowed_hosts"})}});
+        200, operations::allowed_hosts_document(
+                 *loaded.config, drift_for(context, *loaded.config, {"tools.allowed_hosts"})));
 }
 
 HttpResponse admin_put_allowed_host(const AdminConfigContext& context, std::string_view host) {

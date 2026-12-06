@@ -113,12 +113,16 @@ void open_process_audit(const CLI::App& root, const std::string& config_path) {
         audit::record_config_edit(event.before, event.after, event.landed, event.reason);
     });
     // The device and app registry's writes (59a, 59f): by name and kind,
-    // never a code or a token.
+    // never a code or a token. A renamed row or a cancelled pairing carries
+    // its id (62h), so one row's history reads through its renames.
     (void)secrets::set_registry_observer([](const secrets::RegistryChange& change) {
         audit::AuditEntry entry;
         entry.target = change.names;
         entry.detail["registry"] = change.act;
         entry.detail["kind"] = change.kind;
+        if (!change.id.empty()) {
+            entry.detail["id"] = change.id;
+        }
         if (!change.ok) {
             entry.outcome = std::string{audit::kRefused};
             entry.reason = change.reason;

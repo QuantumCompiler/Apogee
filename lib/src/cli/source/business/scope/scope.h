@@ -79,6 +79,12 @@ struct ApproveContext {
 /// session and halts its running task.
 [[nodiscard]] bool still_covers(const AppScope& now, const AppScope& granted);
 
+/// What `requested` asks for beyond `scope` (62h): each part's items the
+/// scope does not hold (case ignored, as `still_covers` reads them), in the
+/// asked order -- empty when nothing more is asked. Every surface computes
+/// an app's "asks for" here, so `apps list` and `GET /v1/admin/apps` agree.
+[[nodiscard]] AppScope asks_for(const AppScope& requested, const AppScope& scope);
+
 /// The config the app sees: only the scope's backends (the default
 /// re-pointed to the first of them when outside; a helper role outside
 /// cleared), its collections and the graphs over them alone, no `auto_rag`

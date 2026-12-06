@@ -9,7 +9,7 @@
 | **Component** | The Apogee Server window (`BusinessServer`, `PresentationServer`, the app's scenes, the parity table) |
 | **Labels** | `split-first` `admin-mode` `parity` `second-window` |
 | **Epic** | Track 10 · the server window |
-| **Blocked by** | [10a](design-the-server-window.md), [CLI 62h](../../../cli/v0.2.4/local-admin-reads.md) |
+| **Blocked by** | [10a](design-the-server-window.md) |
 | **Blocks** | [10c](people-screens.md) |
 | **Reporter** | The user's call, from the admin-mode and people spike (2026-11-14) |
 | **Created** | 2026-11-14 |
@@ -49,7 +49,7 @@ The user's call, 2026-11-14, from the admin-mode and people spike: the Mac that 
    - while the server ran, the home held `config/admin-token`, `config/config.json`, `config/config.json.lock` and one log file, and nothing that says a server is running or on what port;
    - with the bearer, `/v1/admin/status`, `/connections`, `/devices` and `/apps` answered 404 and `/v1/admin/backends` answered 200; without it, 401.
 
-   The admin plane is no fallback in any case: the app never connects to a server on its own machine ([GUI SPEC](../../../../assistant/gui/SPEC.md) → Non-goals). The window waits for CLI 62a (`serve status` over a runtime record), 62c (the config's `serve` section) and 62h (the local admin reads), and is tolerant of the rest.
+   The admin plane is no fallback in any case: the app never connects to a server on its own machine ([GUI SPEC](../../../../assistant/gui/SPEC.md) → Non-goals). The window reads CLI 62a (`serve status` over a runtime record), 62c (the config's `serve` section) and 62h (the local admin reads), all shipped, and is tolerant of the rest.
 7. **What already works, and this item builds on it.**
    - **Every place reaches the CLI through one runner.** `ReadRunner(spawner:)` sits over `ProcessSpawner()` (`ReadRunner.swift:19-25`), and `AppViewModel` composes each place over it (`AppViewModel.swift:86-153`), adopting a binary found later through `connectPlaces()` (`:347`). A server window on its own Mac is ordinary reads and commands against the local binary, with no new transport.
    - **Settings is the pattern.** Its panes run "over the verbs a person types, each change read back" (`SettingsViewModel.swift:8-10`; the six panes at `:18-27`).
@@ -168,7 +168,7 @@ Paths under `lib/src/darwin/`.
   - [62e](../../../../assistant/cli/MILESTONES.md#2026-12-05--connections-and-activity-backlog-item-62e-who-is-connected-to-the-running-server-and-what-each-credential-has-used), `serve activity` (its consumed decision: how the window shows activity and how often it polls);
   - [62f](../../../../assistant/cli/MILESTONES.md#2026-12-05--audit-log-backlog-item-62f-who-changed-approved-or-used-what), the audit;
   - [62g](../../../../assistant/cli/MILESTONES.md#2026-12-06--administering-local-and-marked-devices-backlog-item-62g-administering-is-local-plus-the-devices-you-mark), the mark;
-  - [62h](../../../cli/v0.2.4/local-admin-reads.md), pending pairings, the QR payload, rename, and the JSON policy reads (its consumed decisions: drawing the QR, the polling cadence, and classifying `devices` and `apps`);
+  - [62h](../../../../assistant/cli/MILESTONES.md#2026-12-06--local-admin-reads-backlog-item-62h-what-a-local-admin-screen-reads), pending pairings, the QR payload, rename, and the JSON policy reads (its consumed decisions: drawing the QR, the polling cadence, and classifying `devices` and `apps`);
   - [59a](../../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices), [59f](../../../../assistant/cli/MILESTONES.md#2026-11-30--paired-apps-with-scopes-backlog-item-59f-an-app-pairs-like-a-device-and-is-held-to-the-scope-the-person-approves) and [59d](../../../../assistant/cli/MILESTONES.md#2026-11-30--reads-and-commands-over-the-network-backlog-item-59d-a-paired-device-runs-the-servers-own-commands).
 - The app's side of a server:
   - [7a](../../v0.2.4/app-connection-local-or-server.md), the client side (Connections, the pair sheet, `RoutingSpawner`, "New Window on <server>");
@@ -231,7 +231,7 @@ Paths under `lib/src/darwin/`.
 | What are the service verbs, and the LaunchAgent's label per channel? | `(consumed decision)` | [62d](../../../../assistant/cli/MILESTONES.md#2026-12-05--serve-as-a-background-service-backlog-item-62d-the-server-as-a-background-service-on-the-mac)'s; the window reads them in that document's words |
 | What are the activity and audit documents and verbs? | `(consumed decision)` | [62e](../../../../assistant/cli/MILESTONES.md#2026-12-05--connections-and-activity-backlog-item-62e-who-is-connected-to-the-running-server-and-what-each-credential-has-used)'s and [62f](../../../../assistant/cli/MILESTONES.md#2026-12-05--audit-log-backlog-item-62f-who-changed-approved-or-used-what)'s; the window reads them in those documents' words |
 | What is the mark? | `(consumed decision)` | [62g](../../../../assistant/cli/MILESTONES.md#2026-12-06--administering-local-and-marked-devices-backlog-item-62g-administering-is-local-plus-the-devices-you-mark)'s; the window reads it in that document's words |
-| What are the pending rows, `qr_payload` and rename? | `(consumed decision)` | [62h](../../../cli/v0.2.4/local-admin-reads.md)'s; the window reads them in that document's words |
+| What are the pending rows, `qr_payload` and rename? | `(consumed decision)` | [62h](../../../../assistant/cli/MILESTONES.md#2026-12-06--local-admin-reads-backlog-item-62h-what-a-local-admin-screen-reads)'s; the window reads them in that document's words |
 | The look, the place names, the menu item and its key (⌥⌘S), the window's keys (⌘1–⌘6, People's ⌘6 arriving with 10c), and every fallback line? | `(consumed decision)` | [10a](design-the-server-window.md)'s |
 | What is the remote meaning of the new rows (refused on a connection, except as 62g allows from a marked device)? | `(consumed decision)` | [7c](../../v0.2.4/every-place-against-a-server.md)'s classification, extended by the CLI's 62g |
 | Where does People go, and does it join `PresentationServer` or become a module of its own? | `(consumed decision)` | [10c](people-screens.md)'s |
@@ -281,8 +281,8 @@ Paths under `lib/src/darwin/`.
 
 ## Links
 
-- **Blocked by:** [10a](design-the-server-window.md), [CLI 62h](../../../cli/v0.2.4/local-admin-reads.md) (CLI 62c shipped 2026-12-05, [Milestone AX](../../../../assistant/cli/MILESTONES.md#2026-12-05--serve-section-in-config-backlog-item-62c-how-clients-connect-to-the-server-kept-in-the-config); CLI 62a shipped 2026-12-05, [Milestone AX](../../../../assistant/cli/MILESTONES.md#2026-12-05--serve-status-and-runtime-record-backlog-item-62a-what-the-running-server-is-doing-readable-over-pipes)) · **Blocks:** [10c](people-screens.md)
-- **Split parts' gates:** (1) on 10a, 62a and 62c; (2) on (1) and 62h; (3) on (1), tolerant of 62e and 62f.
+- **Blocked by:** [10a](design-the-server-window.md) (CLI 62h shipped 2026-12-06, [Milestone AX](../../../../assistant/cli/MILESTONES.md#2026-12-06--local-admin-reads-backlog-item-62h-what-a-local-admin-screen-reads); CLI 62c shipped 2026-12-05, [Milestone AX](../../../../assistant/cli/MILESTONES.md#2026-12-05--serve-section-in-config-backlog-item-62c-how-clients-connect-to-the-server-kept-in-the-config); CLI 62a shipped 2026-12-05, [Milestone AX](../../../../assistant/cli/MILESTONES.md#2026-12-05--serve-status-and-runtime-record-backlog-item-62a-what-the-running-server-is-doing-readable-over-pipes)) · **Blocks:** [10c](people-screens.md)
+- **Split parts' gates:** (1) on 10a, 62a and 62c; (2) on (1) and 62h (shipped 2026-12-06); (3) on (1), tolerant of 62e and 62f.
 - **Tolerant of:** [CLI 62b](../../../../assistant/cli/MILESTONES.md#2026-12-05--serve-reload-and-served-vs-disk-backlog-item-62b-a-config-change-reaches-the-running-server-and-what-it-serves-is-read-against-the-file), [CLI 62d](../../../../assistant/cli/MILESTONES.md#2026-12-05--serve-as-a-background-service-backlog-item-62d-the-server-as-a-background-service-on-the-mac), [CLI 62e](../../../../assistant/cli/MILESTONES.md#2026-12-05--connections-and-activity-backlog-item-62e-who-is-connected-to-the-running-server-and-what-each-credential-has-used), [CLI 62f](../../../../assistant/cli/MILESTONES.md#2026-12-05--audit-log-backlog-item-62f-who-changed-approved-or-used-what), [CLI 62g](../../../../assistant/cli/MILESTONES.md#2026-12-06--administering-local-and-marked-devices-backlog-item-62g-administering-is-local-plus-the-devices-you-mark)
 - **Amends:** [7a](../../v0.2.4/app-connection-local-or-server.md)'s default that carves out `devices`; [ADR 0003](../../../../adrs/gui/parity.md) (the parity law goes below the top level for a split family)
 - **Follows from:** the admin-mode and people spike (2026-11-14), closing its wall A10; [GUI SPEC](../../../../assistant/gui/SPEC.md) → Core surfaces 3; [CLI SPEC](../../../../assistant/cli/SPEC.md) → Core surfaces 4

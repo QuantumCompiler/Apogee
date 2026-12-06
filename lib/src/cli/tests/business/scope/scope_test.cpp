@@ -341,3 +341,35 @@ TEST_CASE("never an app's families are the administering families plus the serve
     CHECK(sc::command_refusal({"audit", "list"}, scope, "portfolio").find("never an app's") !=
           std::string::npos);
 }
+
+TEST_CASE("what an app asks for beyond its scope is the part not yet approved", "[scope][62h]") {
+    AppScope approved;
+    approved.backends = {"mock"};
+    approved.tools = {"read"};
+    // Nothing asked: nothing more.
+    CHECK(sc::asks_for(AppScope{}, approved) == AppScope{});
+    // A subset of what is approved, in another case: nothing more.
+    AppScope subset;
+    subset.backends = {"MOCK"};
+    subset.tools = {"read"};
+    CHECK(sc::asks_for(subset, approved) == AppScope{});
+    // More of each kind: exactly the more, in the asked order.
+    AppScope more;
+    more.backends = {"mock", "other"};
+    more.collections = {"resumes"};
+    more.tools = {"read", "write"};
+    more.commands = {"models list"};
+    more.tasks = {"goal", "recipe:triage"};
+    AppScope wanted;
+    wanted.backends = {"other"};
+    wanted.collections = {"resumes"};
+    wanted.tools = {"write"};
+    wanted.commands = {"models list"};
+    wanted.tasks = {"goal", "recipe:triage"};
+    CHECK(sc::asks_for(more, approved) == wanted);
+    // A name the config has dropped is still what was asked: the config
+    // narrows a scope, never what an app asked for.
+    AppScope dropped;
+    dropped.backends = {"gone"};
+    CHECK(sc::asks_for(dropped, approved).backends == std::vector<std::string>{"gone"});
+}

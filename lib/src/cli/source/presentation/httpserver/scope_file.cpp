@@ -39,7 +39,17 @@ ScopeGrant grant_of(const secrets::DeviceView& caller, std::string_view door) {
                       .device = caller.device,
                       .scope = caller.scope.value_or(secrets::AppScope{}),
                       .kind = "app",
-                      .door = std::string{door}};
+                      .door = std::string{door},
+                      .id = caller.id,
+                      .aliases = caller.aliases};
+}
+
+secrets::DeviceView grant_row(const ScopeGrant& grant) {
+    return secrets::DeviceView{
+        .name = grant.is_app() ? grant.app : grant.device,
+        .kind = grant.is_app() ? std::string{secrets::kAppKind} : std::string{"device"},
+        .id = grant.id,
+        .aliases = grant.aliases};
 }
 
 std::unique_ptr<ScopeFile> ScopeFile::write(const ScopeGrant& grant,
@@ -72,6 +82,12 @@ std::unique_ptr<ScopeFile> ScopeFile::write(const ScopeGrant& grant,
     if (grant.is_app()) {
         document["app"] = grant.app;
         document["scope"] = secrets::app_scope_to_json(grant.scope);
+        if (!grant.id.empty()) {
+            document["id"] = grant.id;
+        }
+        if (!grant.aliases.empty()) {
+            document["aliases"] = grant.aliases;
+        }
     }
     const std::filesystem::path file = folder / std::string{kFileName};
     if (!platform::write_new_file(
@@ -120,12 +136,23 @@ std::optional<ScopeGrant> read_scope_file(const std::filesystem::path& path, std
         error = path.string() + " is not a scope file";
         return std::nullopt;
     }
-    return ScopeGrant{
+    ScopeGrant grant{
         .app = document["app"].get<std::string>(),
         .device = document.value("device", std::string{}),
         .scope = secrets::app_scope_from_json(document.value("scope", nlohmann::json::object())),
         .kind = "app",
-        .door = door};
+        .door = door,
+        .id = document.value("id", std::string{}),
+        .aliases = {}};
+    if (const auto aliases = document.find("aliases");
+        aliases != document.end() && aliases->is_array()) {
+        for (const nlohmann::json& alias : *aliases) {
+            if (alias.is_string()) {
+                grant.aliases.push_back(alias.get<std::string>());
+            }
+        }
+    }
+    return grant;
 }
 
 }  // namespace apogee::httpserver

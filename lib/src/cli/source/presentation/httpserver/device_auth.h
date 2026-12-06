@@ -5,6 +5,7 @@
 #include <string_view>
 
 #include "httpserver/http_types.h"
+#include "operations/read_views.h"
 #include "secrets/devices.h"
 
 /// The harness plane's gate, and the exchange that admits a device to it
@@ -50,12 +51,11 @@ inline constexpr std::string_view kPairPath = "/v1/pair";
 /// error envelope, saying how a device is paired.
 [[nodiscard]] HttpResponse device_unauthorized_response();
 
-/// A device's own view, as the harness plane and the admin plane answer it.
-/// An app's row (59f) adds its device and scope, and what it asked for.
-[[nodiscard]] nlohmann::json device_json(const secrets::DeviceView& device);
-
-/// An app's view (59f): `device_json` with `object: "app"`.
-[[nodiscard]] nlohmann::json app_json(const secrets::DeviceView& app);
+/// A device's own view, as the harness plane and the admin plane answer it,
+/// and an app's: one builder each, in `operations/read_views` since 62h, so
+/// the CLI's documents and these routes cannot differ by a byte.
+using operations::app_json;
+using operations::device_json;
 
 /// A fresh app token: `apa_` and 64 hex characters (59f).
 [[nodiscard]] std::string mint_app_token();

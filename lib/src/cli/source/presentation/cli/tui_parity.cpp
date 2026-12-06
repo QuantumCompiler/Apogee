@@ -81,15 +81,16 @@ constexpr std::array kSurfaces{
     // `devices` (59a): list, revoke and since 62g admin are a short listing
     // and one line each; pair is refused below.
     ShellSurface{"devices", RunnerCovered,
-                 "the paired devices (59a): list, revoke and admin (62g, the mark made on the "
-                 "server's Mac, which the shell is) run on the exec line (37h) as typed; pair is "
-                 "refused there, a code said on the server's own terminal"},
+                 "the paired devices (59a): list, revoke, admin (62g, the mark made on the "
+                 "server's Mac, which the shell is), and pending, its cancel and rename (62h) "
+                 "run on the exec line (37h) as typed; pair is refused there, a code said on "
+                 "the server's own terminal"},
     // `apps` (59f): list, scope and revoke are a short listing and one
     // line; pair is refused below, as the devices' is.
     ShellSurface{"apps", RunnerCovered,
-                 "the paired apps and their scopes (59f): list, scope and revoke run on the "
-                 "exec line (37h) as typed; pair is refused there, a code said on the server's "
-                 "own terminal"},
+                 "the paired apps and their scopes (59f): list, scope, rename (62h) and revoke "
+                 "run on the exec line (37h) as typed; pair is refused there, a code said on "
+                 "the server's own terminal"},
     // `audit` (62f): a read, newest first.
     ShellSurface{"audit", RunnerCovered,
                  "the audit log (62f): audit list runs on the exec line (37h) as typed, with its "
