@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <condition_variable>
 #include <csignal>
 #include <exception>
@@ -24,6 +25,9 @@
 namespace apogee::httpserver {
 namespace {
 
+/// How often the hangup watcher looks for a SIGHUP (62b).
+constexpr std::chrono::milliseconds kHangupPoll{200};
+
 /// The server a signal stops. One process serves one port.
 std::atomic<httplib::Server*> active_server{nullptr};
 
@@ -38,6 +42,14 @@ void on_signal(int signal) {
         platform::rearm_signal(signal, on_signal);
     }
     stop_serving();
+}
+
+/// A SIGHUP asked for a reload (62b): the handler only raises it.
+std::atomic<bool> hangup_asked{false};
+
+void on_hangup_signal(int signal) {
+    (void)signal;
+    hangup_asked.store(true);
 }
 
 std::string lower(std::string_view text) {
@@ -275,7 +287,7 @@ public:
 private:
     /// The connection closes however its task ends.
     struct Closed {
-        explicit Closed(ServeCounters& counters) : counters{counters} {}
+        explicit Closed(ServeCounters& held) : counters{held} {}
 
         ~Closed() {
             counters.open_connections.fetch_sub(1);
@@ -348,16 +360,44 @@ void stop_serving() noexcept {
     }
 }
 
-StopOnSignals::StopOnSignals() {
+StopOnSignals::StopOnSignals(bool hangup_reloads) {
     signals_standing.store(true);
     previous_int_ = std::signal(SIGINT, on_signal);
     previous_term_ = std::signal(SIGTERM, on_signal);
+#ifdef SIGHUP
+    // A SIGHUP ignored at start (`nohup`) stays ignored (62b).
+    previous_hup_ = std::signal(SIGHUP, hangup_reloads ? on_hangup_signal : on_signal);
+    if (previous_hup_ == SIG_IGN) {
+        (void)std::signal(SIGHUP, SIG_IGN);
+    } else {
+        hup_installed_ = true;
+    }
+#else
+    (void)hangup_reloads;
+#endif
 }
 
 StopOnSignals::~StopOnSignals() {
     signals_standing.store(false);
     (void)std::signal(SIGINT, previous_int_);
     (void)std::signal(SIGTERM, previous_term_);
+#ifdef SIGHUP
+    if (hup_installed_) {
+        (void)std::signal(SIGHUP, previous_hup_);
+    }
+#endif
+}
+
+bool take_hangup() noexcept {
+    return hangup_asked.exchange(false);
+}
+
+bool hangup_supported() noexcept {
+#ifdef SIGHUP
+    return true;
+#else
+    return false;
+#endif
 }
 
 void run_server(Mux& mux, Handler& handler, const ServeOptions& options) {
@@ -494,10 +534,27 @@ void run_server(Mux& mux, Handler& handler, const ServeOptions& options) {
         }
     }};
 
+    // The hangup watcher (62b): the signal's handler only raises a flag;
+    // this thread reloads, off the handler and off the accept loop.
+    std::thread hangup_watch;
+    if (options.on_hangup) {
+        (void)take_hangup();
+        hangup_watch = std::thread{[&] {
+            std::unique_lock<std::mutex> lock{sweep_mutex};
+            while (!sweep_signal.wait_for(lock, kHangupPoll, [&] { return sweep_stop; })) {
+                if (take_hangup()) {
+                    lock.unlock();
+                    options.on_hangup();
+                    lock.lock();
+                }
+            }
+        }};
+    }
+
     active_server.store(&server);
     bool clean = false;
     {
-        const StopOnSignals signals;
+        const StopOnSignals signals{static_cast<bool>(options.on_hangup)};
         // Blocks until stop(). An in-flight turn finishes before the pool joins.
         clean = server.listen_after_bind();
     }
@@ -509,6 +566,9 @@ void run_server(Mux& mux, Handler& handler, const ServeOptions& options) {
     }
     sweep_signal.notify_all();
     sweeper.join();
+    if (hangup_watch.joinable()) {
+        hangup_watch.join();
+    }
 
     if (!clean) {
         throw std::runtime_error("the listener failed");

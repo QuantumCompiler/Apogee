@@ -39,8 +39,14 @@ class Handler;
 
 struct AdminOptions {
     std::filesystem::path config_path;
-    /// The config this server started from -- for `restart_required`.
+    /// The config this server started from -- for `restart_required` where
+    /// no holder is given.
     harness::Config startup;
+    /// The running server's set (62b): reloaded by every write, measured
+    /// against by every read's `drift`, and what `POST /v1/admin/reload`
+    /// and `GET /v1/admin/served` act on. Null on a plane that never
+    /// reloads; non-owning, it outlives the handler.
+    SnapshotHolder* served = nullptr;
     EventStreamOptions events;
     /// The environment the credential listing reports against; null means
     /// the process-wide snapshot.

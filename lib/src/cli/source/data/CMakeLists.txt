@@ -18,6 +18,8 @@ apogee_add_module(contracts
     contracts/config_template.cpp
     contracts/config_edit.h
     contracts/config_edit.cpp
+    contracts/config_diff.h
+    contracts/config_diff.cpp
     contracts/config_migrate.h
     contracts/config_migrate.cpp
     contracts/config_yaml.h

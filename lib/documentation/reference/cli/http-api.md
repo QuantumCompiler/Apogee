@@ -89,6 +89,49 @@ seconds, a refused token, or another server answering on that port). It
 creates nothing -- no token, no directory -- and never listens. A server that
 cannot write its record says so on stderr and serves on.
 
+**Applying a config change** (62b, 2026-12-05). A running server applies a
+config change on the spot, all or nothing:
+
+- **A config verb** -- `config set-default`, `add-backend`, `set-permission`
+  and every other command that writes the config, from the command line, the
+  shell's exec line or machine mode, and a permission answered `always` --
+  asks each live server the record names to reload once, at the command's end
+  (`trigger: cli`), and says one line on stderr: `apogee: the running server
+  applied this`, with `-- needs a restart: <field> (<why>)` or `--
+  held_by_flag: <field> (<flag>)` when part of it waits, or `the running
+  server has not applied this: <why> -- apogee serve reload` when it was
+  refused or not answered. Stdout and every JSON document are untouched;
+  with no server running nothing is asked and nothing more is said.
+- **A hand edit** is applied by `apogee serve reload [--output-format json]`
+  ([`POST /v1/admin/reload`](#post-v1adminreload) over loopback with the
+  token, `trigger: verb`; exit non-zero on a refused file or no server), or,
+  on POSIX, by **SIGHUP to a `serve` whose stderr is not a terminal** (a
+  background service, `nohup`, a redirected log; `trigger: signal`). On a
+  terminal SIGHUP still stops the server, now cleanly as SIGINT does: a
+  hangup there means the terminal closed. A `serve` started with SIGHUP
+  ignored (`nohup`) keeps ignoring it. *Revised 2026-12-05 (62b): before it,
+  SIGHUP always ended `serve` abruptly.*
+- **Every admin write** below reloads the server it was sent to (`trigger:
+  admin`) and answers `applied` beside `restart_required`.
+
+A reload builds the whole served set from the file through the one builder
+`serve` starts with -- the same validations, the served set re-derived the
+same way -- and swaps it only when that succeeds: a file `serve` would not
+start on is refused and the old set keeps serving. A request keeps the set it
+started under to its end. A backend entry equal in every field keeps its
+provider (a loaded model stays loaded), an MCP server equal in every field
+keeps its connection. What a startup flag holds (`-m` holds
+`models.default`, `--rag` holds `auto_rag`, `--ignore-timeout` the backends'
+`idle_unload_seconds`) is reported `held_by_flag` and not applied; what only
+a restart applies (`serve.tls_cert`, `serve.tls_key`) is reported
+`needs_restart`. Reloads are serialized and coalesced. After a reload that
+applied anything, `serve` prints its start summary again and one line naming
+the fields, the operational log gets one line, and
+[`/v1/admin/events`](#get-v1adminevents) a `server.reloaded`. The runtime
+record gains `snapshot` (the served file's content id), `last_reload`
+(`{at, trigger, applied, needs_restart, held_by_flag, refused}`, field names
+only, or null) and `hangup_reloads`.
+
 ### Browsers and DNS rebinding
 
 A web page the user opens can send requests to `127.0.0.1`: a cross-site
@@ -415,8 +458,10 @@ it the child is interrupted as Ctrl-C would, ten seconds later terminated,
 and answered `timed_out: true` with what it wrote. `stdin` is up to 1 MiB
 (`413` past it), written and then closed; without it stdin is closed at
 once, so a command that would ask a question declines, as on the Mac's
-pipes. `restart_required` is the admin plane's: the config read fresh against
-what `serve` started with. Four commands run at once; the next waits for a
+pipes. `restart_required` is the admin plane's: since 62b (2026-12-05),
+whether the file holds a change only a restart applies -- a config command
+run here writes the file but reloads nothing (59d's "the door does not
+reload anything"); `serve reload` or an admin write applies it. Four commands run at once; the next waits for a
 slot within its own time limit, then is `503 server_busy`. A job's verb is
 `409 runs_as_job`, naming the jobs route. `500` when the child could not
 start.
@@ -949,12 +994,18 @@ apogee serve --print-admin-token
 - There is no separate bind flag for this plane. A non-loopback bind already
   needs `--allow-remote` (above), and the bearer is required on top of it.
 
-Every write reads the config fresh from disk and reports `restart_required`:
-`true` when the file now differs from what the running server started with, in
-backend membership, the role pointers, or the suites (`suites:` and
-`models.default_suite`). The server does not hot-reload; a
-backend added here is served after a restart (and only if the server is started
-with `-m` or `--all-backends` to serve it).
+Every write reads the config fresh from disk, reloads the server it was sent
+to, and reports `applied` (the fields the server now serves, `[{field, from,
+to}]`, a secret named with null values and `redacted: true`) and
+`restart_required`: `true` only when the file still holds a field only a
+restart applies (`serve.tls_cert`, `serve.tls_key`). A write the reload
+refused carries `refused: {why}` as well; the file keeps the write. The
+reads of backends, MCP servers, permissions and allowed hosts carry `drift`,
+that family's entries of [`GET /v1/admin/served`](#get-v1adminserved)'s.
+*Revised 2026-12-05 (62b): before it, "the server does not hot-reload" --
+`restart_required` was `true` whenever the file differed from what the server
+started with, in backend membership, the role pointers or the suites, and a
+backend added here was served only after a restart.*
 
 ### `GET /v1/admin/status`
 
@@ -979,6 +1030,59 @@ What the running server is doing now (62a, 2026-12-05) -- the live half of
   `jobs.running` the admin jobs not yet ended.
 - It names no path, pid or config value: those are the record's, read on the
   host.
+
+### `POST /v1/admin/reload`
+
+Applies the config file to the running server now (62b, 2026-12-05) -- the
+route under `apogee serve reload` and the config verbs' notice. An optional
+body `{"trigger": "route" | "cli" | "verb"}` names who asked (`route` when
+absent; anything else is a `400`). `200` with the reload document:
+
+```json
+{"object": "reload", "reloaded": true, "trigger": "verb", "at": "2026-12-05T14:40:02Z",
+ "applied": [{"field": "models.default", "from": "mock", "to": "mock2"}],
+ "needs_restart": [{"field": "serve.tls_cert", "served": "/a.pem", "on_disk": "/b.pem",
+                    "why": "the listener's TLS identity is read when serve starts -- stop and start serve"}],
+ "held_by_flag": [{"field": "models.default", "flag": "-m"}],
+ "refused": null}
+```
+
+Fields are dotted paths -- `backends.<name>` (an entry added or removed),
+`backends.<name>.<field>`, `models.default` and the other role pointers,
+`suites.<name>`, `permissions.<tool>`, `tools.allowed_hosts`,
+`tools.fs_root`, `tools.disabled`, `tools.search`, `mcp_servers.<name>`,
+`auto_rag`, `serve.tls_cert`, `serve.tls_key`. The sections a run reads
+afresh (agents, symphonies, collections, graphs, training) come in with the
+rest and are not listed. A secret (a backend's `api_key`, an MCP server's
+`env`) is named with null values and `redacted: true`, never its value. A
+file `serve` would not start on -- a parse error, `-m` naming a removed
+backend, a suite member naming nothing, no servable backend -- is `409`
+(`type: config_refused`), its message the reason and `error.reload` the
+document with `reloaded: false` and `refused: {why}`; nothing changed. `501`
+(`not_implemented`) on a plane that serves no reloadable set.
+
+### `GET /v1/admin/served`
+
+What the server serves now, against the file (62b, 2026-12-05):
+
+```json
+{"object": "served", "matches_file": false,
+ "served": {"snapshot": "3b1f…", "backends": [{"name": "mock", "default": true, "type": "mock",
+            "model": "mock-1", "api_key_set": false}], "default": "mock", "unavailable": {},
+            "roles": {…}, "suite": "", "permissions": {"run_command": "allow"},
+            "allowed_hosts": ["example.com"], "mcp_servers": [{"name", "enabled", "connected", "tools"}],
+            "tools": 14, "rag": "", "flags": {…}},
+ "drift": [{"field": "tools.allowed_hosts", "served": ["example.com"],
+            "on_disk": ["example.com", "docs.python.org"], "status": "unapplied"}],
+ "last_reload": {…}}
+```
+
+Each `drift` entry's `status` is `unapplied` (a reload applies it),
+`held_by_flag` (with the `flag`), or `restart` (with `why`); a held or
+restart entry stays listed across reloads, measured from what the server
+started with. `file_error` names why the file could not be read, with
+`matches_file: false`. `last_reload` is the latest reload document, when
+there was one. No key, `env` value or token is in it. `501` as above.
 
 ### `GET /v1/admin/backends`
 
@@ -1160,7 +1264,9 @@ else (scaffold a runnable Python server under the data directory's
 this machine (what is missing and its fix in the message), an unknown one
 (the presets named), and `self` (Apogee's own tools, refused into Apogee with
 the reason). `201` with the view plus `directory` (empty for register-only)
-and `restart_required: true` — servers connect at startup. `409` (`type:
+and `restart_required` -- since 62b (2026-12-05) the write reloads the
+server, which connects the new server then when it serves tools (`applied`
+names `mcp_servers.<name>`), so it is `false`. `409` (`type:
 conflict`) on a name that collides, case-folded, with an entry, or an entry
 or a scaffold folder that exists without `force`; `400` (`type:
 invalid_request_error`) on a name that is not a server name or one the
@@ -1189,7 +1295,8 @@ files are left alone. `200 {deleted, restart_required}`; `404` when unknown.
 
 The twin of `apogee mcp enable` and `mcp disable`: `{"enabled": true|false}`
 edits exactly one line of the entry. `200` with the view and
-`restart_required: true`; `400` on a body without a boolean `enabled`; `404`
+`restart_required` (`false` since 62b, the write reloading the server);
+`400` on a body without a boolean `enabled`; `404`
 when unknown.
 
 Every one of these writes goes through the same comment-preserving edit the
@@ -2275,8 +2382,10 @@ namespaced MCP tool, once the MCP client lands).
 The twin of `apogee config set-permission <tool> <level>`. `{id}` is a tool
 name; body `{"level": "ask" | "allow" | "deny"}`. `200 {tool, level,
 restart_required}`; `400` on an unknown level or a name that is not a tool
-name. A served run reads its levels once at startup, so `restart_required` is
-`true` when the level now differs from what this server started with. The
+name. Since 62b (2026-12-05) the server applies the level at once: the
+answer carries `applied` (`permissions.<tool>`) and `restart_required:
+false`, and the listing's `drift` names a level on disk the server does not
+yet serve (a hand edit). The
 native read-only tools have no level: they never prompt, and
 `permissions.read_file` is not a key. A `deny` or `ask` on an MCP tool binds
 even when its server marks the tool read-only (57o): `deny` refuses it, `ask`
@@ -2300,8 +2409,9 @@ body `{"value": …}`: a string, or a boolean or a whole number, which is the
 CLI's text (`false`, `7`). The same transform writes both, so the bytes are
 identical: the line replaced in place keeping its comment, else inserted into
 its section (and block), else the section appended. `200 {key, value,
-restart_required}` — `restart_required` is `true` on a server, which read the
-config at startup. `400` naming why for a key outside the table — a
+restart_required}` — since 62b (2026-12-05) the write reloads the server, and
+`restart_required` is `true` only for `serve.tls_cert` and `serve.tls_key`,
+which the listener reads when `serve` starts. `400` naming why for a key outside the table — a
 secret-shaped key is pointed at `apogee auth add`, a key a typed route owns at
 that route's verb — or a value the key does not take; the file is untouched.
 
@@ -2322,8 +2432,9 @@ all three, so the bytes are identical. `{id}` is the host alone; no body.
 Idempotent: a host already listed, in any spelling, changes nothing. `200
 {host, allowed: true, restart_required}` with the host in its canonical form;
 `400` for anything that is not a bare host name. A served run reads the list
-once at startup, so `restart_required` is `true` when this server did not start
-with the host listed.
+once at startup; since 62b (2026-12-05) the write reloads it, so the answer
+carries `applied` (`tools.allowed_hosts`) and `restart_required: false`, and
+the listing's `drift` names a list on disk the server does not yet serve.
 
 ### `DELETE /v1/admin/allowed-hosts/{id}`
 
@@ -2334,9 +2445,8 @@ that host: `*.example.com` removes a pasted pattern `GET` lists as
 `valid:false`, and `example.com` removes both `Example.COM.` and
 `example.com`, so the host really asks again. `200 {deleted,
 restart_required}`: `deleted` is the host in its canonical form, or the entry
-as written when it was not a host; `restart_required` is `true` when this
-server started with that host listed, and never for an entry that allowed
-nothing. `404` when no entry answers to `{id}`; `400` for the editor's other
+as written when it was not a host; as for the write above, the server applies it at once (`applied`,
+`restart_required: false`). `404` when no entry answers to `{id}`; `400` for the editor's other
 refusals (a list it cannot splice, a `tools:` line holding more than its
 key). An entry holding `/` cannot travel in `{id}` (the path is split on it
 once decoded): it is removed through the CLI or the apps.
@@ -2433,6 +2543,7 @@ data: {"type":"session.created","time":"2026-09-13T10:04:11Z","data":{"session_i
 | `model.load.started` / `model.load.completed` | a local model loads | `backend`, `model` |
 | `agent.run.started` / `agent.run.completed` | a chat turn begins / ends | `model`, `tools`, `stream`, `session_id` / `model`, `ok` |
 | `admin.job.started` / `progress` / `completed` / `failed` / `cancelled` | an async admin job moves | `job_id`, `kind`, plus the job's own fields |
+| `server.reloaded` | a reload ran (62b) -- applied, refused or changing nothing | `trigger`, `applied`, `needs_restart`, `held_by_flag` (field names), `refused` (bool) |
 
 Delivery is advisory: a client that falls 256 events behind drops the next one
 rather than stalling the server.

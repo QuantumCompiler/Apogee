@@ -11,6 +11,7 @@
 #include "contracts/config.h"
 #include "contracts/layout.h"
 #include "httpserver/handler.h"
+#include "httpserver/served.h"
 #include "operations/dataset_core.h"
 #include "training/datasets.h"
 #include "training/kit.h"
@@ -191,6 +192,8 @@ HttpResponse admin_delete_dataset(const AdminConfigContext& /*context*/, std::st
 HttpResponse admin_synth_dataset(const AdminConfigContext& context, Handler& plane,
                                  JobRegistry& jobs, JobWorkers& workers,
                                  const HttpRequest& request) {
+    // The set this request runs under (62b), held by any job it starts.
+    const std::shared_ptr<const ServedSnapshot> served = plane.snapshot();
     HttpResponse failure;
     const std::optional<nlohmann::json> body = parse_body(request, failure);
     if (!body.has_value()) {
@@ -227,7 +230,7 @@ HttpResponse admin_synth_dataset(const AdminConfigContext& context, Handler& pla
     if (const std::string refused = training::dataset_create_error(name); !refused.empty()) {
         return error_response(400, refused);
     }
-    if (plane.options().served.empty()) {
+    if (served->options.served.empty()) {
         return error_response(kNotImplemented,
                               "this server has no generation backend to run the teacher on",
                               kBackendUnavailable);
@@ -261,7 +264,7 @@ HttpResponse admin_synth_dataset(const AdminConfigContext& context, Handler& pla
     }
     std::string backend;
     try {
-        backend = plane.resolve_served(resolved.key);
+        backend = plane.resolve_served(*served, resolved.key);
     } catch (const HttpError& e) {
         return to_response(e);
     }
@@ -282,11 +285,11 @@ HttpResponse admin_synth_dataset(const AdminConfigContext& context, Handler& pla
         jobs.progress(job_id, "synthesising examples",
                       nlohmann::json{{"produced", produced}, {"target", target}});
     };
-    workers.run(started.cancellation, [&plane, &jobs, job_id, name, backend, kit, options, force,
+    workers.run(started.cancellation, [served, &jobs, job_id, name, backend, kit, options, force,
                                        datasets] {
         try {
             const training::SynthResult result = training::synthesize(
-                kit, commands::make_teacher(plane.harness(), backend), options);
+                kit, commands::make_teacher(*served->engine, backend), options);
             if (result.cancelled) {
                 return;
             }

@@ -41,6 +41,10 @@ constexpr std::array kRows{
     RemoteRow{"serve status", Refused,
               "asks this machine's own server about itself over loopback -- a device reads a "
               "server's state through the routes it is granted, never this verb"},
+    // Its reload (62b): this machine's own server, asked over loopback.
+    RemoteRow{"serve reload", Refused,
+              "reloads this machine's own server over loopback -- a device changes its config "
+              "through the admin routes, each of which applies itself"},
     RemoteRow{"reset", Refused,
               "deletes the data directory the running server stands on -- run it at the "
               "server's prompt, with the server stopped"},

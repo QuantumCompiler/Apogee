@@ -25,7 +25,10 @@
 /// Each record is said in one state: `running` (it answered as itself),
 /// `stale` (its pid is not running), or `unresponsive` (its pid runs but no
 /// answer came within the timeouts, or another instance answered, or the
-/// token was refused) -- with no record at all, nothing is running. Exit 0
+/// token was refused) -- with no record at all, nothing is running. A
+/// running server is also asked `GET <admin url>/served` (62b): what it
+/// serves, and each field of the file it has not applied (`served`,
+/// `drift`; null from a server older than the route). Exit 0
 /// whenever it answers; a records directory it cannot read is a user error
 /// naming the path.
 namespace apogee::commands {
@@ -40,7 +43,8 @@ struct ServeStatusProbe {
 };
 
 /// The `serve status` document: `{"schema": 1, "running": <any live>,
-/// "servers": [{"state", "record", "live" | null, "problem" | null}],
+/// "servers": [{"state", "record", "live" | null, "problem" | null, "served"
+/// | null, "drift" | null}],
 /// "unreadable": [{"file", "reason"}]}`. Throws std::runtime_error naming
 /// the directory when the records directory cannot be read.
 [[nodiscard]] nlohmann::json serve_status_document(const ServeStatusProbe& probe);

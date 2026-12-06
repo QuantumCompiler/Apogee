@@ -14,6 +14,7 @@ AdminHandler::AdminHandler(AdminOptions options, JobRegistry& jobs, events::Bus&
 AdminConfigContext AdminHandler::config_context() const {
     return AdminConfigContext{.config_path = options_.config_path,
                               .startup = &options_.startup,
+                              .served = options_.served,
                               .metered = options_.metered};
 }
 

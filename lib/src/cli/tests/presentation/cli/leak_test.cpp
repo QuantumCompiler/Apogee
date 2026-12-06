@@ -22,7 +22,10 @@
 #include "cli/devices_cmd.h"
 #include "cli/models.h"
 #include "cli/remote_parity.h"
+#include "cli/serve_build.h"
+#include "cli/serve_reload.h"
 #include "cli/serve_status.h"
+#include "cli/served_notice.h"
 #include "cli/tui_agents.h"
 #include "cli/tui_doctor.h"
 #include "cli/tui_knowledge.h"
@@ -51,6 +54,7 @@
 #include "httpserver/jobs.h"
 #include "httpserver/mux.h"
 #include "httpserver/scope_file.h"
+#include "httpserver/served.h"
 #include "logger/operational.h"
 #include "operations/capabilities.h"
 #include "operations/collections.h"
@@ -1119,11 +1123,79 @@ TEST_CASE("the admin token reaches no runtime record, serve status or status rou
     CHECK(document.dump().find("ADMINPROBE") == std::string::npos);
     CHECK(apogee::commands::render_serve_status(document, config).find("ADMINPROBE") ==
           std::string::npos);
-    // Sent once, in the header, and in nothing else of the request.
-    REQUIRE(transport.attempts() == 1);
-    const apogee::backends::HttpRequest& sent = transport.requests().front();
-    CHECK(sent.url.find("ADMINPROBE") == std::string::npos);
-    CHECK(sent.body.empty());
-    REQUIRE(sent.headers.size() == 1);
-    CHECK(sent.headers.front().value == "Bearer " + std::string{kTokenProbe});
+    // Sent in the header of each query -- the status, and since 62b the
+    // served read -- and in nothing else of either request.
+    REQUIRE(transport.attempts() == 2);
+    for (const apogee::backends::HttpRequest& sent : transport.requests()) {
+        CHECK(sent.url.find("ADMINPROBE") == std::string::npos);
+        CHECK(sent.body.empty());
+        REQUIRE(sent.headers.size() == 1);
+        CHECK(sent.headers.front().value == "Bearer " + std::string{kTokenProbe});
+    }
+}
+
+TEST_CASE("a backend key changed across a reload reaches no document, event, log or notice (62b)",
+          "[leak][serve][62b]") {
+    // A literal key in the file the server was built from, then a different
+    // one: every surface 62b adds -- the reload document, the drift, the
+    // served view, the event, the log line, serve's stderr line and the
+    // config verb's notice -- searched for both.
+    constexpr std::string_view kServedKey = "sk-KEYPROBE-62b-served-1a2b3c";
+    constexpr std::string_view kDiskKey = "sk-KEYPROBE-62b-disk-4d5e6f";
+    const apogee::testing::TempDir home{"leak-62b-" + std::to_string(std::random_device{}())};
+    const apogee::testing::EnvGuard guard{"APOGEE_HOME", home.path().string()};
+    std::filesystem::create_directories(home.path() / "logs");
+    const std::filesystem::path config = home.path() / "config.json";
+    const auto write = [&config](std::string_view key) {
+        std::ofstream{config, std::ios::trunc}
+            << R"({"backends": {"mock": {"type": "mock", "model": "mock-1", "api_key": ")" << key
+            << R"("}}, "models": {"default": "mock"}})";
+    };
+    write(kServedKey);
+    apogee::events::Subscription subscription =
+        apogee::events::subscribe(apogee::events::default_bus());
+    apogee::logger::set_enabled(true);
+
+    struct Restore {
+        Restore() = default;
+
+        ~Restore() {
+            apogee::logger::set_enabled(false);
+        }
+
+        Restore(const Restore&) = delete;
+        Restore& operator=(const Restore&) = delete;
+        Restore(Restore&&) = delete;
+        Restore& operator=(Restore&&) = delete;
+    } restore;
+
+    apogee::commands::ServeBuildInput input;
+    input.config_path = config;
+    apogee::httpserver::SnapshotHolder holder{
+        apogee::commands::build_served(input, apogee::harness::load_config(config), nullptr),
+        config,
+        [&input](const apogee::harness::Config& file,
+                 const std::shared_ptr<const apogee::httpserver::ServedSnapshot>& previous)
+            -> std::shared_ptr<const apogee::httpserver::ServedSnapshot> {
+            return apogee::commands::build_served(input, file, previous);
+        },
+        {}};
+    write(kDiskKey);
+    const std::string drift = apogee::httpserver::served_document(holder).dump();
+    CHECK(drift.find("backends.mock.api_key") != std::string::npos);  // named, not said
+    const apogee::httpserver::ReloadReport report = holder.reload("cli");
+    REQUIRE(report.reloaded);
+    const std::string document = apogee::httpserver::to_json(report).dump();
+    const std::string after = apogee::httpserver::served_document(holder).dump();
+    const std::string line = apogee::commands::reload_line(report);
+    const std::string notice = apogee::commands::notice_line(
+        {apogee::commands::ServerReload{.record = {}, .report = nlohmann::json::parse(document)}});
+    const std::string text = apogee::commands::render_reload(nlohmann::json::parse(document));
+    const std::string events = drain(subscription);
+    const std::string logs = logs_under(home.path() / "logs");
+    CHECK_FALSE(logs.empty());
+    for (const std::string& surface : {drift, document, after, line, notice, text, events, logs}) {
+        INFO(surface);
+        CHECK(surface.find("KEYPROBE") == std::string::npos);
+    }
 }

@@ -186,6 +186,8 @@ const std::map<std::string, Classification>& table() {
         // server's own machine.
         {"serve status", Classification{Kind::Served, "GET", "/v1/admin/status",
                                         "the record half (pid, paths) is host-local by nature"}},
+        // Its reload (62b) is the same document `POST /v1/admin/reload` returns.
+        {"serve reload", twin("POST", "/v1/admin/reload")},
         {"train setup",
          carve_out("creates the Python environment on the host; training control is CLI-only")},
         {"bootstrap",

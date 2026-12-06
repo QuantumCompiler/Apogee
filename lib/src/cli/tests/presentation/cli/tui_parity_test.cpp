@@ -195,6 +195,9 @@ TEST_CASE("bare serve is refused on the exec line, and serve status runs there",
     CHECK(exec_refusal({"serve", "status"}).empty());
     CHECK(exec_refusal({"serve", "status", "--output-format", "json"}).empty());
     CHECK(exec_refusal({"--config", "x.json", "serve", "status"}).empty());
+    // So is its reload (62b): it asks the running server and ends.
+    CHECK(exec_refusal({"serve", "reload"}).empty());
+    CHECK(exec_refusal({"serve", "reload", "--output-format", "json"}).empty());
     // A prefix refusal is unchanged: a verb under acp is refused with it.
     CHECK_FALSE(exec_refusal({"acp", "registration"}).empty());
     const auto serve = std::ranges::find(apogee::commands::shell_refusals(), "serve",

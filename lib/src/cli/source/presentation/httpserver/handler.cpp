@@ -22,6 +22,7 @@
 #include "events/bus.h"
 #include "harness/lanes.h"
 #include "harness/roles.h"
+#include "httpserver/served.h"
 #include "httpserver/sse_reporter.h"
 #include "httpserver/sse_writer.h"
 #include "logger/operational.h"
@@ -282,6 +283,9 @@ struct Handler::ChatCall {
 
 /// Everything one turn needs, decided before any model is called.
 struct Handler::TurnPlan {
+    /// The set this turn runs under (62b), copied at its start and held to
+    /// its end: a reload meanwhile serves the next request.
+    std::shared_ptr<const ServedSnapshot> served;
     std::string backend;
     std::vector<harness::ChatMessage> incoming;
     std::optional<logger::Session> session;
@@ -335,24 +339,79 @@ std::shared_ptr<std::mutex> Handler::session_lock(const std::string& id) {
     return held;
 }
 
+namespace {
+
+/// A set held by no one: the harness and the registry belong to the caller,
+/// who keeps them alive for the handler's life.
+std::shared_ptr<const ServedSnapshot> borrowed_snapshot(const harness::Harness& harness,
+                                                        HandlerOptions options,
+                                                        const agent::ToolRegistry* tools) {
+    auto snapshot = std::make_shared<ServedSnapshot>();
+    snapshot->file = harness.config();
+    snapshot->engine = std::shared_ptr<const harness::Harness>{std::shared_ptr<void>{}, &harness};
+    snapshot->options = std::move(options);
+    if (tools != nullptr) {
+        snapshot->tools =
+            std::shared_ptr<const agent::ToolRegistry>{std::shared_ptr<void>{}, tools};
+    }
+    return snapshot;
+}
+
+}  // namespace
+
 Handler::Handler(const harness::Harness& harness, HandlerOptions options,
                  const agent::ToolRegistry* tools)
-    : harness_{&harness}, options_{std::move(options)}, tools_{tools} {}
+    : owned_holder_{
+          std::make_unique<SnapshotHolder>(borrowed_snapshot(harness, std::move(options), tools))},
+      holder_{owned_holder_.get()} {}
+
+Handler::Handler(SnapshotHolder& holder) : holder_{&holder} {}
+
+Handler::~Handler() = default;
+
+std::shared_ptr<const ServedSnapshot> Handler::snapshot() const {
+    return holder_->current();
+}
+
+agent::PermissionChecker Handler::live_permission(const ServedSnapshot& snap) const {
+    if (!snap.options.permission) {
+        return {};
+    }
+    // Read at each tool call (62b): a level tightened or a host removed by a
+    // reload applies to the next call of a turn already running.
+    return
+        [holder = holder_, started = snap.options.permission](const agent::GateRequest& request) {
+            const std::shared_ptr<const ServedSnapshot> now = holder->current();
+            const agent::PermissionChecker& checker =
+                now != nullptr && now->options.permission ? now->options.permission : started;
+            return checker(request);
+        };
+}
+
+std::string Handler::resolve_served(std::string_view model) const {
+    const std::shared_ptr<const ServedSnapshot> held = holder_->current();
+    return resolve_served(*held, model);
+}
+
+std::string Handler::resolve_for(std::string_view model, const Caller& caller) const {
+    const std::shared_ptr<const ServedSnapshot> held = holder_->current();
+    return resolve_for(*held, model, caller);
+}
 
 // ---------------------------------------------------------------------------
 // Backend resolution
 // ---------------------------------------------------------------------------
 
-std::string Handler::resolve_served(std::string_view model) const {
-    const harness::Config& config = harness_->config();
-    const auto served_suffix = [this]() {
-        return options_.served.empty() ? std::string{}
-                                       : " (serving: " + join(options_.served, ", ") + ")";
+std::string Handler::resolve_served(const ServedSnapshot& snap, std::string_view model) const {
+    const harness::Config& config = snap.engine->config();
+    const auto served_suffix = [&snap]() {
+        return snap.options.served.empty() ? std::string{}
+                                           : " (serving: " + join(snap.options.served, ", ") + ")";
     };
 
     std::string key;
     if (model.empty()) {
-        key = options_.default_backend;
+        key = snap.options.default_backend;
         if (key.empty()) {
             throw HttpError{.message =
                                 "no model named and no default configured -- pass "
@@ -376,10 +435,10 @@ std::string Handler::resolve_served(std::string_view model) const {
                                    served_suffix()};
     }
 
-    const bool served = std::ranges::find(options_.served, key) != options_.served.end();
+    const bool served = std::ranges::find(snap.options.served, key) != snap.options.served.end();
     if (!served) {
-        if (const auto reason = options_.unavailable.find(key);
-            reason != options_.unavailable.end()) {
+        if (const auto reason = snap.options.unavailable.find(key);
+            reason != snap.options.unavailable.end()) {
             throw HttpError{.status = kUnavailable,
                             .message = "backend '" + key + "' is configured but unavailable -- " +
                                        reason->second,
@@ -390,19 +449,20 @@ std::string Handler::resolve_served(std::string_view model) const {
     return key;
 }
 
-std::string Handler::resolve_for(std::string_view model, const Caller& caller) const {
+std::string Handler::resolve_for(const ServedSnapshot& snap, std::string_view model,
+                                 const Caller& caller) const {
     const secrets::AppScope* scope = app_scope_of(caller);
     if (scope == nullptr) {
-        return resolve_served(model);
+        return resolve_served(snap, model);
     }
     if (model.empty()) {
-        if (scope::has_backend(*scope, options_.default_backend)) {
-            return resolve_served(model);
+        if (scope::has_backend(*scope, snap.options.default_backend)) {
+            return resolve_served(snap, model);
         }
         // The default re-pointed, as `narrow_config` re-points it.
         for (const std::string& backend : scope->backends) {
-            if (std::ranges::find(options_.served, backend) != options_.served.end()) {
-                return resolve_served(backend);
+            if (std::ranges::find(snap.options.served, backend) != snap.options.served.end()) {
+                return resolve_served(snap, backend);
             }
         }
         throw HttpError{.status = kForbidden,
@@ -410,14 +470,14 @@ std::string Handler::resolve_for(std::string_view model, const Caller& caller) c
                                    "''s backends is served here -- name one with \"model\"",
                         .type = std::string{kScopeRefused}};
     }
-    const std::string key = commands::configured_backend_key(harness_->config(), model);
+    const std::string key = commands::configured_backend_key(snap.engine->config(), model);
     if (key.empty() || !scope::has_backend(*scope, key)) {
         // The same words whether or not it exists: a refusal tells an app
         // nothing about what else the server holds.
         throw scope_error(*caller, "backend '" + std::string{model} + "'",
                           "backend:" + std::string{model});
     }
-    return resolve_served(key);
+    return resolve_served(snap, key);
 }
 
 // ---------------------------------------------------------------------------
@@ -701,8 +761,10 @@ struct ClientTools {
 
 Handler::TurnPlan Handler::plan_turn(const ChatCall& call) {
     TurnPlan plan;
+    plan.served = holder_->current();
+    const ServedSnapshot& snap = *plan.served;
     plan.caller = call.caller;
-    plan.backend = resolve_for(call.model, call.caller);
+    plan.backend = resolve_for(snap, call.model, call.caller);
     const secrets::AppScope* scope = app_scope_of(call.caller);
     plan.stream = call.stream;
     plan.events = call.events;
@@ -724,7 +786,7 @@ Handler::TurnPlan Handler::plan_turn(const ChatCall& call) {
     if (!plan.client_tools.empty() && plan.tool_mode == ToolMode::All) {
         // On a session the server's own tools sit beside the app's (60c): a
         // name both offer would leave the model one name for two tools.
-        const ServerOffer offer = server_offer(options_, tools_, plan.backend, scope);
+        const ServerOffer offer = server_offer(snap.options, snap.tools.get(), plan.backend, scope);
         for (const agent::Tool& tool : plan.client_tools) {
             if (offer.registry != nullptr && offer.registry->find(tool.name) != nullptr) {
                 throw HttpError{.message = "the tool '" + tool.name +
@@ -735,7 +797,7 @@ Handler::TurnPlan Handler::plan_turn(const ChatCall& call) {
         }
     }
 
-    const harness::Config& config = harness_->config();
+    const harness::Config& config = snap.engine->config();
     plan.temperature = call.temperature.has_value()
                            ? call.temperature
                            : commands::resolve_temperature(std::nullopt, config, plan.backend);
@@ -745,20 +807,20 @@ Handler::TurnPlan Handler::plan_turn(const ChatCall& call) {
 
     // The query parameter beats the server flag; both beat the collection's
     // pin -- inside the one resolver, which is handed the raw spelling.
-    plan.retriever = call.retriever.empty() ? options_.retriever : call.retriever;
-    plan.rerank = call.rerank.empty() ? options_.rerank : call.rerank;
+    plan.retriever = call.retriever.empty() ? snap.options.retriever : call.retriever;
+    plan.rerank = call.rerank.empty() ? snap.options.rerank : call.rerank;
     if (scope != nullptr && call.rerank.empty() && !plan.rerank.empty() &&
         !scope::has_backend(*scope, plan.rerank)) {
         // The server's own reranker outside the scope is not used for it.
         plan.rerank.clear();
     }
     plan.explicit_retriever = !plan.retriever.empty();
-    if (scope != nullptr && !options_.rag_collection.empty() &&
-        !scope::has_collection(*scope, options_.rag_collection)) {
+    if (scope != nullptr && !snap.options.rag_collection.empty() &&
+        !scope::has_collection(*scope, snap.options.rag_collection)) {
         // Withheld, not refused: the app did not ask for it, and refusing
         // would lock a default-scope app out of every request on a --rag
         // server. Said in the response.
-        plan.withheld.push_back("rag:" + options_.rag_collection);
+        plan.withheld.push_back("rag:" + snap.options.rag_collection);
     }
 
     if (call.session_id == kNewSession) {
@@ -794,6 +856,7 @@ Handler::TurnPlan Handler::plan_turn(const ChatCall& call) {
 Handler::TurnOutcome Handler::run_turn(TurnPlan& plan, agentloop::Reporter& reporter,
                                        SseReporter* sse,
                                        const harness::CancellationToken& cancellation) {
+    const ServedSnapshot& snap = *plan.served;
     // One session's turns in arrival order (59c): its lock, from the first
     // model call to the persisted result. The model calls themselves take
     // their lanes in the Harness, for this session or this request alone,
@@ -830,7 +893,7 @@ Handler::TurnOutcome Handler::run_turn(TurnPlan& plan, agentloop::Reporter& repo
         }
     }
     const auto started = std::chrono::steady_clock::now();
-    const harness::Config& config = harness_->config();
+    const harness::Config& config = snap.engine->config();
 
     TurnOutcome outcome;
     std::vector<harness::ChatMessage> history =
@@ -870,7 +933,7 @@ Handler::TurnOutcome Handler::run_turn(TurnPlan& plan, agentloop::Reporter& repo
     std::vector<harness::ChatMessage> prospective = history;
     prospective.insert(prospective.end(), plan.incoming.begin(), plan.incoming.end());
     const agentloop::ContextUsage usage =
-        agentloop::measure_context(*harness_, prospective, plan.backend);
+        agentloop::measure_context(*snap.engine, prospective, plan.backend);
 
     if (usage.should_warn() && sse != nullptr) {
         harness::StatusEvent warning = simple_event(harness::StatusEvent::Type::ContextWarning,
@@ -894,7 +957,7 @@ Handler::TurnOutcome Handler::run_turn(TurnPlan& plan, agentloop::Reporter& repo
         const std::string compactor =
             commands::helper_backend(config, harness::ModelRole::Utility, plan.backend);
         agentloop::Compaction compaction =
-            agentloop::compact_history(*harness_, history, compactor, cancellation);
+            agentloop::compact_history(*snap.engine, history, compactor, cancellation);
         // Counted only when it folded something (55b); a failure is logged,
         // the request going on over the history as it stands.
         if (compaction.compacted()) {
@@ -930,7 +993,7 @@ Handler::TurnOutcome Handler::run_turn(TurnPlan& plan, agentloop::Reporter& repo
     // The toolset the active suite pins on this backend, when it pins one
     // (27d); every tool otherwise -- narrowed to an app's scope (59f).
     const secrets::AppScope* scope = app_scope_of(plan.caller);
-    const ServerOffer offer = server_offer(options_, tools_, plan.backend, scope);
+    const ServerOffer offer = server_offer(snap.options, snap.tools.get(), plan.backend, scope);
     const agent::ToolRegistry* offered = offer.registry;
     const std::shared_ptr<const agentloop::ToolRanker>& ranker = offer.ranker;
     const bool server_tools =
@@ -956,39 +1019,41 @@ Handler::TurnOutcome Handler::run_turn(TurnPlan& plan, agentloop::Reporter& repo
             loop_options.tool_selection = &*selection;
         }
         loop_options.permission = scope != nullptr
-                                      ? scope::scoped_permission(options_.permission, *scope)
-                                      : options_.permission;
+                                      ? scope::scoped_permission(live_permission(snap), *scope)
+                                      : live_permission(snap);
         // No AskFn, ever: nobody is attached to a served request, so the
         // loop's rule leaves ask_user out of the request entirely. And no
         // confirm function, so a destructive tool that asks resolves to deny.
     }
 
     const bool rag_withheld =
-        std::ranges::find(plan.withheld, "rag:" + options_.rag_collection) != plan.withheld.end();
+        std::ranges::find(plan.withheld, "rag:" + snap.options.rag_collection) !=
+        plan.withheld.end();
     if (rag_withheld) {
-        reporter.on_notice("retrieval over '" + options_.rag_collection +
+        reporter.on_notice("retrieval over '" + snap.options.rag_collection +
                            "' withheld: it is outside this app's scope");
     }
-    if (!options_.rag_collection.empty() && !rag_withheld) {
+    if (!snap.options.rag_collection.empty() && !rag_withheld) {
         if (sse != nullptr) {
             sse->emit_meta(simple_event(harness::StatusEvent::Type::RagSearch,
                                         harness::StatusEvent::Phase::Start,
-                                        options_.rag_collection));
+                                        snap.options.rag_collection));
         }
         // A follow-up is searched as a standalone question (26b); the model
         // is still asked what the client sent.
         const agentloop::QueryRewrite rewrite = agentloop::rewrite_query(
-            *harness_, commands::helper_backend(config, harness::ModelRole::Utility, plan.backend),
-            history, last_user_text(plan.incoming), cancellation);
+            *snap.engine,
+            commands::helper_backend(config, harness::ModelRole::Utility, plan.backend), history,
+            last_user_text(plan.incoming), cancellation);
         loop_options.selection_query = rewrite.query;
         const agentloop::RagResult rag = commands::retrieve_for_collection(
-            *harness_, config, options_.rag_collection, rewrite.query, options_.rag_limit,
-            plan.retriever, plan.rerank, cancellation, plan.backend,
-            agentloop::turn_budget(*harness_, plan.backend, plan.max_tokens));
+            *snap.engine, config, snap.options.rag_collection, rewrite.query,
+            snap.options.rag_limit, plan.retriever, plan.rerank, cancellation, plan.backend,
+            agentloop::turn_budget(*snap.engine, plan.backend, plan.max_tokens));
         if (sse != nullptr) {
             sse->emit_meta(simple_event(harness::StatusEvent::Type::RagSearch,
                                         harness::StatusEvent::Phase::Done,
-                                        options_.rag_collection));
+                                        snap.options.rag_collection));
         }
         // Explicitly asked for and impossible -- `?retriever=vector` with no
         // vectors -- is the client's request failing, not a fallback; and so
@@ -1006,9 +1071,9 @@ Handler::TurnOutcome Handler::run_turn(TurnPlan& plan, agentloop::Reporter& repo
         if (sse != nullptr) {
             harness::StatusEvent result =
                 simple_event(harness::StatusEvent::Type::RagResult,
-                             harness::StatusEvent::Phase::Done, options_.rag_collection);
+                             harness::StatusEvent::Phase::Done, snap.options.rag_collection);
             harness::RAGMeta meta;
-            meta.db = options_.rag_collection;
+            meta.db = snap.options.rag_collection;
             meta.chunks_found = static_cast<int>(rag.chunks);
             meta.top_score = rag.top_score;
             meta.retriever = rag.retriever;
@@ -1049,10 +1114,11 @@ Handler::TurnOutcome Handler::run_turn(TurnPlan& plan, agentloop::Reporter& repo
     agentloop::RunResult result;
     try {
         if (plan.response_schema.empty()) {
-            result = agentloop::run(*harness_, history, loop_options, reporter);
+            result = agentloop::run(*snap.engine, history, loop_options, reporter);
         } else {
-            outcome.structured = agentloop::run_structured(
-                *harness_, history, loop_options, reporter, std::string_view{plan.response_schema});
+            outcome.structured =
+                agentloop::run_structured(*snap.engine, history, loop_options, reporter,
+                                          std::string_view{plan.response_schema});
             result = outcome.structured->run;
         }
     } catch (...) {
@@ -1115,10 +1181,11 @@ Handler::TurnOutcome Handler::run_turn(TurnPlan& plan, agentloop::Reporter& repo
 }
 
 void Handler::stream_turn(TurnPlan& plan, const WriteFn& write) {
+    const ServedSnapshot& snap = *plan.served;
     const harness::CancellationToken cancellation = harness::CancellationToken::create();
     SseWriter writer{write, cancellation};
 
-    const std::optional<harness::StatusEvent> status = harness_->model_status(plan.backend);
+    const std::optional<harness::StatusEvent> status = snap.engine->model_status(plan.backend);
     const bool loading =
         status.has_value() && status->type == harness::StatusEvent::Type::ModelLoading;
     SseReporter reporter{writer, plan.identity,
@@ -1255,9 +1322,10 @@ HttpResponse Handler::chat_completions(const HttpRequest& request) {
         }
 
         TurnPlan plan = plan_turn(call);
+        const ServedSnapshot& snap = *plan.served;
         // A lane already at its bound turns the request away before anything
         // runs (59c): an OpenAI error a stock client reads, streamed or not.
-        if (const std::string busy = harness_->lane_refusal(plan.backend); !busy.empty()) {
+        if (const std::string busy = snap.engine->lane_refusal(plan.backend); !busy.empty()) {
             throw HttpError{
                 .status = kUnavailable, .message = busy, .type = std::string{kServerBusy}};
         }
@@ -1373,9 +1441,12 @@ HttpResponse Handler::completions(const HttpRequest& request) {
                                 "response_format is not taken by /v1/completions -- send it to "
                                 "/v1/chat/completions, which holds the answer to it"};
         }
-        const std::string backend = resolve_for(optional_string(body, "model"), request.caller);
+        const std::shared_ptr<const ServedSnapshot> held = holder_->current();
+        const ServedSnapshot& snap = *held;
+        const std::string backend =
+            resolve_for(snap, optional_string(body, "model"), request.caller);
         const bool stream = optional_bool(body, "stream");
-        if (const std::string busy = harness_->lane_refusal(backend); !busy.empty()) {
+        if (const std::string busy = snap.engine->lane_refusal(backend); !busy.empty()) {
             throw HttpError{
                 .status = kUnavailable, .message = busy, .type = std::string{kServerBusy}};
         }
@@ -1383,7 +1454,7 @@ HttpResponse Handler::completions(const HttpRequest& request) {
         harness::ChatRequest chat_request;
         chat_request.model = backend;
         chat_request.messages = {harness::ChatMessage::user(prompt)};
-        const harness::Config& config = harness_->config();
+        const harness::Config& config = snap.engine->config();
         const std::optional<double> temperature = optional_number(body, "temperature");
         chat_request.temperature =
             temperature.has_value() ? temperature
@@ -1394,7 +1465,7 @@ HttpResponse Handler::completions(const HttpRequest& request) {
                                       : commands::resolve_max_tokens(std::nullopt, config, backend);
         // The backend's thinking default (26i), `auto` decided for the prompt.
         chat_request.thinking = agentloop::resolve_turn_thinking(
-            *harness_, commands::resolve_thinking(std::nullopt, std::nullopt, config, backend),
+            *snap.engine, commands::resolve_thinking(std::nullopt, std::nullopt, config, backend),
             commands::named_utility(config), prompt, {});
 
         StreamIdentity identity;
@@ -1407,7 +1478,7 @@ HttpResponse Handler::completions(const HttpRequest& request) {
             try {
                 // Its own caller (59c): it waits for nobody but its lane.
                 const harness::CallerScope caller{"request:" + identity.id};
-                response = harness_->chat(chat_request, {});
+                response = snap.engine->chat(chat_request, {});
             } catch (const harness::ServerBusyError& e) {
                 throw HttpError{
                     .status = kUnavailable, .message = e.what(), .type = std::string{kServerBusy}};
@@ -1436,7 +1507,8 @@ HttpResponse Handler::completions(const HttpRequest& request) {
         out.status = 200;
         out.content_type = "text/event-stream";
         out.headers["Cache-Control"] = "no-cache";
-        out.stream = [this, chat_request, identity](const WriteFn& write) {
+        out.stream = [held, chat_request, identity](const WriteFn& write) {
+            const ServedSnapshot& streamed = *held;
             const harness::CancellationToken cancellation = harness::CancellationToken::create();
             SseWriter writer{write, cancellation};
             try {
@@ -1451,7 +1523,7 @@ HttpResponse Handler::completions(const HttpRequest& request) {
                     }
                 };
                 const harness::ChatResponse response =
-                    harness_->stream_chat(chat_request, stream_options);
+                    streamed.engine->stream_chat(chat_request, stream_options);
                 (void)writer.send(completion_chunk(
                     identity, "", std::string{openai_finish_reason(response.finish_reason)}));
             } catch (const harness::ServerBusyError& e) {
@@ -1479,10 +1551,12 @@ HttpResponse Handler::completions(const HttpRequest& request) {
 // ---------------------------------------------------------------------------
 
 HttpResponse Handler::list_models(const HttpRequest& request) {
+    const std::shared_ptr<const ServedSnapshot> held = holder_->current();
+    const ServedSnapshot& snap = *held;
     const secrets::AppScope* scope = app_scope_of(request.caller);
     nlohmann::json data = nlohmann::json::array();
-    for (const harness::ModelInfo& info : harness_->list_all_models()) {
-        if (std::ranges::find(options_.served, info.backend) == options_.served.end()) {
+    for (const harness::ModelInfo& info : snap.engine->list_all_models()) {
+        if (std::ranges::find(snap.options.served, info.backend) == snap.options.served.end()) {
             continue;
         }
         // An app lists its scope's backends alone (59f).
@@ -1496,21 +1570,24 @@ HttpResponse Handler::list_models(const HttpRequest& request) {
                                       {"apogee_backend", info.backend},
                                       // An extension: which model answers when
                                       // a request names none.
-                                      {"default", info.backend == options_.default_backend}});
+                                      {"default", info.backend == snap.options.default_backend}});
     }
     return json_response(200, nlohmann::json{{"object", "list"}, {"data", std::move(data)}});
 }
 
-void Handler::add_lane_load(nlohmann::json& entry, const std::string& backend) const {
+void Handler::add_lane_load(const ServedSnapshot& snap, nlohmann::json& entry,
+                            const std::string& backend) const {
     // What its lane runs and holds waiting (59c): new fields, so a client
     // that reads the old ones reads them unchanged.
-    if (const std::optional<harness::LaneLoad> load = harness_->lane_load(backend)) {
+    if (const std::optional<harness::LaneLoad> load = snap.engine->lane_load(backend)) {
         entry["running"] = load->running;
         entry["waiting"] = load->waiting;
     }
 }
 
 HttpResponse Handler::model_status(const HttpRequest& request) {
+    const std::shared_ptr<const ServedSnapshot> held = holder_->current();
+    const ServedSnapshot& snap = *held;
     const secrets::AppScope* scope = app_scope_of(request.caller);
     if (request.has_query("backend")) {
         const std::string name = request.query_value("backend");
@@ -1518,7 +1595,7 @@ HttpResponse Handler::model_status(const HttpRequest& request) {
             return to_response(
                 scope_error(*request.caller, "backend '" + name + "'", "backend:" + name));
         }
-        const std::optional<harness::StatusEvent> status = harness_->model_status(name);
+        const std::optional<harness::StatusEvent> status = snap.engine->model_status(name);
         if (!status.has_value()) {
             return error_response(
                 kNotFound, "backend '" + name + "' is not served or does not report a load state",
@@ -1526,17 +1603,17 @@ HttpResponse Handler::model_status(const HttpRequest& request) {
         }
         nlohmann::json out = status_event_json(*status);
         out["backend"] = name;
-        add_lane_load(out, name);
+        add_lane_load(snap, out, name);
         return json_response(200, out);
     }
     nlohmann::json backends = nlohmann::json::object();
-    for (const std::string& name : options_.served) {
+    for (const std::string& name : snap.options.served) {
         if (scope != nullptr && !scope::has_backend(*scope, name)) {
             continue;
         }
-        if (const std::optional<harness::StatusEvent> status = harness_->model_status(name)) {
+        if (const std::optional<harness::StatusEvent> status = snap.engine->model_status(name)) {
             backends[name] = status_event_json(*status);
-            add_lane_load(backends[name], name);
+            add_lane_load(snap, backends[name], name);
         }
     }
     return json_response(200, nlohmann::json{{"backends", std::move(backends)}});

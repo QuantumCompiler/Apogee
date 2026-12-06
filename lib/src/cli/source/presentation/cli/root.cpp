@@ -18,6 +18,7 @@
 #include "cli/app_view.h"
 #include "cli/helpers.h"
 #include "cli/interrupt.h"
+#include "cli/served_notice.h"
 #include "cli/update_notice.h"
 #include "cli/version_command.h"
 #include "contracts/paths.h"
@@ -243,6 +244,22 @@ void RootCommand::apply_root_flags() {
         throw CLI::CallForVersion(version_report(context_), 0);
     }
     notice_legacy_config();
+    take_notice_baseline();
+}
+
+void RootCommand::take_notice_baseline() const {
+    // The config's content before the command (62b): compared after it, so
+    // a change reaches a running server. `serve` runs the server itself.
+    const std::vector<CLI::App*> chosen = app_->get_subcommands();
+    if (chosen.empty() || chosen.front()->get_name() == "serve") {
+        clear_notice_baseline();
+        return;
+    }
+    try {
+        notice_baseline(harness::resolve_config_path(context_.config_path));
+    } catch (const std::exception&) {
+        clear_notice_baseline();
+    }
 }
 
 void RootCommand::notice_legacy_config() const {
@@ -322,6 +339,18 @@ std::string json_readers(const CLI::App& app) {
     return out;
 }
 
+namespace {
+
+/// The running server told of a config change the command made (62b): one
+/// line, on stderr, last.
+void say_served_notice() {
+    if (const std::string line = served_notice(); !line.empty()) {
+        std::cerr << "apogee: " << line << "\n";
+    }
+}
+
+}  // namespace
+
 int RootCommand::run(int argc, const char* const* argv) {
     // A Windows console reads and writes UTF-8 with escape sequences on for
     // the run, and is put back as it was found when the run ends (57j); a
@@ -346,6 +375,7 @@ int RootCommand::run(int argc, const char* const* argv) {
         if (dynamic_cast<const CLI::RuntimeError*>(&e) != nullptr && code != kCancelled &&
             code != kTerminated) {
             after_command(*app_, argc, argv, update_host_);
+            say_served_notice();
         }
         // A JSON face asked of a command that has none (28h): the refusal
         // names the commands that take one -- read from the parser itself,
@@ -363,6 +393,7 @@ int RootCommand::run(int argc, const char* const* argv) {
     }
 
     after_command(*app_, argc, argv, update_host_);
+    say_served_notice();
     return 0;
 }
 

@@ -71,6 +71,7 @@ target_link_libraries(apogee_tests_infrastructure PRIVATE apogee_infrastructure 
 add_library(apogee_tests_data OBJECT
     data/contracts/config_test.cpp
     data/contracts/config_edit_test.cpp
+    data/contracts/config_diff_test.cpp
     data/contracts/jsonc_test.cpp
     data/contracts/config_migrate_test.cpp
     data/contracts/config_jsonc_test.cpp
@@ -327,8 +328,10 @@ add_library(apogee_tests_presentation OBJECT
     presentation/cli/mcp_presets_cmd_test.cpp
     presentation/cli/mcp_serve_test.cpp
     presentation/cli/acp_cmd_test.cpp
+    presentation/cli/serve_build_test.cpp
     presentation/cli/serve_cmd_test.cpp
     presentation/cli/serve_status_test.cpp
+    presentation/cli/served_notice_test.cpp
     presentation/cli/host_mcp_servers_test.cpp
     presentation/acp/jsonrpc_test.cpp
     presentation/acp/server_test.cpp
@@ -435,6 +438,7 @@ add_library(apogee_tests_presentation OBJECT
     presentation/httpserver/serve_test.cpp
     presentation/httpserver/mux_test.cpp
     presentation/httpserver/admin_auth_test.cpp
+    presentation/httpserver/admin_served_test.cpp
     presentation/httpserver/admin_status_test.cpp
     presentation/httpserver/admin_devices_test.cpp
     presentation/httpserver/app_scope_test.cpp
@@ -1079,6 +1083,20 @@ if(UNIX)
             ${CMAKE_CURRENT_BINARY_DIR}/serve-status-home
     )
     set_tests_properties(cli.serve_status PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
+
+    # Reloading a running server (62b) on the real binary, the spike's probe
+    # as its fixture: the four config changes each applied on the spot with
+    # the stderr notice and no drift after, a hand edit in serve status's
+    # drift applied by serve reload, a broken file refused (non-zero, 409)
+    # with the old set answering, a default -m holds said as held, and on
+    # POSIX SIGHUP reloading a serve whose stderr is a file and stopping one
+    # on a pseudo-terminal. Skips (77) without curl or python3.
+    add_test(NAME cli.serve_reload
+        COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sh/serve_reload.sh"
+            $<TARGET_FILE:apogee>
+            ${CMAKE_CURRENT_BINARY_DIR}/serve-reload-home
+    )
+    set_tests_properties(cli.serve_reload PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
 
     # A paired app held to its scope (59f) on the real binary: `apps pair
     # --print-token` saying the scope and the token once, the app over

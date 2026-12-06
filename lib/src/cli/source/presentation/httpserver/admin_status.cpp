@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <optional>
 
+#include "httpserver/served.h"
 #include "httpserver/session.h"
 
 namespace apogee::httpserver {
@@ -29,11 +30,12 @@ nlohmann::json server_status_document(const ServerFacts& facts, Handler& plane,
                                       const JobRegistry& jobs,
                                       std::chrono::system_clock::time_point now) {
     nlohmann::json backends = nlohmann::json::array();
-    const HandlerOptions& options = plane.options();
+    const std::shared_ptr<const ServedSnapshot> served = plane.snapshot();
+    const HandlerOptions& options = served->options;
     for (const std::string& name : options.served) {
         backends.push_back({{"name", name},
                             {"default", name == options.default_backend},
-                            {"state", backend_load_state(plane.harness(), name)}});
+                            {"state", backend_load_state(*served->engine, name)}});
     }
     std::int64_t running = 0;
     for (const JobRecord& job : jobs.list()) {

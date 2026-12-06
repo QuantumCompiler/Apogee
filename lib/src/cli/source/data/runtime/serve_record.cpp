@@ -67,7 +67,10 @@ nlohmann::json to_json(const ServeRecord& record) {
         {"admin", {{"url", record.admin.url}, {"token_file", record.admin.token_file}}},
         {"config", record.config},
         {"flags", record.flags.is_object() ? record.flags : nlohmann::json::object()},
-        {"backends", {{"served", record.served}, {"default", record.default_backend}}}};
+        {"backends", {{"served", record.served}, {"default", record.default_backend}}},
+        {"snapshot", record.snapshot},
+        {"last_reload", record.last_reload.is_object() ? record.last_reload : nlohmann::json()},
+        {"hangup_reloads", record.hangup_reloads}};
 }
 
 ServeRecord record_from_json(const nlohmann::json& document) {
@@ -130,6 +133,15 @@ ServeRecord record_from_json(const nlohmann::json& document) {
             }
         }
         record.default_backend = text_of(*backends, "default");
+    }
+    record.snapshot = text_of(document, "snapshot");
+    if (const auto last = document.find("last_reload");
+        last != document.end() && last->is_object()) {
+        record.last_reload = *last;
+    }
+    if (const auto hangup = document.find("hangup_reloads");
+        hangup != document.end() && hangup->is_boolean()) {
+        record.hangup_reloads = hangup->get<bool>();
     }
     return record;
 }

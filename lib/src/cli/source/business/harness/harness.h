@@ -193,6 +193,11 @@ public:
     /// Throws ProviderNotRegisteredError when there is none.
     [[nodiscard]] LLMProvider& provider(std::string_view name) const;
 
+    /// The provider registered under `name`, shared, or null when there is
+    /// none (62b): what a reloaded server's next Harness carries over for an
+    /// entry that did not change, so a loaded model stays loaded.
+    [[nodiscard]] std::shared_ptr<LLMProvider> shared_provider(std::string_view name) const;
+
     /// The provider that serves `model`. Throws NoAvailableBackendError.
     [[nodiscard]] LLMProvider& route(std::string_view model) const;
 

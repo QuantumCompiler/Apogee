@@ -31,10 +31,11 @@ struct Asked {
     std::string problem{};
 };
 
-/// Asks the server `record` names, with `token`, through `transport`.
+/// Asks the server `record` names, with `token`, through `transport`, at
+/// `<admin url><path>`.
 Asked ask(const runtime::ServeRecord& record, const std::optional<std::string>& token,
-          backends::HttpTransport& transport) {
-    const std::string url = record.admin.url + "/status";
+          backends::HttpTransport& transport, const std::string& path = "/status") {
+    const std::string url = record.admin.url + path;
     if (!token.has_value()) {
         return {.state = "unresponsive",
                 .problem = "cannot ask " + record.address.url +
@@ -80,6 +81,9 @@ Asked ask(const runtime::ServeRecord& record, const std::optional<std::string>& 
     if (live.is_discarded() || !live.is_object()) {
         return {.state = "unresponsive",
                 .problem = "the server on " + record.address.url + " did not answer as Apogee"};
+    }
+    if (path != "/status") {
+        return {.state = "running", .live = std::move(live)};
     }
     const auto instance = live.find("instance");
     if (instance == live.end() || !instance->is_string() ||
@@ -184,12 +188,26 @@ nlohmann::json serve_status_document(const ServeStatusProbe& probe) {
             }
             asked = ask(entry.record, token, *transport);
         }
+        // What it serves against the file (62b): one computation with
+        // `GET /v1/admin/served`. Null from a server older than the route.
+        nlohmann::json served;
+        nlohmann::json drift;
+        if (asked.state == "running") {
+            const Asked asked_served = ask(entry.record, token, *transport, "/served");
+            if (asked_served.live.has_value() &&
+                asked_served.live->value("object", std::string{}) == "served") {
+                served = asked_served.live->value("served", nlohmann::json());
+                drift = asked_served.live->value("drift", nlohmann::json());
+            }
+        }
         any_running = any_running || asked.state == "running";
         nlohmann::json server{
             {"state", asked.state},
             {"record", runtime::to_json(entry.record)},
             {"live", asked.live.has_value() ? *asked.live : nlohmann::json()},
-            {"problem", asked.problem.empty() ? nlohmann::json() : nlohmann::json(asked.problem)}};
+            {"problem", asked.problem.empty() ? nlohmann::json() : nlohmann::json(asked.problem)},
+            {"served", std::move(served)},
+            {"drift", std::move(drift)}};
         server["record"]["file"] = entry.file.string();
         servers.push_back(std::move(server));
     }
@@ -241,6 +259,18 @@ std::string render_serve_status(const nlohmann::json& document,
                    " open, " + std::to_string(number_at(live, "connections", "in_flight")) +
                    " in flight; jobs " + std::to_string(number_at(live, "jobs", "running")) +
                    " running\n";
+        }
+        const nlohmann::json drift = server.value("drift", nlohmann::json());
+        if (drift.is_array()) {
+            std::string fields;
+            for (const nlohmann::json& entry : drift) {
+                fields += (fields.empty() ? "" : ", ") + text_at(entry, "field") + " (" +
+                          text_at(entry, "status") + ")";
+            }
+            out += drift.empty() ? "  serving what the config file says\n"
+                                 : "  the config file differs: " + fields + " -- '" +
+                                       harness::printed_program() +
+                                       " serve reload' applies what a reload can\n";
         }
         out += "  admin " + text_at(record.at("admin"), "url") + ", token in " +
                text_at(record.at("admin"), "token_file") + "\n";

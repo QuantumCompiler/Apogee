@@ -16,6 +16,7 @@
 #include "contracts/config.h"
 #include "contracts/layout.h"
 #include "httpserver/handler.h"
+#include "httpserver/served.h"
 #include "knowledge/clerk.h"
 #include "knowledge/export.h"
 #include "knowledge/query.h"
@@ -148,15 +149,16 @@ struct Loaded {
 
 /// The clerk's backend for a generation route: served backends only, or the
 /// honest 501 when the server serves none.
-[[nodiscard]] std::optional<HttpResponse> refuse_clerk(Handler& plane, std::string_view model,
-                                                       std::string& backend) {
-    if (plane.options().served.empty()) {
+[[nodiscard]] std::optional<HttpResponse> refuse_clerk(
+    Handler& plane, const std::shared_ptr<const ServedSnapshot>& served, std::string_view model,
+    std::string& backend) {
+    if (served->options.served.empty()) {
         return error_response(kNotImplemented,
                               "this server has no generation backend to run the clerk on",
                               kBackendUnavailable);
     }
     try {
-        backend = plane.resolve_served(model);
+        backend = plane.resolve_served(*served, model);
     } catch (const HttpError& e) {
         return to_response(e);
     }
@@ -167,6 +169,8 @@ struct Loaded {
 
 HttpResponse admin_capture_knowledge(const AdminConfigContext& context, Handler& plane,
                                      const HttpRequest& request) {
+    // The set this request runs under (62b), held by any job it starts.
+    const std::shared_ptr<const ServedSnapshot> served = plane.snapshot();
     const nlohmann::json body = nlohmann::json::parse(request.body, nullptr, false);
     if (body.is_discarded() || !body.is_object()) {
         return error_response(400, "the request body must be a JSON object");
@@ -210,7 +214,7 @@ HttpResponse admin_capture_knowledge(const AdminConfigContext& context, Handler&
     // `model` resolves -- and an honest 501 on a server with nothing to
     // generate with, rather than a 400 that blames the request.
     std::string backend;
-    if (std::optional<HttpResponse> refused = refuse_clerk(plane, model, backend);
+    if (std::optional<HttpResponse> refused = refuse_clerk(plane, served, model, backend);
         refused.has_value()) {
         return *refused;
     }
@@ -218,21 +222,21 @@ HttpResponse admin_capture_knowledge(const AdminConfigContext& context, Handler&
     if (!loaded.config.has_value()) {
         return loaded.failure;
     }
-    const knowledge::ClerkFn clerk = knowledge::make_structured_clerk(plane.harness(), backend);
+    const knowledge::ClerkFn clerk = knowledge::make_structured_clerk(*served->engine, backend);
 
     if (draft) {
         // The clerk, the overrides, the normalisation, the validation -- and
         // then nothing: the HTTP twin of `capture --dry-run`. The draft lives
         // with the client from here.
         const commands::CaptureResult result = commands::draft_capture(
-            plane.harness(), *loaded.config, context.config_path, inputs, clerk);
+            *served->engine, *loaded.config, context.config_path, inputs, clerk);
         if (!result.ok()) {
             return failure(result);
         }
         return json_response(200, draft_envelope(result));
     }
     const commands::CaptureResult result = commands::capture_and_store(
-        plane.harness(), *loaded.config, context.config_path, inputs, clerk);
+        *served->engine, *loaded.config, context.config_path, inputs, clerk);
     if (!result.ok()) {
         return failure(result);
     }
@@ -241,6 +245,8 @@ HttpResponse admin_capture_knowledge(const AdminConfigContext& context, Handler&
 
 HttpResponse admin_create_knowledge(const AdminConfigContext& context, Handler& plane,
                                     const HttpRequest& request) {
+    // The set this request runs under (62b), held by any job it starts.
+    const std::shared_ptr<const ServedSnapshot> served = plane.snapshot();
     const nlohmann::json body = nlohmann::json::parse(request.body, nullptr, false);
     if (body.is_discarded() || !body.is_object()) {
         return error_response(400, "the request body must be a JSON object");
@@ -281,9 +287,9 @@ HttpResponse admin_create_knowledge(const AdminConfigContext& context, Handler& 
         return loaded.failure;
     }
     const commands::StoreDecision decision =
-        commands::decide_store(plane.harness(), *loaded.config, context.config_path, db, retriever);
+        commands::decide_store(*served->engine, *loaded.config, context.config_path, db, retriever);
     const commands::CaptureResult result = commands::store_record(
-        plane.harness(), *loaded.config, context.config_path, std::move(record), raw, decision);
+        *served->engine, *loaded.config, context.config_path, std::move(record), raw, decision);
     if (!result.ok()) {
         return failure(result);
     }
@@ -292,6 +298,8 @@ HttpResponse admin_create_knowledge(const AdminConfigContext& context, Handler& 
 
 HttpResponse admin_refine_knowledge(const AdminConfigContext& /*context*/, Handler& plane,
                                     const HttpRequest& request) {
+    // The set this request runs under (62b), held by any job it starts.
+    const std::shared_ptr<const ServedSnapshot> served = plane.snapshot();
     const nlohmann::json body = nlohmann::json::parse(request.body, nullptr, false);
     if (body.is_discarded() || !body.is_object()) {
         return error_response(400, "the request body must be a JSON object");
@@ -319,12 +327,12 @@ HttpResponse admin_refine_knowledge(const AdminConfigContext& /*context*/, Handl
     }
 
     std::string backend;
-    if (std::optional<HttpResponse> refused = refuse_clerk(plane, model, backend);
+    if (std::optional<HttpResponse> refused = refuse_clerk(plane, served, model, backend);
         refused.has_value()) {
         return *refused;
     }
     const knowledge::Draft revised = knowledge::run_refine(
-        knowledge::make_structured_clerk(plane.harness(), backend), draft, instruction, raw);
+        knowledge::make_structured_clerk(*served->engine, backend), draft, instruction, raw);
     if (!revised.ok()) {
         if (revised.error.starts_with("the clerk")) {
             return error_response(kBadGateway,
@@ -339,6 +347,8 @@ HttpResponse admin_refine_knowledge(const AdminConfigContext& /*context*/, Handl
 
 HttpResponse admin_list_knowledge(const AdminConfigContext& context, Handler& plane,
                                   const HttpRequest& request) {
+    // The set this request runs under (62b), held by any job it starts.
+    const std::shared_ptr<const ServedSnapshot> served = plane.snapshot();
     const Loaded loaded = load_now(context);
     if (!loaded.config.has_value()) {
         return loaded.failure;
@@ -401,7 +411,7 @@ HttpResponse admin_list_knowledge(const AdminConfigContext& context, Handler& pl
     if (retriever == "vector") {
         const harness::EmbeddingConfig* entry = loaded.config->find_embedding(db);
         std::string reason;
-        if (!agentloop::resolve_embedder(plane.harness(), *loaded.config,
+        if (!agentloop::resolve_embedder(*served->engine, *loaded.config,
                                          entry != nullptr ? entry->backend : std::string{}, reason)
                  .has_value()) {
             return error_response(kNotImplemented,
@@ -422,7 +432,7 @@ HttpResponse admin_list_knowledge(const AdminConfigContext& context, Handler& pl
         return error_response(400, "rerank: no backend named '" + options.rerank_flag + "'");
     }
     const knowledge::QueryResult result =
-        knowledge::query(*store, plane.harness(), *loaded.config, db, options);
+        knowledge::query(*store, *served->engine, *loaded.config, db, options);
     if (!result.ok()) {
         if (result.backend_error) {
             return error_response(kBadGateway, result.error, kBackendError);
@@ -551,6 +561,8 @@ HttpResponse admin_delete_knowledge(const AdminConfigContext& context, std::stri
 
 HttpResponse admin_reindex_knowledge(const AdminConfigContext& context, Handler& plane,
                                      const HttpRequest& request) {
+    // The set this request runs under (62b), held by any job it starts.
+    const std::shared_ptr<const ServedSnapshot> served = plane.snapshot();
     // An empty body is valid: the default collection, every record.
     nlohmann::json body = nlohmann::json::object();
     if (!request.body.empty()) {
@@ -594,7 +606,7 @@ HttpResponse admin_reindex_knowledge(const AdminConfigContext& context, Handler&
     const harness::EmbeddingConfig* entry = loaded.config->find_embedding(db);
     std::string reason;
     const std::optional<agentloop::Embedder> embedder = agentloop::resolve_embedder(
-        plane.harness(), *loaded.config, entry != nullptr ? entry->backend : std::string{}, reason);
+        *served->engine, *loaded.config, entry != nullptr ? entry->backend : std::string{}, reason);
     if (!embedder.has_value()) {
         return error_response(kNotImplemented,
                               "reindex requires an embedding backend" +

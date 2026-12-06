@@ -121,7 +121,17 @@ TEST_CASE("a running server is asked over loopback with the token, through no pr
     Fixture fixture;
     fixture.make_token();
     fixture.write(fixture.record(4242, "inst-a", 54989));
-    FakeTransport transport{{FakeTransport::Reply{.body = live_body("inst-a", 1, 2)}}};
+    const std::string served_body = nlohmann::json{
+        {"object", "served"},
+        {"served", {{"default", "mock"}, {"snapshot", "0123456789abcdef"}}},
+        {"matches_file", false},
+        {"drift",
+         {{{"field", "permissions.run_command"},
+           {"served", nullptr},
+           {"on_disk", "allow"},
+           {"status", "unapplied"}}}}}.dump();
+    FakeTransport transport{{FakeTransport::Reply{.body = live_body("inst-a", 1, 2)},
+                             FakeTransport::Reply{.body = served_body}}};
     const nlohmann::json document = serve_status_document(ServeStatusProbe{
         .config_path = fixture.config, .transport = &transport, .running = alive({4242})});
     CHECK(document.at("running") == true);
@@ -136,7 +146,13 @@ TEST_CASE("a running server is asked over loopback with the token, through no pr
     CHECK(server.at("live").at("sessions").at("live") == 1);
     CHECK(server.at("live").at("connections").at("open") == 2);
 
-    REQUIRE(transport.attempts() == 1);
+    // What it serves against the file (62b), from GET /served.
+    CHECK(server.at("served").at("snapshot") == "0123456789abcdef");
+    REQUIRE(server.at("drift").size() == 1);
+    CHECK(server.at("drift").at(0).at("field") == "permissions.run_command");
+    REQUIRE(transport.attempts() == 2);
+    CHECK(transport.requests().at(1).url == "http://127.0.0.1:54989/v1/admin/served");
+    CHECK(transport.requests().at(1).no_proxy);
     const apogee::backends::HttpRequest& asked = transport.requests().front();
     CHECK(asked.method == "GET");
     CHECK(asked.url == "http://127.0.0.1:54989/v1/admin/status");
@@ -155,6 +171,9 @@ TEST_CASE("a running server is asked over loopback with the token, through no pr
     CHECK_THAT(text, ContainsSubstring("running  pid 4242  http://127.0.0.1:54989 (loopback)"));
     CHECK_THAT(text, ContainsSubstring("(up 1h 2m)"));
     CHECK_THAT(text, ContainsSubstring("serving mock -- default mock"));
+    CHECK_THAT(text, ContainsSubstring("the config file differs: permissions.run_command "
+                                       "(unapplied) -- 'apogee serve reload' applies what a "
+                                       "reload can"));
     CHECK_THAT(text, ContainsSubstring("sessions 1 live; connections 2 open, 1 in flight"));
     CHECK_THAT(text,
                ContainsSubstring("token in " +
@@ -234,8 +253,9 @@ TEST_CASE("an https record is asked with its pin", "[cli][serve][serve_status]")
     const nlohmann::json document = serve_status_document(ServeStatusProbe{
         .config_path = fixture.config, .transport = &transport, .running = alive({12})});
     CHECK(document.at("servers").at(0).at("state") == "running");
-    REQUIRE(transport.attempts() == 1);
+    REQUIRE(transport.attempts() == 2);
     CHECK(transport.requests().front().pinned_public_key == "sha256//AAAA");
+    CHECK(transport.requests().at(1).pinned_public_key == "sha256//AAAA");
     CHECK(transport.requests().front().url == "https://127.0.0.1:50012/v1/admin/status");
 }
 
@@ -298,4 +318,21 @@ TEST_CASE("a records directory that cannot be read is a user error naming it",
                                  std::filesystem::perm_options::replace);
     CHECK(code == 1);
     CHECK_THAT(err, ContainsSubstring("apogee serve status: cannot read " + dir.string()));
+}
+
+TEST_CASE("a server older than the served route still reads, with no drift said",
+          "[62b][cli][serve][serve_status]") {
+    Fixture fixture;
+    fixture.make_token();
+    fixture.write(fixture.record(4243, "inst-o", 54990));
+    FakeTransport transport{{FakeTransport::Reply{.body = live_body("inst-o")},
+                             FakeTransport::Reply{.status = 404, .body = "{}"}}};
+    const nlohmann::json document = serve_status_document(ServeStatusProbe{
+        .config_path = fixture.config, .transport = &transport, .running = alive({4243})});
+    const nlohmann::json& server = document.at("servers").at(0);
+    CHECK(server.at("state") == "running");
+    CHECK(server.at("served").is_null());
+    CHECK(server.at("drift").is_null());
+    const std::string text = render_serve_status(document, fixture.config);
+    CHECK(text.find("config file") == std::string::npos);
 }

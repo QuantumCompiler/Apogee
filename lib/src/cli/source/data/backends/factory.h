@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -67,6 +68,12 @@ struct BuildOptions {
     /// no model loaded here. A backend the parent does not describe is skipped,
     /// saying so.
     std::shared_ptr<ChannelClient> channel{};
+
+    /// A provider already built for `name` to register instead of building
+    /// one (62b): a reloaded server's previous provider for an entry equal
+    /// in every field, so a loaded local model stays loaded and its lane
+    /// keeps its line. Null, or a null answer, builds as ever.
+    std::function<std::shared_ptr<harness::LLMProvider>(const std::string& name)> reuse{};
 };
 
 /// Constructs a provider for every backend in `config` and registers it on

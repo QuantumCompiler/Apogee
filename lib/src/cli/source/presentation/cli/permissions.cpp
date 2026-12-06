@@ -15,6 +15,7 @@
 #include "agentloop/tool_selection.h"
 #include "ansi/inert.h"
 #include "cli/app_view.h"
+#include "cli/served_notice.h"
 #include "contracts/config_edit.h"
 #include "contracts/errors.h"
 #include "contracts/host.h"
@@ -101,6 +102,11 @@ bool apply_answer(Answer answer, const agent::GateRequest& request,
                             });
                         note = "permissions." + std::string{request.tool} + " = allow written to " +
                                config_path.string();
+                    }
+                    // The running server told at once (62b), and the
+                    // command's end not asked again.
+                    if (const std::string told = served_notice(); !told.empty()) {
+                        note += " -- " + told;
                     }
                 } catch (const std::exception& e) {
                     // The answer still allows this run; only the memory failed.

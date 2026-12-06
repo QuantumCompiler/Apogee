@@ -160,8 +160,12 @@ apogee_add_module(httpserver
     httpserver/admin_graphs.cpp
     httpserver/admin_suites.h
     httpserver/admin_suites.cpp
+    httpserver/admin_served.h
+    httpserver/admin_served.cpp
     httpserver/admin_status.h
     httpserver/admin_status.cpp
+    httpserver/served.h
+    httpserver/served.cpp
     httpserver/serve_counters.h
     httpserver/admin_datasets.h
     httpserver/admin_datasets.cpp
@@ -296,8 +300,14 @@ apogee_add_module(cli
     cli/tool_vectors.cpp
     cli/interrupt.h
     cli/interrupt.cpp
+    cli/serve_build.h
+    cli/serve_build.cpp
     cli/serve_cmd.h
     cli/serve_cmd.cpp
+    cli/serve_reload.h
+    cli/serve_reload.cpp
+    cli/served_notice.h
+    cli/served_notice.cpp
     cli/serve_status.h
     cli/serve_status.cpp
     cli/mcp_cmd.h

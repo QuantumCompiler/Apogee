@@ -3,6 +3,7 @@
 #include <nlohmann/json_fwd.hpp>
 
 #include <filesystem>
+#include <initializer_list>
 #include <string_view>
 
 #include "contracts/config.h"
@@ -29,10 +30,18 @@
 /// structural, the same way the credential store's metadata will be.
 namespace apogee::httpserver {
 
+class SnapshotHolder;
+
 struct AdminConfigContext {
     std::filesystem::path config_path;
-    /// The config this server started from, for `restart_required`.
+    /// The config this server started from, for `restart_required` where no
+    /// holder is given (a plane made without one never reloads).
     const harness::Config* startup = nullptr;
+    /// The running server's set (62b): a write reloads it in-process before
+    /// it answers, and `restart_required` and each read's `drift` are
+    /// measured against what it serves. Null: no reload, and the startup
+    /// config is the measure.
+    SnapshotHolder* served = nullptr;
     /// Asks a backend's provider whether it bills per call, for a suite's
     /// consultable members (27f) -- the CLI's own probe, handed down by the
     /// composition root, which can build providers. Null tells nothing, and
@@ -44,11 +53,34 @@ struct AdminConfigContext {
 [[nodiscard]] nlohmann::json backend_view(std::string_view name,
                                           const harness::BackendConfig& backend);
 
-/// Whether the file now differs from what the server started with, in what
-/// it serves: backend membership, the role pointers, or the suites and the
-/// default suite (27d). Stateless on purpose,
-/// so drift a CLI edit made while the server ran is reported too.
+/// Whether the file now differs from what a server that never reloads
+/// started with, in what it serves: backend membership, the role pointers,
+/// or the suites and the default suite (27d) -- `restart_required` for a
+/// plane made without a holder. A server's plane has one (62b), and there
+/// `restart_owed` asks the per-field diff instead.
 [[nodiscard]] bool config_drifted(const harness::Config& startup, const harness::Config& now);
+
+/// `restart_required` (62b): with a holder, whether the file differs from
+/// what is served in something only a restart applies; without one, the
+/// startup comparison above.
+[[nodiscard]] bool restart_owed(const AdminConfigContext& context, const harness::Config& now);
+
+/// A write has landed (62b): with a holder that reloads, the server reloads
+/// its own set in-process, and `out` gains `applied` (each field the reload
+/// applied, `{field, from, to}`), `refused` (`{why}`, when the file would not
+/// start the server) and `restart_required` as `restart_owed` says it after
+/// the reload. Without one, `out.restart_required` is `legacy`. Returns
+/// `out`.
+[[nodiscard]] nlohmann::json settle_write(const AdminConfigContext& context, nlohmann::json out,
+                                          bool legacy);
+
+/// The read's own `drift` (62b): each field whose dotted path starts with
+/// one of `prefixes` that the file holds and the server does not serve, as
+/// `GET /v1/admin/served` says it. Empty without a holder or a startup
+/// config.
+[[nodiscard]] nlohmann::json drift_for(const AdminConfigContext& context,
+                                       const harness::Config& now,
+                                       std::initializer_list<std::string_view> prefixes);
 
 /// Whether `api_key` is a literal secret rather than a `${ENV}` reference.
 [[nodiscard]] bool is_literal_api_key(std::string_view api_key) noexcept;

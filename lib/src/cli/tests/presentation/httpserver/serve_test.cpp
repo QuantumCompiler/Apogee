@@ -102,10 +102,12 @@ TEST_CASE("the route table is the documented one", "[httpserver][mux]") {
     // machine mode's WebSocket and its listing; since 59d the command door's
     // seven; since 59f the app slice's three; since 59g the capability
     // document's one; since 65c a pipeline's event log; since 62a the
-    // running server's status.
+    // running server's status; since 62b its reload and its served set.
     CHECK(public_rows == 20);
-    CHECK(admin_rows == 96);
+    CHECK(admin_rows == 98);
     CHECK(has("GET", "/v1/admin/status"));
+    CHECK(has("POST", "/v1/admin/reload"));
+    CHECK(has("GET", "/v1/admin/served"));
     CHECK(has("GET", "/v1/admin/training/pipelines/{id}/events"));
     CHECK(has("GET", "/v1/admin/apps"));
     CHECK(has("POST", "/v1/admin/apps/scope"));
@@ -231,3 +233,46 @@ TEST_CASE("a second Ctrl-C to serve is a second stop and the process lives",
     CHECK(after == before);
     clear_shutdown();
 }
+
+#ifdef SIGHUP
+TEST_CASE("SIGHUP reloads a server that reloads on it, and stops one that does not",
+          "[62b][serve][signal]") {
+    using apogee::httpserver::clear_shutdown;
+    using apogee::httpserver::shutdown_requested;
+    using apogee::httpserver::StopOnSignals;
+    using apogee::httpserver::take_hangup;
+    void (*const before)(int) = std::signal(SIGHUP, SIG_DFL);
+    (void)std::signal(SIGHUP, before);
+    clear_shutdown();
+    (void)take_hangup();
+    {
+        const StopOnSignals signals{true};
+        (void)std::raise(SIGHUP);
+        CHECK_FALSE(shutdown_requested());
+        CHECK(take_hangup());
+        CHECK_FALSE(take_hangup());  // taken once
+    }
+    {
+        const StopOnSignals signals{false};
+        (void)std::raise(SIGHUP);
+        CHECK(shutdown_requested());
+        CHECK_FALSE(take_hangup());
+    }
+    clear_shutdown();
+    {
+        // Ignored at start (nohup): still ignored, and nothing is asked.
+        (void)std::signal(SIGHUP, SIG_IGN);
+        {
+            const StopOnSignals signals{true};
+            (void)std::raise(SIGHUP);
+            CHECK_FALSE(take_hangup());
+            CHECK_FALSE(shutdown_requested());
+        }
+        void (*const kept)(int) = std::signal(SIGHUP, before);
+        CHECK(kept == SIG_IGN);
+    }
+    void (*const after)(int) = std::signal(SIGHUP, SIG_DFL);
+    (void)std::signal(SIGHUP, after);
+    CHECK(after == before);
+}
+#endif

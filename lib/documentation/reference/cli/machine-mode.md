@@ -2101,7 +2101,8 @@ apogee check --output-format json           # {"rows":[{"section","name","status
 apogee providers scan --output-format json  # {"object":"list","data":[{"provider","type","label","tier","backend","evidence":[…]}]}
 apogee providers register <id> --output-format json  # {"object":"provider.registration","provider",…,"registration":[…],"rosters":[…]}
 apogee system --output-format json          # {"cpu":{…},"memory":{…},"apogee":{…},"gpu":{…},"disk":{…}}
-apogee serve status --output-format json    # {"schema":1,"running":…,"servers":[{"state","record":{…},"live":{…}|null,"problem"|null}],"unreadable":[{"file","reason"}]}
+apogee serve status --output-format json    # {"schema":1,"running":…,"servers":[{"state","record":{…},"live":{…}|null,"served":{…}|null,"drift":[…]|null,"problem"|null}],"unreadable":[{"file","reason"}]}
+apogee serve reload --output-format json    # {"object":"reload","reloaded","trigger","at","applied":[…],"needs_restart":[…],"held_by_flag":[…],"refused":null|{"why"}}
 apogee knowledge list --output-format json  # {"object":"list","db":…,"data":[records]}
 apogee knowledge info <id> --output-format json      # the record, as --json prints it
 apogee knowledge query "<question>" --output-format json   # {"object":"knowledge.query","db",…,"records":[{"record","score"}],"retriever","reranked"}
@@ -2680,7 +2681,19 @@ text, never a document here ([tools.md](tools.md#refreshing-what-you-list-graph_
   body or `null`, and `problem` the reason when it is not running or `null`;
   `unreadable` names each record that does not read. A home that never served
   answers `{"running": false, "servers": []}` and is left untouched; the exit
-  is 0 whenever it answers.
+  is 0 whenever it answers. Since 62b (2026-12-05) each running server also
+  carries `served`, what it serves now, and `drift`, each field the file
+  holds that it does not serve with its `status` (`unapplied`,
+  `held_by_flag`, `restart`) -- [`GET /v1/admin/served`](http-api.md#get-v1adminserved)'s
+  members, `null` from a server older than 62b -- and the record gains
+  `snapshot`, `last_reload` and `hangup_reloads`.
+- **`serve reload`** (since 62b, 2026-12-05): applies the config file to each
+  running server of this install and prints the reload document
+  [`POST /v1/admin/reload`](http-api.md#post-v1adminreload) answered
+  (`trigger: verb`) -- `applied`, `needs_restart`, `held_by_flag`, `refused`
+  -- or, with several servers, a list of them. It exits non-zero when no
+  server runs, a server refused the file (its document says why, and it
+  keeps serving what it had), or one did not answer.
 - **`system`** (since 32a): the machine as one reading — `cpu` (`model`,
   `architecture`, the core counts, `load`, `utilization` with its `window_ms`),
   `memory` (`total_bytes`, `used_bytes`, `available_bytes`), `apogee`

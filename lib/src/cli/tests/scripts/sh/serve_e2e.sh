@@ -256,7 +256,10 @@ CODE="$(curl -s -o "$WORK_DIR/added.json" -w '%{http_code}' -H "Authorization: B
     -H 'Content-Type: application/json' \
     -d '{"name":"second","type":"mock","model":"mock-2"}' "$BASE/v1/admin/backends")"
 [ "$CODE" = "201" ] || fail "add-backend over HTTP failed (got $CODE): $(cat "$WORK_DIR/added.json")"
-grep -q '"restart_required":true' "$WORK_DIR/added.json" || fail "a new backend did not report restart_required"
+# Since 62b the write reloads the server: the new entry is applied, and
+# nothing waits on a restart.
+grep -q '"restart_required":false' "$WORK_DIR/added.json" || fail "a new backend reported a restart: $(cat "$WORK_DIR/added.json")"
+grep -q '"field":"backends.second"' "$WORK_DIR/added.json" || fail "a new backend was not reported applied: $(cat "$WORK_DIR/added.json")"
 [ "$("$APOGEE_BIN" config get backends.second.type </dev/null)" = "mock" ] || fail "the CLI does not see the backend added over HTTP"
 cp "$WORK_DIR/config/config.json" "$WORK_DIR/http.json"
 cp "$WORK_DIR/before.json" "$WORK_DIR/config/config.json"

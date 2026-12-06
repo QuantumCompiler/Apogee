@@ -199,7 +199,7 @@ No **[user]** call blocks this item.
 - **Relates to:**
   - [59d](../../../assistant/cli/MILESTONES.md#2026-11-30--reads-and-commands-over-the-network-backlog-item-59d-a-paired-device-runs-the-servers-own-commands): the network door, which never mints a pairing code ([59d's record](../../../assistant/cli/MILESTONES.md#2026-11-30--reads-and-commands-over-the-network-backlog-item-59d-a-paired-device-runs-the-servers-own-commands) (Open questions, what the door refuses: `devices pair`, never minted over the network)).
   - [62a](../../../assistant/cli/MILESTONES.md#2026-12-05--serve-status-and-runtime-record-backlog-item-62a-what-the-running-server-is-doing-readable-over-pipes): whether a server is running to redeem a code.
-  - [62b](serve-reload-and-served-vs-disk.md): what the running server applies against what the file says.
+  - [62b](../../../assistant/cli/MILESTONES.md#2026-12-05--serve-reload-and-served-vs-disk-backlog-item-62b-a-config-change-reaches-the-running-server-and-what-it-serves-is-read-against-the-file): what the running server applies against what the file says.
   - [62e](connections-and-activity.md): connections and activity keyed by credential.
   - [62f](audit-log.md): the audit log, which records renames and cancels.
   - [62g](administering-local-and-marked-devices.md): which credentials may administer.

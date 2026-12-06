@@ -193,3 +193,35 @@ TEST_CASE("an instance id is fresh each time", "[runtime][serve_record]") {
     CHECK(first.size() == 32);
     CHECK(first != apogee::runtime::new_instance_id());
 }
+
+TEST_CASE("a record carries its served set's id, its last reload and its SIGHUP word",
+          "[62b][runtime][serve_record]") {
+    const Fixture fixture;
+    ServeRecord record = sample(43);
+    record.snapshot = "0123456789abcdef";
+    record.last_reload = nlohmann::json{{"trigger", "signal"},
+                                        {"at", "2026-12-05T10:01:00Z"},
+                                        {"applied", {"models.default"}},
+                                        {"needs_restart", nlohmann::json::array()},
+                                        {"held_by_flag", nlohmann::json::array()},
+                                        {"refused", false}};
+    record.hangup_reloads = true;
+    (void)apogee::runtime::write_record(fixture.config, record);
+    const auto read = read_records(fixture.config);
+    REQUIRE(read.records.size() == 1);
+    const ServeRecord& back = read.records.front().record;
+    CHECK(back.snapshot == "0123456789abcdef");
+    CHECK(back.last_reload.at("applied").at(0) == "models.default");
+    CHECK(back.hangup_reloads);
+
+    // An older server's record, without them, still reads.
+    nlohmann::json older = apogee::runtime::to_json(sample(44));
+    older.erase("snapshot");
+    older.erase("last_reload");
+    older.erase("hangup_reloads");
+    const ServeRecord old = apogee::runtime::record_from_json(older);
+    CHECK(old.snapshot.empty());
+    CHECK(old.last_reload.is_null());
+    CHECK_FALSE(old.hangup_reloads);
+    CHECK(apogee::runtime::to_json(old).at("last_reload").is_null());
+}

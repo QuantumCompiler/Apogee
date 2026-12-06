@@ -437,6 +437,11 @@ std::vector<std::string> Harness::provider_names() const {
     return names;
 }
 
+std::shared_ptr<LLMProvider> Harness::shared_provider(std::string_view name) const {
+    const auto it = providers_.find(std::string{name});
+    return it == providers_.end() ? nullptr : it->second;
+}
+
 LLMProvider& Harness::provider(std::string_view name) const {
     const auto it = providers_.find(std::string{name});
     if (it == providers_.end() || it->second == nullptr) {

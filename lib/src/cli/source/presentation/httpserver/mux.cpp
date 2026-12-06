@@ -9,6 +9,7 @@
 
 #include "contracts/utf8.h"
 #include "httpserver/admin_auth.h"
+#include "httpserver/admin_served.h"
 
 namespace apogee::httpserver {
 namespace {
@@ -29,7 +30,7 @@ constexpr std::string_view kAdminPrefix = "/v1/admin";
 /// `documentation/reference/cli/http-api.md`, and each documented route to be
 /// here -- so the reference a client author trusts cannot drift from the
 /// routes that exist. Admin rows are only reachable through the gate.
-constexpr std::array<Route, 104> kRoutes{{
+constexpr std::array<Route, 106> kRoutes{{
     {"POST", "/v1/chat/completions", false,
      +[](Handler& h, AdminHandler*, const HttpRequest& r, const std::string&) {
          return h.chat_completions(r);
@@ -437,6 +438,15 @@ constexpr std::array<Route, 104> kRoutes{{
     {"GET", "/v1/admin/status", true,
      +[](Handler& h, AdminHandler* a, const HttpRequest&, const std::string&) {
          return admin_status(a->options().server, h, a->jobs());
+     }},
+    // Reload the running server, and what it serves against the file (62b).
+    {"POST", "/v1/admin/reload", true,
+     +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
+         return admin_reload(a->options().served, r);
+     }},
+    {"GET", "/v1/admin/served", true,
+     +[](Handler&, AdminHandler* a, const HttpRequest&, const std::string&) {
+         return admin_served(a->options().served);
      }},
     {"GET", "/v1/admin/jobs", true,
      +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {

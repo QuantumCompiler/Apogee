@@ -162,7 +162,7 @@ Paths under `lib/src/darwin/`.
   - [10c](people-screens.md), People in this window, gated on this item.
 - The CLI words it reads:
   - [62a](../../../../assistant/cli/MILESTONES.md#2026-12-05--serve-status-and-runtime-record-backlog-item-62a-what-the-running-server-is-doing-readable-over-pipes), `serve status`;
-  - [62b](../../../cli/v0.2.4/serve-reload-and-served-vs-disk.md), reload and the drift;
+  - [62b](../../../../assistant/cli/MILESTONES.md#2026-12-05--serve-reload-and-served-vs-disk-backlog-item-62b-a-config-change-reaches-the-running-server-and-what-it-serves-is-read-against-the-file), reload and the drift;
   - [62c](../../../cli/v0.2.4/serve-section-in-config.md), `serve.*`;
   - [62d](../../../cli/v0.2.4/serve-as-a-background-service.md), the service;
   - [62e](../../../cli/v0.2.4/connections-and-activity.md), `serve activity` (its consumed decision: how the window shows activity and how often it polls);
@@ -226,7 +226,7 @@ Paths under `lib/src/darwin/`.
 | Question | Status | Answer |
 |---|---|---|
 | What does "this Mac serves" mean, and what are the status fields? | `(consumed decision)` | [62a](../../../../assistant/cli/MILESTONES.md#2026-12-05--serve-status-and-runtime-record-backlog-item-62a-what-the-running-server-is-doing-readable-over-pipes)'s; the window reads them in that document's words |
-| Which changes reload and which need a restart? | `(consumed decision)` | [62b](../../../cli/v0.2.4/serve-reload-and-served-vs-disk.md)'s; the window reads it in that document's words |
+| Which changes reload and which need a restart? | `(consumed decision)` | [62b](../../../../assistant/cli/MILESTONES.md#2026-12-05--serve-reload-and-served-vs-disk-backlog-item-62b-a-config-change-reaches-the-running-server-and-what-it-serves-is-read-against-the-file)'s; the window reads it in that document's words |
 | What are the `serve.*` keys? | `(consumed decision)` | [62c](../../../cli/v0.2.4/serve-section-in-config.md)'s; the window reads them in that document's words |
 | What are the service verbs, and the LaunchAgent's label per channel? | `(consumed decision)` | [62d](../../../cli/v0.2.4/serve-as-a-background-service.md)'s; the window reads them in that document's words |
 | What are the activity and audit documents and verbs? | `(consumed decision)` | [62e](../../../cli/v0.2.4/connections-and-activity.md)'s and [62f](../../../cli/v0.2.4/audit-log.md)'s; the window reads them in those documents' words |
@@ -283,7 +283,7 @@ Paths under `lib/src/darwin/`.
 
 - **Blocked by:** [10a](design-the-server-window.md), [CLI 62c](../../../cli/v0.2.4/serve-section-in-config.md), [CLI 62h](../../../cli/v0.2.4/local-admin-reads.md) (CLI 62a shipped 2026-12-05, [Milestone AX](../../../../assistant/cli/MILESTONES.md#2026-12-05--serve-status-and-runtime-record-backlog-item-62a-what-the-running-server-is-doing-readable-over-pipes)) · **Blocks:** [10c](people-screens.md)
 - **Split parts' gates:** (1) on 10a, 62a and 62c; (2) on (1) and 62h; (3) on (1), tolerant of 62e and 62f.
-- **Tolerant of:** [CLI 62b](../../../cli/v0.2.4/serve-reload-and-served-vs-disk.md), [CLI 62d](../../../cli/v0.2.4/serve-as-a-background-service.md), [CLI 62e](../../../cli/v0.2.4/connections-and-activity.md), [CLI 62f](../../../cli/v0.2.4/audit-log.md), [CLI 62g](../../../cli/v0.2.4/administering-local-and-marked-devices.md)
+- **Tolerant of:** [CLI 62b](../../../../assistant/cli/MILESTONES.md#2026-12-05--serve-reload-and-served-vs-disk-backlog-item-62b-a-config-change-reaches-the-running-server-and-what-it-serves-is-read-against-the-file), [CLI 62d](../../../cli/v0.2.4/serve-as-a-background-service.md), [CLI 62e](../../../cli/v0.2.4/connections-and-activity.md), [CLI 62f](../../../cli/v0.2.4/audit-log.md), [CLI 62g](../../../cli/v0.2.4/administering-local-and-marked-devices.md)
 - **Amends:** [7a](../../v0.2.4/app-connection-local-or-server.md)'s default that carves out `devices`; [ADR 0003](../../../../adrs/gui/parity.md) (the parity law goes below the top level for a split family)
 - **Follows from:** the admin-mode and people spike (2026-11-14), closing its wall A10; [GUI SPEC](../../../../assistant/gui/SPEC.md) → Core surfaces 3; [CLI SPEC](../../../../assistant/cli/SPEC.md) → Core surfaces 4
 - **Relates to:** [M18](../../../../assistant/darwin/MILESTONES.md#2026-11-21--app-dev-channel-maintenance-item-m18-a-development-build-of-the-app-runs-on-the-dev-channel) (shipped first, 2026-11-21); [7c](../../v0.2.4/every-place-against-a-server.md), [7d](../../v0.2.4/apogeekit-swift-package.md), [7e](../../v0.2.4/maintaining-apogeekit.md); [59a](../../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices), [59f](../../../../assistant/cli/MILESTONES.md#2026-11-30--paired-apps-with-scopes-backlog-item-59f-an-app-pairs-like-a-device-and-is-held-to-the-scope-the-person-approves), [59d](../../../../assistant/cli/MILESTONES.md#2026-11-30--reads-and-commands-over-the-network-backlog-item-59d-a-paired-device-runs-the-servers-own-commands); 9c ([three-apple-platforms-whole.md](../../v0.2.5/three-apple-platforms-whole.md)), which proves standalone use needs no server at v0.2.5

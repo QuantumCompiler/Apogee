@@ -23,7 +23,9 @@
 /// **What.** The pid, an instance id, version and channel, the start time,
 /// the address, the admin plane's URL and the token's **file** -- never the
 /// token, and no field here can hold it -- the config path, the effective
-/// flags and the served backends. `"schema": 1`; later items add fields,
+/// flags and the served backends; since 62b the served set's id, the last
+/// reload by field name, and whether SIGHUP reloads it. A reload rewrites
+/// the record whole. `"schema": 1`; later items add fields,
 /// never rename or remove one.
 ///
 /// **Who reads it.** `serve` writes it once its port is bound and removes it
@@ -75,6 +77,16 @@ struct ServeRecord {
     nlohmann::json flags = nlohmann::json::object();
     std::vector<std::string> served{};
     std::string default_backend{};
+    /// The served set's id (62b): a short hash of the config file's text it
+    /// was built from. Empty in a record an older server wrote.
+    std::string snapshot{};
+    /// The last reload's report as field names alone -- `{trigger, at,
+    /// applied, needs_restart, held_by_flag, refused}` -- or null before
+    /// the first (62b).
+    nlohmann::json last_reload = nullptr;
+    /// Whether SIGHUP reloads this server (its stderr is not a terminal) or
+    /// stops it (62b).
+    bool hangup_reloads = false;
 };
 
 [[nodiscard]] nlohmann::json to_json(const ServeRecord& record);

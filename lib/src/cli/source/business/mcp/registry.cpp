@@ -1,5 +1,8 @@
 #include "mcp/registry.h"
 
+#include <mutex>
+#include <set>
+#include <string>
 #include <utility>
 
 #include "events/bus.h"
@@ -17,6 +20,9 @@ void Registry::connect_all(const std::vector<ServerSpec>& servers, const Registr
         }
     };
     for (const ServerSpec& server : servers) {
+        if (clients_.contains(server.name)) {
+            continue;  // adopted from the registry a reload replaced (62b)
+        }
         ServerStatus status;
         status.name = server.name;
         status.enabled = server.enabled;
@@ -156,8 +162,34 @@ ToolCallResult Registry::call(std::string_view namespaced, std::string_view argu
     return it->second->call_tool(tool, arguments, harness::CancellationToken{});
 }
 
+bool Registry::adopt(const Registry& previous, std::string_view name) {
+    const auto found = previous.clients_.find(std::string{name});
+    if (found == previous.clients_.end()) {
+        return false;
+    }
+    {
+        const std::lock_guard<std::mutex> lock{previous.handed_on_mutex_};
+        previous.handed_on_.insert(std::string{name});
+    }
+    clients_[found->first] = found->second;
+    for (const ServerStatus& status : previous.statuses_) {
+        if (status.name == name) {
+            statuses_.push_back(status);
+        }
+    }
+    return true;
+}
+
 void Registry::close_all() {
+    std::set<std::string, std::less<>> handed_on;
+    {
+        const std::lock_guard<std::mutex> lock{handed_on_mutex_};
+        handed_on = handed_on_;
+    }
     for (auto& [name, client] : clients_) {
+        if (handed_on.contains(name)) {
+            continue;  // a later registry's now
+        }
         client->close();
         events::emit("mcp.server.disconnected", {{"name", name}});
     }

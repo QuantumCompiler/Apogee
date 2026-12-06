@@ -3,10 +3,12 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <memory>
 #include <system_error>
 #include <utility>
 
 #include "contracts/paths.h"
+#include "httpserver/served.h"
 #include "scope/scope.h"
 
 namespace apogee::httpserver {
@@ -20,16 +22,28 @@ HttpResponse CapabilityRoute::read(const secrets::DeviceView& caller) const {
     inputs.served = options_.served;
     inputs.default_backend = options_.default_backend;
     inputs.version = options_.version;
+    const agent::ToolRegistry* tools = options_.tools;
+    std::vector<NamedFolder> folders = options_.folders;
+    // Held to the document's end: the set a reload replaces stays alive.
+    const std::shared_ptr<const ServedSnapshot> snapshot =
+        options_.snapshots != nullptr ? options_.snapshots->current() : nullptr;
+    if (snapshot != nullptr && snapshot->engine != nullptr) {
+        inputs.config = &snapshot->engine->config();
+        inputs.harness = snapshot->engine.get();
+        inputs.served = snapshot->options.served;
+        inputs.default_backend = snapshot->options.default_backend;
+        tools = snapshot->tools.get();
+        folders = tool_folders(*inputs.config, options_.working);
+    }
     inputs.caller = {.kind = caller.is_app() ? "app" : "device", .name = caller.name};
     if (caller.is_app()) {
         // An app with no scope on its row reaches nothing (59f).
         inputs.scope = caller.scope.value_or(secrets::AppScope{});
     }
-    if (options_.tools != nullptr) {
-        inputs.tools = capability_tools(inputs.scope.has_value()
-                                            ? scope::narrow_tools(*options_.tools, *inputs.scope)
-                                            : *options_.tools,
-                                        options_.folders);
+    if (tools != nullptr) {
+        inputs.tools = capability_tools(
+            inputs.scope.has_value() ? scope::narrow_tools(*tools, *inputs.scope) : *tools,
+            folders);
     }
     if (options_.door != nullptr) {
         inputs.commands = capability_leaves(options_.door->commands_for(caller));

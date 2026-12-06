@@ -292,3 +292,38 @@ TEST_CASE("a definition has no slot for how a server starts, so its secret never
         CHECK(json.find("well") == std::string::npos);  // nor the command
     }
 }
+
+TEST_CASE("a reload keeps an unchanged server's connection, and its old registry hands it on",
+          "[62b][mcp][registry]") {
+    auto previous = std::make_unique<Run>(
+        std::vector<ServerSpec>{server("srv", "well"), server("gone", "well")});
+    REQUIRE(previous->registry.connected_count() == 2);
+    const std::size_t dialled = previous->made.size();
+
+    Registry next;
+    CHECK(next.adopt(previous->registry, "srv"));
+    CHECK_FALSE(next.adopt(previous->registry, "nobody"));
+    CHECK(next.connected_count() == 1);
+    REQUIRE(next.status().size() == 1);
+    CHECK(next.status().front().connected);
+    CHECK(previous->made.size() == dialled);  // nothing dialled again
+
+    // The reload's dial passes over what it adopted, and dials the rest.
+    RegistryOptions options;
+    options.connect_timeout = std::chrono::seconds{5};
+    options.call_timeout = std::chrono::seconds{2};
+    options.spawn = apogee::testing::fake_fleet(&previous->made);
+    next.connect_all({server("srv", "well"), server("added", "well")}, options);
+    CHECK(previous->made.size() == dialled + 1);
+    CHECK(next.connected_count() == 2);
+    CHECK(next.status().size() == 2);
+
+    // The old registry goes -- its last turn ended -- and closes only what
+    // it kept: the adopted connection still answers.
+    previous.reset();
+    std::string error;
+    CHECK(next.call("mcp__srv__echo", R"({"text":"kept"})", error).text == "echo: kept");
+    CHECK(error.empty());
+    (void)next.call("mcp__gone__echo", "{}", error);
+    CHECK(error.find("no connected server") != std::string::npos);
+}

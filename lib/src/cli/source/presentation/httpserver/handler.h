@@ -69,6 +69,8 @@ enum class ToolMode : std::uint8_t {
 [[nodiscard]] bool is_vendor_cli(harness::BackendType type) noexcept;
 
 class SseReporter;
+class SnapshotHolder;
+struct ServedSnapshot;
 
 struct HandlerOptions {
     /// Backend keys a request may name. Computed by the serve command: the
@@ -123,9 +125,21 @@ struct HandlerOptions {
 class Handler {
 public:
     /// `tools` may be null: no tool is ever advertised, whatever a request's
-    /// `tool_mode` says. Non-owning; both outlive the handler.
+    /// `tool_mode` says. Non-owning; both outlive the handler. A plane made
+    /// this way serves one set for its life and never reloads.
     Handler(const harness::Harness& harness, HandlerOptions options,
             const agent::ToolRegistry* tools);
+
+    /// A plane over a server's holder (62b): each request runs under the
+    /// snapshot current at its start, and a reload serves the next one.
+    /// Non-owning; the holder outlives the handler.
+    explicit Handler(SnapshotHolder& holder);
+
+    ~Handler();
+    Handler(const Handler&) = delete;
+    Handler& operator=(const Handler&) = delete;
+    Handler(Handler&&) = delete;
+    Handler& operator=(Handler&&) = delete;
 
     [[nodiscard]] HttpResponse chat_completions(const HttpRequest& request);
     [[nodiscard]] HttpResponse completions(const HttpRequest& request);
@@ -140,14 +154,15 @@ public:
         return sessions_;
     }
 
-    [[nodiscard]] const HandlerOptions& options() const noexcept {
-        return options_;
-    }
+    /// The set a request starting now runs under (62b): its Harness, its
+    /// options, its tools. The admin plane's knowledge, graph and dataset
+    /// routes run their clerk on its Harness -- one set of providers per
+    /// server -- and an async job holds it to its end, as a turn does.
+    [[nodiscard]] std::shared_ptr<const ServedSnapshot> snapshot() const;
 
-    /// The harness this plane dispatches to. The admin plane's knowledge
-    /// routes run their clerk on it: one set of providers per server.
-    [[nodiscard]] const harness::Harness& harness() const noexcept {
-        return *harness_;
+    /// The holder this plane reads.
+    [[nodiscard]] SnapshotHolder& holder() noexcept {
+        return *holder_;
     }
 
     /// Resolves a request's `model` to a served backend key, or throws the
@@ -155,6 +170,12 @@ public:
     /// own: unknown → 400 naming what is served; vendor CLI → 400 saying why;
     /// configured but unbuilt → 503 with the backend's own reason.
     [[nodiscard]] std::string resolve_served(std::string_view model) const;
+
+    /// `resolve_served` against `snap`, the set a caller already holds
+    /// (62b): what the admin plane's clerk routes resolve against, so the
+    /// backend they name is one the Harness they run on serves.
+    [[nodiscard]] std::string resolve_served(const ServedSnapshot& snap,
+                                             std::string_view model) const;
 
     /// `resolve_served` for `caller` (59f): an app names only its scope's
     /// backends -- anything else, whether or not it exists, is `403
@@ -175,15 +196,22 @@ private:
                                        const harness::CancellationToken& cancellation);
     void stream_turn(TurnPlan& plan, const WriteFn& write);
 
-    const harness::Harness* harness_;
-    HandlerOptions options_;
-    const agent::ToolRegistry* tools_;
+    [[nodiscard]] std::string resolve_for(const ServedSnapshot& snap, std::string_view model,
+                                          const std::optional<secrets::DeviceView>& caller) const;
+    /// The checker a turn's tool calls ask: the holder's current one at each
+    /// call (62b), so a reload's levels and hosts reach a turn mid-way.
+    [[nodiscard]] agent::PermissionChecker live_permission(const ServedSnapshot& snap) const;
+
+    /// Set when the plane was made over a harness of the caller's.
+    std::unique_ptr<SnapshotHolder> owned_holder_;
+    SnapshotHolder* holder_;
     /// The lock one session's turns take, by its id (59c): held weakly, so a
     /// lock goes with the last turn through it.
     [[nodiscard]] std::shared_ptr<std::mutex> session_lock(const std::string& id);
 
     /// `running` and `waiting` on a model status entry, from its lane.
-    void add_lane_load(nlohmann::json& entry, const std::string& backend) const;
+    void add_lane_load(const ServedSnapshot& snap, nlohmann::json& entry,
+                       const std::string& backend) const;
 
     SessionStore sessions_;
     std::mutex session_locks_mutex_;
