@@ -1688,3 +1688,64 @@ TEST_CASE("the starter config documents every key a backend entry holds",
         CHECK(named);
     }
 }
+
+TEST_CASE("serve: absent gives every default; each key parses as its flag takes it",
+          "[config][serve][62c]") {
+    const Config bare = load_text("models:\n  default: x\n");
+    CHECK_FALSE(bare.serve.bind.has_value());
+    CHECK_FALSE(bare.serve.port.has_value());
+    CHECK_FALSE(bare.serve.tools.has_value());
+    CHECK(bare.serve.problems.empty());
+
+    const char* yaml =
+        "serve:\n  bind: 0.0.0.0\n  port: 0\n  allow_remote: true\n  tls: off\n"
+        "  tls_cert: /c.pem\n  tls_key: /k.pem\n  devices_only: true\n  openai_door: false\n"
+        "  tools: true\n  session_ttl: 5\n";
+    const char* json = R"({
+  // the same, as JSONC
+  "serve": {"bind": "0.0.0.0", "port": 0, "allow_remote": true, "tls": "off",
+            "tls_cert": "/c.pem", "tls_key": "/k.pem", "devices_only": true,
+            "openai_door": false, "tools": true, "session_ttl": 5}
+})";
+    for (const char* text : {yaml, json}) {
+        const Config config = load_text(text);
+        CHECK(config.serve.bind == "0.0.0.0");
+        CHECK(config.serve.port == 0);
+        CHECK(config.serve.allow_remote == true);
+        CHECK(config.serve.tls == "off");
+        CHECK(config.serve.tls_cert == "/c.pem");
+        CHECK(config.serve.tls_key == "/k.pem");
+        CHECK(config.serve.devices_only == true);
+        CHECK(config.serve.openai_door == false);
+        CHECK(config.serve.tools == true);
+        CHECK(config.serve.session_ttl == 5);
+        CHECK(config.serve.problems.empty());
+    }
+}
+
+TEST_CASE("serve: a bad value and an unknown key are recorded, and the rest of the config loads",
+          "[config][serve][62c]") {
+    // The anti-goal: only serve acts on the section, so nothing in it may
+    // stop a load.
+    const Config config = load_text(
+        "models:\n  default: mock\nbackends:\n  mock:\n    type: mock\n    model: m\n"
+        "serve:\n  port: abc\n  frobnicate: 1\n  tls: sometimes\n  tools: maybe\n"
+        "  session_ttl: -1\n  bind: [a, b]\n");
+    CHECK(config.models.default_backend == "mock");
+    CHECK(config.find_backend("mock") != nullptr);
+    CHECK_FALSE(config.serve.port.has_value());
+    CHECK_FALSE(config.serve.tls.has_value());
+    std::vector<std::string> keys;
+    for (const apogee::harness::ServeProblem& problem : config.serve.problems) {
+        keys.push_back(problem.key);
+        CHECK(problem.unknown == (problem.key == "serve.frobnicate"));
+        CHECK_FALSE(problem.message.empty());
+    }
+    std::ranges::sort(keys);
+    CHECK(keys == std::vector<std::string>{"serve.bind", "serve.frobnicate", "serve.port",
+                                           "serve.session_ttl", "serve.tls", "serve.tools"});
+
+    const Config scalar = load_text("serve: 5\n");
+    REQUIRE(scalar.serve.problems.size() == 1);
+    CHECK(scalar.serve.problems.front().key == "serve");
+}

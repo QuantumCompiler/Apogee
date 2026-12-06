@@ -5272,3 +5272,72 @@ TEST_CASE("a runtime record readable beyond its owner warns, and --fix tightens 
     const CheckReport after = run_checks(inputs);
     CHECK(row_with(after, "Runtime records") == nullptr);
 }
+
+TEST_CASE("check's serve row: defaults, what the file sets, an exposed bind, each bad key",
+          "[commands][check][serve][62c]") {
+    Install install;
+    install.seed();
+    CheckInputs inputs = inputs_for(install);
+    install.write("config/config.yaml", "backends:\n  local:\n    type: mock\n");
+    load_into(inputs);
+    {
+        const CheckReport report = run_checks(inputs);
+        const auto* row = row_with(report, "serve");
+        REQUIRE(row != nullptr);
+        CHECK(row->status == Status::Ok);
+        CHECK(row->detail == "defaults -- a bare serve listens on 127.0.0.1:8080");
+    }
+
+    install.write("config/config.yaml",
+                  "backends:\n  local:\n    type: mock\nserve:\n  port: 0\n  tools: true\n"
+                  "  bind: 0.0.0.0\n");
+    load_into(inputs);
+    {
+        const CheckReport report = run_checks(inputs);
+        const auto* row = row_with(report, "serve");
+        REQUIRE(row != nullptr);
+        CHECK(row->status == Status::Warn);
+        CHECK(row->detail.find("bind 0.0.0.0, port 0, tools") != std::string::npos);
+        CHECK(row->detail.find("refuses to start") != std::string::npos);
+        CHECK(row->remedy == "apogee config set serve.allow_remote true");
+        CHECK(report.passed());
+    }
+
+    install.write("config/config.yaml",
+                  "backends:\n  local:\n    type: mock\nserve:\n  port: abc\n  frobnicate: 1\n");
+    load_into(inputs);
+    REQUIRE(inputs.config_error.empty());
+    const CheckReport report = run_checks(inputs);
+    std::vector<std::string> warned;
+    for (const apogee::commands::CheckRow& row : report.rows) {
+        if (row.name == "serve" && row.status == Status::Warn) {
+            warned.push_back(row.detail);
+        }
+    }
+    REQUIRE(warned.size() == 2);
+    CHECK(warned[0].starts_with("serve.port: "));
+    CHECK(warned[1].starts_with("serve.frobnicate: "));
+    CHECK(report.count(Status::Fail) == 0);
+}
+
+TEST_CASE("check's serve row stands on a config with no backends yet",
+          "[commands][check][serve][62c]") {
+    // A fresh install sets serve before it has a backend: the row is said
+    // all the same, and a bad stored value is still named.
+    Install install;
+    install.seed();
+    CheckInputs inputs = inputs_for(install);
+    install.write("config/config.yaml", "serve:\n  port: abc\n");
+    load_into(inputs);
+    REQUIRE(inputs.config_error.empty());
+    const CheckReport report = run_checks(inputs);
+    REQUIRE(row_with(report, "serve") != nullptr);
+    std::vector<std::string> warned;
+    for (const apogee::commands::CheckRow& row : report.rows) {
+        if (row.name == "serve" && row.status == Status::Warn) {
+            warned.push_back(row.detail);
+        }
+    }
+    REQUIRE(warned.size() == 1);
+    CHECK(warned[0].starts_with("serve.port: "));
+}

@@ -341,6 +341,14 @@ std::string bind_refusal(const BindOptions& bind) {
     if (is_loopback_host(bind.host) || bind.allow_remote) {
         return {};
     }
+    if (!bind.bind_from_config.empty()) {
+        return "refusing to bind " + bind.host + ": serve.bind in " + bind.bind_from_config +
+               " is " + bind.host +
+               ", and a non-loopback bind exposes the inference plane -- unauthenticated by "
+               "design, for OpenAI-client compatibility -- to the network. Set "
+               "serve.allow_remote true (or pass --allow-remote) to confirm this is a server "
+               "deployment, or set serve.bind back to 127.0.0.1";
+    }
     return "refusing to bind " + bind.host +
            ": a non-loopback bind exposes the inference plane -- unauthenticated by design, "
            "for OpenAI-client compatibility -- to the network. Re-run with --allow-remote to "

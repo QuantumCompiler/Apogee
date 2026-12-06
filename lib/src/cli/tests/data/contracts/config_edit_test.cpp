@@ -4141,3 +4141,74 @@ TEST_CASE("an edit whose result would not load says it was not applied, and why"
                         fixture.path, [](std::string_view c) { return std::string{c}; }),
                     apogee::harness::ConfigError);
 }
+
+TEST_CASE("every serve key lands through set_scalar in both formats, comments kept",
+          "[config_edit][config-set][serve][62c]") {
+    // How clients connect (62c): one table row each, the one writer, YAML
+    // and the shipped JSONC template alike -- the starter's commented block
+    // kept and a live section written beside it, as ui.markdown is.
+    using apogee::harness::set_scalar;
+    const std::vector<std::pair<std::string, std::string>> writes{
+        {"serve.bind", "0.0.0.0"},      {"serve.port", "0"},
+        {"serve.allow_remote", "true"}, {"serve.tls", "off"},
+        {"serve.tls_cert", "/c.pem"},   {"serve.tls_key", "/k.pem"},
+        {"serve.devices_only", "true"}, {"serve.openai_door", "false"},
+        {"serve.tools", "true"},        {"serve.session_ttl", "5"}};
+    const std::string jsonc{apogee::harness::config_template()};
+    for (const std::string& start : {std::string{kCommented}, jsonc}) {
+        std::string text = start;
+        for (const auto& [key, value] : writes) {
+            INFO(key);
+            text = set_scalar(text, key, value);
+        }
+        const apogee::harness::Config read = apogee::harness::parse_config(text, "<test>");
+        CHECK(read.serve.problems.empty());
+        CHECK(read.serve.bind == "0.0.0.0");
+        CHECK(read.serve.port == 0);
+        CHECK(read.serve.allow_remote == true);
+        CHECK(read.serve.tls == "off");
+        CHECK(read.serve.tls_cert == "/c.pem");
+        CHECK(read.serve.tls_key == "/k.pem");
+        CHECK(read.serve.devices_only == true);
+        CHECK(read.serve.openai_door == false);
+        CHECK(read.serve.tools == true);
+        CHECK(read.serve.session_ttl == 5);
+        // Every comment of the start is still there, the commented block too.
+        for (const std::string_view line :
+             {std::string_view{"# the cloud one"}, std::string_view{"// \"serve\": {"}}) {
+            if (start.find(line) != std::string::npos) {
+                CHECK(text.find(line) != std::string::npos);
+            }
+        }
+        // Set again: one token moves, the rest byte for byte.
+        const std::string again = set_scalar(text, "serve.session_ttl", "30");
+        std::string expected = text;
+        const std::size_t at = expected.find("session_ttl\": 5");
+        expected.replace(at == std::string::npos ? expected.find("session_ttl: 5") + 13 : at + 14,
+                         1, "30");
+        CHECK(apogee::harness::parse_config(again, "<test>").serve.session_ttl == 30);
+        CHECK(again == expected);
+    }
+}
+
+TEST_CASE("a serve value its key does not take is refused, naming what it takes",
+          "[config_edit][config-set][serve][62c]") {
+    using apogee::harness::set_scalar;
+    CHECK_THROWS_WITH(set_scalar(kCommented, "serve.port", "70000"),
+                      "serve.port takes a whole number from 0 to 65535, not '70000'");
+    CHECK_THROWS_WITH(set_scalar(kCommented, "serve.tls", "sometimes"),
+                      "serve.tls takes auto on off, not 'sometimes'");
+    CHECK_THROWS_WITH(set_scalar(kCommented, "serve.tools", "yes"),
+                      "serve.tools takes true or false, not 'yes'");
+    CHECK_THROWS_AS(set_scalar(kCommented, "serve.session_ttl", "-1"), ConfigEditError);
+    CHECK_THROWS_AS(set_scalar(kCommented, "serve.frobnicate", "1"), ConfigEditError);
+    // The listener's keys are marked, the rest not.
+    for (const apogee::harness::SettableScalar& scalar : apogee::harness::settable_scalars()) {
+        const std::string key{scalar.key};
+        INFO(key);
+        const bool listener = key == "serve.bind" || key == "serve.port" ||
+                              key == "serve.allow_remote" || key == "serve.tls" ||
+                              key == "serve.tls_cert" || key == "serve.tls_key";
+        CHECK(scalar.listener == listener);
+    }
+}

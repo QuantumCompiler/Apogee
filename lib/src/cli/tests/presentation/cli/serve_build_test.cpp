@@ -185,3 +185,35 @@ TEST_CASE("the reload line names fields, never a value", "[62b][serve_build]") {
     CHECK(apogee::commands::reload_line(report) ==
           "reload (signal) refused, still serving the old set: models.default names no backend");
 }
+
+TEST_CASE("a serve key changed under a running server needs a restart, or a flag holds it",
+          "[62c][serve_build]") {
+    // How clients connect is read once, as serve starts (62c): the listener's
+    // keys say so, the rest that serve reads them when it starts, and a key
+    // a flag set for this run is held by that flag.
+    using apogee::httpserver::FieldStanding;
+    Fixture fixture;
+    Config file = base();
+    file.serve.port = 0;
+    file.serve.session_ttl = 5;
+    file.serve.tools = true;
+    const std::vector<apogee::harness::FieldChange> changes =
+        apogee::harness::diff_configs(base(), file);
+    const auto held =
+        apogee::commands::held_flags(fixture.input, false, {{"serve.tools", "--no-tools"}});
+    const std::vector<apogee::httpserver::FieldState> states =
+        apogee::httpserver::classify(changes, held);
+    REQUIRE(states.size() == 3);
+    for (const apogee::httpserver::FieldState& state : states) {
+        INFO(state.change.field);
+        if (state.change.field == "serve.tools") {
+            CHECK(state.standing == FieldStanding::HeldByFlag);
+            CHECK(state.flag == "--no-tools");
+        } else {
+            CHECK(state.standing == FieldStanding::Restart);
+            CHECK(state.why.find(state.change.field == "serve.port"
+                                     ? "listener"
+                                     : "when it starts") != std::string::npos);
+        }
+    }
+}

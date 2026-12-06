@@ -946,14 +946,63 @@ struct UpdateConfig {
     bool check = true;
 };
 
-/// `serve:` (59a): the TLS identity `apogee serve` presents in place of its
-/// self-signed one -- a certificate and its private key the person
-/// supplies, both or neither (`serve` refuses one alone). `${ENV_VAR}` references are expanded. The
-/// flags `--tls-cert`/`--tls-key` win over them.
+/// The built-in defaults of `serve:` (62c): each the flag's default, so a
+/// config without the section serves exactly what `serve` always served.
+struct ServeDefaults {
+    static constexpr std::string_view bind = "127.0.0.1";
+    static constexpr int port = 8080;
+    static constexpr bool allow_remote = false;
+    static constexpr std::string_view tls = "auto";
+    static constexpr bool devices_only = false;
+    static constexpr bool openai_door = true;
+    static constexpr bool tools = false;
+    static constexpr int session_ttl = 60;
+};
+
+/// The longest `serve.session_ttl` takes, in minutes: a year.
+inline constexpr int kServeSessionTtlMax = 525600;
+
+/// A `serve:` value the loader could not take (62c), recorded instead of
+/// failing the load: only `serve` refuses over it, `check` warns, and every
+/// other command loads the rest of the config.
+struct ServeProblem {
+    /// The dotted key -- `serve.port`, or `serve` for a section that is not
+    /// a mapping.
+    std::string key{};
+    /// What is wrong and what the key takes, without the file's name.
+    std::string message{};
+    /// A key the section does not have: likely a newer release's, or a typo.
+    /// Warned about, never fatal (ADR 0006 both ways).
+    bool unknown = false;
+};
+
+/// `serve:` -- how clients connect to `apogee serve` (62c), and the TLS
+/// identity it presents in place of its self-signed one (59a): a
+/// certificate and its private key the person supplies, both or neither
+/// (`serve` refuses one alone), `${ENV_VAR}` references expanded. Each
+/// field is unset when the file leaves it out, which means its default
+/// (`ServeDefaults`); `serve`'s flags win over every one for a run
+/// (`operations/serve_settings`). Only `serve` acts on the section.
 struct ServeConfig {
+    std::optional<std::string> bind{};
+    std::optional<int> port{};
+    std::optional<bool> allow_remote{};
+    /// `auto`, `on` or `off`.
+    std::optional<std::string> tls{};
     std::string tls_cert{};
     std::string tls_key{};
+    std::optional<bool> devices_only{};
+    /// The OpenAI-compatible door: the inference plane's routes.
+    std::optional<bool> openai_door{};
+    std::optional<bool> tools{};
+    /// Minutes a server-side session may sit idle; 0 keeps them.
+    std::optional<int> session_ttl{};
+    /// What the loader could not take, in the file's order.
+    std::vector<ServeProblem> problems{};
 };
+
+/// The keys `serve:` holds (62c), in the order every listing gives them.
+[[nodiscard]] std::span<const std::string_view> serve_keys() noexcept;
 
 /// Optional search roots that pre-populate path prompts. All optional; a
 /// missing value means "no default", not an error.

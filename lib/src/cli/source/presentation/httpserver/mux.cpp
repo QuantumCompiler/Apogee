@@ -875,6 +875,17 @@ HttpResponse Mux::dispatch(const HttpRequest& request) const {
                               kNotFoundError);
     }
 
+    // The OpenAI door off (62c): its routes unmounted, before any gate of
+    // theirs runs -- so a probe learns only that they are not here.
+    // `/health` stays for a liveness check.
+    if (!openai_door_ && !is_admin_path(request.path) && request.path != "/health") {
+        return error_response(404,
+                              "no route for " + request.method + " " + request.path +
+                                  " -- the OpenAI door is off on this server "
+                                  "(serve.openai_door)",
+                              kNotFoundError);
+    }
+
     // Who is calling the inference plane (59f). A bearer with an Apogee
     // prefix is resolved wherever the gate is mounted, so an app is held to
     // its scope on an open plane as on a gated one, and an unknown or

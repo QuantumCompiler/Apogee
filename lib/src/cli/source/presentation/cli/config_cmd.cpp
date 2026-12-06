@@ -1,6 +1,7 @@
 #include "cli/config_cmd.h"
 
 #include <CLI/CLI.hpp>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -21,6 +22,7 @@
 #include "cli/config_suites.h"
 #include "cli/graph.h"
 #include "cli/helpers.h"
+#include "cli/notes.h"
 #include "cli/video_generate.h"
 #include "contracts/config.h"
 #include "contracts/config_edit.h"
@@ -32,11 +34,13 @@
 #include "contracts/server_tools.h"
 #include "contracts/suggested_command.h"
 #include "graph/code_languages.h"
+#include "httpserver/http_types.h"
 #include "modelstore/mlx_info.h"
 #include "modelstore/store.h"
 #include "operations/backend_fields.h"
 #include "operations/graph_sources.h"
 #include "operations/renames.h"
+#include "operations/serve_settings.h"
 #include "operations/store_references.h"
 #include "tools/toolsets.h"
 
@@ -163,6 +167,35 @@ std::string one_per_line(const std::vector<std::string>& items) {
     return out;
 }
 
+/// `serve:` as it takes effect (62c): each key unset read as its default,
+/// no flag in play -- what a bare `serve` would start with.
+operations::ServeSettings stored_serve(const Config& config) {
+    return operations::resolve_serve_settings(config.serve, {}, {});
+}
+
+/// One `serve` value as `config get` prints it: a boolean as its word, a
+/// number in digits, text as written (an unset path empty).
+std::string serve_text(const nlohmann::json& value) {
+    if (value.is_null()) {
+        return {};
+    }
+    if (value.is_string()) {
+        return value.get<std::string>();
+    }
+    return value.dump();
+}
+
+/// `config get serve`: every key, one per line, as an entry prints.
+std::string serve_lines(const Config& config) {
+    const nlohmann::json values = operations::serve_values_json(stored_serve(config));
+    std::string out;
+    for (const std::string_view key : harness::serve_keys()) {
+        out += (out.empty() ? "" : "\n") + std::string{key} + ": " +
+               serve_text(values.at(std::string{key}));
+    }
+    return out;
+}
+
 /// One key `config get` reads off the config as a whole, and how its value
 /// prints (55g): the one table `lookup` reads and `config_keys` offers, so
 /// neither can name a key the other does not. The entries under a section --
@@ -202,8 +235,9 @@ const std::vector<FixedRead>& fixed_reads() {
         // What `config set` moves (52e), each read back as it is written.
         {"memory.recall", [](const Config& c) { return flag_word(c.memory.recall); }},
         {"update.check", [](const Config& c) { return flag_word(c.update.check); }},
-        {"serve.tls_cert", [](const Config& c) { return render(c.serve.tls_cert); }},
-        {"serve.tls_key", [](const Config& c) { return render(c.serve.tls_key); }},
+        // How clients connect to serve (62c): every key and its value, one
+        // per line; each `serve.<key>` is read after the table.
+        {"serve", [](const Config& c) { return serve_lines(c); }},
         {"knowledge.auto_capture",
          [](const Config& c) { return flag_word(c.knowledge.auto_capture); }},
         {"ui.markdown", [](const Config& c) { return flag_word(c.ui.markdown); }},
@@ -343,6 +377,12 @@ std::optional<std::string> lookup(const Config& config, std::string_view key, bo
         if (fixed.key == key) {
             return fixed.read(config);
         }
+    }
+    if (key.starts_with("serve.")) {
+        const std::string field{key.substr(std::string_view{"serve."}.size())};
+        const nlohmann::json values = operations::serve_values_json(stored_serve(config));
+        return values.contains(field) ? std::optional<std::string>{serve_text(values.at(field))}
+                                      : std::nullopt;
     }
     if (key.starts_with("permissions.")) {
         const std::string_view tool = key.substr(std::string_view{"permissions."}.size());
@@ -1516,6 +1556,33 @@ void bind_delete_allowed_host(CLI::App& parent, const RootContext& context) {
     });
 }
 
+/// `config get serve[.<key>] --output-format json` (62c): `{"key", "value",
+/// "source"}` -- for the section, `value` and `source` objects by key, and
+/// `problems` when the loader recorded any. nullopt for a key serve lacks.
+std::optional<nlohmann::json> serve_document(const Config& config, const std::string& key) {
+    const operations::ServeSettings settings = stored_serve(config);
+    const nlohmann::json values = operations::serve_values_json(settings);
+    const nlohmann::json sources = operations::serve_sources_json(settings);
+    if (key == "serve") {
+        nlohmann::json out{{"key", key}, {"value", values}, {"source", sources}};
+        if (!config.serve.problems.empty()) {
+            nlohmann::json problems = nlohmann::json::array();
+            for (const harness::ServeProblem& problem : config.serve.problems) {
+                problems.push_back({{"key", problem.key},
+                                    {"message", problem.message},
+                                    {"unknown", problem.unknown}});
+            }
+            out["problems"] = std::move(problems);
+        }
+        return out;
+    }
+    const std::string field = key.substr(std::string_view{"serve."}.size());
+    if (!values.contains(field)) {
+        return std::nullopt;
+    }
+    return nlohmann::json{{"key", key}, {"value", values.at(field)}, {"source", sources.at(field)}};
+}
+
 void bind_get(CLI::App& parent, const RootContext& context) {
     auto key = std::make_shared<std::string>();
     auto reveal = std::make_shared<bool>(false);
@@ -1526,7 +1593,15 @@ void bind_get(CLI::App& parent, const RootContext& context) {
         ->type_name(kConfigKeyValue)
         ->required();
     cmd->add_flag("--reveal", *reveal, "Print api_key values instead of redacting them");
-    cmd->callback([&context, key, reveal]() {
+    // A JSON face for serve's keys (62c), each value typed and its source
+    // said: what the server window reads over pipes.
+    auto format = std::make_shared<ReadFormat>(ReadFormat::Text);
+    add_read_format(cmd, format);
+    cmd->callback([&context, key, reveal, format]() {
+        if (*format == ReadFormat::Json && *key != "serve" && !key->starts_with("serve.")) {
+            fail("--output-format json reads the serve keys alone -- '" + *key +
+                 "' answers as text (drop --output-format json)");
+        }
         const std::filesystem::path path = config_path_for(context);
         Config config;
         try {
@@ -1534,12 +1609,35 @@ void bind_get(CLI::App& parent, const RootContext& context) {
         } catch (const ConfigError& e) {
             fail(e.what());
         }
+        if (*format == ReadFormat::Json) {
+            const std::optional<nlohmann::json> document = serve_document(config, *key);
+            if (!document.has_value()) {
+                fail("no such config key: '" + *key + "'");
+            }
+            std::cout << document->dump() << "\n";
+            return;
+        }
         const std::optional<std::string> value = lookup(config, *key, *reveal);
         if (!value.has_value()) {
             fail("no such config key: '" + *key + "'");
         }
         std::cout << *value << "\n";
     });
+}
+
+/// After a `serve.*` key lands (62c): what it opens up, when it widens
+/// exposure, and that `serve` reads it when it starts -- a server running
+/// now says itself whether it applied it (62b's notice).
+void say_serve_set_notes(const std::string& key, const std::string& value) {
+    if (!key.starts_with("serve.")) {
+        return;
+    }
+    if (const std::string exposes =
+            operations::serve_exposure(key, value, httpserver::is_loopback_host(value));
+        !exposes.empty()) {
+        say_note("config", "this exposes more: " + exposes);
+    }
+    say_note("config", key + " applies the next time serve starts");
 }
 
 /// `config set <key> <value>` (52e): a plain scalar with no verb of its own,
@@ -1569,6 +1667,7 @@ void bind_set(CLI::App& parent, const RootContext& context) {
             return harness::set_scalar(content, *key, *value);
         });
         std::cout << *key << " = " << *value << "\n";
+        say_serve_set_notes(*key, *value);
     });
 }
 

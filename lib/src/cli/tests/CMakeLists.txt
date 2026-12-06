@@ -379,6 +379,7 @@ add_library(apogee_tests_presentation OBJECT
     presentation/cli/config_lifecycle_test.cpp
     presentation/cli/attachment_guard_test.cpp
     presentation/operations/retrieval_test.cpp
+    presentation/operations/serve_settings_test.cpp
     presentation/operations/backend_names_test.cpp
     presentation/operations/suites_test.cpp
     presentation/operations/system_view_test.cpp

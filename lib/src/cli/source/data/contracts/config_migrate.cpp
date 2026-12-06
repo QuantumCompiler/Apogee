@@ -1154,6 +1154,11 @@ std::vector<CommentedOption> commented_options() {
          .option = "backends.*.mcp_serve",
          .opens = "// mcp_serve lists the model calls `apogee mcp serve` may make on an entry",
          .closes = R"(//   "mcp_serve": ["complete"])"},
+        {.release = "0.2.4",
+         .option = "serve",
+         .opens = "// How clients connect to `apogee serve`, the one command that listens on a",
+         .closes = "// },",
+         .key = "serve"},
     };
 }
 

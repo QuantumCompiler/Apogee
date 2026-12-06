@@ -276,3 +276,16 @@ TEST_CASE("SIGHUP reloads a server that reloads on it, and stops one that does n
     CHECK(after == before);
 }
 #endif
+
+TEST_CASE("a non-loopback bind from the config is refused naming serve.bind and the file",
+          "[httpserver][bind][62c]") {
+    BindOptions bind{.host = "0.0.0.0", .bind_from_config = "/home/me/.apogee/config/config.json"};
+    const std::string refusal = bind_refusal(bind);
+    CHECK(refusal.find("serve.bind in /home/me/.apogee/config/config.json") != std::string::npos);
+    CHECK(refusal.find("serve.allow_remote") != std::string::npos);
+    CHECK(refusal.find("--allow-remote") != std::string::npos);
+    bind.allow_remote = true;
+    CHECK(bind_refusal(bind).empty());
+    // A loopback bind from the config needs nothing.
+    CHECK(bind_refusal(BindOptions{.host = "127.0.0.1", .bind_from_config = "/c.json"}).empty());
+}

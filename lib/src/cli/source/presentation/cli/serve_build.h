@@ -4,6 +4,7 @@
 
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -108,6 +109,8 @@ struct ServedBuild final : httpserver::ServedSnapshot {
 [[nodiscard]] std::string reload_line(const httpserver::ReloadReport& report);
 
 /// The startup flags that hold a field against the file, from the input.
-[[nodiscard]] httpserver::HeldFlags held_flags(const ServeBuildInput& input, bool tls_files_given);
+/// `serve_flags` (62c): the `serve.*` keys a flag holds, each with its flag.
+[[nodiscard]] httpserver::HeldFlags held_flags(const ServeBuildInput& input, bool tls_files_given,
+                                               std::map<std::string, std::string> serve_flags = {});
 
 }  // namespace apogee::commands

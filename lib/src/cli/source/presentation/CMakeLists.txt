@@ -109,6 +109,8 @@ apogee_add_module(operations
     operations/retrieval.cpp
     operations/run_settings.h
     operations/run_settings.cpp
+    operations/serve_settings.h
+    operations/serve_settings.cpp
     operations/store_references.h
     operations/store_references.cpp
     operations/suites.h

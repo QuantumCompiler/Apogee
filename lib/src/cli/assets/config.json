@@ -680,6 +680,27 @@
   //   "recall": true
   // },
 
+  // ── Serving (apogee serve) ───────────────────────────────────────────────────
+  // How clients connect to `apogee serve`, the one command that listens on a
+  // port. Every key is serve's default until a flag replaces it for one run
+  // (each key's flag is named beside it), and nothing else reads the section.
+  // `apogee config set serve.<key> <value>` writes one; `apogee config get
+  // serve` reads them all. A running serve applies a change the next time it
+  // starts. A non-loopback bind needs allow_remote, as --bind needs
+  // --allow-remote: the inference plane is unauthenticated by design.
+  // "serve": {
+  //   "bind": "127.0.0.1",      // --bind: the host serve listens on
+  //   "port": 8080,             // --port: 0 picks a free one
+  //   "allow_remote": false,    // --allow-remote: permit a non-loopback bind
+  //   "tls": "auto",            // --tls: auto (on off loopback), on, or off
+  //   "tls_cert": "/path/cert.pem",  // --tls-cert: in place of the self-signed one
+  //   "tls_key": "/path/key.pem",    // --tls-key: its private key, owner-only
+  //   "devices_only": false,    // --devices-only: inference for paired devices only
+  //   "openai_door": true,      // --no-openai-door: off, the OpenAI routes answer 404
+  //   "tools": false,           // --tools: let a served model call tools
+  //   "session_ttl": 60         // --session-ttl: idle minutes (0 keeps sessions)
+  // },
+
   // ── Training (fine-tuning local models) ──────────────────────────────────────
   // The training track runs its Python drivers -- dataset preparation and the
   // trainers -- inside a virtual environment Apogee owns under training/venv/,

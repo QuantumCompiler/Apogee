@@ -16599,3 +16599,84 @@ The bare listing costs 11.2 ms on this checkout (3,001 files) and 34.4 ms on 100
 - **No ThreadSanitizer run** over the holder's swap and the hangup watcher.
 - **The optional live pass** (`apogee-dev serve` with a config verb in a second terminal) is the user's.
 - **Costs.** Each config-writing command hashes the config twice and, only when it changed and a record names a live server, makes one loopback request. A reload rebuilds the rankers and the served set; unchanged providers and MCP connections are carried. A request holds one `shared_ptr` copy; the server holds one watcher thread on POSIX.
+
+### 2026-12-05 — `serve-section-in-config` (backlog item 62c): how clients connect to the server, kept in the config
+
+**Why.** How clients connect to `serve` (bind, port, `allow_remote`, TLS, `devices_only`, `tools`, `session_ttl`) lived only on the command line that started it. A background service (62d) would have frozen those settings into its launch arguments, and the Apogee Server window (darwin 10b), which drives the CLI over pipes, had nothing to read or write. `config set serve.port` and `config get serve` were refused, and the starter config had no `serve` block.
+
+**What was built**
+
+- [x] **The section** (`data/contracts/config.h/.cpp`): `ServeConfig` (each key optional, so "unset" and "set to the default" stay distinct), `ServeDefaults`, `serve_keys()`. `parse_serve` records a bad value, an unknown key, or a section that is not a mapping as a `ServeProblem` and loads the rest. A bad `serve.*` value stops only `serve`.
+- [x] **The one editor** (`contracts/config_edit`): ten `settable_scalars()` rows -- `serve.bind`, `port` (0–65535), `allow_remote`, `tls` (auto|on|off), `tls_cert`, `tls_key`, `devices_only`, `openai_door`, `tools`, `session_ttl` (0–525,600 minutes) -- with the listener keys marked `listener`. `config set` and `PUT /v1/admin/config/{id}` write the same bytes, and comments are kept.
+- [x] **One resolver** (`operations/serve_settings.h/.cpp`, new): `resolve_serve_settings(config, overrides, file)` decides each field as **flag, then config, then default** and records each value's source. A bad stored value refuses `serve`, naming the key, the file and the flag that replaces it. If that flag is given, the bad value is only warned about. An unknown key is warned about and ignored. `serve_values_json`/`serve_sources_json`, `from_config` (the start note's words) and `serve_exposure` (what a widening write opens up) sit beside it.
+- [x] **`serve`** (`cli/serve_cmd.cpp`): reads the section as its defaults. Every boolean flag gained a `--no-` form (`--allow-remote`, `--tools`, `--devices-only`, and the new `--openai-door`). `--session-ttl` is range-checked. The start note says `from config.json: port 0, tools, session_ttl 5`. The runtime record's `effective_flags` gains `openai_door` and `sources`. A stored non-loopback bind without `allow_remote` is refused by the unchanged bind policy, whose message now names `serve.bind` in the file and both ways out (`BindOptions::bind_from_config`).
+- [x] **The OpenAI door** (`httpserver/mux`): with `serve.openai_door false` (or `--no-openai-door`), every route except the admin plane, the harness plane and `/health` answers `404` naming the switch. A start note says the door is off, and under `devices_only` that the switch has nothing to gate.
+- [x] **62b's reload machinery**: `diff_configs` compares the effective value of every `serve` key, so writing a default is no change. `classify` gives each `serve.*` field `held_by_flag` (naming the flag of that start, `--no-tools` included) or `restart`, with the listener's or serve's own why. `restart_required` is therefore `true` for any `serve.*` change.
+- [x] **The admin twin** (`httpserver/admin_config.cpp`): a write that widens exposure (`allow_remote` true, a non-loopback `bind`, `tls` off, `devices_only` false, `openai_door` true) is `403` from a non-loopback peer, judged from the socket's address, never a forwarded header. Narrowing writes follow the admin plane's own access.
+- [x] **`config get serve [--output-format json]`** and `config get serve.<key> [--output-format json]` (`cli/config_cmd.cpp`): every key with its value. The JSON is `{"key","value","source"}`, values JSON-typed, plus `problems` when there are any. JSON for any other key is refused by name until 62h. `config set serve.*` says on stderr what a widening write exposes and that the key applies the next time `serve` starts.
+- [x] **The starter config and upgrade**: a commented `serve` block (`assets/config.json`, embedded byte-identically) is declared in `commented_options()` for 0.2.4 with key `serve`. `config upgrade` adds it to an older config, and `check` counts it missing until then. A file that writes a live `serve` section has it.
+- [x] **`check`** (`cli/check.cpp`): a Config/`serve` row that says one of these:
+  - the defaults;
+  - what the file sets and where a bare serve listens;
+  - a warning for a non-loopback bind without `allow_remote`, with the `config set` remedy;
+  - one warning per bad or unknown key.
+
+  It stands before the backends rows, so a fresh config gets it.
+- [x] **Completion** (ADR 0007): the ten keys under `config set`; `serve` and the keys under `config get`; `--output-format text|json` on `config get`; `--openai-door` and the four `--no-` forms under `serve`. All are answered from the live tables. No subcommand or command word changed, so `tui_parity`, `remote_parity` and the darwin Parity are untouched.
+- [x] **Tests.** There are 20 cases tagged `[62c]` with 312 assertions:
+  - `serve_settings_test` (5, new);
+  - `config_test` (2), `config_edit_test` (2), `config_migrate_test` (1, and two existing counts moved for the new option), `config_diff_test` (1);
+  - `serve_build_test` (1), `mux_test` (1), `serve_test` (1), `admin_config_test` (1);
+  - `config_cmd_test` (3, including the anti-goal: `complete` and `chat` run on a malformed section), `check_test` (2).
+
+  `cli.serve_lifecycle` (`serve_e2e.sh`) gains a 62c phase on the real binary over loopback: stored values, flags overriding them with the file untouched, the door off, and a stored `0.0.0.0` refused before anything listens.
+- [x] **Docs.** [http-api.md](../../reference/cli/http-api.md): "Stored settings" (key, flag, default; the OpenAI door), the `--openai-door` flag row, and the 62c paragraph under `PUT /v1/admin/config/{id}`. [machine-mode.md](../../reference/cli/machine-mode.md): `config get serve`'s documents. CLAUDE.md: the one-config-path sentence and the sub-rule "A stored transport opens nothing by itself". DEVELOPER.md: the `operations/` row and the test table.
+
+**Decisions** (2026-12-05; the ticket's `[default]` answers taken as decisions, and the rulings made while building, each recorded for veto):
+
+| Decision | Choice | Why |
+|---|---|---|
+| Keys, precedence, the bad-value rule, the commented block, the door, the JSON read, loopback-only widening writes, what stays flags | As the ticket's open questions said *(defaults taken)* | Recorded there before the build. |
+| `serve.remote_admin` | Not declared; 62g declares it with its behavior (ruling) | The ticket's own rule: a key never exists before it does something. |
+| Reload and the `serve` keys | Every `serve.*` change is `restart`, or `held_by_flag` under a flag of that start; `tools`, `session_ttl`, `devices_only` and `openai_door` are not applied live (ruling) | `serve` reads them once as it starts; applying them live is a later item's call, and saying "restart" is never wrong. |
+| Where the door switch lives | On the `Mux` (`set_openai_door`), as `devices_only` does (ruling) | One gate ahead of every inference route, including routes later items mount. |
+| A bad stored value a flag replaces | A warning, not a refusal (ruling) | The flag is the fix for that run. |
+| A `serve:` that is not a mapping | A problem for `serve`, not a load failure (ruling) | The ticket's rule that a bad section stops only `serve`. |
+| The JSON | `problems` only when there are any; an unset certificate path `null` (empty in text) (ruling) | Additive (ADR 0006), and the window can tell "none" from "empty". |
+| `config set`'s notes | On stderr through `say_note`; "applies the next time serve starts" for every `serve` key (ruling) | stdout stays `key = value`, which scripts read. |
+| `session_ttl`'s ceiling | 525,600 minutes, and `--session-ttl` got the same range (ruling) | The flag and the key take exactly the same values. |
+| `bind` validation | None beyond non-empty (ruling) | The flag never validated the host; the listener refuses one it cannot bind. |
+| The diff | Effective values (ruling) | Writing a default changes nothing the server does. |
+| A widening `PUT` from a non-loopback peer whose value is already current | Still `403` (ruling) | The check is on the request, not the result, and a write that changes nothing gains nothing remotely. |
+| The `PUT` response | Unchanged in shape (ruling) | Additive only; `restart_required` already says it. |
+| `check`'s `serve` row | Before the backends rows (ruling, found by the real-binary probe) | A fresh config with no backends returned early and lost the row. |
+| The darwin suite and the live `apogee-dev` pass | Not run (ruling) | No command word changed; the installed binaries are the user's. |
+
+**Verified.**
+- **Red first.** Each check below failed and was then restored:
+  - The door check out of `mux.cpp`: `mux_test` failed.
+  - The loopback gate out of `admin_config.cpp`: `admin_config_test` failed.
+  - `classify`'s `serve` branch out: `serve_build_test` failed.
+  - The `bind_from_config` message out: `serve_test` failed.
+  - The commented option out: `config_migrate_test` failed in three places.
+  - The section never stored by the loader: 7 of the then 19 `[62c]` cases failed, 56 assertions in all, across `config`, `config_edit`, `config_cmd`, `check` and `admin_config`.
+  - The check row with no backends: `REQUIRE(row != nullptr)` failed before the move.
+
+  Before this item the binary refused `config set serve.port` and `config get serve`.
+- **Targeted**: `apogee_tests` from an empty cwd under `env -i` ran `[config],[config_edit],[config_diff],[serve],[admin],[check],[commands],[httpserver],[upgrade],[62a],[62b],[parity],[remote],[tui],[leak],[complete],[62c]`: 1,843 cases, 1 skipped as before, all green (before the second `check` case was added, which the gate ran). ctest `cli.serve_lifecycle`, `cli.config_lifecycle`, `cli.install_parity`, `cli.machine_schema_conformance`, `cli.http_api_conformance`, `cli.no_listen_symbols`, `cli.test_names`, `cli.serve_status`, `cli.serve_reload`, `harness.layering` and `harness.layer_context` passed.
+- **On the real binary**: the build tree's `apogee`, `env -i`, a scratch `APOGEE_HOME`, `APOGEE_NO_UPDATE_CHECK=1`, stdin `/dev/null`, the mock backend, loopback only.
+  - `config get serve` on a fresh config gave every default with source `default`.
+  - `config set serve.port 0`, `session_ttl 5`, `tools true` and `tls off` landed. `tls off` and `allow_remote true` said what they expose. `serve.port 99999` was refused naming the range.
+  - A bare `serve` said `from config.json: port 0, no allow_remote, tls off, tools, session_ttl 5` and "idle out after 5 min", listened on a free loopback port, and answered `/health` `200` and `/v1/models` `200`.
+  - `__complete` offered the keys, `--openai-door` and the `--no-` forms.
+  - Every server started was stopped (`pgrep` found none).
+- **The gate**, `lib/scripts/cicd.sh --app cli --test` exited 0: **5,362 ctest cases**, 100% passed in 843 s, four skipped as before (the two `[powershell]` cases, no `pdftotext`, the extended-attribute guard).
+- **Scans.** `clang-format` (Homebrew LLVM 22) over every changed C++ file except the generated `config_template.cpp`: clean. **MinGW GCC** `-fsyntax-only -Wall -Wextra -Wmissing-field-initializers`, with the windows-x64 compile database's flags, over all 25 changed and new `.cpp` files, sources and tests:
+  - New files used a sibling's flags.
+  - `serve.cpp` used the mbedTLS defines and includes; without them it fails identically at HEAD, because the Windows database is stale.
+  - The scan found one `-Wdangling-reference` in the new `serve_settings_test.cpp`: a range-for over a temporary's `items()`. It is fixed by binding the document first. After the fix the scan was clean.
+
+**Not verified, and costs.**
+- **CI has not run**, so neither Linux nor Windows has built this item; Windows was syntax-checked only. The acceptance criterion "green on all five targets" waits on CI.
+- **A non-loopback bind was never made.** `allow_remote` was proven at the config, bind-policy and admin-gate layers (a faked `remote_address`), as the brief requires. The optional LAN pass from a second machine is the user's.
+- **Costs.** `serve` resolves its settings once at start. Each admin `PUT` of a `serve` key makes one more check of the key's exposure. The Mux makes one more boolean check per request.

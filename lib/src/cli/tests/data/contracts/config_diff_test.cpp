@@ -121,3 +121,31 @@ TEST_CASE("a backend equal in every field is the same backend", "[62b][config_di
     CHECK_FALSE(
         apogee::harness::same_backend(served.backends.at("mock"), file.backends.at("mock")));
 }
+
+TEST_CASE("every serve key is named as it takes effect, a written default no change",
+          "[config_diff][serve][62c]") {
+    Config file = base();
+    // The default written where nothing was: no change.
+    file.serve.port = 8080;
+    file.serve.openai_door = true;
+    CHECK(diff_configs(base(), file).empty());
+
+    file.serve.bind = "0.0.0.0";
+    file.serve.port = 0;
+    file.serve.allow_remote = true;
+    file.serve.tls = "on";
+    file.serve.tls_key = "/k.pem";
+    file.serve.devices_only = true;
+    file.serve.openai_door = false;
+    file.serve.tools = true;
+    file.serve.session_ttl = 5;
+    const std::vector<FieldChange> changes = diff_configs(base(), file);
+    CHECK(fields(changes) ==
+          std::vector<std::string>{"serve.bind", "serve.port", "serve.allow_remote", "serve.tls",
+                                   "serve.tls_key", "serve.devices_only", "serve.openai_door",
+                                   "serve.tools", "serve.session_ttl"});
+    const FieldChange* port = find(changes, "serve.port");
+    REQUIRE(port != nullptr);
+    CHECK(port->from == 8080);
+    CHECK(port->to == 0);
+}

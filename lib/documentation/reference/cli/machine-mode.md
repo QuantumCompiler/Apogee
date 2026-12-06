@@ -2103,6 +2103,8 @@ apogee providers register <id> --output-format json  # {"object":"provider.regis
 apogee system --output-format json          # {"cpu":{…},"memory":{…},"apogee":{…},"gpu":{…},"disk":{…}}
 apogee serve status --output-format json    # {"schema":1,"running":…,"servers":[{"state","record":{…},"live":{…}|null,"served":{…}|null,"drift":[…]|null,"problem"|null}],"unreadable":[{"file","reason"}]}
 apogee serve reload --output-format json    # {"object":"reload","reloaded","trigger","at","applied":[…],"needs_restart":[…],"held_by_flag":[…],"refused":null|{"why"}}
+apogee config get serve --output-format json         # {"key":"serve","value":{"bind","port",…},"source":{"bind":"default"|"config",…},"problems"?:[{"key","message","unknown"}]}
+apogee config get serve.<key> --output-format json   # {"key":"serve.port","value":8080,"source":"default"}
 apogee knowledge list --output-format json  # {"object":"list","db":…,"data":[records]}
 apogee knowledge info <id> --output-format json      # the record, as --json prints it
 apogee knowledge query "<question>" --output-format json   # {"object":"knowledge.query","db",…,"records":[{"record","score"}],"retriever","reranked"}
@@ -2694,6 +2696,17 @@ text, never a document here ([tools.md](tools.md#refreshing-what-you-list-graph_
   -- or, with several servers, a list of them. It exits non-zero when no
   server runs, a server refused the file (its document says why, and it
   keeps serving what it had), or one did not answer.
+- **`config get serve`** (since 62c, 2026-12-05): how clients connect to
+  `serve`, as a bare `serve` would start -- `value` holds every key of the
+  config's `serve` section (`bind`, `port`, `allow_remote`, `tls`,
+  `tls_cert`, `tls_key`, `devices_only`, `openai_door`, `tools`,
+  `session_ttl`), JSON-typed, an unset certificate path `null`; `source`
+  says for each whether it is the built-in `default` or the file's
+  (`config`); `problems`, present only when the loader recorded any, names
+  each value it could not take (`unknown` for a key the section does not
+  have), whose default is shown instead. `config get serve.<key>` is one key
+  as `{"key","value","source"}`. Asked of any key outside `serve`,
+  `--output-format json` is refused by name; those keys answer as text.
 - **`system`** (since 32a): the machine as one reading — `cpu` (`model`,
   `architecture`, the core counts, `load`, `utilization` with its `window_ms`),
   `memory` (`total_bytes`, `used_bytes`, `available_bytes`), `apogee`

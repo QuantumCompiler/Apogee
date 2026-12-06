@@ -32,10 +32,52 @@ apogee serve --all-backends --rag notes        # every servable backend, retriev
 | `--tls auto\|on\|off` | TLS on the listener (59a, 2026-11-29). `auto`, the default, speaks TLS on a non-loopback bind and plain HTTP on loopback; `on` forces TLS on loopback too; `off` serves plain HTTP for an operator whose proxy terminates TLS in front, and on a non-loopback bind **the harness plane is then not mounted**, so a device credential never crosses plain HTTP off the machine. See [TLS and the pin](#tls-and-the-pin). |
 | `--tls-cert PATH` / `--tls-key PATH` | Present this certificate and key in place of the self-signed identity — both or neither, the flags winning over the config's `serve.tls_cert`/`serve.tls_key`. A key readable beyond its owner is refused, naming `chmod 600`. |
 | `--workspace DIR` | A folder a paired device's [machine session](#get-v1harnessmachine) may run in, and anything below it (59b, 2026-11-29). Repeatable; by default the folder `serve` starts in, and the first is a session's own when it names none. A folder that is not one is refused at the start. |
+| `--openai-door` / `--no-openai-door` | Serve the OpenAI-compatible routes (on by default); off, they answer `404` and `/health` stays (62c, 2026-12-05; see [Stored settings](#stored-settings)). |
 | `--devices-only` | Put the inference plane behind the [device gate](#the-harness-plane) too: a stock OpenAI client then sends a paired device's token as its API key (its usual `Authorization: Bearer`). Off by default; refused with `--tls off` on a non-loopback bind, which mounts no gate. Since 59f (2026-11-30) it admits a [paired app](#apps-and-their-scopes)'s `apa_` token too, held to its scope. |
 | `--cloud-parallel N` | How many calls one cloud backend runs at once (59c, 2026-11-29; default 4). A local model runs one call at a time, its sessions taking turns. |
 | `--queue-limit N` | How many calls may wait on one backend's lane (default 16); the next is turned away `503 server_busy`. |
 | `--max-sessions N` | How many paired devices' [machine sessions](#get-v1harnessmachine) may run at once (default 16); the next `net_connect` is refused by name. |
+
+### Stored settings
+
+Since 62c (2026-12-05) how clients connect is also kept in the config, as
+the `serve` section `apogee config set serve.<key>` writes (and the admin
+twin [`PUT /v1/admin/config/{id}`](#put-v1adminconfigid)) and `apogee config get serve`
+reads (`--output-format json` with each value's source). Each key is its
+flag's default: **a flag given on the command line wins for that run, then
+the config, then the built-in default**, key by key, and the file is never
+changed by a flag. A config without the section serves exactly what it
+always did.
+
+| Key | Flag | Default |
+|---|---|---|
+| `serve.bind` | `--bind` | `127.0.0.1` |
+| `serve.port` | `--port` | `8080` (0 picks a free one) |
+| `serve.allow_remote` | `--allow-remote` / `--no-allow-remote` | `false` |
+| `serve.tls` | `--tls` | `auto` |
+| `serve.tls_cert`, `serve.tls_key` | `--tls-cert`, `--tls-key` | unset (the self-signed identity) |
+| `serve.devices_only` | `--devices-only` / `--no-devices-only` | `false` |
+| `serve.openai_door` | `--openai-door` / `--no-openai-door` | `true` |
+| `serve.tools` | `--tools` / `--no-tools` | `false` |
+| `serve.session_ttl` | `--session-ttl` | `60` |
+
+The start note names every value the file supplied — `apogee serve: from
+config.json: port 0, tools, session_ttl 5` — so a stored transport is never a
+surprise. A stored non-loopback `serve.bind` fails closed exactly as `--bind`
+does, the refusal naming `serve.bind`, the file and `serve.allow_remote`. A
+value the file holds that its key does not take refuses the start naming the
+key and the file (unless a flag replaces it for the run), and `check` warns
+about it; every other command loads the rest of the config and ignores the
+section. A key the section does not have is warned about and ignored. A
+running server applies a change to one of them the next time it starts.
+
+**The OpenAI door off** (`serve.openai_door false`, or `--no-openai-door`)
+unmounts the inference plane: `POST /v1/chat/completions`,
+`POST /v1/completions`, `GET /v1/models`, `GET /v1/model/status` and the three
+`/v1/sessions` routes answer `404` (`the OpenAI door is off on this server`),
+after the request gate. `GET /health` stays, and the admin and harness planes
+are untouched. The start note says the door is off, and that `devices_only`
+has nothing to gate when both are set.
 
 **Many sessions at once** (59c, 2026-11-29; until then the server served one
 inference at a time). Every model call takes its backend's **lane** for that
@@ -2414,6 +2456,20 @@ restart_required}` — since 62b (2026-12-05) the write reloads the server, and
 which the listener reads when `serve` starts. `400` naming why for a key outside the table — a
 secret-shaped key is pointed at `apogee auth add`, a key a typed route owns at
 that route's verb — or a value the key does not take; the file is untouched.
+
+Since 62c (2026-12-05) it moves every [stored setting](#stored-settings) of
+`serve` too (`serve.bind`, `serve.port`, `serve.allow_remote`, `serve.tls`,
+`serve.devices_only`, `serve.openai_door`, `serve.tools`,
+`serve.session_ttl`), each read when `serve` starts, so `restart_required` is
+`true` after one under a running server (or `held_by_flag` when a flag of its
+start holds the key). **A write that widens what the server exposes is
+accepted from a loopback peer only** — `serve.allow_remote` `true`, a
+non-loopback `serve.bind`, `serve.tls` `off`, `serve.devices_only` `false`,
+`serve.openai_door` `true` — judged from the socket's own address as a
+literal `api_key` is, never a forwarded header: from any other peer it is
+`403 forbidden`, naming what it would expose, and the file is untouched. A
+device may close the server down; only the server's own machine opens it up.
+A text value arriving here is mended to UTF-8 before it is stored.
 
 ### `GET /v1/admin/allowed-hosts`
 

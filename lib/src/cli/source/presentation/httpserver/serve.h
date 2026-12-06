@@ -33,6 +33,10 @@ struct BindOptions {
     /// `ServeOptions::on_listening`.
     int port = 8080;
     bool allow_remote = false;
+    /// The config file, when the host came from its `serve.bind` rather
+    /// than `--bind` or the default (62c): a refusal then names the key and
+    /// the file.
+    std::string bind_from_config{};
 };
 
 /// Why `bind` is refused, or empty when it is permitted. **Fail-closed**: an

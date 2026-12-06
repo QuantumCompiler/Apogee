@@ -54,6 +54,7 @@
 #include "graph/code_languages.h"
 #include "harness/roles.h"
 #include "httpserver/admin_auth.h"
+#include "httpserver/http_types.h"
 #include "knowledge/store.h"
 #include "machine/json_reporter.h"
 #include "modelstore/gguf_inspect.h"
@@ -67,6 +68,7 @@
 #include "operations/code_exec_server.h"
 #include "operations/graph_sources.h"
 #include "operations/mcp_presets.h"
+#include "operations/serve_settings.h"
 #include "operations/suites.h"
 #include "platform/child_process.h"
 #include "platform/ffmpeg.h"
@@ -478,6 +480,48 @@ void check_suites(CheckReport& report, const harness::Config& config, const back
         .program = "chmod", .verbs = {std::string{mode}}, .parts = {harness::operand(path)}});
 }
 
+/// The `serve` row (62c): how a bare `serve` would take clients -- the
+/// defaults, or what the file sets -- a stored non-loopback bind called
+/// out, and each value the loader could not take warned about by key. A
+/// warning, never a failure: only `serve` acts on the section.
+void check_serve(CheckReport& report, const harness::Config& config,
+                 const std::filesystem::path& config_path) {
+    const operations::ServeSettings settings =
+        operations::resolve_serve_settings(config.serve, {}, config_path);
+    const std::string where = settings.bind.value + ":" + std::to_string(settings.port.value);
+    const std::vector<std::string> stored = operations::from_config(settings);
+    std::string detail =
+        stored.empty() ? "defaults -- a bare serve listens on " + where : "the file sets " + [&] {
+            std::string out;
+            for (const std::string& item : stored) {
+                out += (out.empty() ? "" : ", ") + item;
+            }
+            return out;
+        }() + " -- a bare serve listens on " + where;
+    const std::string fix = harness::printed_program() + " config get serve";
+    if (!httpserver::is_loopback_host(settings.bind.value)) {
+        if (!settings.allow_remote.value) {
+            add(report, Status::Warn, "Config", "serve",
+                detail +
+                    ", but serve.bind is off loopback without serve.allow_remote, so serve "
+                    "refuses to start",
+                harness::printed_program() + " config set serve.allow_remote true");
+        } else {
+            add(report, Status::Ok, "Config", "serve",
+                detail + " -- reachable from the network (serve.allow_remote)", fix);
+        }
+    } else {
+        add(report, Status::Ok, "Config", "serve", detail);
+    }
+    for (const harness::ServeProblem& problem : config.serve.problems) {
+        add(report, Status::Warn, "Config", "serve",
+            problem.key + ": " + problem.message +
+                (problem.unknown ? " -- ignored" : " -- serve refuses to start until it is fixed"),
+            problem.unknown ? "remove " + problem.key + " from " + config_path.string()
+                            : "fix " + problem.key + " in " + config_path.string());
+    }
+}
+
 void check_config(CheckReport& report, const CheckInputs& inputs) {
     const std::string file = inputs.config_path.filename().string();
     if (inputs.config_missing) {
@@ -520,6 +564,9 @@ void check_config(CheckReport& report, const CheckInputs& inputs) {
     }
 
     const harness::Config& config = inputs.config;
+    // How clients connect to serve (62c): said before the backends, which a
+    // fresh install that sets serve may not have yet.
+    check_serve(report, config, inputs.config_path);
     if (config.backends.empty()) {
         // A fresh install's natural state, not a defect (M11): the config is
         // seeded before any key or model exists, like the models row's

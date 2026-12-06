@@ -11,12 +11,14 @@
 #include "contracts/config_diff.h"
 #include "contracts/config_edit.h"
 #include "contracts/host.h"
+#include "contracts/utf8.h"
 #include "harness/roles.h"
 #include "httpserver/served.h"
 #include "operations/backend_fields.h"
 #include "operations/mcp_presets.h"
 #include "operations/read_views.h"
 #include "operations/renames.h"
+#include "operations/serve_settings.h"
 #include "scaffold/mcp_server.h"
 #include "tools/toolsets.h"
 
@@ -793,6 +795,24 @@ HttpResponse admin_put_config_value(const AdminConfigContext& context, std::stri
         value = std::to_string(given.get<std::int64_t>());
     } else {
         return error_response(400, "value must be a string, a boolean or a whole number");
+    }
+    // Text arriving over the network is mended where it enters: a host or a
+    // path is stored and printed as UTF-8.
+    value = harness::valid_utf8(value);
+    // A write that opens the server up (62c) is accepted from the server's
+    // own machine alone, judged from the socket's address as a literal key
+    // is: a device may close the server down, never open it up.
+    if (key.starts_with("serve.")) {
+        if (const std::string exposes =
+                operations::serve_exposure(key, value, is_loopback_host(value));
+            !exposes.empty() && !is_loopback_host(request.remote_address)) {
+            return error_response(403,
+                                  std::string{key} + " = " + value +
+                                      " widens what this server exposes, and is accepted from "
+                                      "the server's own machine only -- " +
+                                      exposes,
+                                  kForbidden);
+        }
     }
     try {
         harness::edit_config_file(context.config_path, [&](std::string_view content) {

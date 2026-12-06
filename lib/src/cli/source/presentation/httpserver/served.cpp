@@ -5,6 +5,7 @@
 #include <set>
 #include <utility>
 
+#include "contracts/config_edit.h"
 #include "contracts/sha256.h"
 #include "events/bus.h"
 #include "harness/roles.h"
@@ -17,6 +18,20 @@ namespace {
 
 constexpr std::string_view kTlsWhy =
     "the listener's TLS identity is read when serve starts -- stop and start serve";
+constexpr std::string_view kListenerWhy =
+    "the listener is set up when serve starts -- stop and start serve";
+constexpr std::string_view kServeWhy =
+    "serve reads how clients connect when it starts -- stop and start serve";
+
+/// Whether the settable table marks `field` as shaping the listener (62c).
+bool listener_field(std::string_view field) {
+    for (const harness::SettableScalar& scalar : harness::settable_scalars()) {
+        if (scalar.key == field) {
+            return scalar.listener;
+        }
+    }
+    return false;
+}
 
 std::string now_utc() {
     return platform::utc_time(std::chrono::system_clock::now(), "%Y-%m-%dT%H:%M:%SZ");
@@ -67,6 +82,15 @@ std::vector<FieldState> classify(const std::vector<harness::FieldChange>& change
             } else {
                 state.standing = FieldStanding::Restart;
                 state.why = std::string{kTlsWhy};
+            }
+        } else if (starts_with(field, "serve.")) {
+            // How clients connect (62c): read once, as serve starts.
+            if (const auto flag = held.serve.find(field); flag != held.serve.end()) {
+                state.standing = FieldStanding::HeldByFlag;
+                state.flag = flag->second;
+            } else {
+                state.standing = FieldStanding::Restart;
+                state.why = std::string{listener_field(field) ? kListenerWhy : kServeWhy};
             }
         } else if (field == "models.default" && held.model) {
             state.standing = FieldStanding::HeldByFlag;

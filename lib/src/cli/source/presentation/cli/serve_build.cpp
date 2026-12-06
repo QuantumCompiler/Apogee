@@ -2,6 +2,7 @@
 
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <string>
 #include <utility>
@@ -83,11 +84,13 @@ std::string reload_line(const httpserver::ReloadReport& report) {
     return line + parts;
 }
 
-httpserver::HeldFlags held_flags(const ServeBuildInput& input, bool tls_files_given) {
+httpserver::HeldFlags held_flags(const ServeBuildInput& input, bool tls_files_given,
+                                 std::map<std::string, std::string> serve_flags) {
     return httpserver::HeldFlags{.model = !input.model.empty(),
                                  .rag = input.rag_given,
                                  .ignore_timeout = input.ignore_timeout,
-                                 .tls_files = tls_files_given};
+                                 .tls_files = tls_files_given,
+                                 .serve = std::move(serve_flags)};
 }
 
 std::shared_ptr<const ServedBuild> build_served(

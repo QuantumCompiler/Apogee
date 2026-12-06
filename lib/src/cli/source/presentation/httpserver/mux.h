@@ -134,6 +134,17 @@ public:
         devices_only_ = only;
     }
 
+    /// `serve.openai_door` false (62c): the inference plane's routes are not
+    /// mounted and answer `404`, `/health` kept; the admin and harness
+    /// planes are untouched. Before the first request.
+    void set_openai_door(bool open) noexcept {
+        openai_door_ = open;
+    }
+
+    [[nodiscard]] bool openai_door() const noexcept {
+        return openai_door_;
+    }
+
     /// Whether the gate checks `Host` (57n): a loopback bind without
     /// `--allow-remote` (`host_check_applies`). `run_server` sets it from the
     /// bind before the first request; until then it is true, the stricter
@@ -155,6 +166,7 @@ private:
     CommandDoor* door_ = nullptr;
     const CapabilityRoute* capabilities_ = nullptr;
     bool devices_only_ = false;
+    bool openai_door_ = true;
     bool host_check_ = true;
 };
 

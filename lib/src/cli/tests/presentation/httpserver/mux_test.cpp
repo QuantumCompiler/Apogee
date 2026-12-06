@@ -318,3 +318,36 @@ TEST_CASE("a refusal echoes the value a client set, mended, and nothing else",
     CHECK(response.body.find("not-echoed") == std::string::npos);
     CHECK(response.headers.empty());
 }
+
+TEST_CASE("the OpenAI door off unmounts every inference route, and /health stays",
+          "[httpserver][mux][openai-door][62c]") {
+    Fixture fixture;
+    // On (the default): the plane as it always was.
+    const HttpResponse made = fixture.mux->dispatch(chat("127.0.0.1:8080", "new"));
+    REQUIRE(made.status == 200);
+    const std::string id = made.headers.at("X-Apogee-Session-Id");
+    CHECK(fixture.mux->dispatch(request("GET", "/v1/models")).status == 200);
+    const std::size_t turns = fixture.provider->turn_count();
+
+    fixture.mux->set_openai_door(false);
+    HttpRequest completion = request("POST", "/v1/completions");
+    completion.body = R"({"prompt":"hi"})";
+    for (const HttpRequest& probe :
+         {chat("127.0.0.1:8080"), completion, request("GET", "/v1/models"),
+          request("GET", "/v1/model/status"), request("GET", "/v1/sessions"),
+          request("GET", "/v1/sessions/" + id), request("DELETE", "/v1/sessions/" + id)}) {
+        CAPTURE(probe.method, probe.path);
+        const HttpResponse answer = fixture.mux->dispatch(probe);
+        CHECK(answer.status == 404);
+        CHECK_THAT(parsed(answer)["error"]["message"].get<std::string>(),
+                   ContainsSubstring("serve.openai_door"));
+    }
+    CHECK(fixture.provider->turn_count() == turns);
+    CHECK(fixture.mux->dispatch(request("GET", "/health")).status == 200);
+    // The gate still runs first.
+    require_refused(fixture.mux->dispatch(request("GET", "/v1/models", "attacker.example")),
+                    "Host attacker.example");
+
+    fixture.mux->set_openai_door(true);
+    CHECK(fixture.mux->dispatch(request("GET", "/v1/sessions/" + id)).status == 200);
+}

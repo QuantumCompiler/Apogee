@@ -4,12 +4,12 @@
 |---|---|
 | **Type** | ✨ Feature |
 | **Project** | CLI |
-| **Status** | 🔒 Blocked |
+| **Status** | 🟢 Ready |
 | **Fix version** | v0.2.4 |
 | **Component** | `serve service` (the server's lifecycle on macOS) |
 | **Labels** | `serve` `launchd` `background-service` `macos` |
 | **Epic** | Track 62 · the server console |
-| **Blocked by** | [62c](serve-section-in-config.md) |
+| **Blocked by** | — |
 | **Blocks** | — |
 | **Reporter** | The admin-mode and people spike (2026-11-14), on the user's call |
 | **Created** | 2026-11-14 |
@@ -18,7 +18,7 @@
 
 ## Summary
 
-The Mac app's "Apogee Server" window must install the server as a background service and start, stop and restart it, but the window drives the local CLI over pipes and the CLI has no lifecycle verb. This item gives the CLI `apogee serve service install|start|stop|restart|status|uninstall`, managing a launchd user agent that runs a bare `apogee serve` with the settings kept in the config ([62c](serve-section-in-config.md)).
+The Mac app's "Apogee Server" window must install the server as a background service and start, stop and restart it, but the window drives the local CLI over pipes and the CLI has no lifecycle verb. This item gives the CLI `apogee serve service install|start|stop|restart|status|uninstall`, managing a launchd user agent that runs a bare `apogee serve` with the settings kept in the config ([62c](../../../assistant/cli/MILESTONES.md#2026-12-05--serve-section-in-config-backlog-item-62c-how-clients-connect-to-the-server-kept-in-the-config)).
 
 ## Description
 
@@ -30,7 +30,7 @@ The Mac app's "Apogee Server" window must install the server as a background ser
 
 ### Background
 
-The user's call, 2026-11-14, from the admin-mode and people spike: on the Mac that serves, the "Apogee Server" window installs the server as a **background service** and starts, stops and restarts it ([SPEC.md](../../../assistant/cli/SPEC.md) → Core surfaces 4, "The server can run as a background service on that Mac"; [GUI SPEC](../../../assistant/gui/SPEC.md) → Core surfaces 3). The window drives the local CLI over pipes, so the CLI has to own that lifecycle. This item gives it `apogee serve service install|start|stop|restart|status|uninstall`. These verbs manage a launchd user agent that runs `apogee serve` with the settings kept in the config ([62c](serve-section-in-config.md)). The agent keeps running when the window quits and after a restart, and logs to the data directory. Each install channel gets a label of its own, so `apogee-dev` never touches the release service.
+The user's call, 2026-11-14, from the admin-mode and people spike: on the Mac that serves, the "Apogee Server" window installs the server as a **background service** and starts, stops and restarts it ([SPEC.md](../../../assistant/cli/SPEC.md) → Core surfaces 4, "The server can run as a background service on that Mac"; [GUI SPEC](../../../assistant/gui/SPEC.md) → Core surfaces 3). The window drives the local CLI over pipes, so the CLI has to own that lifecycle. This item gives it `apogee serve service install|start|stop|restart|status|uninstall`. These verbs manage a launchd user agent that runs `apogee serve` with the settings kept in the config ([62c](../../../assistant/cli/MILESTONES.md#2026-12-05--serve-section-in-config-backlog-item-62c-how-clients-connect-to-the-server-kept-in-the-config)). The agent keeps running when the window quits and after a restart, and logs to the data directory. Each install channel gets a label of its own, so `apogee-dev` never touches the release service.
 
 This item delivers the six verbs:
 
@@ -166,7 +166,7 @@ All hermetic: a temp `APOGEE_HOME` and a temp `HOME`, `APOGEE_LAUNCHCTL` pointin
 | Date | Decision | Whose call |
 |---|---|---|
 | 2026-11-14 | Specced from the admin-mode and people spike. The user's calls: (1) An admin mode: a separate "Apogee Server" window in the macOS app, offered only on the Mac that serves, driving the local CLI over pipes. (2) The window installs the server as a background service (launchd), and starts, stops and restarts it. (3) Remote administering is local by default, and the owner may mark chosen paired devices as allowed to administer remotely. This revises 59d's default that the admin plane keeps one token for any network caller; otherwise the admin plane stays local-only ([62g](administering-local-and-marked-devices.md)). The service changes nothing here: it runs the same `serve`, behind the same doors. (4) Placement, both before v0.2.5 and both in v0.2.4: the server console (CLI track 62, darwin/macos track 10's 10a and 10b), people and access (CLI track 63, darwin/macos 10c), nothing already queued renumbered. (5) People: a household or a small team, designed for both. The words are "people" and "access" (Owner, Member), never "roles", which in Apogee means model roles. The owner is implicit: the OS account that owns `APOGEE_HOME` on the server Mac. Each member has an allowance in 59f's scope shape, from presets (Full, Family, Limited) rather than groups, and a guest is a member on Limited with nothing kept. The owner sees members' metadata (devices, apps, activity, which model, when), never chat contents; whoever controls the server Mac can still read its disk, and the docs say so. Members use the server's local models only, unless the owner grants a household cloud key with a limit. All of it is track 63's ([63a](people-on-one-server.md)); this item adds nothing per person. (6) The defaults the user took: live changes applied on the spot (reload), with what still needs a restart said ([62b](../../../assistant/cli/MILESTONES.md#2026-12-05--serve-reload-and-served-vs-disk-backlog-item-62b-a-config-change-reaches-the-running-server-and-what-it-serves-is-read-against-the-file), whose "needs a restart" leads to this item's `restart`); a 90-day audit of who, what and when without request contents ([62f](audit-log.md)); collections as shared libraries handed out per person plus a member's own private ones; notes and saved decisions personal by default; members' apps paired by the owner at the server Mac, capped at that member's allowance; a per-person task queue rather than a refusal. (7) The standing law: remote use is an add-on, and the CLI alone and the Mac app over pipes stay complete and need no server. (8) The SPEC amendments are already written: CLI SPEC → Core surfaces 4 ("Revised again 2026-11-14"), GUI SPEC → Core surfaces 3 (the server window). | the user |
-| 2026-11-14 | CLI 62d in v0.2.4, gated on [62a](../../../assistant/cli/MILESTONES.md#2026-12-05--serve-status-and-runtime-record-backlog-item-62a-what-the-running-server-is-doing-readable-over-pipes) and [62c](serve-section-in-config.md): `status` reads 62a's record for the address, the start time and the build running. The plist runs a bare `serve`, whose settings are 62c's section, so the service has no settings of its own. Darwin [10b](../../darwin/macos/v0.2.4/server-window.md) is gated on 10a, 62a, 62c and 62h, not on this item. Its Install, Start, Stop, Restart and Remove run these verbs once they exist; until then the window says to run `apogee serve` at a prompt, as [10a](../../darwin/macos/v0.2.4/design-the-server-window.md) draws it. | the spec |
+| 2026-11-14 | CLI 62d in v0.2.4, gated on [62a](../../../assistant/cli/MILESTONES.md#2026-12-05--serve-status-and-runtime-record-backlog-item-62a-what-the-running-server-is-doing-readable-over-pipes) and [62c](../../../assistant/cli/MILESTONES.md#2026-12-05--serve-section-in-config-backlog-item-62c-how-clients-connect-to-the-server-kept-in-the-config): `status` reads 62a's record for the address, the start time and the build running. The plist runs a bare `serve`, whose settings are 62c's section, so the service has no settings of its own. Darwin [10b](../../darwin/macos/v0.2.4/server-window.md) is gated on 10a, 62a, 62c and 62h, not on this item. Its Install, Start, Stop, Restart and Remove run these verbs once they exist; until then the window says to run `apogee serve` at a prompt, as [10a](../../darwin/macos/v0.2.4/design-the-server-window.md) draws it. | the spec |
 | 2026-11-14 | The service runs as the OS account that owns the root, in that account's session. That is the people plan's implicit owner ([63a](people-on-one-server.md)). Apogee never asks for an administrator's password. | the spec |
 | 2026-11-14 | Linux and Windows equivalents (a `systemd --user` unit, a Windows service) are out of scope. The verbs are declared on every platform, so help, completion and the parity tables match, and off macOS they refuse. | the spec |
 | 2026-11-18 | Moved here from v0.2.6 when the releases were merged; the id is unchanged. Earmarked for v0.2.4 (track 62), gated on 62a and 62c. | the user |
@@ -183,7 +183,7 @@ All hermetic: a temp `APOGEE_HOME` and a temp `HOME`, `APOGEE_LAUNCHCTL` pointin
 
 ## Links
 
-- **Blocked by:** [62c](serve-section-in-config.md), the settings the service runs with ([62a](../../../assistant/cli/MILESTONES.md#2026-12-05--serve-status-and-runtime-record-backlog-item-62a-what-the-running-server-is-doing-readable-over-pipes), the runtime record and `serve status`, shipped 2026-12-05, Milestone AX) · **Blocks:** —
+- **Blocked by:** — ([62c](../../../assistant/cli/MILESTONES.md#2026-12-05--serve-section-in-config-backlog-item-62c-how-clients-connect-to-the-server-kept-in-the-config) shipped 2026-12-05: the settings the service runs with ([62a](../../../assistant/cli/MILESTONES.md#2026-12-05--serve-status-and-runtime-record-backlog-item-62a-what-the-running-server-is-doing-readable-over-pipes), the runtime record and `serve status`, shipped 2026-12-05, Milestone AX) · **Blocks:** —
 - **Relates to:**
   - [62b](../../../assistant/cli/MILESTONES.md#2026-12-05--serve-reload-and-served-vs-disk-backlog-item-62b-a-config-change-reaches-the-running-server-and-what-it-serves-is-read-against-the-file), reload.
   - [62f](audit-log.md), the audit log.

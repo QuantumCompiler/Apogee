@@ -436,6 +436,10 @@ struct SettableScalar {
     std::int64_t min = 0;
     std::int64_t max = 0;
     std::string_view about{};
+    /// A `serve.*` key that shapes the listener (62c): read as `serve` binds,
+    /// so a running server applies it only when it starts again. The one
+    /// mark the reload's classification and `config set`'s note read.
+    bool listener = false;
 };
 
 /// Every key `config set` moves, in the order it lists them (52e): the

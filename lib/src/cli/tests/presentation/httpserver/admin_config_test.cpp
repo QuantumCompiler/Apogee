@@ -1349,3 +1349,50 @@ TEST_CASE("an HTTP delete-backend clears the roles that named the entry, as the 
     CHECK(parsed(admin_delete_backend(fixture.context(), "spare"))["said"] ==
           nlohmann::json::array());
 }
+
+TEST_CASE("the twin writes a serve key as the CLI does; a widening write needs a loopback peer",
+          "[httpserver][admin][config-set][serve][62c]") {
+    const Fixture fixture;
+    HttpRequest put;
+    put.method = "PUT";
+    put.body = R"({"value":5})";
+    REQUIRE(admin_put_config_value(fixture.context(), "serve.session_ttl", put).status == 200);
+    fixture.cli({"config", "set", "serve.session_ttl", "5"});
+    CHECK(Fixture::bytes(fixture.http_config) == Fixture::bytes(fixture.cli_config));
+
+    // Opening the server up: from the server's own machine alone.
+    const std::string before = Fixture::bytes(fixture.http_config);
+    for (const auto& [key, body] : std::vector<std::pair<std::string, std::string>>{
+             {"serve.allow_remote", R"({"value":true})"},
+             {"serve.bind", R"({"value":"0.0.0.0"})"},
+             {"serve.tls", R"({"value":"off"})"},
+             {"serve.devices_only", R"({"value":false})"},
+             {"serve.openai_door", R"({"value":true})"}}) {
+        INFO(key);
+        HttpRequest remote = put;
+        remote.body = body;
+        remote.remote_address = "192.168.1.20";
+        remote.headers["x-forwarded-for"] = "127.0.0.1";  // a header decides nothing
+        const HttpResponse refused = admin_put_config_value(fixture.context(), key, remote);
+        CHECK(refused.status == 403);
+        CHECK(parsed(refused)["error"]["type"] == "forbidden");
+    }
+    CHECK(Fixture::bytes(fixture.http_config) == before);
+
+    // Narrowing writes and the per-client settings follow the plane's access.
+    HttpRequest narrow = put;
+    narrow.remote_address = "192.168.1.20";
+    narrow.body = R"({"value":false})";
+    CHECK(admin_put_config_value(fixture.context(), "serve.allow_remote", narrow).status == 200);
+    narrow.body = R"({"value":9000})";
+    CHECK(admin_put_config_value(fixture.context(), "serve.port", narrow).status == 200);
+
+    HttpRequest local = put;
+    local.remote_address = "127.0.0.1";
+    local.body = R"({"value":true})";
+    const HttpResponse opened =
+        admin_put_config_value(fixture.context(), "serve.allow_remote", local);
+    CHECK(opened.status == 200);
+    CHECK(parsed(opened)["restart_required"] == true);
+    CHECK(apogee::harness::load_config(fixture.http_config).serve.allow_remote == true);
+}

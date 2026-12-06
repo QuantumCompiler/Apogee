@@ -428,6 +428,98 @@ bool boolean(const YAML::Node& node, std::string_view origin, std::string_view k
     fail(origin, std::string{key} + ": '" + value + "' is not true or false");
 }
 
+/// `serve:` (62c), every problem recorded rather than thrown: a key the
+/// section does not have, a value its key does not take, a section that is
+/// not a mapping. What a key takes is what its flag takes.
+ServeConfig parse_serve(const YAML::Node& serve, std::string_view origin) {
+    ServeConfig out;
+    if (!serve.IsMap()) {
+        out.problems.push_back({.key = "serve", .message = "expected a mapping of keys"});
+        return out;
+    }
+    const auto record = [&](std::string_view key, const std::function<void()>& read) {
+        try {
+            read();
+        } catch (const ConfigError& e) {
+            std::string message = e.what();
+            const std::string prefix = std::string{origin} + ": " + std::string{key} + ": ";
+            if (message.starts_with(prefix)) {
+                message.erase(0, prefix.size());
+            }
+            out.problems.push_back({.key = std::string{key}, .message = std::move(message)});
+        }
+    };
+    const auto flag = [&](std::string_view field, std::optional<bool>& into) {
+        const std::string key = "serve." + std::string{field};
+        record(key, [&] {
+            if (const YAML::Node node = serve[std::string{field}];
+                node.IsDefined() && !node.IsNull()) {
+                into = boolean(node, origin, key, false);
+            }
+        });
+    };
+    const auto whole = [&](std::string_view field, std::optional<int>& into, int high) {
+        const std::string key = "serve." + std::string{field};
+        record(key, [&] {
+            if (const std::optional<std::int64_t> value =
+                    integer_in(serve[std::string{field}], origin, key, 0, high)) {
+                into = static_cast<int>(*value);
+            }
+        });
+    };
+    for (const auto& pair : serve) {
+        const std::string name = pair.first.Scalar();
+        const std::string key = "serve." + name;
+        if (name == "bind") {
+            record(key, [&] {
+                if (std::string bind = scalar(pair.second, origin, key); !bind.empty()) {
+                    out.bind = std::move(bind);
+                }
+            });
+        } else if (name == "port") {
+            whole(name, out.port, 65535);
+        } else if (name == "allow_remote") {
+            flag(name, out.allow_remote);
+        } else if (name == "tls") {
+            record(key, [&] {
+                std::string tls = scalar(pair.second, origin, key);
+                if (tls.empty()) {
+                    return;
+                }
+                if (tls != "auto" && tls != "on" && tls != "off") {
+                    fail(origin, key + ": takes auto, on or off, not '" + tls + "'");
+                }
+                out.tls = std::move(tls);
+            });
+        } else if (name == "tls_cert") {
+            record(key, [&] { out.tls_cert = scalar(pair.second, origin, key); });
+        } else if (name == "tls_key") {
+            record(key, [&] { out.tls_key = scalar(pair.second, origin, key); });
+        } else if (name == "devices_only") {
+            flag(name, out.devices_only);
+        } else if (name == "openai_door") {
+            flag(name, out.openai_door);
+        } else if (name == "tools") {
+            flag(name, out.tools);
+        } else if (name == "session_ttl") {
+            whole(name, out.session_ttl, kServeSessionTtlMax);
+        } else {
+            out.problems.push_back(
+                {.key = key,
+                 .message = "not a key of serve -- perhaps a newer release's; this one reads " +
+                            [] {
+                                std::string keys;
+                                for (const std::string_view known : serve_keys()) {
+                                    keys += (keys.empty() ? "" : ", ") + std::string{known};
+                                }
+                                return keys;
+                            }(),
+                 .unknown = true});
+        }
+    }
+    return out;
+}
+
 /// A list of strings at `node`, each read through `expand_env_and_home`
 /// when `paths`, else through `expand_env`.
 std::vector<std::string> string_list(const YAML::Node& node, std::string_view origin,
@@ -1331,6 +1423,13 @@ bool names_its_model(BackendType type) noexcept {
 
 bool takes_adapters(BackendType type) noexcept {
     return type == BackendType::LlamaCpp || type == BackendType::Mlx;
+}
+
+std::span<const std::string_view> serve_keys() noexcept {
+    static constexpr std::array<std::string_view, 10> keys{
+        "bind",    "port",         "allow_remote", "tls",   "tls_cert",
+        "tls_key", "devices_only", "openai_door",  "tools", "session_ttl"};
+    return keys;
 }
 
 std::span<const std::string_view> backend_entry_keys() noexcept {
@@ -2426,15 +2525,13 @@ Config parse_config(std::string_view content, std::string_view origin) {
         config.update.check = boolean(update["check"], origin, "update.check", true);
     }
 
-    // The identity `serve` presents in place of its self-signed one (59a).
-    // One without the other is refused by `serve`, not here: `config set`
-    // writes them one at a time.
+    // How clients connect to `serve` (62c), and the identity it presents
+    // in place of its self-signed one (59a). A bad value is recorded, never
+    // fatal: only `serve` acts on the section. One certificate without the
+    // other is refused by `serve`, not here: `config set` writes them one at
+    // a time.
     if (const YAML::Node serve = root["serve"]; serve.IsDefined() && !serve.IsNull()) {
-        if (!serve.IsMap()) {
-            fail(origin, "serve: expected a mapping");
-        }
-        config.serve.tls_cert = scalar(serve["tls_cert"], origin, "serve.tls_cert");
-        config.serve.tls_key = scalar(serve["tls_key"], origin, "serve.tls_key");
+        config.serve = parse_serve(serve, origin);
     }
 
     // The method an attach takes when nothing on the line says (27p). A word

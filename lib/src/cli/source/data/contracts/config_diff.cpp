@@ -223,6 +223,31 @@ void diff_mcp(const Config& served, const Config& file, std::vector<FieldChange>
     }
 }
 
+/// `serve:` (62c), each key as it takes effect -- unset read as its
+/// default -- so writing a default where nothing was written changes
+/// nothing. The certificate paths compare as written (59a).
+void diff_serve(const ServeConfig& served, const ServeConfig& file, std::vector<FieldChange>& out) {
+    using D = ServeDefaults;
+    add(out, "serve.bind", nlohmann::json(served.bind.value_or(std::string{D::bind})),
+        nlohmann::json(file.bind.value_or(std::string{D::bind})));
+    add(out, "serve.port", nlohmann::json(served.port.value_or(D::port)),
+        nlohmann::json(file.port.value_or(D::port)));
+    add(out, "serve.allow_remote", nlohmann::json(served.allow_remote.value_or(D::allow_remote)),
+        nlohmann::json(file.allow_remote.value_or(D::allow_remote)));
+    add(out, "serve.tls", nlohmann::json(served.tls.value_or(std::string{D::tls})),
+        nlohmann::json(file.tls.value_or(std::string{D::tls})));
+    add(out, "serve.tls_cert", text_json(served.tls_cert), text_json(file.tls_cert));
+    add(out, "serve.tls_key", text_json(served.tls_key), text_json(file.tls_key));
+    add(out, "serve.devices_only", nlohmann::json(served.devices_only.value_or(D::devices_only)),
+        nlohmann::json(file.devices_only.value_or(D::devices_only)));
+    add(out, "serve.openai_door", nlohmann::json(served.openai_door.value_or(D::openai_door)),
+        nlohmann::json(file.openai_door.value_or(D::openai_door)));
+    add(out, "serve.tools", nlohmann::json(served.tools.value_or(D::tools)),
+        nlohmann::json(file.tools.value_or(D::tools)));
+    add(out, "serve.session_ttl", nlohmann::json(served.session_ttl.value_or(D::session_ttl)),
+        nlohmann::json(file.session_ttl.value_or(D::session_ttl)));
+}
+
 }  // namespace
 
 bool same_backend(const BackendConfig& lhs, const BackendConfig& rhs) {
@@ -243,8 +268,7 @@ std::vector<FieldChange> diff_configs(const Config& served, const Config& file) 
     diff_tools(served, file, out);
     diff_mcp(served, file, out);
     add(out, "auto_rag", text_json(served.auto_rag), text_json(file.auto_rag));
-    add(out, "serve.tls_cert", text_json(served.serve.tls_cert), text_json(file.serve.tls_cert));
-    add(out, "serve.tls_key", text_json(served.serve.tls_key), text_json(file.serve.tls_key));
+    diff_serve(served.serve, file.serve, out);
     return out;
 }
 

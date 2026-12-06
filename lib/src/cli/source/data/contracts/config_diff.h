@@ -16,7 +16,8 @@
 /// removed), `backends.mock.model` (one field of an entry both hold),
 /// `models.default`, `suites.<name>`, `permissions.<tool>`,
 /// `tools.allowed_hosts`, `tools.fs_root`, `tools.disabled`, `tools.search`,
-/// `mcp_servers.<name>`, `auto_rag`, `serve.tls_cert`, `serve.tls_key`.
+/// `mcp_servers.<name>`, `auto_rag`, and every `serve.*` key (62c: `serve.bind`
+/// through `serve.session_ttl`, an unset key read as its default).
 ///
 /// It covers what a server is built from. The sections a run reads afresh
 /// each time it needs them -- agents, symphonies, collections, graphs,

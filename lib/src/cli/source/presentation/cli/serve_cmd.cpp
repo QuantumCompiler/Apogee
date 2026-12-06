@@ -67,6 +67,7 @@
 #include "mcp/registry.h"
 #include "mcp/types.h"
 #include "modelstore/footprint.h"
+#include "operations/serve_settings.h"
 #include "operations/suites.h"
 #include "platform/child_process.h"
 #include "platform/platform.h"
@@ -107,6 +108,22 @@ struct ServeFlags {
     std::string tls_cert;
     std::string tls_key;
     bool devices_only = false;
+    /// The OpenAI-compatible door (62c): the inference plane's routes.
+    bool openai_door = true;
+    /// Each transport option, kept so a given flag can be told from its
+    /// default (62c): a given one wins over the config's `serve.<key>`.
+    CLI::Option* bind_option = nullptr;
+    CLI::Option* port_option = nullptr;
+    CLI::Option* allow_remote_option = nullptr;
+    CLI::Option* tls_option = nullptr;
+    CLI::Option* tls_cert_option = nullptr;
+    CLI::Option* tls_key_option = nullptr;
+    CLI::Option* devices_only_option = nullptr;
+    CLI::Option* openai_door_option = nullptr;
+    CLI::Option* tools_option = nullptr;
+    CLI::Option* session_ttl_option = nullptr;
+    /// Where each setting came from, once resolved: the record carries it.
+    nlohmann::json sources = nlohmann::json::object();
     /// The folders a network machine session may run in (59b); empty, the
     /// folder serve started in.
     std::vector<std::string> workspaces;
@@ -263,6 +280,8 @@ nlohmann::json effective_flags(const ServeFlags& flags, int port, const RagChoic
         {"verbose", flags.verbose},
         {"tls", flags.tls},
         {"devices_only", flags.devices_only},
+        {"openai_door", flags.openai_door},
+        {"sources", flags.sources},
         {"workspaces", flags.workspaces},
         {"cloud_parallel", flags.cloud_parallel},
         {"queue_limit", flags.queue_limit},
@@ -326,6 +345,84 @@ void preload(const ServedBuild& served, const std::vector<std::string>& already,
             note("preload failed for " + name + ": " + e.what());
         }
     }
+}
+
+/// The transport flags given on this command line (62c), each unset when
+/// absent so the config's key applies.
+operations::ServeOverrides overrides_of(const ServeFlags& flags) {
+    operations::ServeOverrides out;
+    const auto given = [](const CLI::Option* option) {
+        return option != nullptr && option->count() > 0;
+    };
+    if (given(flags.bind_option)) {
+        out.bind = flags.bind;
+    }
+    if (given(flags.port_option)) {
+        out.port = flags.port;
+    }
+    if (given(flags.allow_remote_option)) {
+        out.allow_remote = flags.allow_remote;
+    }
+    if (given(flags.tls_option)) {
+        out.tls = flags.tls;
+    }
+    if (given(flags.tls_cert_option)) {
+        out.tls_cert = flags.tls_cert;
+    }
+    if (given(flags.tls_key_option)) {
+        out.tls_key = flags.tls_key;
+    }
+    if (given(flags.devices_only_option)) {
+        out.devices_only = flags.devices_only;
+    }
+    if (given(flags.openai_door_option)) {
+        out.openai_door = flags.openai_door;
+    }
+    if (given(flags.tools_option)) {
+        out.tools = flags.tools;
+    }
+    if (given(flags.session_ttl_option)) {
+        out.session_ttl = flags.session_ttl;
+    }
+    return out;
+}
+
+/// The run's flags take the resolved values: everything after reads them.
+/// The certificate paths stay the flags' own -- `supplied_tls` reads the
+/// config's itself.
+void apply_settings(ServeFlags& flags, const operations::ServeSettings& settings) {
+    flags.bind = settings.bind.value;
+    flags.port = settings.port.value;
+    flags.allow_remote = settings.allow_remote.value;
+    flags.tls = settings.tls.value;
+    flags.devices_only = settings.devices_only.value;
+    flags.openai_door = settings.openai_door.value;
+    flags.tools = settings.tools.value;
+    flags.session_ttl = settings.session_ttl.value;
+    flags.sources = operations::serve_sources_json(settings);
+}
+
+/// The `serve.*` keys a flag holds for this run, by the flag as given
+/// (62c): a reload reports a change to one as held, not owed.
+std::map<std::string, std::string> held_serve_flags(const ServeFlags& flags) {
+    std::map<std::string, std::string> out;
+    const auto hold = [&](const CLI::Option* option, const std::string& key, std::string flag) {
+        if (option != nullptr && option->count() > 0) {
+            out.emplace(key, std::move(flag));
+        }
+    };
+    const auto word = [](bool on, const std::string& name) {
+        return on ? "--" + name : "--no-" + name;
+    };
+    hold(flags.bind_option, "serve.bind", "--bind");
+    hold(flags.port_option, "serve.port", "--port");
+    hold(flags.allow_remote_option, "serve.allow_remote", word(flags.allow_remote, "allow-remote"));
+    hold(flags.tls_option, "serve.tls", "--tls");
+    hold(flags.devices_only_option, "serve.devices_only", word(flags.devices_only, "devices-only"));
+    hold(flags.openai_door_option, "serve.openai_door", word(flags.openai_door, "openai-door"));
+    hold(flags.tools_option, "serve.tools", word(flags.tools, "tools"));
+    hold(flags.session_ttl_option, "serve.session_ttl", "--session-ttl");
+    return out;
 }
 
 /// The record's served fields from the set serving now (62b).
@@ -392,14 +489,18 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         ->type_name(kBackendValue);
     cmd->add_flag("--all-backends", flags->all_backends,
                   "Serve every configured API-billing and local backend");
-    cmd->add_option("--bind", flags->bind,
-                    "Host to listen on (default 127.0.0.1; a non-loopback host needs "
-                    "--allow-remote)");
-    cmd->add_option("--port", flags->port, "Port to listen on (default 8080; 0 picks a free one)");
-    cmd->add_flag("--allow-remote", flags->allow_remote,
-                  "Permit a non-loopback --bind, and on any bind answer whatever Host a reverse "
-                  "proxy forwards (its access control owns the name): this is a server "
-                  "deployment");
+    flags->bind_option = cmd->add_option(
+        "--bind", flags->bind,
+        "Host to listen on (default serve.bind, else 127.0.0.1; a non-loopback host needs "
+        "--allow-remote)");
+    flags->port_option =
+        cmd->add_option("--port", flags->port,
+                        "Port to listen on (default serve.port, else 8080; 0 picks a free one)");
+    flags->allow_remote_option =
+        cmd->add_flag("--allow-remote,!--no-allow-remote", flags->allow_remote,
+                      "Permit a non-loopback --bind, and on any bind answer whatever Host a "
+                      "reverse proxy forwards (its access control owns the name): this is a "
+                      "server deployment (default serve.allow_remote)");
     flags->rag_option =
         cmd->add_option("--rag", flags->rag,
                         "Retrieve context from this collection on every request (see 'apogee "
@@ -419,50 +520,63 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
                     "Backend that reorders retrieved chunks, on (the utility model), or off "
                     "(?rerank= overrides)")
         ->type_name(kBackendValue);
-    cmd->add_flag("--tools", flags->tools,
-                  "Let the model call tools server-side, the built-in set as chat has it: files "
-                  "under tools.fs_root (the launch folder by default), notes, rag, graph, shell "
-                  "and git where this build can start programs, fetch_url to "
-                  "tools.allowed_hosts, web_search where tools.search names a SearXNG, the "
-                  "session todo, and every enabled MCP server. A tool "
-                  "that writes runs only where the config's permissions say allow. Any client "
-                  "of the port can ask, and sees only the final answer; the startup line names "
-                  "what runs unasked");
+    flags->tools_option = cmd->add_flag(
+        "--tools,!--no-tools", flags->tools,
+        "Let the model call tools server-side, the built-in set as chat has it: files "
+        "under tools.fs_root (the launch folder by default), notes, rag, graph, shell "
+        "and git where this build can start programs, fetch_url to "
+        "tools.allowed_hosts, web_search where tools.search names a SearXNG, the "
+        "session todo, and every enabled MCP server. A tool "
+        "that writes runs only where the config's permissions say allow. Any client "
+        "of the port can ask, and sees only the final answer; the startup line names "
+        "what runs unasked (default serve.tools; --no-tools turns it off for a run)");
     cmd->add_flag("--search", flags->search,
                   "Enable the provider's own server-side web search, where it has one");
     cmd->add_flag("--preload", flags->preload,
                   "Load every served local model now rather than on the first request");
     cmd->add_flag("--ignore-timeout", flags->ignore_timeout,
                   "Keep local models resident: ignore idle_unload_seconds");
-    cmd->add_option("--session-ttl", flags->session_ttl,
-                    "Minutes a server-side session may sit idle before it is dropped from "
-                    "memory (default 60; 0 keeps them)");
+    flags->session_ttl_option =
+        cmd->add_option("--session-ttl", flags->session_ttl,
+                        "Minutes a server-side session may sit idle before it is dropped from "
+                        "memory (default serve.session_ttl, else 60; 0 keeps them)")
+            ->check(CLI::Range(0, harness::kServeSessionTtlMax));
     cmd->add_flag("-v,--verbose", flags->verbose, "Log every request to stderr");
     cmd->add_flag("--print-admin-token", flags->print_admin_token,
                   "Print the /v1/admin bearer token (generating it if needed) and exit");
-    cmd->add_option("--tls", flags->tls,
-                    "TLS on the listener: auto (on a non-loopback bind, plain HTTP on "
-                    "loopback), on, or off (plain HTTP for a proxy that terminates TLS in "
-                    "front; the harness plane is then not mounted on a remote bind)")
-        ->type_name(words_value(tls_modes()))
-        ->check([](const std::string& value) {
-            // A plain check: CLI::IsMember would append the set its type name
-            // already declares, and help and completion would show it twice.
-            return std::ranges::find(tls_modes(), value) != tls_modes().end()
-                       ? std::string{}
-                       : "takes auto, on or off, not '" + value + "'";
-        });
-    cmd->add_option("--tls-cert", flags->tls_cert,
-                    "Present this certificate in place of the self-signed one (with "
-                    "--tls-key; default serve.tls_cert)")
-        ->type_name(kPathValue);
-    cmd->add_option("--tls-key", flags->tls_key,
-                    "That certificate's private key, readable by its owner alone (default "
-                    "serve.tls_key)")
-        ->type_name(kPathValue);
-    cmd->add_flag("--devices-only", flags->devices_only,
-                  "Put the inference plane behind the device gate too: a client sends a paired "
-                  "device's token as its API key");
+    flags->tls_option =
+        cmd->add_option("--tls", flags->tls,
+                        "TLS on the listener: auto (on a non-loopback bind, plain HTTP on "
+                        "loopback), on, or off (plain HTTP for a proxy that terminates TLS in "
+                        "front; the harness plane is then not mounted on a remote bind; default "
+                        "serve.tls)")
+            ->type_name(words_value(tls_modes()))
+            ->check([](const std::string& value) {
+                // A plain check: CLI::IsMember would append the set its type name
+                // already declares, and help and completion would show it twice.
+                return std::ranges::find(tls_modes(), value) != tls_modes().end()
+                           ? std::string{}
+                           : "takes auto, on or off, not '" + value + "'";
+            });
+    flags->tls_cert_option =
+        cmd->add_option("--tls-cert", flags->tls_cert,
+                        "Present this certificate in place of the self-signed one (with "
+                        "--tls-key; default serve.tls_cert)")
+            ->type_name(kPathValue);
+    flags->tls_key_option =
+        cmd->add_option("--tls-key", flags->tls_key,
+                        "That certificate's private key, readable by its owner alone (default "
+                        "serve.tls_key)")
+            ->type_name(kPathValue);
+    flags->devices_only_option =
+        cmd->add_flag("--devices-only,!--no-devices-only", flags->devices_only,
+                      "Put the inference plane behind the device gate too: a client sends a "
+                      "paired device's token as its API key (default serve.devices_only)");
+    flags->openai_door_option = cmd->add_flag(
+        "--openai-door,!--no-openai-door", flags->openai_door,
+        "Serve the OpenAI-compatible routes -- chat and text completions, models, model "
+        "status, sessions (default serve.openai_door, else on); off, they answer 404 and "
+        "/health stays");
 
     cmd->add_option("--workspace", flags->workspaces,
                     "A folder a paired device's machine session may run in, and below it "
@@ -519,6 +633,26 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
             std::cout << admin_token << "\n";
             return;
         }
+
+        // How clients connect (62c): a flag, then the config's `serve:`, then
+        // the built-in default, resolved once before anything binds.
+        const operations::ServeSettings settings =
+            operations::resolve_serve_settings(file.serve, overrides_of(*flags), config_path);
+        for (const std::string& warning : settings.warnings) {
+            note(warning);
+        }
+        if (!settings.refusals.empty()) {
+            for (std::size_t i = 0; i + 1 < settings.refusals.size(); ++i) {
+                note(settings.refusals[i]);
+            }
+            fail_user(settings.refusals.back());
+        }
+        const bool tls_files_given =
+            flags->tls_cert_option->count() > 0 || flags->tls_key_option->count() > 0;
+        apply_settings(*flags, settings);
+        const std::string bind_from_config =
+            settings.bind.source == operations::SettingSource::Config ? config_path.string()
+                                                                      : std::string{};
 
         // Many sessions at once (59c): a lane per loaded model, a bounded,
         // fair line, cloud backends side by side, and the memory check
@@ -593,7 +727,7 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
                 -> std::shared_ptr<const httpserver::ServedSnapshot> {
                 return build_served(build_input, next, previous);
             },
-            held_flags(build_input, !flags->tls_cert.empty() || !flags->tls_key.empty()));
+            held_flags(build_input, tls_files_given, held_serve_flags(*flags)));
         const harness::Config& config = initial->config;
 
         httpserver::Handler handler{*holder};
@@ -633,8 +767,11 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         httpserver::Mux mux{handler, admin, admin_token};
 
         // A refused bind writes nothing: asked before an identity is made.
-        if (const std::string refusal = httpserver::bind_refusal(httpserver::BindOptions{
-                .host = flags->bind, .port = flags->port, .allow_remote = flags->allow_remote});
+        if (const std::string refusal = httpserver::bind_refusal(
+                httpserver::BindOptions{.host = flags->bind,
+                                        .port = flags->port,
+                                        .allow_remote = flags->allow_remote,
+                                        .bind_from_config = bind_from_config});
             !refusal.empty()) {
             fail_user(refusal);
         }
@@ -864,6 +1001,7 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
             }
             mux.set_devices_only(true);
         }
+        mux.set_openai_door(flags->openai_door);
 
         if (flags->preload) {
             preload(*initial, {}, flags->verbose);
@@ -873,6 +1011,7 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         serve_options.bind.host = flags->bind;
         serve_options.bind.port = flags->port;
         serve_options.bind.allow_remote = flags->allow_remote;
+        serve_options.bind.bind_from_config = bind_from_config;
         serve_options.session_ttl = std::chrono::minutes{flags->session_ttl};
         if (const std::string refusal = httpserver::bind_refusal(serve_options.bind);
             !refusal.empty()) {
@@ -961,6 +1100,18 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         // the registry as built, and the checker it is gated by.
         const std::string summary = summary_of(*initial, flags->session_ttl);
         note(summary);
+        // Every value the config supplied, so a stored transport is never a
+        // surprise (62c).
+        if (const std::vector<std::string> stored = operations::from_config(settings);
+            !stored.empty()) {
+            note("from " + config_path.filename().string() + ": " + join(stored));
+        }
+        if (!flags->openai_door) {
+            note(std::string{"the OpenAI door is off (serve.openai_door): /v1/chat/completions, "
+                             "/v1/completions, /v1/models, /v1/model/status and /v1/sessions "
+                             "answer 404; /health stays"} +
+                 (flags->devices_only ? " -- devices_only has nothing to gate" : ""));
+        }
         note(
             "lanes: a local model runs one call at a time, its sessions taking turns; a cloud "
             "backend " +
@@ -1000,7 +1151,7 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
                 "--tls off on a non-loopback bind: plain HTTP, so the harness plane is not "
                 "mounted -- a device token never crosses plain HTTP off this machine");
         }
-        if (!loopback && !flags->devices_only) {
+        if (!loopback && !flags->devices_only && flags->openai_door) {
             note(
                 "bound to a non-loopback host: the inference plane is unauthenticated, so "
                 "put it behind your own access control (or --devices-only)");

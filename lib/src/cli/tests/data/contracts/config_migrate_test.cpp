@@ -867,7 +867,7 @@ TEST_CASE("an object written on one line takes no commented option, and none is 
     REQUIRE(at != std::string::npos);
     old.replace(at, std::string_view{"\"backends\": {\n  }"}.size(), "\"backends\": {}");
     const std::vector<std::string> missing = apogee::harness::missing_template_options(old);
-    CHECK(missing == std::vector<std::string>{"models.default_video", "review"});
+    CHECK(missing == std::vector<std::string>{"models.default_video", "review", "serve"});
     const apogee::harness::Upgrade upgraded = apogee::harness::upgrade_config_text(old, written);
     CHECK(upgraded.added == missing);
     CHECK(upgraded.text.find("\"backends\": {}") != std::string::npos);
@@ -903,7 +903,7 @@ TEST_CASE("a commented option that is one key names it, and its block's example 
         }
         CHECK(found);
     }
-    CHECK(keyed == 2);
+    CHECK(keyed == 3);
 }
 
 TEST_CASE("a file that writes a commented option's key has it: nothing added, nothing counted",
@@ -985,4 +985,26 @@ TEST_CASE("a file that writes a commented option's key has it: nothing added, no
     stray.insert(stray.find("\n{\n") + 3, "  \"default_video\": \"mypipe\",\n");
     CHECK(apogee::harness::missing_template_options(stray) ==
           std::vector<std::string>{"models.default_video"});
+}
+
+TEST_CASE("a config seeded before 0.2.4 gains the commented serve block; one writing serve has it",
+          "[config][upgrade][commented][62c]") {
+    const std::string written{apogee::harness::config_template()};
+    const std::vector<CommentedOption> options = apogee::harness::commented_options();
+    const auto serve = std::ranges::find(options, "serve", &CommentedOption::option);
+    REQUIRE(serve != options.end());
+    CHECK(serve->release == "0.2.4");
+    const std::string old = without(written, *serve);
+    REQUIRE(old != written);
+    CHECK(apogee::harness::missing_template_options(old) == std::vector<std::string>{"serve"});
+    const apogee::harness::Upgrade upgraded = apogee::harness::upgrade_config_text(old, written);
+    CHECK(upgraded.added == std::vector<std::string>{"serve"});
+    CHECK(upgraded.text == written);
+    CHECK(apogee::harness::missing_template_options(upgraded.text).empty());
+
+    // 59a's keys written by hand, without the block: the file has serve.
+    std::string live = old;
+    live.insert(live.find("\n{\n") + 3, "  \"serve\": {\"tls_cert\": \"/c.pem\"},\n");
+    CHECK(apogee::harness::missing_template_options(live).empty());
+    CHECK(apogee::harness::upgrade_config_text(live, written).added.empty());
 }

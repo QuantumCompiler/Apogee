@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -58,6 +59,9 @@ struct HeldFlags {
     bool ignore_timeout = false;
     /// `--tls-cert`/`--tls-key`: `serve.tls_cert` and `serve.tls_key`.
     bool tls_files = false;
+    /// Every other `serve.*` key a flag set for this run (62c), with the
+    /// flag that holds it: `serve.port` -> `--port`.
+    std::map<std::string, std::string> serve{};
 };
 
 /// How a changed field stands against the running server.

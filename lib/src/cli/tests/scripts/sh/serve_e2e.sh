@@ -37,6 +37,9 @@ cleanup() {
     if [ -n "$PROXIED" ] && kill -0 "$PROXIED" 2>/dev/null; then
         kill -KILL "$PROXIED" 2>/dev/null
     fi
+    if [ -n "${STORED:-}" ] && kill -0 "$STORED" 2>/dev/null; then
+        kill -KILL "$STORED" 2>/dev/null
+    fi
     rm -rf "$WORK_DIR"
 }
 trap cleanup EXIT
@@ -512,5 +515,74 @@ STATUS=$?
 SERVER=""
 [ "$STATUS" -eq 0 ] || fail "serve exited $STATUS after SIGTERM: $(cat "$WORK_DIR/serve.err")"
 grep -q "stopped" "$WORK_DIR/serve.err" || fail "serve did not announce that it stopped"
+
+# --- how clients connect, kept in the config (62c) ---------------------------
+# The stored settings are serve's defaults, every flag still wins for one run,
+# and the start note names what the file supplied.
+STORED=""
+start_stored() {  # <name> [flags...] -> waits for its listening line
+    local name="$1"
+    shift
+    "$APOGEE_BIN" serve "$@" >"$WORK_DIR/$name.out" 2>"$WORK_DIR/$name.err" </dev/null &
+    STORED=$!
+    for _ in $(seq 1 100); do
+        grep -q 'listening on' "$WORK_DIR/$name.err" 2>/dev/null && return 0
+        kill -0 "$STORED" 2>/dev/null || fail "serve ($name) exited before listening: $(cat "$WORK_DIR/$name.err")"
+        sleep 0.1
+    done
+    fail "serve ($name) never listened: $(cat "$WORK_DIR/$name.err")"
+}
+stop_stored() {
+    kill -TERM "$STORED" 2>/dev/null
+    wait "$STORED" 2>/dev/null
+    STORED=""
+}
+stored_set() {  # <key> <value>: lands, and reads back from the config
+    local key="$1" value="$2" field="${1#serve.}"
+    "$APOGEE_BIN" config set "$key" "$value" >/dev/null 2>"$WORK_DIR/set.err" || fail "config set $key $value: $(cat "$WORK_DIR/set.err")"
+    "$APOGEE_BIN" config get serve --output-format json >"$WORK_DIR/get.json" || fail "config get serve --output-format json"
+    grep -q "\"$field\":\"config\"" "$WORK_DIR/get.json" || fail "config get serve did not say $field came from the config: $(cat "$WORK_DIR/get.json")"
+}
+stored_set serve.port 0
+stored_set serve.tools true
+stored_set serve.session_ttl 5
+start_stored stored
+STORED_ERR="$WORK_DIR/stored.err"
+grep -Eq -- '-- tools: [0-9]+ \(' "$STORED_ERR" || fail "serve did not take serve.tools from the config: $(cat "$STORED_ERR")"
+grep -q 'sessions idle out after 5 min' "$STORED_ERR" || fail "serve did not take serve.session_ttl: $(cat "$STORED_ERR")"
+grep -q 'from config.json: port 0, tools, session_ttl 5' "$STORED_ERR" || fail "the start note did not name the stored values: $(cat "$STORED_ERR")"
+grep -Eq 'listening on http://127.0.0.1:[1-9][0-9]*' "$STORED_ERR" || fail "serve.port 0 did not pick a free loopback port"
+stop_stored
+
+STORED_CONFIG="$(find "$WORK_DIR" -maxdepth 2 -name config.json | head -n 1)"
+[ -n "$STORED_CONFIG" ] || fail "no config.json under the sandbox"
+cp "$STORED_CONFIG" "$WORK_DIR/stored-before.json"
+start_stored flagged --session-ttl 30 --no-tools
+grep -q -- '-- tools: none' "$WORK_DIR/flagged.err" || fail "--no-tools did not beat serve.tools: $(cat "$WORK_DIR/flagged.err")"
+grep -q 'sessions idle out after 30 min' "$WORK_DIR/flagged.err" || fail "--session-ttl did not beat serve.session_ttl"
+grep -q 'from config.json: port 0$' "$WORK_DIR/flagged.err" || fail "the start note named a value a flag replaced: $(cat "$WORK_DIR/flagged.err")"
+stop_stored
+cmp -s "$WORK_DIR/stored-before.json" "$STORED_CONFIG" || fail "a run with flags changed the config file"
+
+stored_set serve.openai_door false
+start_stored doorless
+DOOR_PORT="$(grep -o 'listening on http://127.0.0.1:[0-9]*' "$WORK_DIR/doorless.err" | grep -o '[0-9]*$')"
+CODE="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$DOOR_PORT/v1/models")"
+[ "$CODE" = "404" ] || fail "serve.openai_door false left /v1/models answering $CODE"
+CODE="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$DOOR_PORT/health")"
+[ "$CODE" = "200" ] || fail "serve.openai_door false took /health too ($CODE)"
+grep -q 'the OpenAI door is off' "$WORK_DIR/doorless.err" || fail "serve did not say the OpenAI door is off"
+stop_stored
+stored_set serve.openai_door true
+
+# A stored non-loopback bind fails closed as the flag does, naming the key.
+# Refused before anything binds: no non-loopback socket is ever opened here.
+stored_set serve.bind 0.0.0.0
+if "$APOGEE_BIN" serve >"$WORK_DIR/stored-closed.out" 2>"$WORK_DIR/stored-closed.err" </dev/null; then
+    fail "a stored non-loopback bind without serve.allow_remote was accepted"
+fi
+grep -q 'serve.allow_remote' "$WORK_DIR/stored-closed.err" || fail "the refusal did not name serve.allow_remote: $(cat "$WORK_DIR/stored-closed.err")"
+grep -q 'listening on' "$WORK_DIR/stored-closed.err" && fail "a refused bind listened"
+stored_set serve.bind 127.0.0.1
 
 echo "apogee serve end-to-end: OK"
