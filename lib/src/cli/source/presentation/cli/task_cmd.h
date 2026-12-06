@@ -203,7 +203,22 @@ struct TaskRunRequest {
 /// before any model call. An empty `id` is the running task, or else the
 /// newest. Throws std::runtime_error in the command's words for a task it
 /// refuses.
+///
+/// Who asks (63d) is `by`, or this process's caller: a member reaches their
+/// own tasks alone, and is told "no task '<id>' of yours" for any other id,
+/// real or made up; the owner reaches their own and -- to halt or cancel
+/// only -- a member's, found in `people/<id>/tasks`. The request file and
+/// the ledger keep who sent it (`stopped_by`), and the reason names them,
+/// except the owner at the server Mac, whose stop reads as it always did.
 [[nodiscard]] std::string request_task_stop(const std::string& id, tasks::Request request);
+[[nodiscard]] std::string request_task_stop(const std::string& id, tasks::Request request,
+                                            const tasks::Actor& by);
+
+/// Who controls a task from this process (63d): a served child's caller --
+/// its person, their name and the device -- or the owner at the server Mac
+/// (`tasks::kThisMac`).
+using TaskController = tasks::Actor;
+[[nodiscard]] TaskController process_task_controller();
 
 /// Whether `task halt` (`request` Halt) or `task cancel` takes `task`:
 /// never a finished one, and a halt only one still holding its session --

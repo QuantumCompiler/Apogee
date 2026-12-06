@@ -121,6 +121,23 @@ bool under_workspace(const std::filesystem::path& cwd,
     return caller.person.empty() ? std::string{} : "person:" + caller.person;
 }
 
+/// Whose a link is (63d): its credential's person -- a member's id, or empty
+/// for the owner's devices and apps and a link the gate named no one for.
+[[nodiscard]] std::string link_person(MachineLink& link) {
+    const std::optional<secrets::DeviceView> caller = link.credential();
+    return caller.has_value() ? caller->person : std::string{};
+}
+
+/// The person a link's answer is said to be from, by name.
+[[nodiscard]] std::string link_person_name(MachineLink& link) {
+    const std::optional<secrets::DeviceView> caller = link.credential();
+    if (caller.has_value() && !caller->person.empty() && !caller->person_name.empty()) {
+        return caller->person_name;
+    }
+    return caller.has_value() && !caller->person.empty() ? caller->person
+                                                         : std::string{secrets::kOwnerShown};
+}
+
 /// Whether the key holds a member's session (63a).
 [[nodiscard]] bool members_key(std::string_view key) {
     return key.starts_with("person:");
@@ -249,8 +266,9 @@ public:
         } else if (cursor < 1) {
             (void)link.send(session_text_);
         }
+        const bool own = link_person(link) == person_;
         for (const Entry& entry : log_) {
-            if (entry.seq > cursor) {
+            if (entry.seq > cursor && (own || !is_question(entry.text))) {
                 (void)link.send(entry.text);
             }
         }
@@ -343,6 +361,35 @@ public:
     [[nodiscard]] std::string app() {
         const std::lock_guard lock{mutex_};
         return app_;
+    }
+
+    /// Whose session this is (63d): the person of the link that started it
+    /// -- a member's id, or empty for the owner's -- and their name. Its
+    /// questions go to that person's links alone, and only they answer.
+    void set_person(std::string person, std::string name) {
+        const std::lock_guard lock{mutex_};
+        person_ = std::move(person);
+        person_name_ = std::move(name);
+    }
+
+    [[nodiscard]] std::string person() {
+        const std::lock_guard lock{mutex_};
+        return person_;
+    }
+
+    /// The owner's view of a member's session (63d): that it is there and
+    /// what state it is in -- never its question, devices or position.
+    [[nodiscard]] nlohmann::json listed_for_owner() {
+        const std::lock_guard lock{mutex_};
+        nlohmann::json out = nlohmann::json::object();
+        out["id"] = id_;
+        out["command"] = command_;
+        out["state"] = state_name();
+        out["person"] = person_name_;
+        if (private_) {
+            out["private"] = true;
+        }
+        return out;
     }
 
     [[nodiscard]] secrets::AppScope grant() {
@@ -509,6 +556,15 @@ private:
     /// Under `mutex_`: an `answer` -- the first device's taken, every other
     /// device told `net_answered`.
     void answer(MachineLink& link, const std::string& text) {
+        // Only the session's person answers it (63d): checked here, of the
+        // answering link itself, whatever let it attach. Never written.
+        if (link_person(link) != person_) {
+            (void)link.send(refused_line("not your session"));
+            if (options_.on_log) {
+                options_.on_log("device " + link.device() + "'s answer refused: not its session");
+            }
+            return;
+        }
         if (!question_.has_value()) {
             if (answered_.has_value()) {
                 (void)deliver(link, *answered_);
@@ -524,6 +580,7 @@ private:
             Ordered answered = net_event("net_answered");
             answered["question_seq"] = question.seq;
             answered["device"] = link.device();
+            answered["person"] = link_person_name(link);
             answered_ = record(dump(answered), std::nullopt, /*parsed_line=*/false);
         } else if (question.owner != &link) {
             if (answered_.has_value()) {
@@ -557,8 +614,15 @@ private:
             log_bytes_ += numbered.size();
             trim();
         }
+        // A question goes to the session's person's links alone (63d): its
+        // path, command or diff is theirs.
+        const bool question =
+            parsed_line && text.find("\"question\"") != std::string::npos && is_question(text);
         std::vector<MachineLink*> refused;
         for (MachineLink* link : links_) {
+            if (question && link_person(*link) != person_) {
+                continue;
+            }
             if (!deliver(*link, numbered)) {
                 refused.push_back(link);
             }
@@ -568,6 +632,11 @@ private:
             withdraw_if_gone(link->device());
         }
         return numbered;
+    }
+
+    [[nodiscard]] static bool is_question(const std::string& text) {
+        const nlohmann::json event = nlohmann::json::parse(text, nullptr, false);
+        return event.is_object() && string_field(event, "type") == "question";
     }
 
     /// Under `mutex_`: one line to one device, if it is still paired; a
@@ -743,6 +812,9 @@ private:
     std::string app_;
     secrets::AppScope grant_;
     std::shared_ptr<ScopeFile> scope_file_;
+    /// The session's person (63d), and their name.
+    std::string person_;
+    std::string person_name_;
 
     std::mutex mutex_;
     std::condition_variable changed_;
@@ -1034,6 +1106,8 @@ void MachineSessions::connect(MachineLink& link, const nlohmann::json& line,
     if (app) {
         session->set_app(key, *caller->scope, std::move(scope_file));
     }
+    session->set_person(caller.has_value() ? caller->person : std::string{},
+                        caller.has_value() ? caller->person_name : std::string{});
     std::shared_ptr<NetworkSession> existing;
     {
         const std::lock_guard lock{mutex_};
@@ -1237,6 +1311,27 @@ void MachineSessions::serve(MachineLink& link) {
             }
             continue;
         }
+        if (type == "net_end" && line.contains("session") && line["session"].is_string()) {
+            // The owner's device ending a member's live session (63d): the
+            // owner may end it, never answer it, so it never attaches.
+            const std::string id = line["session"].get<std::string>();
+            const std::optional<secrets::DeviceView> caller = link.credential();
+            const bool owners = !caller.has_value() || !caller->scope.has_value();
+            std::shared_ptr<NetworkSession> target = owners ? find(id) : nullptr;
+            if (target == nullptr || !members_key(target->app())) {
+                if (target == nullptr || target != attached) {
+                    (void)link.send(refused_line(
+                        "net_end: no member's live session named '" + id + "' to end", line_id));
+                    continue;
+                }
+            } else {
+                target->end();
+                if (options_.on_log) {
+                    options_.on_log("device " + link.device() + " ended a member's session");
+                }
+                continue;
+            }
+        }
         if (type == "net_end") {
             if (attached == nullptr) {
                 (void)link.send(
@@ -1317,15 +1412,14 @@ nlohmann::json MachineSessions::listing(const secrets::DeviceView& caller) {
         std::erase_if(live, [&](const std::shared_ptr<NetworkSession>& session) {
             return session->app() != held_key(caller);
         });
-    } else {
-        // The owner's devices list no member's session (63a).
-        std::erase_if(live, [&](const std::shared_ptr<NetworkSession>& session) {
-            return members_key(session->app());
-        });
     }
     nlohmann::json sessions = nlohmann::json::array();
     for (const std::shared_ptr<NetworkSession>& session : live) {
-        sessions.push_back(session->listed());
+        // The owner sees that a member's session is there and waiting, never
+        // on what (63d): no tool, target, header or device.
+        sessions.push_back(!caller.scope.has_value() && members_key(session->app())
+                               ? session->listed_for_owner()
+                               : session->listed());
     }
     return nlohmann::json{{"object", "list"}, {"sessions", std::move(sessions)}};
 }

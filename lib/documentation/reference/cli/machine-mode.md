@@ -1243,7 +1243,11 @@ call the stream reported, and that call ends `done` or `failed`.
 Reply with one `{"type":"answer","text":"…"}` line: `yes` allows this once,
 `session` allows the tool for the rest of the run, `always` allows it and
 writes `permissions.<tool>: allow` to the config through the same editor the
-CLI uses, and anything else denies. A denial is a **tool result** the model
+CLI uses, and anything else denies. **Where an `always` landed is said** (63d,
+2026-12-06): the answer is followed by a `notice` naming it --
+`permissions.write_file = allow written to <config path>` on stdio -- so a
+driver learns its answer outlived the session. A session served over the
+network keeps it for its person instead ([below](#whose-question-it-is-and-where-always-lands)). A denial is a **tool result** the model
 reads, not an error; the turn continues. As with a question, a line other than
 the `answer` read while the prompt waits is dropped with no `notice`. A driver
 that closes stdin with a prompt outstanding fails the turn, exactly as with an
@@ -1454,6 +1458,52 @@ is not written; it is told `net_answered` again.
 {"type":"net_answered","question_seq":57,"device":"laptop","seq":58}
 ```
 
+### Whose question it is, and where `always` lands
+
+*Since 63d (2026-12-06).* A served session is its **person's**: the person of
+the device that started it (63a). This narrows the first-answer rule above to
+that person's devices; on a server with one person both read as before.
+
+- **A `question` goes only to the session's person's devices**, live and in a
+  replay. Another person's device attached to the session (the owner's,
+  ending it) never sees it.
+- **An `answer` from any other person's device is refused** with
+  `net_refused` (`"reason":"not your session"`) and never reaches the child.
+- **`net_answered` names the person** beside the device: `person`, the
+  answering person's name (`Owner` for the owner's).
+- **`always` lands in the answering person's own grants**, never the shared
+  config -- the owner's too, when given from a device: writing the config is
+  administering, which is the server Mac's (62g). The card's `always` option
+  says so (`Allow, and remember it for you on this server`), and the `notice`
+  after the answer reads `write_file: always allowed for you on this server`.
+  The grants are kept per person -- a member's in their own folder,
+  `people/<person id>/grants.json`, the owner's in `<config dir>/grants/owner.json`
+  (`0600`) -- hold tool names and websites only, and answer that person's later
+  asks on this server, after every no the config and the session hold and
+  after the config's own `allow`. A person whose access keeps nothing (a
+  Limited guest) holds `always` as `session`, and the `notice` says
+  `remembered for this session only -- nothing is kept for you on this
+  server`. `apogee people grants` shows and forgets them.
+- **The owner sees a member's waiting session, never its question**: the
+  listing gives the owner `id`, `command`, `state`, `person` and `private`
+  for a member's session, and no `question`. The owner may end it:
+  `{"type":"net_end","session":"<id>"}` from an owner's device ends a
+  member's live session without attaching; from anyone else it is refused
+  (`net_end: no member's live session named '<id>' to end`).
+- **A task's controls** (59e's `task halt`, `cancel` and `resume` through the
+  command door) are its person's: halt and cancel also the owner's, resume
+  theirs alone; anyone else is told `no task '<id>' of yours`, the same for an
+  id that does not exist. The ledger keeps who stopped it (`stopped_by`:
+  `person`, `name`, `device`) and the reason names them (`halted by Alice on
+  Alice's iPhone after round 2`); a stop at the server Mac reads as it always
+  did. An attended answer recorded in a served child's ledger carries
+  `answered_by` beside `by: person`. A ledger without these reads as the
+  owner's.
+
+```jsonl
+{"type":"net_answered","question_seq":57,"device":"Alice's iPhone","person":"Alice","seq":58}
+```
+
 ### Leaving, ending, and questions nobody is there for
 
 - **`{"type":"net_leave"}`** -- or a drop -- detaches this connection. The
@@ -1499,10 +1549,10 @@ and carry no `seq`; `net_answered` is the session's.
 | `net_connect` | in | Start (`new`), attach to (a live id) or resume (a saved chat's id) a session, from a cursor (`after`). |
 | `net_attach` | in | Follow a task's event log from a cursor (`task_id`, `after`), as `task attach` does (59e). |
 | `net_leave` | in | Detach this connection; the session runs on. |
-| `net_end` | in | End the session: its child's stdin is closed. |
+| `net_end` | in | End the session: its child's stdin is closed. With `session` (63d), the owner ends a member's live session without attaching. |
 | `net_connected` | out | Attached: the replay is sent, and live events follow. |
 | `net_replay_gap` | out | Events the replay no longer keeps; read them with `chats show`. |
-| `net_answered` | out | A question was answered from a device; close its card. |
+| `net_answered` | out | A question was answered from a device (and, since 63d, by which `person`); close its card. |
 | `net_refused` | out | A line or the connection was refused, and why. |
 | `queued` | out | A served session's model call waits its turn on the server, or runs now (59c). |
 
@@ -2148,6 +2198,7 @@ apogee people add <name> --output-format json       # the person's view plus "wo
 apogee people rename <name> <new> --output-format json   # the person's view plus "renamed_from","changed"; <name> may be owner
 apogee people access <name> --output-format json    # the person's view plus "words","changed", as PATCH /v1/admin/people/{id} answers
 apogee people remove <name> --yes --output-format json  # {"object":"person.removed","name","id","revoked":[…]}, as DELETE /v1/admin/people/{id} answers
+apogee people grants [<name>] --output-format json  # {"object":"person.grants","person","own","tools":[{"name","granted_at"}],"websites":N,"hosts"?:[{"name","granted_at"}],"warning"?} (63d) -- a member's to the owner: tools and a count of websites, never their names; the caller's own (no name) in full; --forget TOOL|HOST… and --forget-all print it after
 apogee knowledge list --output-format json  # {"object":"list","db":…,"data":[records]}; a shared record a member shared carries "person" (63f)
 apogee knowledge info <id> --output-format json      # the record, as --json prints it
 apogee knowledge query "<question>" --output-format json   # {"object":"knowledge.query","db",…,"records":[{"record","score"}],"retriever","reranked"}

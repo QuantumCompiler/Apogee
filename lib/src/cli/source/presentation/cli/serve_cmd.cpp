@@ -79,6 +79,7 @@
 #include "runtime/serve_record.h"
 #include "scope/meter.h"
 #include "secrets/devices.h"
+#include "secrets/grants.h"
 #include "secrets/people.h"
 #include "secrets/resolve.h"
 #include "tasks/ledger.h"
@@ -850,6 +851,8 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
             };
             handler.set_meters(std::move(meters));
         }
+        // Each person's own `always` answers (63d): a member's in their folder.
+        handler.set_grants_config(config_path);
         admin_options.devices = &devices;
         // An app's scope is approved against the network door's families and
         // the recipe book, as `apps scope` approves it (59f).

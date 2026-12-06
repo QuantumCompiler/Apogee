@@ -583,9 +583,25 @@ constexpr std::array<FieldSpec, 3> kNetReplayGap{{
      {}},
 }};
 
-constexpr std::array<FieldSpec, 2> kNetAnswered{{
+constexpr std::array<FieldSpec, 3> kNetAnswered{{
     {"question_seq", "integer", true, "The seq of the question that was answered.", {}, {}},
     {"device", "string", true, "The device whose answer was taken.", {}, {}},
+    {"person",
+     "string",
+     false,
+     "The person whose device answered, by name (63d): always the session's own.",
+     {},
+     {}},
+}};
+
+constexpr std::array<FieldSpec, 1> kNetEndLine{{
+    {"session",
+     "string",
+     false,
+     "The owner's device ending a member's live session it is not attached to (63d); absent, "
+     "the session this connection is attached to.",
+     {},
+     {}},
 }};
 
 constexpr std::array<FieldSpec, 2> kNetRefused{{
@@ -1110,7 +1126,7 @@ constexpr std::array<LineSpec, 4> kNetworkInbound{{
     LineSpec{"net_attach", "Follow a task's event log from a cursor, as task attach does.",
              kNetAttachLine},
     LineSpec{"net_leave", "Detach this connection; the session runs on.", {}},
-    LineSpec{"net_end", "End the session: its child's stdin is closed.", {}},
+    LineSpec{"net_end", "End the session: its child's stdin is closed.", kNetEndLine},
 }};
 
 constexpr std::array<LineSpec, 2> kDeviceOutbound{{

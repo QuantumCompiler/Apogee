@@ -20,6 +20,8 @@
 #include "httpserver/jobs.h"
 #include "httpserver/mux.h"
 #include "secrets/devices.h"
+#include "secrets/grants.h"
+#include "secrets/people.h"
 #include "support/env_guard.h"
 
 /// An app held to its scope on the inference plane (59f), through the
@@ -72,7 +74,9 @@ struct Fixture {
     apogee::testing::EnvGuard guard{"APOGEE_HOME", home.path().string()};
     std::filesystem::path config = home.path() / "config" / "config.json";
     apogee::secrets::DeviceRegistry registry{apogee::secrets::devices_path(config)};
-    apogee::httpserver::DeviceGate gate{registry, "sha256//pin"};
+    // No one in it until a test adds them (63d): the gate reads as before.
+    apogee::secrets::PeopleRegistry people{apogee::secrets::people_path(config)};
+    apogee::httpserver::DeviceGate gate{registry, "sha256//pin", &people};
     std::shared_ptr<MockProvider> mock;
     std::shared_ptr<MockProvider> other;
     std::unique_ptr<apogee::harness::Harness> harness;
@@ -511,4 +515,70 @@ TEST_CASE("the pairings and rename routes answer through the mux, and no route m
         CHECK((tried.status == 404 || tried.status == 405));
     }
     CHECK(fixture.registry.pairings().size() == before);
+}
+
+TEST_CASE("a device's person's own always answers an ask, and never a deny",
+          "[httpserver][app_scope][63d]") {
+    const auto write_call = [] {
+        return MockTurn{"",
+                        {ToolCall{"c1", "write_file", R"({"path":"out.txt"})"}},
+                        apogee::harness::FinishReason::ToolCalls,
+                        {}};
+    };
+    const auto served = [&](Fixture& fixture, std::string_view bearer) {
+        fixture.handler->set_grants_config(fixture.config);
+        return answer(
+            fixture.mux->dispatch(request("POST", "/v1/chat/completions", bearer, chat("mock"))));
+    };
+    // The owner's phone, nobody to ask: denied, as before.
+    Fixture asks{{write_call(), says("{{last_tool_result}}")}};
+    CHECK(served(asks, kPhone) != "written");
+    CHECK(asks.wrote.empty());
+    // With the owner's own `always` for it, given on another device: runs.
+    Fixture owners{{write_call(), says("{{last_tool_result}}")}};
+    {
+        apogee::secrets::GrantsStore mine{apogee::secrets::grants_path(owners.config, "owner")};
+        (void)mine.add_tool("write_file");
+    }
+    CHECK(served(owners, kPhone) == "written");
+    CHECK(owners.wrote.size() == 1);
+
+    // A member whose access offers writing: offered, never consented -- and
+    // their own grant answers it; another member's never does.
+    constexpr std::string_view kBobPhone =
+        "apd_b0b0000000000000000000000000000000000000000000000000000000063d1";
+    const auto with_bob = [&](Fixture& fixture) {
+        const apogee::secrets::Person bob = fixture.people.add(
+            "Bob", "family", AppScope{.backends = {"mock"}, .tools = {"write"}}, true);
+        const apogee::secrets::Person carol = fixture.people.add(
+            "Carol", "family", AppScope{.backends = {"mock"}, .tools = {"write"}}, true);
+        (void)fixture.registry.add("Bob's phone", "phone", kBobPhone, bob.id);
+        apogee::secrets::GrantsStore hers{apogee::secrets::grants_path(fixture.config, carol.id)};
+        (void)hers.add_tool("write_file");
+        return bob;
+    };
+    Fixture member{{write_call(), says("{{last_tool_result}}")}};
+    (void)with_bob(member);
+    const std::string refused = served(member, kBobPhone);
+    CHECK(has(refused, "denied"));
+    CHECK(member.wrote.empty());
+    Fixture granted{{write_call(), says("{{last_tool_result}}")}};
+    const apogee::secrets::Person bob = with_bob(granted);
+    {
+        apogee::secrets::GrantsStore his{apogee::secrets::grants_path(granted.config, bob.id)};
+        (void)his.add_tool("write_file");
+    }
+    // A member's file tools are their own, working in their own folder (63f).
+    const std::string ran = served(granted, kBobPhone);
+    CHECK_FALSE(has(ran, "denied"));
+    CHECK(has(ran, "content is required"));  // reached the tool itself
+
+    // The config's deny stands over any grant.
+    Fixture denies{{write_call(), says("{{last_tool_result}}")}, {}, Permission::Deny};
+    {
+        apogee::secrets::GrantsStore mine{apogee::secrets::grants_path(denies.config, "owner")};
+        (void)mine.add_tool("write_file");
+    }
+    CHECK(served(denies, kPhone) != "written");
+    CHECK(denies.wrote.empty());
 }

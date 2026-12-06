@@ -192,6 +192,13 @@ public:
     /// sets it) meters nothing, byte for byte as before. Set before serving.
     void set_meters(std::shared_ptr<const scope::MeterShared> meters);
 
+    /// The config whose people's grants answer (63d, `secrets::grants_path`:
+    /// a member's in `people/<id>/`, the owner's beside the config): a
+    /// device's request -- a member's or the owner's -- has that person's
+    /// `always` answers answer its asks. Empty (a test's plane, or before
+    /// `serve` sets it) reads none. Set before serving.
+    void set_grants_config(std::filesystem::path config_path);
+
     /// The meter a request by `caller` runs under, or null with none set:
     /// the person's (a member's `p_` id, `owner` for the owner's
     /// credentials, `anonymous` for none), held to a member's allowance.
@@ -227,6 +234,7 @@ private:
                        const std::string& backend) const;
 
     std::shared_ptr<const scope::MeterShared> meters_;
+    std::filesystem::path grants_config_;
     SessionStore sessions_;
     std::mutex session_locks_mutex_;
     std::map<std::string, std::weak_ptr<std::mutex>, std::less<>> session_locks_;

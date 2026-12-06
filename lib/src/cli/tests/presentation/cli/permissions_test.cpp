@@ -31,6 +31,8 @@
 #include "machine/json_reporter.h"
 #include "platform/child_process.h"
 #include "platform/platform.h"
+#include "scope/scope.h"
+#include "secrets/grants.h"
 #include "support/env_guard.h"
 #include "support/fake_mcp_server.h"
 #include "support/fake_transport.h"
@@ -214,7 +216,9 @@ TEST_CASE("the machine-mode prompt is a permission question answered by one line
         CHECK(read_all(config_path) == expected);
         // The permissions section is untouched: no `fetch_url: allow` line.
         CHECK(read_all(config_path).find("\"fetch_url\": \"allow\"") == std::string::npos);
-        const nlohmann::json event = nlohmann::json::parse(out.str());
+        // The question first; the notice naming where it landed after (63d).
+        const nlohmann::json event =
+            nlohmann::json::parse(out.str().substr(0, out.str().find('\n')));
         CHECK(event["target"] == "docs.python.org");
         CHECK(event["outbound"] == true);
     }
@@ -792,7 +796,8 @@ TEST_CASE("the launch flag and the slash verbs deny every host --allow-host take
     std::string note;
     GateRequest asked{"fetch_url", "localhost"};
     asked.outbound = true;
-    REQUIRE(apogee::commands::answer_permission("s", asked, {}, answered, note));
+    REQUIRE(
+        apogee::commands::answer_permission("s", asked, std::filesystem::path{}, answered, note));
     CHECK(answered->hosts.contains("localhost"));
     const GatedName localhost = apogee::commands::name_gated("localhost", gated(), {});
     apogee::commands::deny_for_session(*answered, localhost);
@@ -1342,7 +1347,8 @@ TEST_CASE("a host the run knows is deniable whatever its shape; an unknown one n
     // /revoke, through `known_hosts`.
     const auto session = std::make_shared<SessionApprovals>();
     std::string said;
-    REQUIRE(apogee::commands::answer_permission("s", website("my_host"), {}, session, said));
+    REQUIRE(apogee::commands::answer_permission("s", website("my_host"), std::filesystem::path{},
+                                                session, said));
     const std::vector<std::string> known =
         apogee::commands::known_hosts({"docs.python.org"}, *session);
     CHECK(known == std::vector<std::string>{"docs.python.org", "my_host"});
@@ -1786,4 +1792,238 @@ TEST_CASE("machine mode's question for a review fetch is a website's, its URL sh
     CHECK(event["detail"] == world.server->url("r.git"));
     CHECK(event["tool_call_id"] == "r");
     CHECK(approvals->hosts.contains("127.0.0.1"));
+}
+
+// ---- 63d: consent goes to the session's person -----------------------------
+
+namespace {
+
+using apogee::commands::ConsentHome;
+
+/// The checker's order as a table (63d): config deny, session /deny, plan
+/// mode, config allow, the person's grants, the session's answers,
+/// accept-edits, the mode, then ask.
+struct Row {
+    const char* why;
+    PermissionLevel config;
+    bool session_denied;
+    apogee::commands::PermissionMode mode;
+    bool granted;
+    Permission expected;
+};
+
+}  // namespace
+
+TEST_CASE("a person's grants sit after every no and the config's allow", "[permissions][63d]") {
+    using Mode = apogee::commands::PermissionMode;
+    const apogee::testing::TempDir temp{"permissions-grants-" +
+                                        std::to_string(std::random_device{}())};
+    const std::filesystem::path config_path = temp.path() / "config" / "config.json";
+    const ConsentHome home =
+        apogee::commands::person_consent_home(config_path, "p_00000000000000aa", true);
+    REQUIRE(home.place == apogee::commands::ConsentPlace::Grants);
+    apogee::secrets::GrantsStore store{home.grants_path};
+    (void)store.add_tool("write_file");
+    (void)store.add_host("granted.example.com");
+
+    const std::vector<Row> rows{
+        {"a grant answers an ask", PermissionLevel::Ask, false, Mode::Manual, true,
+         Permission::Allow},
+        {"no grant still asks", PermissionLevel::Ask, false, Mode::Manual, false, Permission::Ask},
+        {"the config's deny outranks a grant", PermissionLevel::Deny, false, Mode::Manual, true,
+         Permission::Deny},
+        {"a session /deny outranks a grant", PermissionLevel::Ask, true, Mode::Manual, true,
+         Permission::Deny},
+        {"plan mode outranks a grant", PermissionLevel::Ask, false, Mode::Plan, true,
+         Permission::Deny},
+        {"the config's allow stands without a grant", PermissionLevel::Allow, false, Mode::Manual,
+         false, Permission::Allow},
+        {"a grant comes before dont-ask's refusal", PermissionLevel::Ask, false, Mode::DontAsk,
+         true, Permission::Allow},
+    };
+    for (const Row& row : rows) {
+        INFO(row.why);
+        Config config;
+        config.permissions.levels["write_file"] = row.config;
+        config.permissions.levels["edit_file"] = row.config;
+        const auto approvals = std::make_shared<SessionApprovals>();
+        approvals->mode = row.mode;
+        if (row.session_denied) {
+            approvals->denied_tools.insert(row.granted ? "write_file" : "edit_file");
+        }
+        const auto check = make_permission_checker(config, approvals, home);
+        CHECK(check(GateRequest{row.granted ? "write_file" : "edit_file", "a.txt"}) ==
+              row.expected);
+    }
+
+    // Hosts: the listed hosts, then the person's, then the session's; a
+    // session's no first.
+    Config config;
+    const auto approvals = std::make_shared<SessionApprovals>();
+    const auto check = make_permission_checker(config, approvals, home);
+    const GateRequest granted{"fetch_url", "granted.example.com", "https://granted.example.com/",
+                              true};
+    const GateRequest other{"fetch_url", "other.example.com", "https://other.example.com/", true};
+    CHECK(check(granted) == Permission::Allow);
+    CHECK(check(other) == Permission::Ask);
+    approvals->denied_hosts.insert("granted.example.com");
+    CHECK(check(granted) == Permission::Deny);
+
+    // The owner's local checker reads no grants: today's, byte for byte.
+    Config plain;
+    const auto owner = make_permission_checker(plain, std::make_shared<SessionApprovals>());
+    CHECK(owner(GateRequest{"write_file", "a.txt"}) == Permission::Ask);
+
+    // A grant outside the person's access reaches nothing: a host with no
+    // `outbound` offered is refused whatever the grant.
+    apogee::secrets::AppScope access;
+    access.tools = {"write"};
+    CHECK(apogee::scope::offered_permission(check, access)(
+              GateRequest{"fetch_url", "other.example.com", "https://other.example.com/", true}) ==
+          Permission::Deny);
+}
+
+TEST_CASE("every answer word goes to both homes, and a member's always never edits the config",
+          "[permissions][63d]") {
+    const apogee::testing::TempDir temp{"permissions-homes-" +
+                                        std::to_string(std::random_device{}())};
+    const std::filesystem::path config_path = temp.path() / "config" / "config.json";
+    std::filesystem::create_directories(config_path.parent_path());
+    std::ofstream{config_path} << apogee::harness::config_template();
+    const std::string shipped = read_all(config_path);
+    const ConsentHome config_home = apogee::commands::config_consent_home(config_path);
+    const ConsentHome member =
+        apogee::commands::person_consent_home(config_path, "p_00000000000000bb", true);
+    const ConsentHome guest =
+        apogee::commands::person_consent_home(config_path, "p_00000000000000cc", false);
+    const GateRequest write{"write_file", "a.txt"};
+
+    for (const ConsentHome* home : {&config_home, &member, &guest}) {
+        for (const char* word : {"yes", "no", "session"}) {
+            const auto approvals = std::make_shared<SessionApprovals>();
+            std::string note;
+            const bool allowed =
+                apogee::commands::answer_permission(word, write, *home, approvals, note);
+            CHECK(allowed == (std::string{word} != "no"));
+            CHECK(approvals->tools.contains("write_file") == (std::string{word} == "session"));
+            CHECK(note.empty());
+        }
+    }
+    CHECK(read_all(config_path) == shipped);
+
+    SECTION("a member's always lands in their grants, the config byte-identical") {
+        const auto approvals = std::make_shared<SessionApprovals>();
+        std::string note;
+        CHECK(apogee::commands::answer_permission("always", write, member, approvals, note));
+        CHECK(approvals->tools.contains("write_file"));
+        CHECK(read_all(config_path) == shipped);
+        CHECK(note == "write_file: always allowed for you on this server");
+        CHECK(apogee::secrets::GrantsStore{member.grants_path}.load().has_tool("write_file"));
+        const GateRequest site{"fetch_url", "docs.example.com", "https://docs.example.com/", true};
+        note.clear();
+        CHECK(apogee::commands::answer_permission("always", site, member, approvals, note));
+        CHECK(note == "docs.example.com: always allowed for you on this server");
+        CHECK(apogee::secrets::GrantsStore{member.grants_path}.load().has_host("docs.example.com"));
+        CHECK(read_all(config_path) == shipped);
+    }
+    SECTION("a person who keeps nothing holds always for the session only") {
+        const auto approvals = std::make_shared<SessionApprovals>();
+        std::string note;
+        CHECK(apogee::commands::answer_permission("always", write, guest, approvals, note));
+        CHECK(approvals->tools.contains("write_file"));
+        CHECK(note ==
+              "write_file: remembered for this session only -- nothing is kept for you "
+              "on this server");
+        CHECK_FALSE(std::filesystem::exists(apogee::secrets::grants_dir(config_path)));
+        CHECK_FALSE(std::filesystem::exists(config_path.parent_path().parent_path() / "people"));
+        CHECK(read_all(config_path) == shipped);
+    }
+    SECTION("the owner's always over a pipe still edits the config exactly as before") {
+        const auto approvals = std::make_shared<SessionApprovals>();
+        std::string note;
+        CHECK(apogee::commands::answer_permission("always", write, config_home, approvals, note));
+        std::string expected = shipped;
+        const std::size_t at = expected.find("\"write_file\": \"ask\"");
+        REQUIRE(at != std::string::npos);
+        expected.replace(at, std::string{"\"write_file\": \"ask\""}.size(),
+                         "\"write_file\": \"allow\"");
+        CHECK(read_all(config_path) == expected);
+        CHECK(note.starts_with("permissions.write_file = allow written to "));
+        CHECK_FALSE(std::filesystem::exists(apogee::secrets::grants_dir(config_path)));
+        CHECK_FALSE(std::filesystem::exists(config_path.parent_path().parent_path() / "people"));
+    }
+}
+
+TEST_CASE("machine mode says where an always landed, and its option says where it will",
+          "[permissions][63d][machine]") {
+    const apogee::testing::TempDir temp{"permissions-notice-" +
+                                        std::to_string(std::random_device{}())};
+    const std::filesystem::path config_path = temp.path() / "config" / "config.json";
+    std::filesystem::create_directories(config_path.parent_path());
+    std::ofstream{config_path} << apogee::harness::config_template();
+    const auto lines = [](const std::string& text) {
+        std::vector<nlohmann::json> out;
+        std::istringstream in{text};
+        for (std::string line; std::getline(in, line);) {
+            out.push_back(nlohmann::json::parse(line));
+        }
+        return out;
+    };
+    const auto approvals = std::make_shared<SessionApprovals>();
+    const GateRequest write{"write_file", "a.txt"};
+
+    SECTION("over stdio, the owner's") {
+        std::ostringstream out;
+        apogee::commands::JsonReporter reporter{out};
+        std::istringstream in{R"({"type":"answer","text":"always"})"
+                              "\n"};
+        apogee::commands::DriverInput driver{in};
+        CHECK(make_driver_confirm_fn(reporter, driver, config_path, approvals)(write));
+        const std::vector<nlohmann::json> events = lines(out.str());
+        REQUIRE(events.size() == 2);
+        CHECK(events[0]["questions"][0]["options"][2]["description"] ==
+              "Allow, and remember it in the config");
+        CHECK(events[1]["type"] == "notice");
+        CHECK(events[1]["text"].get<std::string>().starts_with(
+            "permissions.write_file = allow written to "));
+    }
+    SECTION("a member's, into their grants") {
+        std::ostringstream out;
+        apogee::commands::JsonReporter reporter{out};
+        std::istringstream in{R"({"type":"answer","text":"always"})"
+                              "\n"};
+        apogee::commands::DriverInput driver{in};
+        const ConsentHome home =
+            apogee::commands::person_consent_home(config_path, "p_00000000000000dd", true);
+        CHECK(make_driver_confirm_fn(reporter, driver, home, approvals)(write));
+        const std::vector<nlohmann::json> events = lines(out.str());
+        REQUIRE(events.size() == 2);
+        CHECK(events[0]["questions"][0]["options"][2]["description"] ==
+              "Allow, and remember it for you on this server");
+        CHECK(events[1]["type"] == "notice");
+        CHECK(events[1]["text"] == "write_file: always allowed for you on this server");
+    }
+    SECTION("yes and session say nothing more") {
+        std::ostringstream out;
+        apogee::commands::JsonReporter reporter{out};
+        std::istringstream in{R"({"type":"answer","text":"session"})"
+                              "\n"};
+        apogee::commands::DriverInput driver{in};
+        CHECK(make_driver_confirm_fn(reporter, driver, config_path, approvals)(write));
+        CHECK(lines(out.str()).size() == 1);
+    }
+}
+
+TEST_CASE("/permissions names a person's own always", "[permissions][63d]") {
+    Config config;
+    SessionApprovals approvals;
+    apogee::secrets::PersonGrants grants;
+    grants.tools.push_back({.name = "write_file", .granted_at = "2026-12-06T00:00:00Z"});
+    grants.hosts.push_back({.name = "docs.example.com", .granted_at = "2026-12-06T00:00:00Z"});
+    const std::vector<std::string> lines = apogee::commands::describe_permissions(
+        config, approvals, {"edit_file", "write_file"}, {}, &grants);
+    CHECK(std::ranges::find(lines, "write_file  allow  (yours, always)") != lines.end());
+    CHECK(std::ranges::find(lines, "edit_file   ask    (default)") != lines.end());
+    CHECK(std::ranges::find(lines, "website docs.example.com: allow (yours, always)") !=
+          lines.end());
 }

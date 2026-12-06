@@ -135,6 +135,8 @@ apogee_add_module(secrets
     secrets/app_scope.cpp
     secrets/people.h
     secrets/people.cpp
+    secrets/grants.h
+    secrets/grants.cpp
 )
 target_link_libraries(apogee_data_secrets PRIVATE nlohmann_json::nlohmann_json)
 

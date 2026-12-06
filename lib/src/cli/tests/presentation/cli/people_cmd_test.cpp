@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -20,6 +21,7 @@
 #include "httpserver/scope_file.h"
 #include "logger/session.h"
 #include "secrets/devices.h"
+#include "secrets/grants.h"
 #include "secrets/people.h"
 #include "support/cli_home.h"
 #include "tasks/ledger.h"
@@ -429,6 +431,8 @@ TEST_CASE("another member cannot attach to, halt, cancel, resume or read a membe
     CHECK(apogee::commands::run_task_events(apogee::commands::RootContext{}, {}, request, events) !=
           0);
     CHECK_FALSE(has(said.str(), "ALICE-GOAL-63B"));
+    // 63d: in the same words as an id that does not exist.
+    CHECK(has(said.str(), "no task '" + house.task + "' of yours"));
 }
 
 TEST_CASE("the owner sees a member's own notes and collections as counts and a size, never names",
@@ -480,4 +484,130 @@ TEST_CASE(
     CHECK(has(shell.out, "can reach anything that account can, not only " + files));
     CHECK_FALSE(has(shell.out, "under " + launch + " "));
     CHECK_FALSE(has(shell.out, "under " + launch + ","));
+}
+
+// ---------------------------------------------------------------------------
+// A person's grants (63d): their `always` answers, shown and forgotten.
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/// Alice's grants: two tools and a website whose name reads as contents.
+std::filesystem::path plant_grants(const Household& house) {
+    const std::filesystem::path path =
+        apogee::secrets::grants_path(house.home.config_path(), house.alice.id);
+    apogee::secrets::GrantsStore store{path};
+    (void)store.add_tool("write_file");
+    (void)store.add_tool("edit_file");
+    (void)store.add_host("alice-secret-63d.example.com");
+    return path;
+}
+
+/// Every audit line written so far.
+std::string audit_text() {
+    std::string out;
+    std::error_code code;
+    for (std::filesystem::directory_iterator it{apogee::harness::audit_dir(), code}, end;
+         !code && it != end; it.increment(code)) {
+        std::ifstream in{it->path()};
+        out += std::string{std::istreambuf_iterator<char>{in}, {}};
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("the owner sees a member's grants as tools and a website count, and clears them",
+          "[cli][people][63d]") {
+    const Household house;
+    const std::filesystem::path path = plant_grants(house);
+
+    const Run text = run(house.home, {"people", "grants", "Alice"});
+    REQUIRE(text.code == 0);
+    CHECK(has(text.out, "write_file"));
+    CHECK(has(text.out, "edit_file"));
+    CHECK(has(text.out, "1 website"));
+    CHECK_FALSE(has(text.out, "alice-secret-63d"));
+
+    const Run json = run(house.home, {"people", "grants", "Alice", "--json"});
+    REQUIRE(json.code == 0);
+    const nlohmann::json body = nlohmann::json::parse(json.out);
+    CHECK(body["person"] == "Alice");
+    REQUIRE(body["tools"].size() == 2);
+    CHECK(body["tools"][0]["name"] == "write_file");
+    CHECK(body["websites"] == 1);
+    CHECK_FALSE(body.contains("hosts"));
+    CHECK_FALSE(has(json.out, "alice-secret-63d"));
+
+    // A website is never forgotten by name by anyone but her: that would
+    // tell the owner whether she had it.
+    const Run by_name =
+        run(house.home, {"people", "grants", "Alice", "--forget", "alice-secret-63d.example.com"});
+    CHECK(by_name.code != 0);
+    CHECK(has(by_name.err, "--forget-all"));
+    const Run forgot = run(house.home, {"people", "grants", "Alice", "--forget", "write_file"});
+    REQUIRE(forgot.code == 0);
+    CHECK(has(forgot.out, "forgot write_file"));
+    CHECK_FALSE(apogee::secrets::GrantsStore{path}.load().has_tool("write_file"));
+    const Run missing = run(house.home, {"people", "grants", "Alice", "--forget", "write_file"});
+    CHECK(missing.code != 0);
+
+    const Run cleared = run(house.home, {"people", "grants", "Alice", "--forget-all"});
+    REQUIRE(cleared.code == 0);
+    CHECK_FALSE(std::filesystem::exists(path));
+    const std::string audited = audit_text();
+    CHECK(has(audited, "people grants forget"));
+    CHECK_FALSE(has(audited, "alice-secret-63d"));
+
+    // The owner's own, at the server's prompt: none, said plainly.
+    const Run mine = run(house.home, {"people", "grants"});
+    REQUIRE(mine.code == 0);
+    CHECK(has(mine.out, "no standing answers"));
+    CHECK(run(house.home, {"people", "grants", "Nobody"}).code != 0);
+
+    // Removing her removes them with her (63a's cascade).
+    (void)plant_grants(house);
+    REQUIRE(std::filesystem::exists(path));
+    REQUIRE(run(house.home, {"people", "remove", "Alice", "--yes"}).code == 0);
+    CHECK_FALSE(std::filesystem::exists(path));
+}
+
+TEST_CASE("a member sees and forgets their own grants in full, and never another's",
+          "[cli][people][63d]") {
+    Household house;
+    const std::filesystem::path path = plant_grants(house);
+    REQUIRE(run(house.home, {"people", "add", "Bob"}).code == 0);
+    std::string error;
+    const std::unique_ptr<apogee::httpserver::ScopeFile> file =
+        apogee::httpserver::ScopeFile::write(
+            apogee::httpserver::ScopeGrant{.device = "Alice's phone",
+                                           .scope = house.alice.access,
+                                           .kind = "device",
+                                           .person = house.alice.id,
+                                           .held = true,
+                                           .person_name = "Alice"},
+            house.home.home(), error);
+    REQUIRE(file != nullptr);
+    const std::string grant = file->path().string();
+    const Run own = run(house.home, {"--scope-file", grant, "people", "grants", "--json"});
+    REQUIRE(own.code == 0);
+    CHECK(has(own.out, "alice-secret-63d.example.com"));
+    const Run other = run(house.home, {"--scope-file", grant, "people", "grants", "Bob"});
+    CHECK(other.code != 0);
+    CHECK(has(other.err, "your own"));
+    // The owner's own device reaches its own person's alone, too.
+    const std::unique_ptr<apogee::httpserver::ScopeFile> owners =
+        apogee::httpserver::ScopeFile::write(
+            apogee::httpserver::ScopeGrant{.device = "Owner's phone", .kind = "device"},
+            house.home.home(), error);
+    REQUIRE(owners != nullptr);
+    const Run reach =
+        run(house.home, {"--scope-file", owners->path().string(), "people", "grants", "Alice"});
+    CHECK(reach.code != 0);
+    CHECK(has(reach.err, "server's own prompt"));
+    CHECK_FALSE(has(reach.out + reach.err, "write_file"));
+    const Run forgot = run(house.home, {"--scope-file", grant, "people", "grants", "--forget",
+                                        "alice-secret-63d.example.com"});
+    REQUIRE(forgot.code == 0);
+    CHECK(apogee::secrets::GrantsStore{path}.load().hosts.empty());
 }

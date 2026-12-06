@@ -1490,3 +1490,153 @@ TEST_CASE("an app's own tools reach the tasks it started, with no session, and t
     const std::lock_guard lock{hub->mutex};
     CHECK(std::ranges::find(hub->dropped, connection) != hub->dropped.end());
 }
+
+// ---------------------------------------------------------------------------
+// 63d: a member's question goes to that member's devices alone, only they
+// answer it, and the owner sees that it waits, never on what.
+// ---------------------------------------------------------------------------
+
+namespace {
+
+apogee::secrets::DeviceView member_device(std::string name, std::string person,
+                                          std::string person_name) {
+    apogee::secrets::DeviceView view;
+    view.name = std::move(name);
+    view.kind = "device";
+    view.person = std::move(person);
+    view.person_name = std::move(person_name);
+    // A member's device carries their access as its scope (63a).
+    view.scope = apogee::secrets::AppScope{.backends = {"mock"}};
+    return view;
+}
+
+}  // namespace
+
+TEST_CASE("a member's question reaches only that member's links, and only they answer it",
+          "[httpserver][machine_network][63d]") {
+    Fixture fixture;
+    Served phone{*fixture.sessions, "alice-phone"};
+    phone->set_view(member_device("alice-phone", "p_alice0000000000", "Alice"));
+    std::shared_ptr<ChildState> child = fixture.open(phone, {{"model", "mock"}}, "c-alice");
+    Served laptop{*fixture.sessions, "alice-laptop"};
+    laptop->set_view(member_device("alice-laptop", "p_alice0000000000", "Alice"));
+    laptop->push(json{{"type", "net_connect"}, {"session", "c-alice"}});
+    REQUIRE(laptop->wait_type("net_connected"));
+
+    // Bob's device cannot attach to it, and the owner's devices cannot either:
+    // the owner may end a member's session, never answer it.
+    Served bob{*fixture.sessions, "bob-phone"};
+    bob->set_view(member_device("bob-phone", "p_bob000000000000", "Bob"));
+    bob->push(json{{"type", "net_connect"}, {"session", "c-alice"}});
+    REQUIRE(bob->wait_type("net_refused"));
+    Served owner{*fixture.sessions, "owner-mac"};
+    owner->push(json{{"type", "net_connect"}, {"session", "c-alice"}});
+    REQUIRE(owner->wait_type("net_refused"));
+
+    // A link re-bound to another person while attached -- the relay asks the
+    // answering link itself, never trusting the attach alone.
+    Served stolen{*fixture.sessions, "alice-tablet"};
+    stolen->set_view(member_device("alice-tablet", "p_alice0000000000", "Alice"));
+    stolen->push(json{{"type", "net_connect"}, {"session", "c-alice"}});
+    REQUIRE(stolen->wait_type("net_connected"));
+    stolen->set_view(member_device("alice-tablet", "p_bob000000000000", "Bob"));
+
+    phone->push(json{{"type", "user"}, {"text", "write it"}});
+    REQUIRE(child->line(0));
+    child->say(event("question", 1,
+                     {{"kind", "permission"},
+                      {"tool", "write_file"},
+                      {"target", "secret-plans.txt"},
+                      {"questions", json::array({{{"header", "Permission"}}})}}));
+    REQUIRE(phone->wait_type("question"));
+    REQUIRE(laptop->wait_type("question"));
+
+    // The owner's listing: waiting, and nothing of what it waits on.
+    json listed;
+    for (int i = 0; i < 100; ++i) {
+        const json all = fixture.sessions->listing();
+        for (const json& entry : all["sessions"]) {
+            if (entry["id"] == "c-alice") {
+                listed = entry;
+            }
+        }
+        if (listed.is_object() && listed.value("state", "") == "waiting") {
+            break;
+        }
+        std::this_thread::sleep_for(10ms);
+    }
+    INFO(fixture.sessions->listing().dump());
+    REQUIRE(listed.is_object());
+    CHECK(listed["state"] == "waiting");
+    CHECK(listed["person"] == "Alice");
+    CHECK_FALSE(listed.contains("question"));
+    CHECK_FALSE(listed.contains("devices"));
+    CHECK(listed.dump().find("secret-plans") == std::string::npos);
+    CHECK(listed.dump().find("write_file") == std::string::npos);
+    // Alice's own listing keeps the question.
+    const json own = fixture.sessions->listing(
+        member_device("alice-phone", "p_alice0000000000", "Alice"))["sessions"][0];
+    CHECK(own["question"]["tool"] == "write_file");
+
+    // The re-bound link never got the question; its answer is refused and
+    // never reaches the child.
+    std::this_thread::sleep_for(50ms);
+    for (const json& sent : stolen->sent()) {
+        CHECK(sent.value("type", "") != "question");
+    }
+    const std::size_t before = stolen->sent().size();
+    stolen->push(json{{"type", "answer"}, {"text", "always"}});
+    const std::optional<json> refused = stolen->wait_type("net_refused", before);
+    REQUIRE(refused);
+    CHECK((*refused)["reason"] == "not your session");
+    std::this_thread::sleep_for(50ms);
+    CHECK(child->written() == 1);
+
+    // The first answer among Alice's links wins; net_answered names her.
+    laptop->push(json{{"type", "answer"}, {"text", "yes"}});
+    const std::optional<json> answer = child->line(1);
+    REQUIRE(answer);
+    CHECK((*answer)["text"] == "yes");
+    const std::optional<json> told = phone->wait_type("net_answered");
+    REQUIRE(told);
+    CHECK((*told)["device"] == "alice-laptop");
+    CHECK((*told)["person"] == "Alice");
+    const std::size_t later = phone->sent().size();
+    phone->push(json{{"type", "answer"}, {"text", "no"}});
+    REQUIRE(phone->wait_type("net_answered", later));
+    std::this_thread::sleep_for(50ms);
+    CHECK(child->written() == 2);
+
+    // The owner ends it without attaching; Bob cannot.
+    bob->push(json{{"type", "net_end"}, {"session", "c-alice"}});
+    const std::size_t bob_before = bob->sent().size();
+    REQUIRE(bob->wait_type("net_refused", bob_before > 0 ? bob_before - 1 : 0));
+    CHECK_FALSE(child->stdin_closed);
+    owner->push(json{{"type", "net_end"}, {"session", "c-alice"}});
+    CHECK(child->wait_closed());
+}
+
+TEST_CASE("the owner's own question goes to the owner's devices as before, named Owner",
+          "[httpserver][machine_network][63d]") {
+    Fixture fixture;
+    Served mac{*fixture.sessions, "mac"};
+    std::shared_ptr<ChildState> child = fixture.open(mac);
+    mac->push(json{{"type", "user"}, {"text", "go"}});
+    REQUIRE(child->line(0));
+    child->say(event("question", 1,
+                     {{"kind", "permission"},
+                      {"tool", "write_file"},
+                      {"target", "x"},
+                      {"questions", json::array({{{"header", "Permission"}}})}}));
+    REQUIRE(mac->wait_type("question"));
+    mac->push(json{{"type", "answer"}, {"text", "yes"}});
+    const std::optional<json> told = mac->wait_type("net_answered");
+    REQUIRE(told);
+    CHECK((*told)["person"] == "Owner");
+    // A member's net_end naming the owner's session is refused.
+    Served bob{*fixture.sessions, "bob-phone"};
+    bob->set_view(member_device("bob-phone", "p_bob000000000000", "Bob"));
+    bob->push(json{{"type", "net_end"}, {"session", "c1"}});
+    REQUIRE(bob->wait_type("net_refused"));
+    CHECK_FALSE(child->stdin_closed);
+}

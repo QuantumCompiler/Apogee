@@ -403,6 +403,11 @@ const std::map<std::string, Classification>& table() {
         {"people rename", twin("PATCH", "/v1/admin/people/{id}")},
         {"people access", twin("PATCH", "/v1/admin/people/{id}")},
         {"people remove", twin("DELETE", "/v1/admin/people/{id}")},
+        {"people grants",
+         carve_out("a person's own standing answers (63d): a device reads and forgets its own "
+                   "person's in their own process through 59d's command door, and the owner "
+                   "reads a member's as tools and a count of websites at the server's prompt -- "
+                   "the admin token never reads a website of theirs")},
         {"apps pair",
          carve_out("a pairing code or an app's token is a live credential, and its scope is "
                    "approved on the server's own terminal")},

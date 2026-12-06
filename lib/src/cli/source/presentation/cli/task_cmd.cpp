@@ -54,6 +54,7 @@
 #include "operations/suites.h"
 #include "platform/platform.h"
 #include "scope/scope.h"
+#include "secrets/people.h"
 #include "tasks/event_log.h"
 #include "tasks/ledger.h"
 #include "tasks/policy.h"
@@ -511,6 +512,18 @@ void print_status(std::ostream& out, const tasks::Task& task, const tasks::TaskV
            secrets::owns_record(task.policy.started_via, httpserver::grant_row(*grant));
 }
 
+/// A member's process (63d): any id it cannot reach, real or made up, is
+/// "no task '<id>' of yours" -- another's task is never told apart from
+/// one that does not exist. Every other process keeps `error` as it was.
+[[nodiscard]] std::string not_yours(const std::string& id, const std::string& error) {
+    const httpserver::ScopeGrant* caller = scope_caller();
+    const bool absent = error.starts_with("no task '") || error.starts_with("not a task id");
+    if (caller != nullptr && !caller->person.empty() && absent) {
+        return "no task '" + id + "' of yours";
+    }
+    return error;
+}
+
 /// The task `id` names -- or, unnamed, the running one or the newest -- among
 /// those `grant` may reach (59f; by default, this process's own: the app its
 /// `--scope-file` names, else the person). Another's is said as a task that
@@ -539,10 +552,10 @@ void print_status(std::ostream& out, const tasks::Task& task, const tasks::TaskV
     std::string error;
     std::optional<tasks::Task> task = tasks::load_task(root, chosen, error);
     if (!task.has_value()) {
-        throw std::runtime_error{error};
+        throw std::runtime_error{not_yours(chosen, error)};
     }
     if (!reachable(*task, who)) {
-        throw std::runtime_error{"no task '" + chosen + "'"};
+        throw std::runtime_error{not_yours(chosen, "no task '" + chosen + "'")};
     }
     return std::move(*task);
 }
@@ -1027,7 +1040,12 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
                             " (its grants are held to the config and its agent as they are now)"
                       : refusal);
     };
-    const tasks::TurnRecorder recorder;
+    // An attended answer names its person where this process knows its
+    // caller (63d): a served child. At the terminal it names no one, and
+    // reads as the owner's, as every ledger before it.
+    const tasks::TurnRecorder recorder{scope_caller() != nullptr
+                                           ? std::optional<tasks::Actor>{process_task_controller()}
+                                           : std::nullopt};
     agent::ToolRegistry available;
     const auto mcp_registry = std::make_shared<mcp::Registry>();
     const auto member_calls = std::make_shared<agentloop::MemberCalls>(harness);
@@ -1922,10 +1940,23 @@ int run_task_events(const RootContext& context, const MachineBudgetSource& machi
     try {
         if (request.resuming || !request.resume.empty()) {
             // An app resumes the tasks it started alone (59f).
-            what.existing = find_task(
-                request.grant.has_value() ? harness::tasks_dir_of(request.grant->person)
-                                          : harness::tasks_dir(),
-                request.resume, false, request.grant.has_value() ? &*request.grant : app_grant());
+            try {
+                what.existing = find_task(
+                    request.grant.has_value() ? harness::tasks_dir_of(request.grant->person)
+                                              : harness::tasks_dir(),
+                    request.resume, false,
+                    request.grant.has_value() ? &*request.grant : app_grant());
+            } catch (const std::runtime_error& e) {
+                // A member's served resume (63d): one form for another's
+                // task and for none.
+                const std::string error = e.what();
+                if (request.grant.has_value() && !request.grant->person.empty() &&
+                    !request.resume.empty() &&
+                    (error.starts_with("no task '") || error.starts_with("not a task id"))) {
+                    throw std::runtime_error("no task '" + request.resume + "' of yours");
+                }
+                throw;
+            }
             if (what.folder.empty() && request.server != nullptr) {
                 // A served resume works where the task was started.
                 what.folder = what.existing->working_directory;
@@ -2086,9 +2117,68 @@ std::string task_status_text(const std::string& id) {
     return out.str();
 }
 
+TaskController process_task_controller() {
+    const httpserver::ScopeGrant* caller = scope_caller();
+    if (caller == nullptr) {
+        return TaskController{.person = {}, .name = {}, .device = std::string{tasks::kThisMac}};
+    }
+    return TaskController{
+        .person = caller->person,
+        .name = !caller->person_name.empty()
+                    ? caller->person_name
+                    : (caller->person.empty() ? std::string{secrets::kOwnerShown} : std::string{}),
+        .device = caller->device};
+}
+
 std::string request_task_stop(const std::string& id, tasks::Request request) {
-    const fs::path root = harness::tasks_dir();
+    return request_task_stop(id, request, process_task_controller());
+}
+
+namespace {
+
+/// Where the task `id` that `by` may stop lives (63d): a member's own
+/// folder alone; the owner's own, then -- for a named id it does not hold --
+/// each member's, so the owner may halt or cancel a member's task. Throws
+/// in the command's words when there is nowhere it could be.
+[[nodiscard]] fs::path stop_root(const std::string& id, const tasks::Actor& by) {
+    if (!by.person.empty()) {
+        try {
+            return harness::tasks_dir_of(by.person);
+        } catch (const std::invalid_argument&) {
+            throw std::runtime_error("no task '" + id + "' of yours");
+        }
+    }
+    const fs::path own = harness::tasks_dir();
+    if (id.empty() || tasks::ledger_written(own, id)) {
+        return own;
+    }
+    std::error_code code;
+    const fs::path people = harness::apogee_home() / harness::kPeopleDir;
+    for (fs::directory_iterator it{people, code}, end; !code && it != end; it.increment(code)) {
+        try {
+            const fs::path theirs = harness::tasks_dir_of(it->path().filename().string());
+            if (tasks::ledger_written(theirs, id)) {
+                return theirs;
+            }
+        } catch (const std::invalid_argument&) {  // NOLINT(bugprone-empty-catch): not a person
+        }
+    }
+    return own;
+}
+
+}  // namespace
+
+std::string request_task_stop(const std::string& id, tasks::Request request,
+                              const tasks::Actor& by) {
+    const fs::path root = stop_root(id, by);
     const std::string verb{tasks::to_string(request)};
+    // A member is refused in one form, whether the id is another's or
+    // nobody's (63d).
+    const auto refuse_absent = [&id, &by](const std::string& error) {
+        const bool absent = error.starts_with("no task '") || error.starts_with("not a task id");
+        return !by.person.empty() && absent && !id.empty() ? "no task '" + id + "' of yours"
+                                                           : error;
+    };
     // A new run still starting (57u): the lock names its task before its
     // ledger is written. The request is left for it, and the run reads it
     // before any model call.
@@ -2097,7 +2187,7 @@ std::string request_task_stop(const std::string& id, tasks::Request request) {
     if (const std::optional<std::string> running = tasks::running_task(root);
         harness::task_lock_dir(root) == root && running.has_value() &&
         (id.empty() || id == *running) && !tasks::ledger_written(root, *running)) {
-        if (const std::string failure = tasks::write_request(root, *running, request);
+        if (const std::string failure = tasks::write_request(root, *running, request, by);
             !failure.empty()) {
             throw std::runtime_error("could not ask task " + *running + " to " + verb + ": " +
                                      failure);
@@ -2111,7 +2201,13 @@ std::string request_task_stop(const std::string& id, tasks::Request request) {
         }
         return "asked task " + *running + " to " + verb + ": it stops before it starts";
     }
-    tasks::Task task = find_task(root, id, /*prefer_running=*/true);
+    tasks::Task task = [&] {
+        try {
+            return find_task(root, id, /*prefer_running=*/true);
+        } catch (const std::runtime_error& e) {
+            throw std::runtime_error(refuse_absent(e.what()));
+        }
+    }();
     // A resume still starting runs the task, though its ledger still says
     // how it last stopped -- failed, cancelled -- until the run begins.
     const bool runs = tasks::running_task(root) == task.id;
@@ -2119,7 +2215,7 @@ std::string request_task_stop(const std::string& id, tasks::Request request) {
         throw std::runtime_error(stop_refusal(task, verb));
     }
     if (runs) {
-        if (const std::string failure = tasks::write_request(root, task.id, request);
+        if (const std::string failure = tasks::write_request(root, task.id, request, by);
             !failure.empty()) {
             throw std::runtime_error("could not ask task " + task.id + " to " + verb + ": " +
                                      failure);
@@ -2151,14 +2247,19 @@ std::string request_task_stop(const std::string& id, tasks::Request request) {
             return "task " + task.id + " is already halted";
         }
         task.status = std::string{tasks::kHalted};
-        task.reason = "halted by 'apogee task halt' while no process ran it";
+        task.reason = (tasks::at_the_server(by) ? std::string{"halted by 'apogee task halt'"}
+                                                : "halted by " + tasks::said(by)) +
+                      " while no process ran it";
     } else {
         if (task.status == tasks::kCancelled) {
             return "task " + task.id + " is already cancelled";
         }
         task.status = std::string{tasks::kCancelled};
-        task.reason = "cancelled by 'apogee task cancel' while no process ran it";
+        task.reason = (tasks::at_the_server(by) ? std::string{"cancelled by 'apogee task cancel'"}
+                                                : "cancelled by " + tasks::said(by)) +
+                      " while no process ran it";
     }
+    task.stopped_by = by;
     tasks::record_transition(task, tasks::kFinishedEvent, tasks::now_timestamp(), 0, task.reason);
     if (const std::string failure = tasks::save_task(root, task); !failure.empty()) {
         throw std::runtime_error("the task's ledger could not be written: " + failure);

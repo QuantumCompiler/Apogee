@@ -22,19 +22,27 @@ struct TurnRecorder::State {
     std::vector<Denial> denials;
     std::vector<Permit> allowed;
     std::vector<Answered> answered;
+    /// Who a `person` answer is, where a server knows (63d).
+    std::optional<Actor> answerer;
+
+    [[nodiscard]] std::optional<Actor> who(std::string_view by) const {
+        return by == kByPerson ? answerer : std::nullopt;
+    }
 
     void deny(const agent::GateRequest& request, std::string_view by) {
         const std::scoped_lock lock{mutex};
         denials.push_back(Denial{.tool = std::string{request.tool},
                                  .target = std::string{request.target},
-                                 .by = std::string{by}});
+                                 .by = std::string{by},
+                                 .answered_by = who(by)});
     }
 
     void allow(const agent::GateRequest& request, std::string_view by) {
         const std::scoped_lock lock{mutex};
         allowed.push_back(Permit{.tool = std::string{request.tool},
                                  .target = std::string{request.target},
-                                 .by = std::string{by}});
+                                 .by = std::string{by},
+                                 .answered_by = who(by)});
     }
 
     void answer(const agentloop::QuestionRequest& request, const agentloop::Answers& answers,
@@ -44,12 +52,17 @@ struct TurnRecorder::State {
             answered.push_back(Answered{
                 .question = question_of(request.questions[index]),
                 .answer = index < answers.values.size() ? answers.values[index] : std::string{},
-                .by = std::string{by}});
+                .by = std::string{by},
+                .answered_by = who(by)});
         }
     }
 };
 
 TurnRecorder::TurnRecorder() : state_{std::make_shared<State>()} {}
+
+TurnRecorder::TurnRecorder(std::optional<Actor> answerer) : state_{std::make_shared<State>()} {
+    state_->answerer = std::move(answerer);
+}
 
 agent::ToolRegistry TurnRecorder::observe(const agent::ToolRegistry& registry) const {
     agent::ToolRegistry out;

@@ -205,6 +205,11 @@ inline constexpr const char* kTaskGrantToolValue = "TASK_GRANT_TOOL";
 /// offers, and each host the gate lists (`listed_hosts`) that `name_gated`
 /// reads as a website, by its canonical name. Any other website is typed.
 inline constexpr const char* kToolOrWebsiteValue = "TOOL_OR_WEBSITE";
+/// A standing answer `people grants --forget` takes (63d): a tool of the
+/// named member's grants -- never a website, which only its person forgets
+/// by name -- or, with no member named, a tool or website of the owner's
+/// own.
+inline constexpr const char* kGrantValue = "GRANT";
 /// An entry of `tools.allowed_hosts` that `config delete-allowed-host`
 /// removes, by the verb's own match (CLI-M36, `allowed_host_matches` since
 /// CLI-M40): a host by its canonical name, once for every spelling, and a
@@ -234,7 +239,7 @@ inline constexpr const char* kProviderValue = "PROVIDER";
 
 /// Every name kind above, for the protocol to recognise and a test to hold
 /// each to a source.
-inline constexpr std::array<std::string_view, 66> kNameValues{kCollectionValue,
+inline constexpr std::array<std::string_view, 67> kNameValues{kCollectionValue,
                                                               kCollectionListValue,
                                                               kGraphValue,
                                                               kNamedGraphValue,
@@ -276,6 +281,7 @@ inline constexpr std::array<std::string_view, 66> kNameValues{kCollectionValue,
                                                               kOfferedToolValue,
                                                               kTaskGrantToolValue,
                                                               kToolOrWebsiteValue,
+                                                              kGrantValue,
                                                               kAllowedHostValue,
                                                               kServedGraphCallValue,
                                                               kServedCollectionCallValue,

@@ -185,6 +185,29 @@ TEST_CASE("a granted class is a standing grant the config's deny still beats", "
     CHECK(sc::scoped_permission(config_says(Permission::Allow), scope)(site) == Permission::Deny);
 }
 
+TEST_CASE("a member's access offers tools and never consents for them", "[scope][63d]") {
+    AppScope access;
+    access.tools = {"write", "edit"};
+    const auto base_says = [](Permission level) {
+        return [level](const GateRequest&) { return level; };
+    };
+    const GateRequest write{.tool = "write_file", .target = "a.txt"};
+    // Unlike an app's scope, a class offered is not an answer: an ask stays
+    // an ask, for the person to answer, and every other level passes as is.
+    CHECK(sc::offered_permission(base_says(Permission::Ask), access)(write) == Permission::Ask);
+    CHECK(sc::offered_permission(base_says(Permission::Allow), access)(write) == Permission::Allow);
+    CHECK(sc::offered_permission(base_says(Permission::Deny), access)(write) == Permission::Deny);
+    // A website is reached only where the access offers `outbound`: a host
+    // the person granted reaches nothing without it.
+    const GateRequest site{.tool = "fetch_url", .target = "example.org", .outbound = true};
+    CHECK(sc::offered_permission(base_says(Permission::Allow), access)(site) == Permission::Deny);
+    AppScope outbound;
+    outbound.tools = {"outbound"};
+    CHECK(sc::offered_permission(base_says(Permission::Ask), outbound)(site) == Permission::Ask);
+    CHECK(sc::offered_permission(base_says(Permission::Allow), outbound)(site) ==
+          Permission::Allow);
+}
+
 TEST_CASE("commands are matched by word prefix, and some families are never an app's",
           "[scope][59f]") {
     AppScope scope;
@@ -657,7 +680,7 @@ TEST_CASE("a member's own say over their chats is theirs whatever their access, 
     // device runs it with no `command:` item; an app -- a member's included
     // -- is held to its scope as before, and so is every other datasets verb.
     const apogee::secrets::AppScope nothing;
-    CHECK(sc::own_acts() == std::vector<std::string>{"datasets consent"});
+    CHECK(sc::own_acts() == std::vector<std::string>{"datasets consent", "people grants"});
     CHECK(sc::command_refusal({"datasets", "consent", "on"}, nothing, {}, "bob").empty());
     CHECK_FALSE(sc::command_refusal({"datasets", "create", "x"}, nothing, {}, "bob").empty());
     CHECK_FALSE(
@@ -756,4 +779,14 @@ TEST_CASE("a files root is an absolute folder clear of the install and everyone 
     CHECK(sc::files_root_of("p_bob", {}) == apogee::harness::files_dir_of("p_bob"));
     CHECK(sc::files_root_of("p_bob", {.files_root = "/srv/bob"}) ==
           std::filesystem::path{"/srv/bob"});
+}
+
+TEST_CASE("a member's own grants are theirs to read and forget, and no other people verb is",
+          "[scope][63d]") {
+    const apogee::secrets::AppScope nothing;
+    CHECK(sc::command_refusal({"people", "grants"}, nothing, {}, "bob").empty());
+    CHECK(sc::command_refusal({"people", "grants", "--forget-all"}, nothing, {}, "bob").empty());
+    CHECK_FALSE(sc::command_refusal({"people", "list"}, nothing, {}, "bob").empty());
+    CHECK_FALSE(sc::command_refusal({"people", "access", "bob"}, nothing, {}, "bob").empty());
+    CHECK_FALSE(sc::command_refusal({"people", "grants"}, nothing, "portfolio", "bob").empty());
 }

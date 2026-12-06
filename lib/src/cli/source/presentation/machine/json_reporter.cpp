@@ -341,7 +341,7 @@ void JsonReporter::emit_question(const agentloop::QuestionRequest& request) {
     write(object);
 }
 
-void JsonReporter::emit_permission_question(const agent::GateRequest& request) {
+void JsonReporter::emit_permission_question(const agent::GateRequest& request, bool personal) {
     const std::string tool{request.tool};
     const std::string target{request.target};
     nlohmann::json object = event("question");
@@ -368,8 +368,12 @@ void JsonReporter::emit_permission_question(const agent::GateRequest& request) {
         {{{"label", "yes"}, {"description", "Allow this once"}},
          {{"label", "no"}, {"description", "Deny"}},
          {{"label", "always"},
-          {"description", request.outbound ? "Allow, and add the website to tools.allowed_hosts"
-                                           : "Allow, and remember it in the config"}},
+          {"description",
+           personal ? (request.outbound ? "Allow, and remember this website for you on this "
+                                          "server"
+                                        : "Allow, and remember it for you on this server")
+           : request.outbound ? "Allow, and add the website to tools.allowed_hosts"
+                              : "Allow, and remember it in the config"}},
          {{"label", "session"},
           {"description", request.outbound ? "Allow this website for the rest of this session"
                                            : "Allow for the rest of this session"}}});

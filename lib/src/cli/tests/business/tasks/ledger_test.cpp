@@ -6,6 +6,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <optional>
 #include <random>
 #include <string>
@@ -340,4 +341,57 @@ TEST_CASE("a ledger, its request and its folders are its owner's alone", "[tasks
               (std::filesystem::perms::owner_read | std::filesystem::perms::owner_write));
     }
 #endif
+}
+
+TEST_CASE("a stop names who sent it, and the ledger keeps who stopped and who answered",
+          "[tasks][ledger][63d]") {
+    const Fixture fixture;
+    const std::string id = "task-20261206-120000";
+    // A request with no sender reads as before: one word, no one named.
+    REQUIRE(t::write_request(fixture.root, id, t::Request::Halt).empty());
+    CHECK(t::read_request(fixture.root, id) == t::Request::Halt);
+    CHECK_FALSE(t::read_stopper(fixture.root, id).has_value());
+    const t::Actor alice{.person = "p_a11ce", .name = "Alice", .device = "Alice's iPhone"};
+    REQUIRE(t::write_request(fixture.root, id, t::Request::Cancel, alice).empty());
+    CHECK(t::read_request(fixture.root, id) == t::Request::Cancel);
+    const std::optional<t::Actor> stopper = t::read_stopper(fixture.root, id);
+    REQUIRE(stopper.has_value());
+    CHECK(stopper->person == "p_a11ce");
+    CHECK(stopper->name == "Alice");
+    CHECK(stopper->device == "Alice's iPhone");
+    CHECK(t::said(*stopper) == "Alice on Alice's iPhone");
+
+    t::Task task = make(id, "2026-12-06T12:00:00Z");
+    task.stopped_by = alice;
+    t::Round round;
+    round.kind = "execute";
+    round.index = 1;
+    round.allowed.push_back(t::Permit{.tool = "write_file",
+                                      .target = "a",
+                                      .by = std::string{t::kByPerson},
+                                      .answered_by = alice});
+    round.denied.push_back(t::Denial{.tool = "write_file", .target = "b", .by = "config"});
+    round.answered.push_back(t::Answered{
+        .question = "q", .answer = "Green", .by = std::string{t::kByPerson}, .answered_by = alice});
+    task.rounds.push_back(round);
+    REQUIRE(t::save_task(fixture.root, task).empty());
+    std::string error;
+    const std::optional<t::Task> back = t::load_task(fixture.root, id, error);
+    REQUIRE(back.has_value());
+    REQUIRE(back->stopped_by.has_value());
+    CHECK(back->stopped_by->name == "Alice");
+    REQUIRE(back->rounds.size() == 1);
+    REQUIRE(back->rounds[0].allowed[0].answered_by.has_value());
+    CHECK(back->rounds[0].allowed[0].answered_by->device == "Alice's iPhone");
+    CHECK_FALSE(back->rounds[0].denied[0].answered_by.has_value());
+    REQUIRE(back->rounds[0].answered[0].answered_by.has_value());
+    CHECK(back->rounds[0].answered[0].answered_by->person == "p_a11ce");
+
+    // A ledger without them writes no key, and reads as the owner's.
+    t::Task plain = make("task-20261206-120001", "2026-12-06T12:00:01Z");
+    REQUIRE(t::save_task(fixture.root, plain).empty());
+    std::ifstream in{fixture.root / plain.id / "task.json"};
+    const std::string text{std::istreambuf_iterator<char>{in}, {}};
+    CHECK(text.find("stopped_by") == std::string::npos);
+    CHECK(text.find("answered_by") == std::string::npos);
 }

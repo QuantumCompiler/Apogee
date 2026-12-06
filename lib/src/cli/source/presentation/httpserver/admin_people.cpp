@@ -8,6 +8,7 @@
 #include "contracts/layout.h"
 #include "logger/operational.h"
 #include "operations/read_views.h"
+#include "secrets/grants.h"
 #include "tasks/ledger.h"
 #include "tasks/recipe.h"
 
@@ -408,6 +409,9 @@ PeopleAct remove_person(secrets::PeopleRegistry& people, secrets::DeviceRegistry
         logger::log(logger::Level::Warn, "people",
                     "removed " + result.person.name + " but not all of their folder: " + left);
     }
+    // And their standing answers (63d), kept beside the registry (whose
+    // path, a sibling of the config, names the same folder).
+    secrets::remove_person_grants(people.path(), result.person.id);
     PeopleAct act;
     act.person = result.person;
     act.revoked = revoked;

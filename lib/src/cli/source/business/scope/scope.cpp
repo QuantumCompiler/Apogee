@@ -148,7 +148,8 @@ const std::vector<std::string>& never_a_members_families() {
 }
 
 const std::vector<std::string>& own_acts() {
-    static const std::vector<std::string> kOwn{"datasets consent"};
+    // 63d: a person's own standing answers, read and forgotten.
+    static const std::vector<std::string> kOwn{"datasets consent", "people grants"};
     return kOwn;
 }
 
@@ -760,6 +761,33 @@ agent::PermissionChecker scoped_permission(agent::PermissionChecker base, const 
     };
 }
 
+agent::PermissionChecker offered_permission(agent::PermissionChecker base, const AppScope& access) {
+    const bool outbound = has_tool_class(access, "outbound");
+    return [base = std::move(base), outbound](const agent::GateRequest& request) {
+        if (request.outbound && !outbound) {
+            return agent::Permission::Deny;
+        }
+        return base ? base(request) : agent::Permission::Ask;
+    };
+}
+
+agent::PermissionChecker with_grants(agent::PermissionChecker base,
+                                     std::shared_ptr<const secrets::GrantsStore> grants) {
+    if (grants == nullptr) {
+        return base;
+    }
+    return [base = std::move(base), grants = std::move(grants)](const agent::GateRequest& request) {
+        const agent::Permission level = base ? base(request) : agent::Permission::Ask;
+        if (level != agent::Permission::Ask) {
+            return level;
+        }
+        const secrets::PersonGrants held = grants->load();
+        const bool granted =
+            request.outbound ? held.has_host(request.target) : held.has_tool(request.tool);
+        return granted ? agent::Permission::Allow : agent::Permission::Ask;
+    };
+}
+
 std::string grant_line(std::string_view app, std::string_view item) {
     return harness::render(harness::SuggestedCommand{
         .verbs = {"apps", "scope"},
@@ -786,6 +814,16 @@ std::string command_refusal(const std::vector<std::string>& words, const AppScop
         return "a command is required";
     }
     const bool member = app.empty() && !person.empty();
+    // A member's own say over their own data (63g, 63d), never the owner's
+    // to grant or withhold -- first: `people grants` sits in a family that is
+    // otherwise never a member's.
+    if (member) {
+        for (const std::string& own : own_acts()) {
+            if (starts_with_words(named, words_of(own))) {
+                return {};
+            }
+        }
+    }
     if (member && contains(never_a_members_families(), named.front())) {
         return "'" + named.front() +
                "' decides who may do what on this server, or runs or spends on the server "
@@ -795,15 +833,6 @@ std::string command_refusal(const std::vector<std::string>& words, const AppScop
         return "'" + named.front() +
                "' decides who may do what on this server, or runs the server itself: it is never "
                "an app's, whatever its scope";
-    }
-    if (member) {
-        // A member's own say over their own data (63g): never the owner's
-        // to grant or withhold.
-        for (const std::string& own : own_acts()) {
-            if (starts_with_words(named, words_of(own))) {
-                return {};
-            }
-        }
     }
     for (const std::string& family : scope.commands) {
         if (starts_with_words(named, words_of(family))) {

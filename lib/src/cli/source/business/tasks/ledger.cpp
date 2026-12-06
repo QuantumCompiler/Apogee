@@ -204,13 +204,20 @@ std::string_view to_string(Request request) noexcept {
     return "none";
 }
 
-std::string write_request(const std::filesystem::path& root, std::string_view id, Request request) {
+std::string write_request(const std::filesystem::path& root, std::string_view id, Request request,
+                          const std::optional<Actor>& by) {
     if (!valid_task_id(id)) {
         return "not a task id: '" + std::string{id} + "'";
     }
+    std::string text = std::string{to_string(request)} + "\n";
+    if (by.has_value()) {
+        text +=
+            nlohmann::json{{"person", by->person}, {"name", by->name}, {"device", by->device}}.dump(
+                -1, ' ', false, nlohmann::json::error_handler_t::replace) +
+            "\n";
+    }
     try {
-        harness::write_file_atomically(task_dir(root, id) / kRequestFileName,
-                                       std::string{to_string(request)} + "\n",
+        harness::write_file_atomically(task_dir(root, id) / kRequestFileName, text,
                                        /*private_mode=*/true);
     } catch (const std::exception& e) {
         return e.what();
@@ -231,6 +238,25 @@ Request read_request(const std::filesystem::path& root, std::string_view id) {
         return Request::Halt;
     }
     return Request::None;
+}
+
+std::optional<Actor> read_stopper(const std::filesystem::path& root, std::string_view id) {
+    if (!valid_task_id(id)) {
+        return std::nullopt;
+    }
+    std::ifstream in{task_dir(root, id) / kRequestFileName};
+    std::string word;
+    std::string line;
+    if (!std::getline(in, word) || !std::getline(in, line)) {
+        return std::nullopt;
+    }
+    const nlohmann::json json = nlohmann::json::parse(line, nullptr, false);
+    if (json.is_discarded() || !json.is_object()) {
+        return std::nullopt;
+    }
+    return Actor{.person = json.value("person", std::string{}),
+                 .name = json.value("name", std::string{}),
+                 .device = json.value("device", std::string{})};
 }
 
 void clear_request(const std::filesystem::path& root, std::string_view id) {

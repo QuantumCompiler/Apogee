@@ -204,7 +204,9 @@ public:
     /// as `detail`; its `always` adds the host to `tools.allowed_hosts`.
     /// Asked about a call, it names the call: `tool_call_id` (56a), the id of
     /// the `tool_call` event it belongs to.
-    void emit_permission_question(const agent::GateRequest& request);
+    /// `personal` (63d): the `always` option remembers it for the person on
+    /// this server rather than in the config.
+    void emit_permission_question(const agent::GateRequest& request, bool personal = false);
 
     /// A line addressed to one connected device (60b): a `tool_request` or a
     /// `tool_cancel`, carrying its `device`.

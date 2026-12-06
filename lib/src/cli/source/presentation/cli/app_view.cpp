@@ -161,6 +161,12 @@ agent::ToolRegistry narrowed_for_app(agent::ToolRegistry registry) {
 
 agent::PermissionChecker scoped_for_app(agent::PermissionChecker checker) {
     if (const httpserver::ScopeGrant* grant = app_grant()) {
+        // A member's own device (63d): their access offers tools and never
+        // answers for them -- the card is theirs to answer. An app's scope
+        // stays a standing grant (59f): an app never answers a card.
+        if (!grant->is_app()) {
+            return scope::offered_permission(std::move(checker), grant->scope);
+        }
         return scope::scoped_permission(std::move(checker), grant->scope);
     }
     return checker;

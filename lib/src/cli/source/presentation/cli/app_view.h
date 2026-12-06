@@ -35,7 +35,8 @@ namespace apogee::commands {
 /// `registry` narrowed to the grant's classes, or itself when there is none.
 [[nodiscard]] agent::ToolRegistry narrowed_for_app(agent::ToolRegistry registry);
 
-/// `checker` as the grant's standing grant, or itself when there is none.
+/// `checker` as the grant's standing grant, or itself when there is none; a
+/// member's own device's (63d) offered only, its asks left to the person.
 [[nodiscard]] agent::PermissionChecker scoped_for_app(agent::PermissionChecker checker);
 
 /// Who a task started in this process is recorded as started by: `app:<name>`

@@ -146,6 +146,7 @@ public:
         }
         task_.status = std::string{task_.plan.empty() ? kPlanning : kRunning};
         task_.reason.clear();
+        task_.stopped_by.reset();
         record(request_.resume ? kResumedEvent : kStartedEvent);
         if (!save()) {
             return outcome();
@@ -416,14 +417,24 @@ private:
             return;
         }
         const Request request = watcher_->standing();
+        // Who sent it (63d): named in the reason, unless the owner at the
+        // server Mac, whose stop reads as it always did.
+        const std::optional<Actor> by = read_stopper(request_.root, task_.id);
+        const auto from = [&by](std::string_view verb) {
+            return by.has_value() && !at_the_server(*by)
+                       ? std::string{verb} + " by " + said(*by)
+                       : std::string{verb} + " by 'apogee task " +
+                             std::string{verb == "halted" ? "halt" : "cancel"} + "'";
+        };
         if (request == Request::Halt) {
             task_.status = std::string{kHalted};
-            task_.reason = "halted by 'apogee task halt' " + when;
+            task_.reason = from("halted") + " " + when;
+            task_.stopped_by = by;
         } else if (request == Request::Cancel) {
             task_.status = std::string{kCancelled};
-            task_.reason = (watcher_->cancel_requested() ? "cancelled by 'apogee task cancel'"
-                                                         : std::string{"interrupted"}) +
-                           " " + when;
+            const bool asked = watcher_->cancel_requested();
+            task_.reason = (asked ? from("cancelled") : std::string{"interrupted"}) + " " + when;
+            task_.stopped_by = asked ? by : std::nullopt;
         }
     }
 

@@ -77,6 +77,7 @@
 #include "scope/meter.h"
 #include "scope/scope.h"
 #include "secrets/devices.h"
+#include "secrets/grants.h"
 #include "secrets/people.h"
 #include "secrets/resolve.h"
 #include "secrets/store.h"
@@ -2016,4 +2017,72 @@ TEST_CASE("a key reaches no allowance, refusal, usage ledger or usage document (
     }
     std::ifstream people_file{people.path()};
     expect_clean("people.json", std::string{std::istreambuf_iterator<char>{people_file}, {}});
+}
+
+TEST_CASE("a member's website grant reaches no owner's listing, audit, event or log (63d)",
+          "[people][leak][63d]") {
+    constexpr std::string_view kSiteProbe = "sitepro-63d-9c2e.example.com";
+    apogee::testing::CliHome home{
+        "backends:\n  m:\n    type: mock\nmodels:\n  default: m\nmemory:\n  recall: false\n"};
+    std::filesystem::create_directories(home.home() / "logs");
+    apogee::events::Subscription subscription =
+        apogee::events::subscribe(apogee::events::default_bus());
+    apogee::logger::set_enabled(true);
+
+    struct Restore {
+        Restore() = default;
+
+        ~Restore() {
+            apogee::logger::set_enabled(false);
+        }
+
+        Restore(const Restore&) = delete;
+        Restore& operator=(const Restore&) = delete;
+        Restore(Restore&&) = delete;
+        Restore& operator=(Restore&&) = delete;
+    } restore;
+
+    std::string added;
+    REQUIRE(home.run({"people", "add", "Alice"}, &added) == 0);
+    const apogee::secrets::Person alice =
+        *apogee::secrets::PeopleRegistry{apogee::secrets::people_path(home.config_path())}.by_name(
+            "Alice");
+    const std::filesystem::path file = apogee::secrets::grants_path(home.config_path(), alice.id);
+    {
+        apogee::secrets::GrantsStore store{file};
+        (void)store.add_tool("write_file");
+        (void)store.add_host(kSiteProbe);
+    }
+    // Where it belongs -- else the sweep proves nothing.
+    {
+        std::ifstream in{file};
+        CHECK(std::string{std::istreambuf_iterator<char>{in}, {}}.find(kSiteProbe) !=
+              std::string::npos);
+    }
+    const auto clean = [&kSiteProbe](const std::string& surface, const std::string& text) {
+        INFO(surface << ":\n" << text);
+        CHECK(text.find(kSiteProbe) == std::string::npos);
+    };
+    for (const std::vector<std::string>& line :
+         {std::vector<std::string>{"people", "grants", "Alice"},
+          std::vector<std::string>{"people", "grants", "Alice", "--json"},
+          std::vector<std::string>{"people", "list", "--output-format", "json"},
+          std::vector<std::string>{"people", "grants", "Alice", "--forget", "write_file"},
+          std::vector<std::string>{"people", "grants", "Alice", "--forget-all"},
+          std::vector<std::string>{"audit", "list", "--output-format", "json"}}) {
+        std::string out;
+        std::string err;
+        const int code = home.run(line, &out, &err);
+        std::string said;
+        for (const std::string& word : line) {
+            said += word + " ";
+        }
+        INFO(said << out << err);
+        CHECK(code == 0);
+        clean(said + "(stdout)", out);
+        clean(said + "(stderr)", err);
+    }
+    CHECK_FALSE(std::filesystem::exists(file));
+    clean("event bus", drain(subscription));
+    clean("operational log", logs_under(home.home() / "logs"));
 }

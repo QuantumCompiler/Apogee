@@ -1682,7 +1682,11 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
         start.has_value()) {
         approvals->mode = *start;
     }
-    const agent::PermissionChecker permission = make_permission_checker(config, approvals);
+    // Whose consent this session's answers are (63d): a served child's
+    // person's -- their grants a layer of the checker, their `always` kept
+    // as theirs -- else the config's, as always.
+    const ConsentHome consent = process_consent_home(config_path);
+    const agent::PermissionChecker permission = make_permission_checker(config, approvals, consent);
     // The session's answers, given at launch (26o): exactly the `session`
     // answer, given before the prompt would ask.
     const std::vector<std::string> gated =
@@ -2226,9 +2230,9 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
                 harness, session, message.text, tools_on() ? offered : nullptr, selection.get(),
                 member_calls.get(), driver_ask,
                 ToolGate{permission,
-                         flags->tools ? make_driver_confirm_fn(machine_reporter, driver,
-                                                               config_path, approvals)
-                                      : agent::ConfirmFn{},
+                         flags->tools
+                             ? make_driver_confirm_fn(machine_reporter, driver, consent, approvals)
+                             : agent::ConfirmFn{},
                          approvals},
                 machine_reporter, machine_notice, rag_settings, review_note, &attached, &recall,
                 got->turn, /*summarize_reasoning=*/false, standing, schema.text);

@@ -8,8 +8,8 @@ The branch is `v0.2.4`; the last published release is [v0.2.3](https://github.co
 
 **Being built now:** nothing.
 
-**Still to build: 18 items.**
-- **The CLI:** 4. Track 60, one tool definition and device tools (60d–60e), and track 63, people and access (63d–63e).
+**Still to build: 17 items.**
+- **The CLI:** 3. Track 60, one tool definition and device tools (60d–60e), and track 63, people and access (63e).
 - **The Apple apps:** 8. Track 7, the Mac as a client (7a–7e), and track 10, the server window and its People place (10a–10c, macOS).
 - **The mod:** 5. Track 3, Apogee in the browser (3a–3e).
 - **The design:** 1. Track 2, the browser UI's screens (2a).
@@ -18,7 +18,7 @@ Outside the release, no maintenance item is waiting in any queue.
 
 **No decision of yours blocks an item.**
 
-**Can start today** (nothing gates them): CLI 63d and 63e; the Apple apps' 7a and 10a; the mod's 3a; and the design's 2a.
+**Can start today** (nothing gates them): CLI 63e; the Apple apps' 7a and 10a; the mod's 3a; and the design's 2a.
 
 ### The build order
 
@@ -26,7 +26,6 @@ Every item planned for this release, across every product, in the order the work
 
 | Step | Product | # | Item | Status | Waits on |
 |---|---|---|---|---|---|
-| 1 | CLI | 63d | [Consent goes to the session's person](cli/v0.2.4/consent-goes-to-its-person.md) | 🟢 | — |
 | 1 | CLI | 63e | [Tasks per person: a queue, not a refusal](cli/v0.2.4/task-slots-per-person.md) | 🟢 | — |
 | 1 | Apple apps | 7a | [The app's connection: local or your server](darwin/v0.2.4/app-connection-local-or-server.md) | 🟢 | — |
 | 1 | Apple apps | 10a | [Design the server window](darwin/macos/v0.2.4/design-the-server-window.md) | 🟢 | — |
@@ -49,7 +48,7 @@ Maintenance items are outside this order: they belong to no release (see [Any ti
 
 ### The CLI ([queue](cli/README.md#v024))
 
-**Track 60, one tool definition and device tools:** one description of every tool that every door speaks shipped as 60a (2026-12-05), a connected desktop's own files and shell as tools as 60b (2026-12-05), and an app's own tools on every door as 60c (2026-12-05); still to build, the guide and promise for building an app on Apogee (60d) made a standing rule (60e). **Track 62, the server console:** what a running server is doing shipped as 62a (2026-12-05), reloading it, with what it serves read against the file, as 62b (2026-12-05), how it connects kept in the config as 62c (2026-12-05), the server as a background service on the Mac as 62d (2026-12-05), connections and activity per credential as 62e (2026-12-05), the audit log of who changed, approved or used what as 62f (2026-12-05), administering kept local plus the devices you mark as 62g (2026-12-06), and what a local admin screen reads as 62h (2026-12-06), which completed the track. **Track 63, people and access:** an owner and members on one server shipped as 63a (2026-12-06), sessions, attachments, recall and task ledgers carrying their person as 63b (2026-12-06), notes, decisions and collections per person with shared libraries handed out as 63f (2026-12-06), every personal file written private with training reading only the owner's chats as 63g (2026-12-06), and what each person may use -- a cloud grant with a limit, one meter at the Harness, and usage per person -- as [63c](../assistant/cli/MILESTONES.md#2026-12-06--allowances-keys-and-usage-backlog-item-63c-what-each-person-may-use-whose-key-pays-and-what-they-used) (2026-12-06); still to build, consent going to the session's person (63d) and task slots per person (63e); 63f and 63g came from 63b's split on 2026-12-05.
+**Track 60, one tool definition and device tools:** one description of every tool that every door speaks shipped as 60a (2026-12-05), a connected desktop's own files and shell as tools as 60b (2026-12-05), and an app's own tools on every door as 60c (2026-12-05); still to build, the guide and promise for building an app on Apogee (60d) made a standing rule (60e). **Track 62, the server console:** what a running server is doing shipped as 62a (2026-12-05), reloading it, with what it serves read against the file, as 62b (2026-12-05), how it connects kept in the config as 62c (2026-12-05), the server as a background service on the Mac as 62d (2026-12-05), connections and activity per credential as 62e (2026-12-05), the audit log of who changed, approved or used what as 62f (2026-12-05), administering kept local plus the devices you mark as 62g (2026-12-06), and what a local admin screen reads as 62h (2026-12-06), which completed the track. **Track 63, people and access:** an owner and members on one server shipped as 63a (2026-12-06), sessions, attachments, recall and task ledgers carrying their person as 63b (2026-12-06), notes, decisions and collections per person with shared libraries handed out as 63f (2026-12-06), every personal file written private with training reading only the owner's chats as 63g (2026-12-06), and what each person may use -- a cloud grant with a limit, one meter at the Harness, and usage per person -- as 63c (2026-12-06), and consent going to the session's person -- questions and task controls to their person, an `always` kept in their own grants -- as [63d](../assistant/cli/MILESTONES.md#2026-12-06--consent-goes-to-its-person-backlog-item-63d-a-question-its-answer-and-a-tasks-controls-are-one-persons) (2026-12-06); still to build, task slots per person (63e); 63f and 63g came from 63b's split on 2026-12-05.
 
 ### The Apple apps ([queue](darwin/README.md#v024))
 

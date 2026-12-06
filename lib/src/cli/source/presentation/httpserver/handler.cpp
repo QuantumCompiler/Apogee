@@ -33,6 +33,7 @@
 #include "operations/backend_names.h"
 #include "operations/run_settings.h"
 #include "scope/scope.h"
+#include "secrets/grants.h"
 #include "secrets/people.h"
 #include "tools/todo.h"
 #include "tools/toolsets.h"
@@ -464,6 +465,10 @@ std::string Handler::resolve_served(std::string_view model) const {
 std::string Handler::resolve_for(std::string_view model, const Caller& caller) const {
     const std::shared_ptr<const ServedSnapshot> held = holder_->current();
     return resolve_for(*held, model, caller);
+}
+
+void Handler::set_grants_config(std::filesystem::path config_path) {
+    grants_config_ = std::move(config_path);
 }
 
 void Handler::set_meters(std::shared_ptr<const scope::MeterShared> meters) {
@@ -1198,9 +1203,29 @@ Handler::TurnOutcome Handler::run_turn(TurnPlan& plan, agentloop::Reporter& repo
         }
         // Each decision on a served request is audited (62f): the tool, the
         // decision and its authority, never the target.
-        agent::PermissionChecker gate = audited_permission(live_permission(snap), plan.audit);
-        loop_options.permission =
-            scope != nullptr ? scope::scoped_permission(std::move(gate), *scope) : std::move(gate);
+        // A device's person's own `always` answers (63d) answer its asks: a
+        // member's, or the owner's own from their devices. An app never
+        // answers a card, so it has none.
+        agent::PermissionChecker answers = live_permission(snap);
+        const bool device = plan.caller.has_value() && !plan.caller->is_app();
+        if (device && !grants_config_.empty()) {
+            const std::string person = plan.caller->person.empty()
+                                           ? std::string{secrets::kOwnerWord}
+                                           : plan.caller->person;
+            // The person is the gate's own (`owner`, or a `p_` id it
+            // resolved), never a caller's word.
+            answers = scope::with_grants(std::move(answers),
+                                         std::make_shared<const secrets::GrantsStore>(
+                                             secrets::grants_path(grants_config_, person)));
+        }
+        agent::PermissionChecker gate = audited_permission(std::move(answers), plan.audit);
+        // A member's access offers tools and never answers for them (63d);
+        // an app's scope stays a standing grant (59f).
+        if (scope != nullptr) {
+            gate = device ? scope::offered_permission(std::move(gate), *scope)
+                          : scope::scoped_permission(std::move(gate), *scope);
+        }
+        loop_options.permission = std::move(gate);
         // No AskFn, ever: nobody is attached to a served request, so the
         // loop's rule leaves ask_user out of the request entirely. And no
         // confirm function, so a destructive tool that asks resolves to deny.

@@ -57,6 +57,7 @@
 #include "platform/child_process.h"
 #include "scope/scope.h"
 #include "secrets/devices.h"
+#include "secrets/grants.h"
 #include "secrets/people.h"
 #include "symphony/definition.h"
 #include "tasks/ledger.h"
@@ -1235,6 +1236,32 @@ NameList list_names(std::string_view kind, const CompletionContext& context) {
         list.names = session_tool_names(context, config);
     } else if (kind == kToolOrWebsiteValue) {
         list.names = tool_or_website_names(context, config);
+    } else if (kind == kGrantValue) {
+        // `people grants [NAME] --forget` (63d): the named member's tools --
+        // never a website, which only its person forgets by name -- or, no
+        // member named, the owner's own, websites too.
+        std::string whose{secrets::kOwnerWord};
+        bool own = true;
+        if (!context.positionals.empty() && !secrets::is_owner_word(context.positionals.front())) {
+            const secrets::PeopleRegistry people{secrets::people_path(context.config_path)};
+            const std::optional<secrets::Person> person =
+                people.by_name(context.positionals.front());
+            whose = person.has_value() ? person->id : std::string{};
+            own = false;
+        }
+        if (!context.config_path.empty() && !whose.empty()) {
+            const secrets::GrantsStore store{secrets::grants_path(context.config_path, whose)};
+            const secrets::PersonGrants grants = store.load();
+            for (const secrets::Grant& grant : grants.tools) {
+                list.names.push_back(grant.name);
+            }
+            if (own) {
+                for (const secrets::Grant& grant : grants.hosts) {
+                    list.names.push_back(grant.name);
+                }
+            }
+        }
+        list.none = "no standing answers to forget";
     } else if (kind == kTaskGrantToolValue) {
         list = task_grant_names(context, config);
     } else if (kind == kAllowedHostValue) {

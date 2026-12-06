@@ -85,9 +85,16 @@ enum class Request : std::uint8_t { None, Halt, Cancel };
 /// and is cleared there; one written after it -- while the run is still
 /// starting, its providers built and its MCP servers connecting -- is for
 /// this process, and the runner reads it before any model call.
+///
+/// `by` (63d), when given, is who sent it: a second line, one JSON object,
+/// that a reader before 63d never reads (it takes the first word).
 [[nodiscard]] std::string write_request(const std::filesystem::path& root, std::string_view id,
-                                        Request request);
+                                        Request request,
+                                        const std::optional<Actor>& by = std::nullopt);
 [[nodiscard]] Request read_request(const std::filesystem::path& root, std::string_view id);
+/// Who sent the standing request (63d), when it names them.
+[[nodiscard]] std::optional<Actor> read_stopper(const std::filesystem::path& root,
+                                                std::string_view id);
 void clear_request(const std::filesystem::path& root, std::string_view id);
 
 /// Whether task `id`'s ledger is on disk: false while a new run is still

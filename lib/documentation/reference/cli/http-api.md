@@ -408,7 +408,10 @@ or answering a question nobody is attached for:
 
 `state` is `running`, `waiting` (a question outstanding) or `idle`;
 `devices` names the attached devices; `private: true` marks a private chat;
-`question` is there while one waits. On the harness plane only: **a waiting
+`question` is there while one waits. *Since 63d:* the question is listed to
+the session's person alone; the owner's devices also list a member's live
+sessions as `id`, `command`, `state`, `person` and `private`, with no
+`question` ([Consent is the person's](#consent-is-the-persons)). On the harness plane only: **a waiting
 question, which can hold a path, a command or a diff, is never listed on the
 open `GET /v1/sessions`**.
 
@@ -1033,6 +1036,55 @@ the same document for the same words as query parameters (`?person=&period=
 `?person=` naming anyone else), `apogee usage` in a member's child prints
 theirs, and `usage --person` through 59d's door is administering (62g), so a
 member's device is refused it.
+
+### Consent is the person's
+
+*(63d, 2026-12-06.)* A permission question, its answer and a task's controls
+belong to one person.
+
+- **Questions go to their person.** A served session's `question` reaches
+  only the devices of the person whose device started it, and an `answer`
+  from any other person's device is refused (`net_refused`, `not your
+  session`) and never written to the child; `net_answered` names the
+  answering `person`. The owner sees a member's session waiting, never its
+  question, and may end it ([machine-mode.md](machine-mode.md#whose-question-it-is-and-where-always-lands)).
+- **`always` is kept per person.** Any `always` given over the network -- the
+  owner's from a device too -- is kept in that person's **grants**,
+  `people/<person id>/grants.json` in that person's own folder (the owner's,
+  who has none, `<config dir>/grants/owner.json`; `0600` in a `0700` folder, under a
+  lock beside it, read again whenever it changes), never in the shared
+  config: writing the config is administering, which is the server Mac's
+  (62g). The owner's `always` at the server Mac's terminal or over its pipes
+  writes the config exactly as before. A grant holds a tool's name or a
+  website's canonical host and when it was given, never a target. A person
+  whose access keeps nothing holds `always` as `session`. A file that cannot
+  be read holds nothing, warns, and is never overwritten; `people remove`
+  deletes it.
+- **Where a grant sits.** After every no -- the config's `deny`, a session's
+  `/deny`, plan mode -- and after the config's own `allow`; before the
+  session's answers. A grant never offers a tool the person's access does
+  not: a member's access **offers** a tool and never consents for it, so a
+  member's served call is asked (or, with nobody to ask, denied) unless their
+  own grant answers it. An app's scope stays a standing grant (59f). On the
+  OpenAI-compatible door a device's own grants answer its asks; with no grant,
+  `ask` is still deny.
+- **`apogee people grants [NAME] [--forget TOOL|HOST]… [--forget-all]
+  [--json]`.** At the server's prompt the owner reads a member's grants as tool
+  names and a **count** of websites -- a website's name reads as contents --
+  and may forget a tool, or all of them (`--forget-all`); with no name, their
+  own. Through 59d's door a device reads and forgets its own person's in full,
+  websites by name, and naming anyone else is refused. Each forgetting is an
+  audit entry (`people grants forget`, `people grants forget-all`): whose, the
+  tool or only that it was a website, never which. It has no admin twin (a
+  carve-out in the parity table): the admin token never reads a person's
+  websites.
+- **The audit.** Each answer a served child takes is an entry (`permission
+  answer`): the person, the device, the tool and the answer word (`yes`,
+  `no`, `session`, `always`) -- never the target or a host.
+- **Tasks.** Halt and cancel are taken from the task's person or the owner,
+  resume from its person alone; anyone else is told `no task '<id>' of
+  yours`, the same for an id that does not exist. The ledger keeps who stopped
+  it (`stopped_by`) and an attended served answer's `answered_by`.
 
 ## Errors
 

@@ -172,6 +172,12 @@ constexpr std::array kRows{
     RemoteRow{"people rename", Administer, kAdminister},
     RemoteRow{"people remove", Administer, kAdminister},
     RemoteRow{"people access", Administer, kAdminister},
+    // A person's own standing answers (63d): a device reads and forgets its
+    // own person's, in their own process, as `datasets consent` -- a
+    // member's are the owner's at the server's prompt.
+    RemoteRow{"people grants", Command,
+              "a person's own standing answers (63d): each device reads and forgets its own "
+              "person's alone -- a member's are read and cleared at the server's own prompt"},
     // --- their own doors -----------------------------------------------------
     RemoteRow{"chat", Session, kSession},
     RemoteRow{"execute", Session, kSession},

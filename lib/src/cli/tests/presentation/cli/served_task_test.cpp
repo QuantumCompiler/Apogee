@@ -7,6 +7,7 @@
 #include <memory>
 #include <optional>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -16,6 +17,7 @@
 #include "cli/suite_residency.h"
 #include "cli/task_cmd.h"
 #include "contracts/config.h"
+#include "contracts/layout.h"
 #include "harness/harness.h"
 #include "httpserver/scope_file.h"
 #include "httpserver/served_tasks.h"
@@ -445,4 +447,150 @@ TEST_CASE("a task is its app's by id, and a renamed app still reaches what it st
                             &out, &err) == 0);
     CHECK(out.find(by_id.task_id) == std::string::npos);
     CHECK(out.find(by_name.task_id) == std::string::npos);
+}
+
+// ---------------------------------------------------------------------------
+// A task's controls are its person's (63d): halt and cancel by them or the
+// owner, resume by them alone, anyone else refused as for an id that is not
+// there; who stopped it kept in its ledger and said in its reason.
+// ---------------------------------------------------------------------------
+
+namespace {
+
+constexpr std::string_view kAlice = "p_a11ce63d";
+
+/// Alice's task, its run gone: a ledger in her folder, still `running`.
+t::Task alices_task(const std::string& id) {
+    REQUIRE(apogee::harness::seed_person(kAlice).ok());
+    t::Task task;
+    task.id = id;
+    task.goal = "ALICE-GOAL-63D";
+    task.status = std::string{t::kRunning};
+    task.policy.started_by = std::string{kAlice};
+    task.created_at = task.updated_at = "2026-12-06T10:00:00Z";
+    REQUIRE(t::save_task(apogee::harness::tasks_dir_of(kAlice), task).empty());
+    return task;
+}
+
+t::Task load_from(const fs::path& root, const std::string& id) {
+    std::string error;
+    std::optional<t::Task> loaded = t::load_task(root, id, error);
+    REQUIRE(loaded.has_value());
+    return *loaded;
+}
+
+std::string refusal(const std::string& id, t::Request request, const cmd::TaskController& by) {
+    try {
+        (void)cmd::request_task_stop(id, request, by);
+    } catch (const std::runtime_error& e) {
+        return e.what();
+    }
+    return {};
+}
+
+const cmd::TaskController kAliceOnPhone{
+    .person = std::string{kAlice}, .name = "Alice", .device = "Alice's iPhone"};
+const cmd::TaskController kBobOnPhone{.person = "p_b0b63d", .name = "Bob", .device = "Bob's phone"};
+const cmd::TaskController kOwnerOnPhone{.person = {}, .name = "Owner", .device = "Owner's phone"};
+
+}  // namespace
+
+TEST_CASE("a member's task is halted or cancelled by them or the owner, and by no one else",
+          "[commands][task][served][63d]") {
+    const Server server{kSlow};
+    const t::Task hers = alices_task("task-20261206-100000");
+    const fs::path root = apogee::harness::tasks_dir_of(kAlice);
+
+    // Another member: the same words for her real task and a made-up id.
+    CHECK(refusal(hers.id, t::Request::Halt, kBobOnPhone) == "no task '" + hers.id + "' of yours");
+    CHECK(refusal("task-20261206-100001", t::Request::Halt, kBobOnPhone) ==
+          "no task 'task-20261206-100001' of yours");
+    CHECK(refusal(hers.id, t::Request::Cancel, kBobOnPhone) ==
+          "no task '" + hers.id + "' of yours");
+    CHECK(load_from(root, hers.id).status == t::kRunning);
+
+    // The owner halts it, from their phone: named in the ledger and reason.
+    CHECK(cmd::request_task_stop(hers.id, t::Request::Halt, kOwnerOnPhone) ==
+          "task " + hers.id + " halted");
+    const t::Task halted = load_from(root, hers.id);
+    CHECK(halted.status == t::kHalted);
+    REQUIRE(halted.stopped_by.has_value());
+    CHECK(halted.stopped_by->person.empty());
+    CHECK(halted.stopped_by->device == "Owner's phone");
+    CHECK(halted.reason == "halted by Owner on Owner's phone while no process ran it");
+
+    // She cancels it herself.
+    CHECK(cmd::request_task_stop(hers.id, t::Request::Cancel, kAliceOnPhone) ==
+          "task " + hers.id + " cancelled");
+    const t::Task cancelled = load_from(root, hers.id);
+    CHECK(cancelled.status == t::kCancelled);
+    REQUIRE(cancelled.stopped_by.has_value());
+    CHECK(cancelled.stopped_by->person == kAlice);
+    CHECK(cancelled.reason == "cancelled by Alice on Alice's iPhone while no process ran it");
+}
+
+TEST_CASE("a halt at the server Mac is the owner's, said as before",
+          "[commands][task][served][63d]") {
+    Server server{kSlow};
+    t::Task mine;
+    mine.id = "task-20261206-110000";
+    mine.goal = "mine";
+    mine.status = std::string{t::kRunning};
+    mine.created_at = mine.updated_at = "2026-12-06T11:00:00Z";
+    REQUIRE(t::save_task(server.root(), mine).empty());
+    const cmd::TaskController here = cmd::process_task_controller();
+    CHECK(here.person.empty());
+    CHECK(here.device == "this Mac");
+    CHECK(cmd::request_task_stop(mine.id, t::Request::Halt) == "task " + mine.id + " halted");
+    const t::Task halted = server.task(mine.id);
+    CHECK(halted.reason == "halted by 'apogee task halt' while no process ran it");
+    REQUIRE(halted.stopped_by.has_value());
+    CHECK(halted.stopped_by->device == "this Mac");
+}
+
+TEST_CASE("a running task halted from a device names who halted it",
+          "[commands][task][served][63d]") {
+    std::string turns;
+    for (int i = 0; i < 4; ++i) {
+        turns += std::string{i == 0 ? "" : ","} +
+                 R"({"text": "It is 42.\nTASK STATUS: DONE", "delay_ms": 400})";
+    }
+    Server server{turns};
+    const ServedTaskStart started =
+        server.start({"task", "run", "Find the answer", "--require", "42"}, server.folder());
+    REQUIRE_FALSE(started.task_id.empty());
+    CHECK(cmd::request_task_stop(started.task_id, t::Request::Halt, kOwnerOnPhone)
+              .starts_with("asked task"));
+    server.wait_idle();
+    const t::Task halted = server.task(started.task_id);
+    CHECK(halted.status == t::kHalted);
+    CHECK(halted.reason.starts_with("halted by Owner on Owner's phone "));
+    REQUIRE(halted.stopped_by.has_value());
+    CHECK(halted.stopped_by->name == "Owner");
+}
+
+TEST_CASE("only a task's person resumes it; another member is refused as for no task",
+          "[commands][task][served][63d]") {
+    Server server{kSlow};
+    const t::Task hers = alices_task("task-20261206-120000");
+    apogee::httpserver::ScopeGrant bob{.device = "Bob's phone",
+                                       .kind = "device",
+                                       .person = "p_b0b63d",
+                                       .held = true,
+                                       .person_name = "Bob"};
+    std::string error;
+    const std::unique_ptr<apogee::httpserver::ScopeFile> file =
+        apogee::httpserver::ScopeFile::write(bob, server.home.home(), error);
+    REQUIRE(file != nullptr);
+    for (const std::string& id : {hers.id, std::string{"task-20261206-120001"}}) {
+        std::string out;
+        std::string err;
+        CHECK(server.home.run({"--scope-file", file->path().string(), "task", "resume", id}, &out,
+                              &err) != 0);
+        CHECK(err.find("no task '" + id + "' of yours") != std::string::npos);
+    }
+    // The owner may halt it, but never resume it: that runs on her grants.
+    const ServedTaskStart owner = server.start({"task", "resume", hers.id});
+    CHECK(owner.task_id.empty());
+    CHECK(owner.stderr_tail.find("no task '" + hers.id + "'") != std::string::npos);
 }

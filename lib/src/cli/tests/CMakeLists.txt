@@ -156,6 +156,7 @@ add_library(apogee_tests_data OBJECT
     data/secrets/store_test.cpp
     data/secrets/devices_test.cpp
     data/secrets/people_test.cpp
+    data/secrets/grants_test.cpp
     data/tls/identity_test.cpp
     data/runtime/serve_record_test.cpp
     data/audit/audit_test.cpp
@@ -1609,6 +1610,19 @@ if(UNIX)
                 ${CMAKE_CURRENT_BINARY_DIR}/machine-network-home
         )
         set_tests_properties(cli.machine_network PROPERTIES TIMEOUT 180)
+
+        # Consent goes to the session's person (63d) on the real binary: a
+        # member's card offers always for her, her always lands in her own
+        # grants (0600) and never the shared config, her next call is
+        # answered by it, the owner's listing names no target, and the owner
+        # reads and clears her grants at the prompt, each audited.
+        add_test(NAME cli.consent_per_person
+            COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/py/consent_per_person_check.py"
+                $<TARGET_FILE:apogee>
+                ${CMAKE_CURRENT_BINARY_DIR}/consent-per-person-home
+        )
+        set_tests_properties(cli.consent_per_person PROPERTIES TIMEOUT 120)
 
         # Device tools (60b) on the real binary: two homes, serve --port 0, a
         # paired device whose bridge carries `__device-tools --grant` over a

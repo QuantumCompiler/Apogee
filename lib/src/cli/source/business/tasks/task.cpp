@@ -126,6 +126,30 @@ constexpr std::array<std::pair<SelfReport, std::string_view>, 3> kReports{{
     return nullptr;
 }
 
+[[nodiscard]] nlohmann::json actor_to_json(const Actor& actor) {
+    return nlohmann::json{{"person", actor.person}, {"name", actor.name}, {"device", actor.device}};
+}
+
+/// An actor, or none when `json` holds no `key` object.
+[[nodiscard]] std::optional<Actor> actor_from_json(const nlohmann::json& json,
+                                                   std::string_view key) {
+    const auto found = json.find(key);
+    if (found == json.end() || !found->is_object()) {
+        return std::nullopt;
+    }
+    return Actor{.person = found->value("person", std::string{}),
+                 .name = found->value("name", std::string{}),
+                 .device = found->value("device", std::string{})};
+}
+
+/// `row` with `answered_by` when there is one: absent, the key is not
+/// written, so a ledger without it reads byte for byte as before.
+void put_answerer(nlohmann::json& row, const std::optional<Actor>& actor) {
+    if (actor.has_value()) {
+        row["answered_by"] = actor_to_json(*actor);
+    }
+}
+
 [[nodiscard]] nlohmann::json round_to_json(const Round& round) {
     nlohmann::json checks = nlohmann::json::array();
     for (const CheckResult& result : round.checks) {
@@ -141,16 +165,21 @@ constexpr std::array<std::pair<SelfReport, std::string_view>, 3> kReports{{
         if (!denial.by.empty()) {
             row["by"] = denial.by;
         }
+        put_answerer(row, denial.answered_by);
         denied.push_back(std::move(row));
     }
     nlohmann::json allowed = nlohmann::json::array();
     for (const Permit& permit : round.allowed) {
-        allowed.push_back({{"tool", permit.tool}, {"target", permit.target}, {"by", permit.by}});
+        nlohmann::json row{{"tool", permit.tool}, {"target", permit.target}, {"by", permit.by}};
+        put_answerer(row, permit.answered_by);
+        allowed.push_back(std::move(row));
     }
     nlohmann::json answered = nlohmann::json::array();
     for (const Answered& question : round.answered) {
-        answered.push_back(
-            {{"question", question.question}, {"answer", question.answer}, {"by", question.by}});
+        nlohmann::json row{
+            {"question", question.question}, {"answer", question.answer}, {"by", question.by}};
+        put_answerer(row, question.answered_by);
+        answered.push_back(std::move(row));
     }
     nlohmann::json out{{"index", round.index},
                        {"kind", round.kind},
@@ -200,22 +229,39 @@ constexpr std::array<std::pair<SelfReport, std::string_view>, 3> kReports{{
     for (const nlohmann::json& denial : json.value("denied", nlohmann::json::array())) {
         round.denied.push_back(Denial{.tool = denial.value("tool", std::string{}),
                                       .target = denial.value("target", std::string{}),
-                                      .by = denial.value("by", std::string{})});
+                                      .by = denial.value("by", std::string{}),
+                                      .answered_by = actor_from_json(denial, "answered_by")});
     }
     for (const nlohmann::json& permit : json.value("allowed", nlohmann::json::array())) {
         round.allowed.push_back(Permit{.tool = permit.value("tool", std::string{}),
                                        .target = permit.value("target", std::string{}),
-                                       .by = permit.value("by", std::string{})});
+                                       .by = permit.value("by", std::string{}),
+                                       .answered_by = actor_from_json(permit, "answered_by")});
     }
     for (const nlohmann::json& question : json.value("answered", nlohmann::json::array())) {
         round.answered.push_back(Answered{.question = question.value("question", std::string{}),
                                           .answer = question.value("answer", std::string{}),
-                                          .by = question.value("by", std::string{})});
+                                          .by = question.value("by", std::string{}),
+                                          .answered_by = actor_from_json(question, "answered_by")});
     }
     return round;
 }
 
 }  // namespace
+
+std::string said(const Actor& actor) {
+    std::string who = actor.name.empty()
+                          ? (actor.person.empty() ? std::string{"the owner"} : actor.person)
+                          : actor.name;
+    if (!actor.device.empty()) {
+        who += " on " + actor.device;
+    }
+    return who;
+}
+
+bool at_the_server(const Actor& actor) noexcept {
+    return actor.person.empty() && actor.device == kThisMac;
+}
 
 std::string_view to_string(CheckKind kind) noexcept {
     for (const auto& [candidate, name] : kCheckKinds) {
@@ -521,6 +567,7 @@ void conclude_round(Task& task, std::string_view answer) {
     }
     task.status = std::string{kRunning};
     task.reason.clear();
+    task.stopped_by.reset();
 }
 
 nlohmann::json transition_to_json(const Transition& transition) {
@@ -568,6 +615,9 @@ nlohmann::json task_to_json(const Task& task) {
     if (!task.recipe.empty()) {
         out["recipe"] = task.recipe;
     }
+    if (task.stopped_by.has_value()) {
+        out["stopped_by"] = actor_to_json(*task.stopped_by);
+    }
     return out;
 }
 
@@ -590,6 +640,7 @@ Task task_from_json(const nlohmann::json& json) {
     task.policy = policy_from_json(json.value("policy", nlohmann::json{}));
     task.status = json.value("status", std::string{kPlanning});
     task.reason = json.value("reason", std::string{});
+    task.stopped_by = actor_from_json(json, "stopped_by");
     task.plan = json.value("plan", std::string{});
     task.no_progress = json.value("no_progress", 0);
     task.created_at = json.value("created_at", std::string{});

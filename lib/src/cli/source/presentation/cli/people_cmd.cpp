@@ -8,16 +8,19 @@
 #include <sstream>
 #include <stdexcept>
 
+#include "audit/audit.h"
 #include "cli/app_view.h"
 #include "cli/apps_cmd.h"
 #include "cli/helpers.h"
 #include "cli/notes.h"
 #include "cli/uninstall.h"
+#include "contracts/host.h"
 #include "contracts/paths.h"
 #include "contracts/suggested_command.h"
 #include "httpserver/admin_people.h"
 #include "machine/json_reporter.h"
 #include "operations/read_views.h"
+#include "secrets/grants.h"
 
 namespace apogee::commands {
 namespace {
@@ -81,6 +84,134 @@ void check(const httpserver::PeopleAct& act) {
 
 std::string list_line() {
     return harness::render(harness::SuggestedCommand{.verbs = {"people", "list"}});
+}
+
+/// Whose grants `people grants` reads (63d).
+struct GrantsOf {
+    /// A member's id, or `owner`.
+    std::string id;
+    /// As said: the member's name, or `Owner`.
+    std::string name;
+    /// The caller's own: shown and forgotten in full, websites by name.
+    bool own = false;
+};
+
+/// Who `people grants [NAME]` is for: a device's process (59d's door) its
+/// own person's alone; the owner at the server's prompt their own, or any
+/// member's.
+GrantsOf grants_of(const std::filesystem::path& config_path, std::string_view name) {
+    const httpserver::ScopeGrant* caller = scope_caller();
+    if (caller != nullptr && caller->is_app()) {
+        fail("an app never reads or forgets a person's standing answers");
+    }
+    const std::string self = harness::process_person();
+    const secrets::PeopleRegistry people{secrets::people_path(config_path)};
+    if (!self.empty()) {
+        // A member: their own, by no name or by their own.
+        const std::optional<secrets::Person> named =
+            name.empty() ? people.by_id(self) : people.by_name(name);
+        if (!named.has_value() || named->id != self) {
+            fail(
+                "you see and forget only your own standing answers -- 'people grants' with no "
+                "name shows yours");
+        }
+        return GrantsOf{.id = self, .name = named->name, .own = true};
+    }
+    if (name.empty() || secrets::is_owner_word(name)) {
+        return GrantsOf{.id = std::string{secrets::kOwnerWord},
+                        .name = std::string{secrets::kOwnerShown},
+                        .own = true};
+    }
+    // A member's are the owner's to read at the server's own prompt: a
+    // device -- the owner's own included -- reaches its own person's alone.
+    if (caller != nullptr) {
+        fail(
+            "a member's standing answers are read and cleared at the server's own prompt -- "
+            "through a device, 'people grants' with no name shows its own person's");
+    }
+    const std::optional<secrets::Person> named = people.by_name(name);
+    if (!named.has_value()) {
+        fail((people.ok() ? "no person named '" + secrets::clean_person_name(name) + "'"
+                          : people.warning()) +
+             " -- '" + list_line() + "' shows them");
+    }
+    return GrantsOf{.id = named->id, .name = named->name, .own = false};
+}
+
+/// The grants as `--json` prints them: a member's to the owner as tool names
+/// and a count of websites -- a website's name reads as contents -- and a
+/// person's own in full.
+nlohmann::json grants_document(const GrantsOf& whose, const secrets::GrantsStore& store) {
+    const secrets::PersonGrants grants = store.load();
+    const auto rows = [](const std::vector<secrets::Grant>& list) {
+        nlohmann::json out = nlohmann::json::array();
+        for (const secrets::Grant& grant : list) {
+            out.push_back({{"name", grant.name}, {"granted_at", grant.granted_at}});
+        }
+        return out;
+    };
+    nlohmann::json body{{"object", "person.grants"},
+                        {"person", whose.name},
+                        {"own", whose.own},
+                        {"tools", rows(grants.tools)},
+                        {"websites", grants.hosts.size()}};
+    if (whose.own) {
+        body["hosts"] = rows(grants.hosts);
+    }
+    if (!store.ok()) {
+        body["warning"] = store.warning();
+    }
+    return body;
+}
+
+std::string grants_text(const GrantsOf& whose, const nlohmann::json& body) {
+    const std::string who = whose.own && whose.id != secrets::kOwnerWord ? "you" : whose.name;
+    std::ostringstream out;
+    if (body.contains("warning")) {
+        out << body["warning"].get<std::string>() << "\n";
+    }
+    const std::size_t websites = body.value("websites", std::size_t{0});
+    if (body["tools"].empty() && websites == 0) {
+        out << who << (who == "you" ? " have" : " has")
+            << " no standing answers on this server -- an 'always' given over the network is "
+               "kept here, for its person alone\n";
+        return out.str();
+    }
+    out << who << " answered always, on this server, for:\n";
+    for (const nlohmann::json& tool : body["tools"]) {
+        out << "  " << tool.value("name", std::string{}) << "  (since "
+            << tool.value("granted_at", std::string{}) << ")\n";
+    }
+    if (body.contains("hosts")) {
+        for (const nlohmann::json& host : body["hosts"]) {
+            out << "  website " << host.value("name", std::string{}) << "  (since "
+                << host.value("granted_at", std::string{}) << ")\n";
+        }
+    } else if (websites > 0) {
+        out << "  " << websites << (websites == 1 ? " website" : " websites")
+            << " -- their names are theirs; --forget-all clears them\n";
+    }
+    return out.str();
+}
+
+/// One audit entry for a forgetting (63d): whose, the tool -- or that it was
+/// a website, never which -- and the word; never a target.
+void audit_forget(const GrantsOf& whose, std::string_view action, std::string_view tool,
+                  bool website, std::size_t count) {
+    audit::AuditEntry entry;
+    entry.action = std::string{action};
+    if (!tool.empty()) {
+        entry.target = {std::string{tool}};
+    }
+    entry.detail["answer"] = "forget";
+    entry.detail["of"] = whose.id;
+    if (website) {
+        entry.detail["website"] = "true";
+    }
+    if (count > 0) {
+        entry.detail["count"] = std::to_string(count);
+    }
+    audit::record_in_scope(std::move(entry));
 }
 
 }  // namespace
@@ -403,6 +534,83 @@ void PeopleCommand::bind(CLI::App& root, const RootContext& context) {
                       << " -- their tokens open nothing from their next request";
         }
         std::cout << "\n";
+    });
+
+    // --- grants (63d) -------------------------------------------------------
+    struct GrantsFlags {
+        std::string name;
+        std::vector<std::string> forget;
+        bool forget_all = false;
+        bool json = false;
+    };
+
+    auto grants_flags = std::make_shared<GrantsFlags>();
+    auto grants_format = std::make_shared<ReadFormat>(ReadFormat::Text);
+    CLI::App* grants = cmd->add_subcommand(
+        "grants",
+        "Show a person's standing answers -- the tools and websites they answered 'always' for "
+        "over the network -- or forget them, so they are asked again");
+    grants
+        ->add_option("name", grants_flags->name,
+                     "Whose: a member, as list shows them (the owner's: their tools and a count "
+                     "of websites); none, your own")
+        ->type_name(kPersonValue);
+    grants
+        ->add_option("--forget", grants_flags->forget,
+                     "Forget one standing answer, a tool or (your own) a website; repeatable")
+        ->type_name(kGrantValue);
+    grants->add_flag("--forget-all", grants_flags->forget_all,
+                     "Forget every standing answer of theirs: each is asked again");
+    grants->add_flag("--json", grants_flags->json,
+                     "Print the grants as JSON (as --output-format json)");
+    add_read_format(grants, grants_format);
+    grants->callback([&context, grants_flags, grants_format]() {
+        const std::filesystem::path config_path = config_path_for(context);
+        const GrantsOf whose = grants_of(config_path, grants_flags->name);
+        secrets::GrantsStore store{secrets::grants_path(config_path, whose.id)};
+        const bool json = grants_flags->json || *grants_format == ReadFormat::Json;
+        std::vector<std::string> said;
+        try {
+            for (const std::string& name : grants_flags->forget) {
+                const bool website =
+                    !store.load().has_tool(name) && harness::canonical_host(name).has_value();
+                if (website && !whose.own) {
+                    fail("a website of theirs is forgotten by name only by them -- '" +
+                         harness::render(harness::SuggestedCommand{
+                             .verbs = {"people", "grants"},
+                             .parts = {harness::operand(whose.name),
+                                       harness::option("--forget-all")}}) +
+                         "' clears every one");
+                }
+                if (store.forget(name) == secrets::ForgetOutcome::NotFound) {
+                    fail("no standing answer named '" + name + "' for " + whose.name);
+                }
+                audit_forget(whose, "people grants forget", website ? std::string_view{} : name,
+                             website, 0);
+                said.push_back("forgot " + (website && !whose.own ? "a website" : name) + " for " +
+                               whose.name + " -- asked again next time");
+            }
+            if (grants_flags->forget_all) {
+                const std::size_t count = store.forget_all();
+                audit_forget(whose, "people grants forget-all", {}, false, count);
+                said.push_back("forgot " + std::to_string(count) +
+                               (count == 1 ? " standing answer" : " standing answers") + " for " +
+                               whose.name + " -- each is asked again next time");
+            }
+        } catch (const std::runtime_error& e) {
+            fail(e.what());
+        }
+        if (json) {
+            write_document(std::cout, grants_document(whose, store));
+            return;
+        }
+        if (!said.empty()) {
+            for (const std::string& line : said) {
+                std::cout << line << "\n";
+            }
+            return;
+        }
+        std::cout << grants_text(whose, grants_document(whose, store));
     });
 
     // --- access ------------------------------------------------------------

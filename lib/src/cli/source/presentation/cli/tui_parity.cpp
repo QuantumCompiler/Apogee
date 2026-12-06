@@ -94,8 +94,9 @@ constexpr std::array kSurfaces{
     // `people` (63a): a short listing and one line each; nothing mints.
     ShellSurface{"people", RunnerCovered,
                  "the people this server serves and their access (63a): list, add, rename, "
-                 "remove and access run on the exec line (37h) as typed; binding a credential "
-                 "is devices pair --for or apps pair --for, refused there as pair is"},
+                 "remove, access and grants (63d) run on the exec line (37h) as typed; binding "
+                 "a credential is devices pair --for or apps pair --for, refused there as pair "
+                 "is"},
     // `audit` (62f): a read, newest first.
     ShellSurface{"audit", RunnerCovered,
                  "the audit log (62f): audit list runs on the exec line (37h) as typed, with its "

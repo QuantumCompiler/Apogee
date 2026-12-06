@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -11,6 +12,7 @@
 #include "contracts/config.h"
 #include "contracts/layout.h"
 #include "secrets/app_scope.h"
+#include "secrets/grants.h"
 #include "secrets/people.h"
 #include "tasks/policy.h"
 
@@ -56,7 +58,8 @@ using secrets::AppScope;
 
 /// A member's own acts (63g): commands that change only the member's own
 /// root -- `datasets consent`, their say over whether the owner may read
-/// their chats into a dataset -- which a member's device runs whatever their
+/// their chats into a dataset, and (63d) `people grants`, their own standing
+/// answers read and forgotten -- which a member's device runs whatever their
 /// access. Never an app's: an app is held to its scope.
 [[nodiscard]] const std::vector<std::string>& own_acts();
 
@@ -228,6 +231,21 @@ struct VisibleCollections {
 /// already allows the host, since no prompt can reach anyone.
 [[nodiscard]] agent::PermissionChecker scoped_permission(agent::PermissionChecker base,
                                                          const AppScope& scope);
+
+/// The gate for a member's own device or request (63d): their access
+/// *offers* tools -- the registry is narrowed to its classes -- and never
+/// answers for them. `base` (the config, the person's grants, the session's
+/// answers) decides as it would for the owner, an ask staying an ask for the
+/// person to answer; a website is reached only where `outbound` is offered.
+[[nodiscard]] agent::PermissionChecker offered_permission(agent::PermissionChecker base,
+                                                          const AppScope& access);
+
+/// `base` with a person's grants (63d) answering its asks: a tool or a
+/// website they answered `always` for turns `Ask` into `Allow`, and nothing
+/// else changes -- every no `base` says stands. For a served request, where
+/// no session holds answers and no mode runs, this is the gate's order.
+[[nodiscard]] agent::PermissionChecker with_grants(
+    agent::PermissionChecker base, std::shared_ptr<const secrets::GrantsStore> grants);
 
 /// The `apps scope` line that would grant `item` to `app`, rendered.
 [[nodiscard]] std::string grant_line(std::string_view app, std::string_view item);
