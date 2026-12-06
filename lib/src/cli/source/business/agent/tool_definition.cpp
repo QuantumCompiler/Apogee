@@ -56,6 +56,8 @@ std::string_view to_string(ToolPermission permission) noexcept {
             return "outbound";
         case ToolPermission::Listed:
             return "listed";
+        case ToolPermission::Client:
+            return "client";
         case ToolPermission::Read:
             break;
     }
@@ -63,7 +65,15 @@ std::string_view to_string(ToolPermission permission) noexcept {
 }
 
 std::string_view to_string(ToolRuns runs) noexcept {
-    return runs == ToolRuns::Device ? "device" : "harness";
+    switch (runs) {
+        case ToolRuns::Device:
+            return "device";
+        case ToolRuns::Client:
+            return "client";
+        case ToolRuns::Harness:
+            break;
+    }
+    return "harness";
 }
 
 std::string_view to_string(ToolOriginKind origin) noexcept {
@@ -76,6 +86,8 @@ std::string_view to_string(ToolOriginKind origin) noexcept {
             return "symphony";
         case ToolOriginKind::Device:
             return "device";
+        case ToolOriginKind::Client:
+            return "client";
         case ToolOriginKind::Native:
             break;
     }
@@ -85,7 +97,7 @@ std::string_view to_string(ToolOriginKind origin) noexcept {
 std::optional<ToolPermission> parse_tool_permission(std::string_view word) noexcept {
     for (const ToolPermission permission :
          {ToolPermission::Read, ToolPermission::Edit, ToolPermission::Write,
-          ToolPermission::Outbound, ToolPermission::Listed}) {
+          ToolPermission::Outbound, ToolPermission::Listed, ToolPermission::Client}) {
         if (to_string(permission) == word) {
             return permission;
         }
@@ -94,7 +106,7 @@ std::optional<ToolPermission> parse_tool_permission(std::string_view word) noexc
 }
 
 std::optional<ToolRuns> parse_tool_runs(std::string_view word) noexcept {
-    for (const ToolRuns runs : {ToolRuns::Harness, ToolRuns::Device}) {
+    for (const ToolRuns runs : {ToolRuns::Harness, ToolRuns::Device, ToolRuns::Client}) {
         if (to_string(runs) == word) {
             return runs;
         }
@@ -105,7 +117,7 @@ std::optional<ToolRuns> parse_tool_runs(std::string_view word) noexcept {
 std::optional<ToolOriginKind> parse_tool_origin(std::string_view word) noexcept {
     for (const ToolOriginKind origin :
          {ToolOriginKind::Native, ToolOriginKind::Mcp, ToolOriginKind::Served,
-          ToolOriginKind::Symphony, ToolOriginKind::Device}) {
+          ToolOriginKind::Symphony, ToolOriginKind::Device, ToolOriginKind::Client}) {
         if (to_string(origin) == word) {
             return origin;
         }
@@ -218,11 +230,33 @@ std::string validate(const ToolDefinition& definition) {
     if (schema.is_discarded() || !schema.is_object()) {
         return "tool '" + definition.name + "' has an input schema that is not a JSON object";
     }
+    if (definition.runs == ToolRuns::Client) {
+        if (std::string refused = client_name_refusal(definition.name); !refused.empty()) {
+            return refused;
+        }
+    }
     if (std::ranges::find(kKinds, std::string_view{definition.kind}) == kKinds.end()) {
         return definition.kind.empty()
                    ? "tool '" + definition.name + "' has no ACP kind"
                    : "tool '" + definition.name + "' has an unknown ACP kind '" +
                          harness::valid_utf8(definition.kind) + "'";
+    }
+    return {};
+}
+
+std::string client_name_refusal(std::string_view name) {
+    for (const std::string_view reserved :
+         {std::string_view{"ask_user"}, std::string_view{"find_tools"}}) {
+        if (name == reserved) {
+            return "tool name '" + std::string{name} + "' is reserved: the loop answers it itself";
+        }
+    }
+    for (const std::string_view prefix :
+         {std::string_view{"mcp__"}, std::string_view{"device__"}, std::string_view{"app__"}}) {
+        if (name.starts_with(prefix)) {
+            return "tool name '" + harness::valid_utf8(name) + "' starts with the reserved '" +
+                   std::string{prefix} + "', which names another origin's tools";
+        }
     }
     return {};
 }

@@ -1860,7 +1860,10 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
                 .structured_output = true,
                 // A network session's child (60b): its devices may offer
                 // their own tools. A local driver's work unannounced.
-                .device_tools = flags->tools && flags->device_tools},
+                .device_tools = flags->tools && flags->device_tools,
+                // A client app driving it may declare its own tools (60c),
+                // with no server, wherever the session has tools.
+                .client_tools = flags->tools},
             next_turn, flags->private_chat, session.chat_id, config.models.default_suite,
             mode == SessionMode::Execute ? std::optional<bool>{orchestrates()} : std::nullopt);
         // A chat deleted outside while this session runs stays deleted
@@ -2102,10 +2105,11 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
                 continue;
             }
             if (message.kind == DriverMessage::Kind::Tools) {
-                // Only a session with tools takes a device's (60b).
+                // Only a session with tools takes a device's (60b) or a
+                // driver's own (60c).
                 machine_reporter.on_notice(
-                    "tools: a device's tools are offered to a session run with --tools -- "
-                    "nothing was offered");
+                    "tools: a device's tools, or a driver's own, are offered to a session run "
+                    "with --tools -- nothing was offered");
                 continue;
             }
             if (message.kind != DriverMessage::Kind::User || message.text.empty()) {

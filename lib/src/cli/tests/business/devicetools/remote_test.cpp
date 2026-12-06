@@ -3,13 +3,16 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <future>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "agent/tool.h"
@@ -374,4 +377,293 @@ TEST_CASE(
     const Tool* writer = registry.find("device__mac__write_file");
     REQUIRE(writer != nullptr);
     CHECK(apogee::scope::tool_class(*writer) == "edit");
+}
+
+// ---------------------------------------------------------------------------
+// A client app's own tools (60c)
+// ---------------------------------------------------------------------------
+
+namespace {
+
+[[nodiscard]] json client_definition(const std::string& name) {
+    return json{
+        {"name", name},
+        {"description", "Searches the app's own job store."},
+        {"input_schema", {{"type", "object"}, {"properties", {{"q", {{"type", "string"}}}}}}},
+        {"permission", "client"},
+        {"kind", "search"},
+        {"runs", "client"},
+        {"origin", {{"kind", "client"}}}};
+}
+
+[[nodiscard]] json client_line(json tools, const std::string& app = {}) {
+    json line{{"type", "tools"}, {"tools", std::move(tools)}};
+    if (!app.empty()) {
+        line["device"] = app;
+    }
+    return line;
+}
+
+}  // namespace
+
+TEST_CASE("a client's tools keep its own names, run on it, and ask no gate here",
+          "[devicetools][60c]") {
+    ScriptedLink link;
+    RemoteDevices devices{link};
+    ToolRegistry registry;
+    devices.declare(client_line(json::array({client_definition("search_postings")})));
+    const RemoteDevices::Applied applied = devices.apply(registry);
+    const Tool* tool = registry.find("search_postings");
+    REQUIRE(tool != nullptr);
+    CHECK(tool->runs == apogee::agent::ToolRuns::Client);
+    CHECK(tool->origin.kind == apogee::agent::ToolOriginKind::Client);
+    // A local driver that names none is `stdio`; there is no grant and no
+    // device prefix.
+    CHECK(tool->origin.server == "stdio");
+    CHECK(tool->description == "Searches the app's own job store.");
+    CHECK_FALSE(apogee::agent::gated(*tool));
+    CHECK(apogee::agent::permission_class(*tool) == apogee::agent::ToolPermission::Client);
+    REQUIRE_FALSE(applied.notes.empty());
+    CHECK(applied.notes.back().find("Apogee never runs them") != std::string::npos);
+    CHECK(registry.environment().find("search_postings are stdio's own") != std::string::npos);
+
+    g_server_asked = 0;
+    std::future<ToolOutcome> outcome =
+        call(registry, "search_postings", R"({"q":"rust"})", never_asked());
+    const std::optional<json> request = link.wait_for("tool_request");
+    REQUIRE(request.has_value());
+    CHECK(request->at("name") == "search_postings");
+    CHECK(request->at("device") == "stdio");
+    devices.deliver(json{{"type", "tool_result"},
+                         {"call_id", request->at("call_id")},
+                         {"content", "[3 postings]"},
+                         {"is_error", false}});
+    REQUIRE(outcome.wait_for(kDeadline) == std::future_status::ready);
+    CHECK(outcome.get().content == "[3 postings]");
+    CHECK(g_server_asked.load() == 0);
+}
+
+TEST_CASE("a client's declaration refuses reserved names, device definitions and its bounds",
+          "[devicetools][60c]") {
+    json tools = json::array({client_definition("ask_user"), client_definition("find_tools"),
+                              client_definition("mcp__x__y"), client_definition("device__a__b"),
+                              client_definition("app__mine"), client_definition("ok_tool")});
+    tools.push_back(definition("read_file", "read", "read"));  // runs: harness
+    json big = client_definition("big_tool");
+    big["description"] = std::string(apogee::agent::kMostClientDefinitionBytes, 'x');
+    tools.push_back(big);
+    const apogee::devicetools::Declaration declaration =
+        apogee::devicetools::parse_declaration(client_line(tools, "jobs-app"));
+    CHECK(declaration.client);
+    CHECK(declaration.device == "jobs-app");
+    REQUIRE(declaration.tools.size() == 1);
+    CHECK(declaration.tools.front().name == "ok_tool");
+    CHECK(declaration.refused.size() == 7);
+    const auto refused_for = [&declaration](const std::string& name) {
+        for (const std::string& line : declaration.refused) {
+            if (line.find("'" + name + "'") != std::string::npos) {
+                return line;
+            }
+        }
+        return std::string{};
+    };
+    CHECK(refused_for("ask_user").find("reserved") != std::string::npos);
+    CHECK(refused_for("app__mine").find("app__") != std::string::npos);
+    CHECK(refused_for("read_file").find("runs: client") != std::string::npos);
+    CHECK(refused_for("big_tool").find("64 KB") != std::string::npos);
+
+    json many = json::array();
+    for (std::size_t index = 0; index <= apogee::agent::kMostClientTools; ++index) {
+        many.push_back(client_definition("t" + std::to_string(index)));
+    }
+    const apogee::devicetools::Declaration past =
+        apogee::devicetools::parse_declaration(client_line(many));
+    CHECK(past.tools.size() == apogee::agent::kMostClientTools);
+    REQUIRE(past.refused.size() == 1);
+    CHECK(past.refused.front().find("128") != std::string::npos);
+}
+
+TEST_CASE("a client name the session already offers is set aside with a notice",
+          "[devicetools][60c]") {
+    ScriptedLink link;
+    RemoteDevices devices{link};
+    ToolRegistry registry;
+    Tool server;
+    server.name = "read_file";
+    server.description = "the server's own";
+    server.run = [](std::string_view) { return ToolOutcome{"server", false}; };
+    registry.add(std::move(server));
+    devices.declare(client_line(
+        json::array({client_definition("read_file"), client_definition("search_postings")})));
+    const RemoteDevices::Applied applied = devices.apply(registry);
+    CHECK(registry.find("read_file")->runs == apogee::agent::ToolRuns::Harness);
+    CHECK(registry.find("search_postings") != nullptr);
+    CHECK(std::ranges::any_of(applied.notes, [](const std::string& note) {
+        return note.find("'read_file' set aside") != std::string::npos;
+    }));
+}
+
+TEST_CASE("a client that disconnects mid-call fails it with the unknown-outcome words",
+          "[devicetools][60c]") {
+    ScriptedLink link;
+    std::vector<std::string> logged;
+    RemoteDevices devices{link, RemoteOptions{.on_log = [&logged](std::string_view line) {
+                              logged.emplace_back(line);
+                          }}};
+    ToolRegistry registry;
+    devices.declare(client_line(json::array({client_definition("search_postings")}), "jobs-app"));
+    (void)devices.apply(registry);
+    std::future<ToolOutcome> outcome = call(registry, "search_postings", "{}", never_asked());
+    const std::optional<json> request = link.wait_for("tool_request");
+    REQUIRE(request.has_value());
+    devices.declare(json{{"type", "tools"},
+                         {"device", "jobs-app"},
+                         {"tools", json::array()},
+                         {"disconnected", true}});
+    REQUIRE(outcome.wait_for(kDeadline) == std::future_status::ready);
+    const ToolOutcome got = outcome.get();
+    CHECK(got.unavailable);
+    CHECK(got.content ==
+          "Error: jobs-app disconnected before answering search_postings; whether its call took "
+          "effect is unknown. Its tools are unavailable until it reconnects.");
+    // A late result is dropped; the next turn runs without the app's tools.
+    devices.deliver(json{{"type", "tool_result"},
+                         {"call_id", request->at("call_id")},
+                         {"content", "late"},
+                         {"is_error", false}});
+    CHECK(logged.size() == 1);
+    (void)devices.apply(registry);
+    CHECK(registry.find("search_postings") == nullptr);
+}
+
+TEST_CASE("a cancel while a client's call waits sends tool_cancel and fails the call",
+          "[devicetools][60c]") {
+    ScriptedLink link;
+    RemoteDevices devices{link};
+    ToolRegistry registry;
+    devices.declare(client_line(json::array({client_definition("search_postings")})));
+    (void)devices.apply(registry);
+    const apogee::harness::CancellationToken turn = apogee::harness::CancellationToken::create();
+    devices.set_turn(turn);
+    std::future<ToolOutcome> outcome = call(registry, "search_postings", "{}", never_asked());
+    REQUIRE(link.wait_for("tool_request").has_value());
+    turn.cancel();
+    REQUIRE(outcome.wait_for(kDeadline) == std::future_status::ready);
+    const ToolOutcome got = outcome.get();
+    CHECK(got.is_error);
+    CHECK(got.content.find("whether its call took effect is unknown") != std::string::npos);
+    CHECK(link.wait_for("tool_cancel").has_value());
+}
+
+// ---------------------------------------------------------------------------
+// An app's own tools for the tasks it started (60c): the hub
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/// An app's connection, scripted: each line the hub sends it, kept.
+struct AppConnection {
+    std::mutex mutex;
+    std::condition_variable changed;
+    std::vector<json> sent;
+
+    [[nodiscard]] apogee::devicetools::AppToolHub::Send sender() {
+        return [this](std::string_view line) {
+            const std::lock_guard lock{mutex};
+            sent.push_back(json::parse(line));
+            changed.notify_all();
+            return true;
+        };
+    }
+
+    std::optional<json> wait_for(const std::string& type) {
+        std::unique_lock lock{mutex};
+        std::optional<json> found;
+        changed.wait_for(lock, kDeadline, [&] {
+            for (const json& line : sent) {
+                if (line.value("type", "") == type) {
+                    found = line;
+                    return true;
+                }
+            }
+            return false;
+        });
+        return found;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("a task follows its app's declaration and its calls' results come back to it alone",
+          "[devicetools][60c]") {
+    apogee::devicetools::AppToolHub hub;
+    AppConnection connection;
+    const int key = 0;
+    // Declared before the task follows: the standing declaration is replayed.
+    hub.declare("jobs-app", &key, connection.sender(),
+                client_line(json::array({client_definition("search_postings")}), "jobs-app"));
+
+    const std::shared_ptr<RemoteDevices> devices = hub.follow("jobs-app");
+    ToolRegistry registry;
+    (void)devices->apply(registry);
+    REQUIRE(registry.find("search_postings") != nullptr);
+
+    g_server_asked = 0;
+    std::future<ToolOutcome> outcome = call(registry, "search_postings", "{}", never_asked());
+    const std::optional<json> request = connection.wait_for("tool_request");
+    REQUIRE(request.has_value());
+    CHECK(request->at("device") == "jobs-app");
+    // The call goes out under the hub's own id: a session's call of the same
+    // id -- every RemoteDevices counts from dt-1 -- is never taken for it.
+    CHECK(request->at("call_id") != "dt-1");
+    CHECK_FALSE(hub.deliver("jobs-app", json{{"type", "tool_result"},
+                                             {"call_id", "dt-1"},
+                                             {"content", "the session's"},
+                                             {"is_error", false}}));
+    CHECK_FALSE(hub.deliver("other-app", json{{"type", "tool_result"},
+                                              {"call_id", request->at("call_id")},
+                                              {"content", "theirs"},
+                                              {"is_error", false}}));
+    CHECK(hub.deliver("jobs-app", json{{"type", "tool_result"},
+                                       {"call_id", request->at("call_id")},
+                                       {"content", "[3 postings]"},
+                                       {"is_error", false}}));
+    REQUIRE(outcome.wait_for(kDeadline) == std::future_status::ready);
+    CHECK(outcome.get().content == "[3 postings]");
+    CHECK(g_server_asked.load() == 0);
+}
+
+TEST_CASE("the app's connection dropped fails a task's call, and its tools leave by the next round",
+          "[devicetools][60c]") {
+    apogee::devicetools::AppToolHub hub;
+    AppConnection connection;
+    const int key = 0;
+    const int other_key = 0;
+    const std::shared_ptr<RemoteDevices> devices = hub.follow("jobs-app");
+    // Followed before any declaration: the declaration reaches the task.
+    hub.declare("jobs-app", &key, connection.sender(),
+                client_line(json::array({client_definition("search_postings")}), "jobs-app"));
+    ToolRegistry registry;
+    (void)devices->apply(registry);
+    REQUIRE(registry.find("search_postings") != nullptr);
+
+    std::future<ToolOutcome> outcome = call(registry, "search_postings", "{}", never_asked());
+    REQUIRE(connection.wait_for("tool_request").has_value());
+    hub.drop(&other_key);  // another connection closing changes nothing
+    CHECK(outcome.wait_for(std::chrono::milliseconds{50}) == std::future_status::timeout);
+    hub.drop(&key);
+    REQUIRE(outcome.wait_for(kDeadline) == std::future_status::ready);
+    const ToolOutcome got = outcome.get();
+    CHECK(got.unavailable);
+    CHECK(got.content.find("jobs-app disconnected before answering search_postings") !=
+          std::string::npos);
+    const RemoteDevices::Applied applied = devices->apply(registry);
+    CHECK(registry.find("search_postings") == nullptr);
+    CHECK(applied.changed);
+    // Declared again on a new connection, the tools are back by the next
+    // round; let go, the task is told nothing more.
+    hub.declare("jobs-app", &other_key, connection.sender(),
+                client_line(json::array({client_definition("search_postings")}), "jobs-app"));
+    (void)devices->apply(registry);
+    CHECK(registry.find("search_postings") != nullptr);
 }

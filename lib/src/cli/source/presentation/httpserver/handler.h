@@ -56,7 +56,9 @@ enum class ToolMode : std::uint8_t {
 /// `content_filter`. A turn that ended with tool calls the loop could not run
 /// (the iteration limit) still produced an answer, and a cancelled or otherwise
 /// ended one has nothing better to say than `stop` -- the two words a client
-/// acts on are `length` (cut short) and `content_filter`.
+/// acts on are `length` (cut short) and `content_filter`. `tool_calls` is
+/// said by the handler alone, and only when an app's calls are handed back
+/// (60c), never from a reason a provider reported.
 [[nodiscard]] std::string_view openai_finish_reason(harness::FinishReason reason) noexcept;
 
 /// Whether `type` is a vendor-CLI backend -- a personal subscription login
@@ -186,6 +188,21 @@ private:
     SessionStore sessions_;
     std::mutex session_locks_mutex_;
     std::map<std::string, std::weak_ptr<std::mutex>, std::less<>> session_locks_;
+
+    /// A session's turn paused on an app's own calls (60c), by session id:
+    /// the whole history so far -- the assistant message and the server's
+    /// results -- kept in memory and never persisted until the turn
+    /// completes. The next request on the session must answer every pending
+    /// call first. A session that ends drops its paused turn with it.
+    [[nodiscard]] std::optional<std::vector<harness::ChatMessage>> take_paused(
+        const std::string& id);
+    void pause(const std::string& id, std::vector<harness::ChatMessage> history);
+    /// The pending call ids a paused session waits on; empty when it waits
+    /// on none.
+    [[nodiscard]] std::vector<std::string> waiting_on(const std::string& id);
+
+    std::mutex paused_mutex_;
+    std::map<std::string, std::vector<harness::ChatMessage>, std::less<>> paused_;
 };
 
 }  // namespace apogee::httpserver

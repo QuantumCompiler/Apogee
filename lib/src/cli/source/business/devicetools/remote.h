@@ -60,6 +60,14 @@ inline constexpr std::string_view kToolPrefix = "device__";
 [[nodiscard]] std::string disconnected_words(std::string_view device, std::string_view tool,
                                              std::string_view target);
 
+/// The same for a client app's own tool (60c): `<app> disconnected before
+/// answering <tool>; whether its call took effect is unknown`.
+[[nodiscard]] std::string client_disconnected_words(std::string_view app, std::string_view tool);
+
+/// What a client's origin is named when its line names none: a local driver
+/// over stdio (60c).
+inline constexpr std::string_view kStdioClient = "stdio";
+
 /// One device's connection, as the server's loop sees it: a line out. The
 /// session's implementation writes it on its own stdout, where the relay
 /// sends it to that device alone.
@@ -78,6 +86,13 @@ public:
 
 /// A `tools` line, read: the device, the folder it granted, its definitions
 /// that 60a's `validate` takes, and why each other one was set aside.
+///
+/// **A client's own tools** (60c) ride the same line: a line whose
+/// definitions are marked `runs: client` is a client app's declaration,
+/// named for the app (`stdio` for a local driver that names none). Its tools
+/// keep the app's own names -- its code matches on them -- and a definition
+/// in it not marked `runs: client` is set aside, as is a reserved name, one
+/// past the 128 a client may declare, or one over 64 KB.
 struct Declaration {
     std::string device{};
     std::string grant{};
@@ -88,6 +103,8 @@ struct Declaration {
     /// says the relay sent it because the device's connection dropped.
     bool withdrawn = false;
     bool disconnected = false;
+    /// A client app's own tools (60c), not a device's.
+    bool client = false;
 };
 
 /// Reads a `tools` line. `fallback_device` names the device when the line
@@ -114,12 +131,17 @@ struct ChannelState;
 /// into `registry` as device-gated tools named `device__<device>__<tool>`,
 /// each run sent over `channel`'s link. Returns a sentence for each one set
 /// aside because its name is taken. What `RemoteDevices::apply` calls.
+///
+/// `client` (60c): the definitions are a client app's own, registered under
+/// their own names, `runs: client` with the app as their origin, gated by no
+/// checker here -- the app decides each call -- and described as declared.
 [[nodiscard]] std::vector<std::string> register_device_tools(
     agent::ToolRegistry& registry, const std::string& device, const std::string& grant,
     const std::vector<agent::ToolDefinition>& declared,
-    const std::shared_ptr<ChannelState>& channel);
+    const std::shared_ptr<ChannelState>& channel, bool client = false);
 
-/// Every device connected to one session, and its calls in flight.
+/// Every device connected to one session, and its calls in flight -- and,
+/// since 60c, every client app that declared its own tools there.
 class RemoteDevices {
 public:
     explicit RemoteDevices(Link& link, RemoteOptions options = {});
@@ -158,6 +180,60 @@ public:
 
 private:
     std::shared_ptr<ChannelState> state_;
+};
+
+/// An app's own tools for the tasks it started (60c). A served task runs in
+/// `serve`'s own process, apart from any session child, so the app's
+/// connection declares to this hub as well as to its session: the hub keeps
+/// each app's standing declaration and the connection that made it, hands
+/// both to every task of that app that follows it, and takes back the
+/// results of the calls those tasks sent. The connection gone, each task is
+/// told so -- its call in flight failed with the outcome unknown, the app's
+/// tools out before its next round -- and the task goes on with the server's.
+///
+/// Nothing here holds a socket: a connection is a `send` function and an
+/// opaque key, both the relay's. The hub never calls a task while holding
+/// its own lock, so a task's link may send from under the task's.
+class AppToolHub {
+public:
+    using Send = std::function<bool(std::string_view line)>;
+
+    AppToolHub();
+    ~AppToolHub();
+    AppToolHub(const AppToolHub&) = delete;
+    AppToolHub& operator=(const AppToolHub&) = delete;
+    AppToolHub(AppToolHub&&) = delete;
+    AppToolHub& operator=(AppToolHub&&) = delete;
+
+    /// `app`'s connection `connection` sent a `tools` line (already checked
+    /// against the app's scope and named for it): it becomes the app's
+    /// standing declaration, `send` the way to its connection, and every
+    /// following task is told. An empty list withdraws it.
+    void declare(const std::string& app, const void* connection, Send send,
+                 const nlohmann::json& line);
+
+    /// A `tool_result` or `tool_progress` from `app`: true when it answers a
+    /// call one of the app's tasks sent -- it is theirs, and the session
+    /// never sees it -- and false otherwise.
+    bool deliver(const std::string& app, const nlohmann::json& line);
+
+    /// `connection` closed. Where it held its app's declaration, the app's
+    /// tools are withdrawn for every task, as disconnected.
+    void drop(const void* connection);
+
+    /// A task of `app` follows its tools: the returned `RemoteDevices` takes
+    /// the app's declarations from now on -- the standing one first -- and
+    /// sends its calls over whichever connection holds the declaration when
+    /// each goes out (none, and the call fails at once), each under an id of
+    /// the hub's own, so no session's call is mistaken for it. Followed until
+    /// it is let go.
+    [[nodiscard]] std::shared_ptr<RemoteDevices> follow(const std::string& app,
+                                                        RemoteOptions options = {});
+
+    struct State;
+
+private:
+    std::shared_ptr<State> state_;
 };
 
 }  // namespace apogee::devicetools

@@ -958,3 +958,97 @@ TEST_CASE("a response_format's schema and its answer reach no log line or event 
         CHECK(bus.find(probe) == std::string::npos);
     }
 }
+
+TEST_CASE("an app's own tools reach no log line or event, and no stored key reaches them (60c)",
+          "[leak][tools][60c]") {
+    // An app's declaration, the model's call and the app's result are
+    // request data: the client gets them, serve's log never does -- it stays
+    // method, path and status -- and nothing of the server's secrets rides
+    // a handed-back call.
+    constexpr std::string_view kDescriptionProbe = "DECLPROBE-4e1b7c2a";
+    constexpr std::string_view kArgumentProbe = "ARGPROBE-8d2f6a3c";
+    constexpr std::string_view kResultProbe = "RESULTPROBE-1a9e5b7d";
+    const World world;
+    apogee::events::Subscription subscription =
+        apogee::events::subscribe(apogee::events::default_bus());
+    apogee::logger::set_enabled(true);
+
+    struct Restore {
+        Restore() = default;
+
+        ~Restore() {
+            apogee::logger::set_enabled(false);
+        }
+
+        Restore(const Restore&) = delete;
+        Restore& operator=(const Restore&) = delete;
+        Restore(Restore&&) = delete;
+        Restore& operator=(Restore&&) = delete;
+    } restore;
+
+    apogee::harness::ToolCall call;
+    call.id = "call_1";
+    call.name = "search_postings";
+    call.arguments = R"({"q":")" + std::string{kArgumentProbe} + R"("})";
+    apogee::backends::MockProvider::Options options;
+    options.backend_name = "mock";
+    options.turns = {{"", {call}, apogee::harness::FinishReason::ToolCalls, {}},
+                     {"saw it", {}, apogee::harness::FinishReason::Stop, {}},
+                     {"", {call}, apogee::harness::FinishReason::ToolCalls, {}}};
+    apogee::harness::Harness harness{apogee::harness::parse_config(
+        "models:\n  default: mock\nbackends:\n  mock:\n    type: mock\n", "test")};
+    harness.register_provider("mock",
+                              std::make_shared<apogee::backends::MockProvider>(std::move(options)));
+    harness.use_default_router();
+    apogee::httpserver::HandlerOptions served;
+    served.served = {"mock"};
+    served.default_backend = "mock";
+    apogee::httpserver::Handler handler{harness, served, nullptr};
+    const apogee::httpserver::Mux mux{handler};
+
+    nlohmann::json body{
+        {"messages", nlohmann::json::array({{{"role", "user"}, {"content", "find"}}})},
+        {"tools", nlohmann::json::array({{{"type", "function"},
+                                          {"function",
+                                           {{"name", "search_postings"},
+                                            {"description", std::string{kDescriptionProbe}},
+                                            {"parameters", {{"type", "object"}}}}}}})}};
+    apogee::httpserver::HttpRequest request;
+    request.method = "POST";
+    request.path = "/v1/chat/completions";
+    request.body = body.dump();
+    const apogee::httpserver::HttpResponse handed = mux.dispatch(request);
+    REQUIRE(handed.status == 200);
+    CHECK(handed.body.find(kArgumentProbe) != std::string::npos);  // the client got it
+    CHECK(handed.body.find(kKey) == std::string::npos);
+    const nlohmann::json message = nlohmann::json::parse(handed.body)["choices"][0]["message"];
+    body["messages"].push_back(message);
+    body["messages"].push_back(
+        {{"role", "tool"}, {"tool_call_id", "call_1"}, {"content", std::string{kResultProbe}}});
+    request.body = body.dump();
+    const apogee::httpserver::HttpResponse answered = mux.dispatch(request);
+    REQUIRE(answered.status == 200);
+    CHECK(answered.body.find(kKey) == std::string::npos);
+    body["stream"] = true;
+    body["messages"] = nlohmann::json::array({{{"role", "user"}, {"content", "again"}}});
+    request.body = body.dump();
+    const apogee::httpserver::HttpResponse streamed = mux.dispatch(request);
+    REQUIRE(streamed.streamed());
+    std::string frames;
+    streamed.stream([&frames](std::string_view piece) {
+        frames += piece;
+        return true;
+    });
+    CHECK(frames.find(kArgumentProbe) != std::string::npos);
+    CHECK(frames.find(kKey) == std::string::npos);
+
+    const std::string bus = drain(subscription);
+    const std::string logs = logs_under(world.home.path() / "logs");
+    INFO(logs);
+    CHECK_FALSE(logs.empty());
+    for (const std::string_view probe :
+         {kDescriptionProbe, kArgumentProbe, kResultProbe, std::string_view{kKey}}) {
+        CHECK(logs.find(probe) == std::string::npos);
+        CHECK(bus.find(probe) == std::string::npos);
+    }
+}

@@ -35,6 +35,7 @@
 #include "contracts/layout.h"
 #include "contracts/paths.h"
 #include "contracts/suggested_command.h"
+#include "devicetools/remote.h"
 #include "events/bus.h"
 #include "harness/admission.h"
 #include "harness/harness.h"
@@ -615,6 +616,11 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
             workspaces.push_back(std::filesystem::current_path());
         }
         const bool machine_served = harness_mounted && platform::supports_child_processes();
+        // An app's own tools for the tasks it started (60c): its connection
+        // declares to this hub beside its session, and a served task of that
+        // app follows it. Before the sessions and the tasks, so it outlives
+        // both.
+        devicetools::AppToolHub app_tools;
         httpserver::MachineSessionsOptions machine_options;
         machine_options.child = self_command(context, platform::executable_path(), {});
         machine_options.workspaces = workspaces;
@@ -681,6 +687,18 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
                                          const std::function<bool()>& stop) {
             return attach_task_stream(task_id, after, emit, stop);
         };
+        machine_options.app_tools_declare =
+            [&app_tools](const std::string& app, const void* connection,
+                         std::function<bool(std::string_view)> send, const nlohmann::json& line) {
+                app_tools.declare(app, connection, std::move(send), line);
+            };
+        machine_options.app_tools_deliver = [&app_tools](const std::string& app,
+                                                         const nlohmann::json& line) {
+            return app_tools.deliver(app, line);
+        };
+        machine_options.app_tools_drop = [&app_tools](const void* connection) {
+            app_tools.drop(connection);
+        };
         httpserver::MachineSessions machine{std::move(machine_options)};
         if (machine_served) {
             mux.mount_machine(machine);
@@ -714,8 +732,11 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         // function -- on this server's config, Harness and providers, its
         // model calls one more caller on the lanes -- and outlive the
         // device's connection: the server is the driver, the log the stream.
-        const ServedTaskServer task_server{
-            .config = &config, .config_path = config_path, .harness = &harness, .built = &built};
+        const ServedTaskServer task_server{.config = &config,
+                                           .config_path = config_path,
+                                           .harness = &harness,
+                                           .built = &built,
+                                           .app_tools = &app_tools};
         httpserver::ServedTasksOptions task_options;
         task_options.run = [&context, &task_server](const httpserver::ServedTaskRequest& asked,
                                                     const httpserver::ServedTaskHooks& hooks) {

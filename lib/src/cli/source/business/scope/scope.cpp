@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <iterator>
 #include <optional>
 #include <sstream>
 #include <utility>
@@ -111,7 +112,8 @@ std::string or_list(const std::vector<std::string>& items) {
 }  // namespace
 
 const std::vector<std::string>& tool_classes() {
-    static const std::vector<std::string> classes{"read", "edit", "write", "outbound", "listed"};
+    static const std::vector<std::string> classes{"read",     "edit",   "write",
+                                                  "outbound", "listed", "client"};
     return classes;
 }
 
@@ -132,6 +134,9 @@ AppScope default_scope(const harness::Config& config) {
     if (!key.empty()) {
         scope.backends.push_back(key);
     }
+    // An app may offer its own tools (60c): they reach nothing of the
+    // server's, and Apogee never runs them. The person may withhold it.
+    scope.tools.emplace_back("client");
     return scope;
 }
 
@@ -215,7 +220,7 @@ std::string scope_refusal_on_approve(const AppScope& scope, const ApproveContext
         if (!contains(tool_classes(), tool_class)) {
             return "tools:" + tool_class +
                    " -- not a tool class (read, edit, write, outbound, "
-                   "listed)";
+                   "listed, client)";
         }
     }
     for (const std::string& command : scope.commands) {
@@ -337,6 +342,10 @@ harness::Config narrow_config(const harness::Config& config, const AppScope& sco
 }
 
 std::string tool_class(const agent::Tool& tool) {
+    if (tool.runs == agent::ToolRuns::Client) {
+        // An app's own tool (60c): its own class, granted by default.
+        return "client";
+    }
     if (tool.outbound) {
         return "outbound";
     }
@@ -467,11 +476,15 @@ std::string describe_scope(std::string_view app, std::string_view device, const 
     if (!scope.backends.empty()) {
         may.push_back(quoted_list(scope.backends, "backend", "backends") + " for completions");
     }
-    if (scope.tools.empty()) {
+    const bool offers_own = has_tool_class(scope, "client");
+    std::vector<std::string> server_classes;
+    std::ranges::copy_if(scope.tools, std::back_inserter(server_classes),
+                         [](const std::string& tool_class) { return tool_class != "client"; });
+    if (server_classes.empty()) {
         may_not.emplace_back("use tools");
     } else {
         std::vector<std::string> classes;
-        for (const std::string& tool_class : scope.tools) {
+        for (const std::string& tool_class : server_classes) {
             if (tool_class == "read") {
                 classes.push_back("read files under " + std::string{folder});
             } else if (tool_class == "edit") {
@@ -507,6 +520,10 @@ std::string describe_scope(std::string_view app, std::string_view device, const 
     out += may.empty() ? " may use nothing." : " may use " + list_words(may) + ".";
     if (!may_not.empty()) {
         out += " It may not " + or_list(may_not) + ".";
+    }
+    if (offers_own) {
+        // 60c: the approval says it plainly.
+        out += " It may offer its own tools; Apogee never runs them.";
     }
     return out;
 }

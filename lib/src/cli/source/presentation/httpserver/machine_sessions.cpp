@@ -113,6 +113,28 @@ bool under_workspace(const std::filesystem::path& cwd,
 
 /// One live network session: its child, its numbered log, and the devices
 /// attached to it.
+/// Why an app's `tools` line is refused (60c), or empty: it may offer its
+/// own tools only where its scope grants `tools:client`, and only its own --
+/// each definition marked `runs: client`.
+[[nodiscard]] std::string app_tools_refusal(const secrets::DeviceView& caller,
+                                            const Ordered& line) {
+    if (!scope::has_tool_class(caller.scope.value_or(secrets::AppScope{}), "client")) {
+        return scope::scope_refused("offering its own tools", caller.name, "tools:client");
+    }
+    const auto tools = line.find("tools");
+    const bool all_client = tools == line.end() || !tools->is_array() ||
+                            std::ranges::all_of(*tools, [](const Ordered& entry) {
+                                return entry.is_object() && entry.contains("runs") &&
+                                       entry["runs"].is_string() &&
+                                       entry["runs"].get<std::string>() == "client";
+                            });
+    if (!all_client) {
+        return "an app's tools line declares its own tools alone, each marked runs: client "
+               "(60c) -- a device's own files and shell are a paired device's (60b)";
+    }
+    return {};
+}
+
 class NetworkSession {
 public:
     enum class State : std::uint8_t { Running, Waiting, Idle };
@@ -380,14 +402,16 @@ private:
     /// Under `mutex_`: a device's own tools' line (60b) -- `tools`,
     /// `tool_result`, `tool_progress` -- named for the device that sent it,
     /// whatever it says, and written at once: a result answers a call the
-    /// turn waits on, so it is never held.
+    /// turn waits on, so it is never held. An app's (60c) declares its own
+    /// tools alone, each marked `runs: client`, and only where its scope
+    /// grants `tools:client`.
     void take_device_line(MachineLink& link, Ordered line, const std::string& type) {
         if (const std::optional<secrets::DeviceView> caller = link.credential();
-            caller.has_value() && caller->is_app()) {
-            (void)link.send(refused_line(
-                "a tools line is a paired device's own (60b): an app's tools are not offered "
-                "here"));
-            return;
+            caller.has_value() && caller->is_app() && type == "tools") {
+            if (const std::string refused = app_tools_refusal(*caller, line); !refused.empty()) {
+                (void)link.send(refused_line(refused));
+                return;
+            }
         }
         line["device"] = link.device();
         if (type == "tools") {
@@ -1179,6 +1203,40 @@ void MachineSessions::serve(MachineLink& link) {
             attached->end();
             continue;
         }
+        if ((type == "tools" || type == "tool_result" || type == "tool_progress") &&
+            options_.app_tools_declare) {
+            // An app's own tools reach the tasks it started as well as its
+            // session (60c); a result for a task's call is the task's alone.
+            if (const std::optional<secrets::DeviceView> caller = link.credential();
+                caller.has_value() && caller->is_app()) {
+                if (type == "tools") {
+                    if (const std::string refused = app_tools_refusal(*caller, line);
+                        !refused.empty()) {
+                        (void)link.send(refused_line(refused, line_id));
+                        continue;
+                    }
+                    Ordered named = line;
+                    named["device"] = caller->name;
+                    named.erase("disconnected");
+                    options_.app_tools_declare(
+                        caller->name, &link,
+                        [&link](std::string_view out) { return link.send(out); },
+                        nlohmann::json::parse(dump(named)));
+                    if (attached == nullptr || attached->ended()) {
+                        attached.reset();
+                        continue;  // declared for its tasks alone
+                    }
+                } else {
+                    Ordered named = line;
+                    named["device"] = caller->name;
+                    if (options_.app_tools_deliver &&
+                        options_.app_tools_deliver(caller->name,
+                                                   nlohmann::json::parse(dump(named)))) {
+                        continue;
+                    }
+                }
+            }
+        }
         if (attached == nullptr || attached->ended()) {
             attached.reset();
             (void)link.send(refused_line(
@@ -1190,6 +1248,10 @@ void MachineSessions::serve(MachineLink& link) {
     follow.stop();
     if (attached != nullptr) {
         attached->detach(link);
+    }
+    if (options_.app_tools_drop) {
+        // Its tasks told: the app's tools are gone with this connection.
+        options_.app_tools_drop(&link);
     }
 }
 

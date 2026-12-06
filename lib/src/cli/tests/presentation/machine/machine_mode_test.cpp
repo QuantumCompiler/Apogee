@@ -2392,6 +2392,59 @@ TEST_CASE(
     CHECK(std::ranges::find(offered.at("events"), "tool_cancel") != offered.at("events").end());
 }
 
+TEST_CASE("a session with tools announces client_tools and the lines an app's own tools ride (60c)",
+          "[commands][machine][schema][60c]") {
+    const auto announced = [](bool client_tools, bool device_tools) {
+        std::ostringstream session;
+        JsonReporter reporter{session};
+        reporter.begin_session("m",
+                               apogee::commands::MachineCapabilities{.accepts = {"user"},
+                                                                     .tools = true,
+                                                                     .device_tools = device_tools,
+                                                                     .client_tools = client_tools});
+        return events(session.str()).front().at("capabilities");
+    };
+    const nlohmann::json plain = announced(false, false);
+    CHECK_FALSE(plain.contains("client_tools"));
+    const nlohmann::json offered = announced(true, false);
+    CHECK(offered.at("client_tools") == true);
+    CHECK_FALSE(offered.contains("device_tools"));
+    CHECK(offered.at("accepts") ==
+          nlohmann::json::array({"user", "tools", "tool_progress", "tool_result"}));
+    CHECK(std::ranges::find(offered.at("events"), "tool_request") != offered.at("events").end());
+    // Both at once: each line announced once.
+    const nlohmann::json both = announced(true, true);
+    CHECK(both.at("accepts") ==
+          nlohmann::json::array({"user", "tools", "tool_progress", "tool_result"}));
+    CHECK(std::ranges::count(both.at("events"), "tool_cancel") == 1);
+
+    // An app's declaration, and the session's announcement, validate.
+    const nlohmann::json schema = apogee::commands::machine_schema();
+    CHECK(apogee::testing::schema_violations(schema, "event_session",
+                                             nlohmann::json{{"type", "session"},
+                                                            {"protocol_version", 1},
+                                                            {"model", "m"},
+                                                            {"capabilities", offered}})
+              .empty());
+    apogee::agent::ToolDefinition own;
+    own.name = "search_postings";
+    own.kind = "search";
+    own.runs = apogee::agent::ToolRuns::Client;
+    own.permission = apogee::agent::ToolPermission::Client;
+    own.origin.kind = apogee::agent::ToolOriginKind::Client;
+    const nlohmann::json line{{"type", "tools"},
+                              {"tools", nlohmann::json::array({apogee::agent::to_json(own)})}};
+    CHECK(apogee::testing::schema_violations(schema, "line_tools", line).empty());
+    CHECK(apogee::agent::to_json(own).at("runs") == "client");
+    std::string error;
+    const std::optional<apogee::agent::ToolDefinition> back =
+        apogee::agent::from_json(apogee::agent::to_json(own), error);
+    REQUIRE(back.has_value());
+    CHECK(back->runs == apogee::agent::ToolRuns::Client);
+    CHECK(back->permission == apogee::agent::ToolPermission::Client);
+    CHECK(back->origin.kind == apogee::agent::ToolOriginKind::Client);
+}
+
 TEST_CASE("a device's lines reach the session's sink at once; a host's request opens a turn (60b)",
           "[commands][machine][60b]") {
     {

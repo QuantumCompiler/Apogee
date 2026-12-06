@@ -24,7 +24,8 @@ struct AppScope {
     std::vector<std::string> backends{};
     /// Collection names; one may not exist yet.
     std::vector<std::string> collections{};
-    /// Tool permission classes: `read`, `edit`, `write`, `outbound`, `listed`.
+    /// Tool permission classes: `read`, `edit`, `write`, `outbound`, `listed`,
+    /// and `client` -- an app offering its own tools (60c).
     std::vector<std::string> tools{};
     /// Command families, as word prefixes: `models list`, `embed ingest`.
     std::vector<std::string> commands{};

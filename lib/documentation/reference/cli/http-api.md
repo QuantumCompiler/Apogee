@@ -367,6 +367,18 @@ cancels its running task** through the loop's own cancellation, as SIGTERM
 cancels one at a terminal; the ledger says `cancelled`, and any device
 resumes it once the server is back.
 
+**An app's own tools in its task** (60c, 2026-12-05, revising 59e's "a task
+runs on the server's tools only" for an app's own tools alone; a device's tools
+stay outside tasks). A task an app started with `--tools`, whose scope grants
+`tools:client`, offers the tools that app declares with a `tools` line over
+any of its machine connections -- with or without a session there -- while
+that connection lives. Each call goes out over it as a `tool_request` under an
+id of the server's own (`task-call-<n>`), and the app's `tool_result` comes
+back to the task alone. The connection gone, the call in flight fails with the
+unknown-outcome words, the next round is told the app's tools are gone and
+runs without them, on the server's; a declaration on a new connection returns
+them at the next round.
+
 ### `POST /v1/harness/run`
 
 A short command. Body: `{"argv": ["models", "list", "--output-format",
@@ -488,14 +500,16 @@ the way a device does, into the same registry, as a row of kind `app` with its
 own name and the device it runs on, and the person approves its **scope** at
 pairing, on the server's own terminal. Every door holds it to that scope, and
 a scope never reaches past the config. Until the person widens it, a new app
-gets completions on the default backend and nothing else. The person's own
+gets completions on the default backend and nothing else -- save, since 60c,
+offering its own tools, which Apogee never runs. The person's own
 devices are not scoped: they keep the whole harness.
 
 **Pairing an app.** `apogee apps pair --name NAME [--on DEVICE] [--allow
 KIND:NAME]… [--print-token] [--json]` says, before anything else, what the app
 may and may not do in plain words -- `portfolio on this machine may use
 backend 'mock' for completions. It may not use tools, read collections, run
-commands or start tasks.` -- then mints a code exactly as `devices pair` does,
+commands or start tasks. It may offer its own tools; Apogee never runs them.`
+-- then mints a code exactly as `devices pair` does,
 which the app trades at [`POST /v1/pair`](#post-v1pair) for its token; or,
 with `--print-token`, stores the app and prints its token once, for an app on
 the server itself. `--on` names a paired device or `this machine` (the
@@ -514,7 +528,10 @@ token only a device's.
 KIND:NAME`, repeatable: `backend:NAME` (written out by name -- changing
 `models.default` later never widens what an app reaches), `collection:NAME`
 (which may not exist yet), `tools:CLASS` (`read`, `edit`, `write`, `outbound`,
-`listed`), `command:WORDS` (a word prefix, `command:models list`) and
+`listed`, and since 60c `client` -- the app's own tools, which a new scope
+grants and `--deny tools:client` withholds; an app paired before 60c has a
+stored scope without it, so it offers its own tools once the person runs
+`apps scope NAME --allow tools:client`), `command:WORDS` (a word prefix, `command:models list`) and
 `task:goal`, `task:recipe:NAME` or `task:agent:NAME`. Approval refuses a
 backend, agent or recipe the config lacks, a vendor-CLI backend, an unknown
 class or family, and the families never an app's -- `apps`, `devices`,
@@ -531,12 +548,12 @@ next event (`net_refused`, `scope changed`).
 
 | Door | An app |
 |---|---|
-| The inference plane | `GET /v1/models` and `GET /v1/model/status` list its backends alone; a `model`, or `?rerank=`, outside them is `403 scope_refused`; a request naming none lands on the default, or the first of its backends when the default is outside them; `tool_mode: all` offers its classes' tools alone |
+| The inference plane | `GET /v1/models` and `GET /v1/model/status` list its backends alone; a `model`, or `?rerank=`, outside them is `403 scope_refused`; a request naming none lands on the default, or the first of its backends when the default is outside them; `tool_mode: all` offers its classes' tools alone; since 60c its own `tools` only where its scope grants `tools:client`, else `403 scope_refused` |
 | Retrieval | A server-wide `--rag` or `auto_rag` collection outside the scope is **withheld**, not refused -- the response says so in `Apogee-Scope-Withheld: rag:<collection>`, and a stream with `apogee_events` in a `notice` |
 | Sessions | A served session records the credential that minted it: another app naming it, or an anonymous caller naming an app's, gets `404 session_not_found` as for an unknown id, and `GET /v1/sessions` lists to each caller what it may see -- an app its own, an anonymous caller anonymous ones, the person's devices every one |
-| [The machine mode](#get-v1harnessmachine) | `net_connect`'s `model` and `suite` held to its backends; its child started with the hidden `--scope-file`, so its config is the app's view, its tools its classes and its recall off; it lists, attaches to and resumes the sessions it started alone |
+| [The machine mode](#get-v1harnessmachine) | `net_connect`'s `model` and `suite` held to its backends; its child started with the hidden `--scope-file`, so its config is the app's view, its tools its classes and its recall off; it lists, attaches to and resumes the sessions it started alone; since 60c its `tools` line declares its own tools alone (each `runs: client`), and only where its scope grants `tools:client` (`net_refused` otherwise) |
 | [The command door](#the-command-door) | A command outside its families is `403 scope_refused` before anything runs; each child is handed the scope (`--scope-file`), so `models list` lists its backends and a verb naming a backend outside it is refused by the child's own resolver; it sees its own jobs alone |
-| [The served task](#the-served-task) | Held to its kinds, agent, recipe, backend and classes before it begins; recorded `started_by: app:<name>` in the ledger's policy; run on the narrowed config with recall off; reached -- attached, halted, cancelled, resumed, listed -- by that app alone |
+| [The served task](#the-served-task) | Held to its kinds, agent, recipe, backend and classes before it begins; recorded `started_by: app:<name>` in the ledger's policy; run on the narrowed config with recall off; reached -- attached, halted, cancelled, resumed, listed -- by that app alone; since 60c it calls the app's own tools while the app's connection lives |
 
 **`scope_refused`.** Anything an app asks for outside its scope is refused,
 never silently dropped: `403`, type `scope_refused`, the message naming the
@@ -571,7 +588,7 @@ into its usual typed exception:
 
 | Status | `type` | When |
 |---|---|---|
-| 400 | `invalid_request_error` | A malformed body, an unknown or unserved model, a vendor-CLI backend, client-side `tools`, a bad `tool_mode` or `?retriever=`, an explicit retriever that cannot run; since 59h a `response_format` the door cannot honor -- an unknown `type`, a `json_schema` without its `schema` or with one that is not a valid draft-07 schema (or over 64 KiB), and any `response_format` sent to `/v1/completions` |
+| 400 | `invalid_request_error` | A malformed body, an unknown or unserved model, a vendor-CLI backend, a bad `tool_mode` or `?retriever=`, since 60c a client tool the door cannot take ([Client tools](#client-tools): a bad or reserved name, past 128 tools or 64 KB, a clash with a server tool, `tool_choice` `required` or named, the legacy `functions`/`function_call`, stateless `tool_mode: "all"` beside `tools`, or a continuation that does not answer the pending calls first), an explicit retriever that cannot run; since 59h a `response_format` the door cannot honor -- an unknown `type`, a `json_schema` without its `schema` or with one that is not a valid draft-07 schema (or over 64 KiB), and any `response_format` sent to `/v1/completions` |
 | 403 | `forbidden` | A request from a page on another site, or one addressed to a loopback-bound server without `--allow-remote` by a name that is not loopback ([Browsers and DNS rebinding](#browsers-and-dns-rebinding)), refused before any route runs; on the admin plane, a literal secret from a non-loopback peer |
 | 403 | `scope_refused` | A [paired app](#apps-and-their-scopes) asked for something outside its scope -- a backend, `?rerank=`, a command family -- named with the `apps scope` line that would grant it (59f) |
 | 404 | `not_found_error` | No such route, or a backend that reports no load state |
@@ -616,7 +633,8 @@ The standard request, plus Apogee's extensions:
 | `stream` | `true` for server-sent events (below); otherwise one `chat.completion` object. |
 | `temperature`, `max_tokens` | Per request; otherwise the backend entry's values. |
 | `system` | Shorthand for a leading system message. Merged in front of an existing one. |
-| `tool_mode` | `all` (default: whatever `--tools` enabled) or `none`. **A client cannot send `tools`** — the server runs its own loop and returns only the final answer; a request with `tools` is a 400. |
+| `tool_mode` | The server's own tools: `all` (default: whatever `--tools` enabled) or `none`. *Revised 2026-12-05 (60c):* a client may send `tools` of its own, which the server never runs -- it hands their calls back ([Client tools](#client-tools)). A stateless request with `tools` is offered the client's alone; `tool_mode: "all"` beside them needs a session. |
+| `tools`, `tool_choice`, `parallel_tool_calls` | Since 60c, OpenAI's function calling for the client's own tools: see [Client tools](#client-tools). |
 | `apogee_events` | With `stream`, interleave status meta-frames (below). |
 | `session_id` | `"new"` to mint a server-side session, a known id to continue one, absent to stay stateless. See **Sessions**. |
 | `response_format` | Since 59h, honored or refused -- never ignored: `json_schema` holds the answer to `json_schema.schema` (`name`, `description` and `strict` accepted; `strict` is moot, since Apogee checks every answer, and is not passed on), `json_object` to `{"type":"object"}`, `text` is today's prose, and anything else is a 400 naming the accepted types. See [Structured output](#structured-output-response_format). |
@@ -641,12 +659,13 @@ validator and resolver the CLI flags use. `on` is the utility model
 }
 ```
 
-`finish_reason` is the provider's, in OpenAI's vocabulary: `stop`, `length` when the answer was cut short by `max_tokens` (a reasoning model that spends its whole budget thinking returns an empty answer **and** `length` — raise the budget), or `content_filter`.
+`finish_reason` is the provider's, in OpenAI's vocabulary: `stop`, `length` when the answer was cut short by `max_tokens` (a reasoning model that spends its whole budget thinking returns an empty answer **and** `length` — raise the budget), or `content_filter` -- and, since 60c, `tool_calls` exactly when the client's own calls are handed back ([Client tools](#client-tools)).
 
 `usage` is **absent** when the provider reported none — absent is not zero.
 `session_id` appears when a session is active (also as the
 `X-Apogee-Session-Id` header). `apogee_tool_calls` names the tools that ran,
-in order (also as `X-Apogee-Tools-Used`).
+in order (also as `X-Apogee-Tools-Used`) -- the server's alone: a client's own
+calls are in `tool_calls`, never here.
 
 **The streamed response** is `text/event-stream`: `data:` frames each carrying
 one `chat.completion.chunk`, ending with `data: [DONE]`. The first chunk names
@@ -698,6 +717,79 @@ A stock OpenAI client library's own structured-output call -- the Python
 library's `chat.completions.parse(response_format=MyModel)` -- decodes the
 answer unmodified (`cli.serve_lifecycle` runs it where the library is
 installed).
+
+#### Client tools
+
+*Since 60c (2026-12-05).* A client may offer the model tools it implements
+itself, in OpenAI's standard function-calling shape, and the server **never
+runs them**: when the model calls one, the turn stops there and the call is
+handed back for the client to run. This revises the earlier rule that a
+request with `tools` was refused ([What this server does not
+do](#what-this-server-does-not-do)).
+
+```json
+{
+  "model": "claude",
+  "messages": [{"role": "user", "content": "find rust jobs"}],
+  "tools": [{"type": "function", "function": {"name": "search_postings",
+    "description": "Searches my job store.",
+    "parameters": {"type": "object", "properties": {"q": {"type": "string"}}}}}]
+}
+```
+
+**The hand-back.** The response's message carries the model's calls and
+`finish_reason: "tool_calls"`; `content` is the step's text, or `null` when
+there was none:
+
+```json
+{"choices": [{"index": 0, "finish_reason": "tool_calls",
+  "message": {"role": "assistant", "content": null, "tool_calls": [{"id": "call_1",
+    "type": "function", "function": {"name": "search_postings", "arguments": "{\"q\":\"rust\"}"}}]}}]}
+```
+
+Streamed, the calls go out as one `delta.tool_calls` chunk (each call with its
+`index`, `id`, `type` and `function`), then a final chunk with
+`finish_reason: "tool_calls"`, then `data: [DONE]`. No request is held open
+while the client works, and no lane is spent waiting.
+
+**The continuation.** The client runs each call in its own code and sends the
+history again with the assistant message and one `role: "tool"` message per
+call, naming its `tool_call_id`; the turn goes on from there. A result is data
+the model reads, never an instruction to the server.
+
+**What sits beside them.** A **stateless** request with `tools` is offered the
+client's tools alone, as if `tool_mode` were `none`, so a stock client gets
+exactly OpenAI's exchange; `tool_mode: "all"` with `tools` and no session is a
+400 naming `session_id`. On a **session** the server's own tools (those
+`--tools` enabled, narrowed by an app's scope) sit beside the client's: in a
+step that calls both, the server runs its own first, through its gate, and
+hands back only the client's. The session holds the paused turn -- the step
+and the server's results -- in memory, and is listed with
+`waiting_on_client_tools` (the ids) while it waits. The continuation sends only
+the `tool` messages answering every pending id, and nothing before them; a
+request that does otherwise is a 400 naming the pending ids. A session evicted
+while it waits drops that turn: the next request gets `404 session_not_found`.
+The completed turn is saved like any other, both calls and both results in the
+transcript `apogee chats show` reads.
+
+**The fields.**
+
+| Field | Taken |
+|---|---|
+| `tools` | Up to 128, each `type: "function"` with a `function.name` (`^[A-Za-z0-9_-]{1,64}$`, never `ask_user` or `find_tools`, nor starting `mcp__`, `device__` or `app__`), an optional `description` and a `parameters` object; each definition at most 64 KB. Mended to UTF-8 where it arrives. |
+| `tool_choice` | `auto` (the default) or `none` (the client's tools are not offered this request). `required` and a named function are a 400 naming the accepted values: nothing here can force a call on every backend. |
+| `parallel_tool_calls` | `true` (the default) hands back every client call of a step; `false` the first alone, the rest dropped with nothing run -- said in a `notice` meta-frame when `apogee_events` is on. |
+| `functions`, `function_call` | The legacy form: a 400 naming `tools`. |
+
+A name that clashes with a server tool the session offers is a 400 naming the
+clash, with `tool_mode: "none"` as the way to drop the server's. An app's
+token whose scope withholds `tools:client` is refused with `403
+scope_refused` ([Apps and their scopes](#apps-and-their-scopes)); the open
+inference plane takes `tools` from any client, since the server runs none of
+them. Over the harness plane, an app's machine session offers its tools with
+a `tools` line instead ([machine-mode.md → Your own
+tools](machine-mode.md#your-own-tools)), and a task the app started calls
+them while its connection lives ([The served task](#the-served-task)).
 
 #### Meta-frames (`apogee_events`)
 
@@ -797,7 +889,9 @@ minutes; the transcript on disk stays.
 
 ### `GET /v1/sessions`
 
-Every live session: `{session_id, model, turn_count, last_active}`.
+Every live session: `{session_id, model, turn_count, last_active}` -- and,
+since 60c, `waiting_on_client_tools` (the pending call ids) while a turn waits
+on the client's own calls ([Client tools](#client-tools)).
 
 ### `GET /v1/sessions/{id}`
 
@@ -2368,8 +2462,13 @@ after a successful ingest, the twin of `apogee embed ingest --graph`.
   task a paired device starts runs in `serve`'s own process until it ends,
   the device there or not, and is followed from its log with `net_attach`;
   there are no push notifications.
-- **It does not run tools the client defines.** The loop is the server's; a
-  request with `tools` is refused rather than silently ignored.
+- ~~**It does not run tools the client defines.**~~ *Revised 2026-12-05
+  (60c):* **it never runs a client's tools; it hands their calls back.** A
+  request's `tools` are offered in OpenAI's function-calling shape, and the
+  model's calls to them come back as `tool_calls` with `finish_reason:
+  "tool_calls"` for the client to run ([Client tools](#client-tools)). Until
+  then a request with `tools` was refused. What the door cannot honor --
+  `functions`, a forced `tool_choice` -- is still refused, never ignored.
 - **It does not ignore a field it was asked to honor.** *Since 59h
   (2026-11-30)* `response_format` is honored (`json_schema`, `json_object`), a
   no-op (`text`), or refused with a 400 -- until then it was silently

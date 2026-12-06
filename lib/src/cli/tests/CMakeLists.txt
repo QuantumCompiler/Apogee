@@ -1459,6 +1459,22 @@ if(UNIX)
         )
         set_tests_properties(cli.device_tools PROPERTIES TIMEOUT 180)
 
+        # An app's own tools (60c) on the real binary, never run on Apogee's
+        # side: a stdio driver declaring and answering `search_postings`, its
+        # cancel sending tool_cancel; the OpenAI door under serve --port 0
+        # handing a call back (streamed and not, then continued) with a
+        # planted marker untouched; a paired app over 59b killed mid-call,
+        # the outcome said unknown and the next turn alive; a task the app
+        # started calling its tool, then going on with the server's once the
+        # app is gone; and the app's token in nothing anyone saw.
+        add_test(NAME cli.client_tools
+            COMMAND "${Python3_EXECUTABLE}" -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/py/client_tools_check.py"
+                $<TARGET_FILE:apogee>
+                ${CMAKE_CURRENT_BINARY_DIR}/client-tools-home
+        )
+        set_tests_properties(cli.client_tools PROPERTIES TIMEOUT 180)
+
         # `apogee acp` (56a) driven as an ACP host drives it -- Xcode's Add an
         # Agent -- over pipes: the protocol, a session in a project folder,
         # prompts, cancel, every permission answer, repeated call ids, a mode

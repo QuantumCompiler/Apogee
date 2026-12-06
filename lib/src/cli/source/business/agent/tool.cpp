@@ -111,6 +111,10 @@ std::string_view to_string(ToolCallState state) noexcept {
 }
 
 ToolPermission permission_class(const Tool& tool) noexcept {
+    if (tool.runs == ToolRuns::Client) {
+        // A client's own tool (60c): the app runs and decides it.
+        return ToolPermission::Client;
+    }
     if (tool.outbound) {
         return ToolPermission::Outbound;
     }
@@ -122,8 +126,11 @@ ToolPermission permission_class(const Tool& tool) noexcept {
 
 bool gated(const Tool& tool) noexcept {
     // A device's tool is asked about on the device (60b): this side has no
-    // checker for it, no prompt and no mode that reaches it.
-    return !tool.device_gated && permission_class(tool) != ToolPermission::Read;
+    // checker for it, no prompt and no mode that reaches it. A client's own
+    // tool (60c) is the app's to decide, the same way.
+    const ToolPermission permission = permission_class(tool);
+    return !tool.device_gated && permission != ToolPermission::Read &&
+           permission != ToolPermission::Client;
 }
 
 ToolDefinition definition_of(const Tool& tool) {
@@ -131,7 +138,9 @@ ToolDefinition definition_of(const Tool& tool) {
     out.permission = permission_class(tool);
     // An imported tool's hints are its server's word, and a device's tool's
     // the device's (60b).
-    if (out.origin.kind != ToolOriginKind::Mcp && out.origin.kind != ToolOriginKind::Device) {
+    // A client's (60c) are the app's.
+    if (out.origin.kind != ToolOriginKind::Mcp && out.origin.kind != ToolOriginKind::Device &&
+        out.origin.kind != ToolOriginKind::Client) {
         out.hints = ToolHints{.read_only = !tool.writes,
                               .destructive = tool.writes,
                               .open_world = tool.outbound || tool.reaches_hosts};
@@ -247,9 +256,12 @@ ToolOutcome dispatch(const ToolRegistry& registry, const harness::ToolCall& call
     // running where `[tool] <name>` is said, then done or failed.
     const Tool* tool = registry.find(call.name);
     // Where a device's call ran (60b), on every state it reports.
-    const std::string_view device = tool != nullptr && tool->origin.kind == ToolOriginKind::Device
-                                        ? std::string_view{tool->origin.server}
-                                        : std::string_view{};
+    // A client app's own (60c) names its app the same way.
+    const std::string_view device =
+        tool != nullptr && (tool->origin.kind == ToolOriginKind::Device ||
+                            tool->origin.kind == ToolOriginKind::Client)
+            ? std::string_view{tool->origin.server}
+            : std::string_view{};
     const auto report = [&context, &call, device](ToolCallState state, std::string_view target) {
         if (context.on_call) {
             context.on_call(ToolCallReport{call.id, call.name, state, target, device});

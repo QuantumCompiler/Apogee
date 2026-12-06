@@ -393,3 +393,63 @@ TEST_CASE("a stock client gets the same answers with apps paired as without",
         CHECK(bad.body == bad_without.body);
     }
 }
+
+TEST_CASE("an app offers its own tools only where its scope grants tools:client",
+          "[httpserver][app_scope][60c]") {
+    const MockTurn search{"",
+                          {ToolCall{"call_1", "search_postings", "{}"}},
+                          apogee::harness::FinishReason::ToolCalls,
+                          {}};
+    const auto with_tools = [](nlohmann::json body) {
+        body["tools"] = nlohmann::json::array(
+            {{{"type", "function"}, {"function", {{"name", "search_postings"}}}}});
+        return body;
+    };
+    // Withheld (`--deny tools:client`): the declaration refused on this door.
+    Fixture withheld{{search}};
+    const HttpResponse refused = withheld.mux->dispatch(
+        request("POST", "/v1/chat/completions", kAppA, with_tools(chat("mock"))));
+    CHECK(refused.status == 403);
+    CHECK(parsed(refused)["error"]["type"] == "scope_refused");
+    CHECK(has(parsed(refused)["error"]["message"].get<std::string>(), "tools:client"));
+    CHECK(withheld.mock->turn_count() == 0);
+
+    // Granted: handed back, with the app named as the tools' origin.
+    Fixture granted{{search}};
+    granted.widen({"mock"}, {"client"});
+    const HttpResponse handed = granted.mux->dispatch(
+        request("POST", "/v1/chat/completions", kAppA, with_tools(chat("mock"))));
+    REQUIRE(handed.status == 200);
+    CHECK(parsed(handed)["choices"][0]["finish_reason"] == "tool_calls");
+    // The open plane, with no credential, may send tools too: nothing runs.
+    Fixture open{{search}};
+    CHECK(open.mux->dispatch(request("POST", "/v1/chat/completions", {}, with_tools(chat("mock"))))
+              .status == 200);
+}
+
+TEST_CASE("one app's paused session is another app's 404", "[httpserver][app_scope][60c]") {
+    const MockTurn search{"",
+                          {ToolCall{"call_1", "search_postings", "{}"}},
+                          apogee::harness::FinishReason::ToolCalls,
+                          {}};
+    Fixture fixture{{search, says("done")}};
+    fixture.widen({"mock"}, {"client"});
+    nlohmann::json body = chat("mock");
+    body["session_id"] = "new";
+    body["tools"] = nlohmann::json::array(
+        {{{"type", "function"}, {"function", {{"name", "search_postings"}}}}});
+    const HttpResponse paused =
+        fixture.mux->dispatch(request("POST", "/v1/chat/completions", kAppA, body));
+    REQUIRE(paused.status == 200);
+    const std::string id = parsed(paused)["session_id"].get<std::string>();
+    nlohmann::json answer_it{
+        {"session_id", id},
+        {"messages", {{{"role", "tool"}, {"tool_call_id", "call_1"}, {"content", "x"}}}}};
+    CHECK(fixture.mux->dispatch(request("POST", "/v1/chat/completions", kAppB, answer_it)).status ==
+          404);
+    const nlohmann::json listed =
+        parsed(fixture.mux->dispatch(request("GET", "/v1/sessions", kAppB)));
+    CHECK(listed["data"].empty());
+    CHECK(fixture.mux->dispatch(request("POST", "/v1/chat/completions", kAppA, answer_it)).status ==
+          200);
+}

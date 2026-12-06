@@ -857,11 +857,11 @@ spells it; `$defs/tool_definition` in `apogee __machine-schema`):
 | description | `description` | What a model is shown |
 | input schema | `input_schema` | The arguments' JSON Schema, an object |
 | hints | `hints.read_only`, `hints.destructive`, `hints.open_world` | What it says of itself: changes nothing; may change or delete what is there; reaches beyond the machine. Hints, never trusted for safety |
-| permission class | `permission` | What the gate does: `read` (never asks), `edit` (accept-edits runs it), `write` (any other writer), `outbound` (asked per host), `listed` (a served call: allowed only where the config lists it, never prompted) |
+| permission class | `permission` | What the gate does: `read` (never asks), `edit` (accept-edits runs it), `write` (any other writer), `outbound` (asked per host), `listed` (a served call: allowed only where the config lists it, never prompted), `client` (since 60c: an app's own tool -- no gate here, the app decides each call) |
 | ACP kind | `kind` | ACP's ToolKind word: `read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode` or `other` |
 | path target | `target_is_path` | The target it names is a path, drawn as the call's location |
-| where it runs | `runs` | `harness` -- the process whose loop calls it: the CLI itself when it runs alone, `serve`, `acp` -- or `device`, a connected desktop's own, run there ([Tools a connected device offers](#tools-a-connected-device-offers)) |
-| origin | `origin.kind`, `origin.server` | `native`, `mcp` (with its server), `served`, `symphony` or `device` |
+| where it runs | `runs` | `harness` -- the process whose loop calls it: the CLI itself when it runs alone, `serve`, `acp` -- or `device`, a connected desktop's own, run there ([Tools a connected device offers](#tools-a-connected-device-offers)) -- or, since 60c, `client`: a driving app's own, run in its code and never by Apogee ([An app's own tools](#an-apps-own-tools)) |
+| origin | `origin.kind`, `origin.server` | `native`, `mcp` (with its server), `served`, `symphony`, `device` or `client` (with the app's name, or `stdio`) |
 
 A definition has no field for how to start a tool: an MCP server's command,
 arguments and environment, and a backend with its key, stay in the config,
@@ -897,7 +897,7 @@ native definitions whose class is `edit` or `write`.
 | `mcp serve`'s `tools/list` | `name`, `description`, `inputSchema`, and `annotations`: `readOnlyHint`, `destructiveHint`, `openWorldHint` from the hints, `title` when one is set |
 | MCP import | the server's `title` and its four hints (`idempotentHint` kept on the import, never on the definition: no rule reads it); the kind `other` (MCP has no kind) |
 | `apogee acp`'s cards | `kind` and `target_is_path`; a name no definition holds -- an imported tool, a symphony, a replayed call to a tool no longer offered -- is `other` |
-| The machine schema | the whole definition, `$defs/tool_definition`; a device's `tools` line carries a list of them (60b) |
+| The machine schema | the whole definition, `$defs/tool_definition`; a device's `tools` line carries a list of them (60b), and an app's its own, each `runs: client` (60c) |
 
 ## Tools a connected device offers
 
@@ -931,6 +931,29 @@ device's Apogee root -- where its `secrets/` are -- is refused. A call whose
 device drops fails with the outcome said unknown, and the device's tools
 leave the session until it reconnects. The lines are in
 [machine-mode.md → Device tools](machine-mode.md#device-tools-a-connected-device-offers-its-own-files-and-shell).
+
+## An app's own tools
+
+*Since 60c (2026-12-05).* An app that uses Apogee as its AI back end may
+offer the model tools it implements itself, marked `runs: client`, with the
+permission class `client` and the origin `client` (the app's paired name, or
+`stdio` for a local driver). **Apogee never runs one**: on a live
+connection -- a driven `chat` or `execute` over stdio, or a paired app's
+connection to `serve` -- the call goes out as a `tool_request` and the app's
+`tool_result` comes back; on the OpenAI door the call is handed back in the
+response (`finish_reason: "tool_calls"`) and the client sends its result on
+the next request. No gate here asks about one and no mode reaches one: the
+app decides each call, in its own code. A definition has no field for a
+command, a URL or a script, so nothing an app declares can run on Apogee's
+side.
+
+The tools keep the app's own names, always offered, never ranked or
+embedded. A name follows OpenAI's rule (`^[A-Za-z0-9_-]{1,64}$`) and may not
+be `ask_user` or `find_tools` nor start with `mcp__`, `device__` or `app__`;
+at most 128 a declaration, 64 KB a definition. A paired app offers them only
+where its scope grants `tools:client`, which a new scope does. The lines are
+in [machine-mode.md → Your own tools](machine-mode.md#your-own-tools), the
+OpenAI shape in [http-api.md → Client tools](http-api.md#client-tools).
 
 ## Running code: the code-execution server
 

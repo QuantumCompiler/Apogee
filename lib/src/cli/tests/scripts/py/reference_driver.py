@@ -35,7 +35,9 @@ And since 59b, the other transport: `--transport network` drives the same
 conversation over a paired device's WebSocket to `apogee serve`
 (`/v1/harness/machine`) and requires the same events in the same order as
 over stdio -- `seq`, the session's ids and the network's own `net_*` lines
-aside. One protocol, two transports.
+aside. One protocol, two transports. Since 60c the same holds for an app's
+own tool: declared by a `tools` line, called, answered by the driver's own
+`tool_result` -- the exchange identical on both transports.
 
 Usage: reference_driver.py [--transport stdio|network] <apogee-binary> <work-dir>
 """
@@ -116,7 +118,21 @@ def drive(apogee, env, prompts, flags=()):
             "notices": notices, "stderr": child.stderr.read(), "code": code}
 
 
-def drive_network(apogee, env, work, prompts):
+# An app's own tool (60c), declared the same way on both transports: the
+# model's call comes back as a `tool_request`, and the driver -- the app --
+# answers it with a `tool_result` the answer then carries.
+OWN_TOOL = {"name": "search_postings", "description": "Searches the app's own job store.",
+            "input_schema": {"type": "object", "properties": {"q": {"type": "string"}}},
+            "permission": "client", "kind": "search", "runs": "client"}
+
+
+def answer_request(event):
+    """The driver's side of a client call: its own code runs it."""
+    return {"type": "tool_result", "call_id": event["call_id"], "content": "[3 postings]",
+            "is_error": False}
+
+
+def drive_network(apogee, env, work, prompts, name="driver", connect=None, declare=False):
     """The same conversation over the network: one device, one session."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import re
@@ -124,7 +140,7 @@ def drive_network(apogee, env, work, prompts):
     import time
     import ws_client
 
-    token = subprocess.run([apogee, "devices", "pair", "--print-token", "--name", "driver"],
+    token = subprocess.run([apogee, "devices", "pair", "--print-token", "--name", name],
                            env=env, check=True, capture_output=True, text=True,
                            stdin=subprocess.DEVNULL).stdout.strip()
     space = os.path.join(work, "space")
@@ -148,11 +164,19 @@ def drive_network(apogee, env, work, prompts):
             if port is None:
                 raise RuntimeError("serve never listened")
             device = ws_client.Connection("127.0.0.1", port, token=token)
-            device.send({"type": "net_connect", "session": "new"})
+            device.send(dict({"type": "net_connect", "session": "new"}, **(connect or {})))
             events = device.until_type("net_connected")
+            if declare:
+                device.send({"type": "tools", "tools": [OWN_TOOL]})
+                time.sleep(0.5)  # the tools line reaches the child before the turn
             for prompt in prompts:
                 device.send({"type": "user", "text": prompt})
-                events += device.until(lambda e: e.get("type") in ("result", "error"))
+                while True:
+                    events += device.until(
+                        lambda e: e.get("type") in ("result", "error", "tool_request"))
+                    if events[-1].get("type") != "tool_request":
+                        break
+                    device.send(answer_request(events[-1]))
             device.send({"type": "net_end"})
             try:
                 events += device.until(lambda e: False, timeout=20)
@@ -186,15 +210,53 @@ def stripped(events):
             kept["capabilities"] = dict(kept["capabilities"],
                                         events=[e for e in announced if e != "queued"])
         # Since 60b a served session offers a device's tools: its
-        # `device_tools` flag and those lines, announced by it alone.
+        # `device_tools` flag, announced by it alone. Since 60c the lines
+        # themselves are any session's with tools -- an app's own tools ride
+        # them -- so a stdio session announces them too, with
+        # `client_tools`.
         capabilities = kept.get("capabilities")
-        if isinstance(capabilities, dict) and capabilities.get("device_tools"):
-            device_lines = DEVICE_EVENTS | DEVICE_ACCEPTS
-            kept["capabilities"] = {
-                k: ([e for e in v if e not in device_lines] if k in ("events", "accepts") else v)
-                for k, v in capabilities.items() if k != "device_tools"}
+        if isinstance(capabilities, dict) and "device_tools" in capabilities:
+            kept["capabilities"] = {k: v for k, v in capabilities.items() if k != "device_tools"}
+        # Who answered a client call is named for its connection: the paired
+        # device over the network, `stdio` locally.
+        if kept.get("type") in ("tool_request", "tool_call") and "device" in kept:
+            kept["device"] = "<driver>"
+        if kept.get("type") == "notice":
+            kept["text"] = kept.get("text", "").replace("scripted-driver", "<driver>").replace(
+                "stdio", "<driver>")
         out.append(kept)
     return out
+
+
+def drive_stdio(apogee, env, cwd, prompts, flags=(), declare=False):
+    """stdio, driven turn by turn as the network was, so the two see the same
+    conversation in the same order -- a client call answered as it comes."""
+    child = subprocess.Popen([apogee, "chat", "--output-format", "stream-json",
+                              "--input-format", "stream-json", "--tools", *flags],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, env=env, text=True, bufsize=1, cwd=cwd)
+
+    def write(line):
+        child.stdin.write(json.dumps(line) + "\n")
+        child.stdin.flush()
+
+    if declare:
+        write({"type": "tools", "tools": [OWN_TOOL]})
+    events = []
+    pending = list(prompts)
+    write({"type": "user", "text": pending.pop(0)})
+    for line in child.stdout:
+        event = json.loads(line)
+        events.append(event)
+        if event["type"] == "tool_request":
+            write(answer_request(event))
+        if event["type"] in ("result", "error"):
+            if pending:
+                write({"type": "user", "text": pending.pop(0)})
+            else:
+                child.stdin.close()
+    child.wait(timeout=60)
+    return events
 
 
 def run_network(apogee, work):
@@ -210,27 +272,7 @@ def run_network(apogee, work):
     if seqs != list(range(1, len(seqs) + 1)):
         failures.append(f"the network's seqs are not 1..n: {seqs}")
 
-    # stdio, driven turn by turn as the network was, so the two see the same
-    # conversation in the same order.
-    child = subprocess.Popen([apogee, "chat", "--output-format", "stream-json",
-                              "--input-format", "stream-json", "--tools"],
-                             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                             stderr=subprocess.PIPE, env=env, text=True, bufsize=1,
-                             cwd=os.path.join(work, "space"))
-    stdio = []
-    pending = list(prompts)
-    child.stdin.write(json.dumps({"type": "user", "text": pending.pop(0)}) + "\n")
-    child.stdin.flush()
-    for line in child.stdout:
-        event = json.loads(line)
-        stdio.append(event)
-        if event["type"] in ("result", "error"):
-            if pending:
-                child.stdin.write(json.dumps({"type": "user", "text": pending.pop(0)}) + "\n")
-                child.stdin.flush()
-            else:
-                child.stdin.close()
-    child.wait(timeout=60)
+    stdio = drive_stdio(apogee, env, os.path.join(work, "space"), prompts)
 
     if stripped(network) != stripped(stdio):
         failures.append("the two transports' streams differ:\n    network "
@@ -238,6 +280,31 @@ def run_network(apogee, work):
                         f"{[e.get('type') for e in stripped(stdio)]}")
     if not network or network[0].get("type") != "session":
         failures.append("the network stream does not begin with session")
+
+    # An app's own tool (60c), the same exchange on both transports: declared,
+    # called, answered by the driver, its result in the answer.
+    script = os.path.join(work, "scripted.json")
+    with open(script, "w", encoding="utf-8") as handle:
+        json.dump({"turns": [{"tool_calls": [{"id": "c-1", "name": "search_postings",
+                                              "arguments": {"q": "rust"}}]},
+                             {"text": "found: {{last_tool_result}}"}]}, handle)
+    subprocess.run([apogee, "config", "add-backend", "scripted", "--type", "mock", "--model",
+                    "mock-s", "--model-path", script], env=env, check=True,
+                   stdout=subprocess.DEVNULL)
+    asked = ["find rust jobs"]
+    network = drive_network(apogee, env, work, asked, name="scripted-driver",
+                            connect={"model": "scripted", "private": True}, declare=True)
+    stdio = drive_stdio(apogee, env, os.path.join(work, "space"), asked,
+                        ("--model=scripted", "--private"), declare=True)
+    for name, events in (("network", network), ("stdio", stdio)):
+        if [e.get("text") for e in events if e.get("type") == "result"] != [
+                "found: [3 postings]"]:
+            failures.append(f"over {name}, the driver's answer to its own tool did not reach "
+                            f"the answer: {[e.get('type') for e in events]}")
+    if stripped(network) != stripped(stdio):
+        failures.append("the two transports' client-tool streams differ:\n    network "
+                        f"{[e.get('type') for e in stripped(network)]}\n    stdio   "
+                        f"{[e.get('type') for e in stripped(stdio)]}")
     if failures:
         print("reference driver: the two transports disagree", file=sys.stderr)
         for failure in failures:

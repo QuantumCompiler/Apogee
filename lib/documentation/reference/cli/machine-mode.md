@@ -99,7 +99,8 @@ it is talking to:
 | `capabilities.tools` | Whether the model can call tools in this session. |
 | `capabilities.ask` | Whether `ask_user` and the permission prompt reach the driver as `question` events. Without it nothing is asked: `ask` resolves to deny and the tool is never offered. |
 | `capabilities.schema` | The vocabulary's version, a date: moved when a release grows the vocabulary (a new type, a new field, a new inbound line). Two builds with the same `schema` speak the same vocabulary. |
-| `capabilities.device_tools` | Since 60b: `true` on a served session, which takes a connected device's tools ([Device tools](#device-tools-a-connected-device-offers-its-own-files-and-shell)); its `events` then name `tool_request` and `tool_cancel` and its `accepts` `tools`, `tool_progress` and `tool_result`. Absent everywhere else, and a stdio session's announcement is unchanged. |
+| `capabilities.device_tools` | Since 60b: `true` on a served session, which takes a connected device's tools ([Device tools](#device-tools-a-connected-device-offers-its-own-files-and-shell)); its `events` then name `tool_request` and `tool_cancel` and its `accepts` `tools`, `tool_progress` and `tool_result`. Absent everywhere else. *Revised 2026-12-05 (60c):* those five lines are now announced by any session with `client_tools` too, a stdio one included. |
+| `capabilities.client_tools` | Since 60c: `true` on a driven `chat` or `execute` session with tools -- over stdio with no server, or served -- which takes the driver's own tools ([Your own tools](#your-own-tools)), with the five tool lines in `events` and `accepts`. Absent where there are no tools. |
 | `capabilities.structured_output` | Since 59h: whether a `user` line may carry a `schema` for its turn's answer ([Holding a turn to a schema](#holding-a-turn-to-a-schema-userschema)) -- `true` on a driven `chat` or `execute` session, `false` where no `user` line is read. An older binary does not send it, and drops a `schema` it does not know without a word: this field is how a driver knows before it sends one, and a `result` without `conforms` is how it knows after. |
 
 It names what the binary can do and nothing about this machine — never a key,
@@ -1540,8 +1541,10 @@ tools is set aside, said in a `notice`; the rest join the session **before
 its next turn**, named `device__<device>__<tool>` (each byte of the device's
 name outside `[A-Za-z0-9-]` a `-`), each description prefixed with where it
 acts, and the model is told those tools act on the device and not on the
-server. An empty list withdraws them. An app's connection (59f) has no tools
-to offer here: its `tools` line is `net_refused`.
+server. An empty list withdraws them. An app's connection (59f) has no device tools
+to offer: *revised 2026-12-05 (60c)*, its `tools` line declares the app's
+own tools alone ([Your own tools](#your-own-tools)), and one carrying any
+other definition is `net_refused`.
 
 **A call goes out, its result comes back.** When the model calls one, the
 session sends that device alone a `tool_request` -- the call's `call_id`
@@ -1587,8 +1590,8 @@ and `tool_result`. A device bridges it to its connection; the Mac app does
 (GUI 7b). It refuses a grant that is the file system's root, the home folder,
 or a folder holding or inside the device's Apogee root, where its secrets
 are. Over stdio a driver may play the device for a local `chat --tools` with
-the same lines; such a session reads them unannounced, its device named
-`local`.
+the same lines; such a session reads them, its device named `local` --
+announced since 60c, with `client_tools`.
 
 | Line | Direction | Meaning |
 |---|---|---|
@@ -1597,6 +1600,65 @@ the same lines; such a session reads them unannounced, its device named
 | `tool_result` | in | A device's call's answer: `content`, `is_error`. |
 | `tool_request` | out | Run this call on the device (`call_id`, `name`, `arguments`); to that device alone. |
 | `tool_cancel` | out | The turn was cancelled: stop the call. |
+
+### Your own tools
+
+*Added 2026-12-05 (60c).* A driver -- an app using Apogee as its AI back end
+-- can offer the model tools **it implements itself**: search its own store,
+read a record it saved, look up its person's profile. Apogee **never runs
+them**: the model's call comes back to the driver as a `tool_request`, the
+driver runs it in its own code (asking its own user if it wants), and its
+`tool_result` goes back to the model. A result is data the model reads,
+never an instruction. A session that takes them says so with
+`capabilities.client_tools: true`; over stdio that needs no server, no
+pairing and no network -- the app is the child's parent.
+
+**The driver declares** on the device tools' own line, every definition
+marked `runs: client` (`#/$defs/tool_definition`, 60a; `permission` `client`):
+
+```jsonl
+{"type":"tools","tools":[{"name":"search_postings","description":"Searches my job store.","input_schema":{"properties":{"q":{"description":"What to search for","type":"string"}},"type":"object"},"permission":"client","kind":"search","runs":"client"}]}
+```
+
+A line holding any `runs: client` definition is the driver's own
+declaration, named for its connection: a paired app's name over the network,
+`stdio` locally (or the line's `device` when a local driver names one). The
+tools keep **their own names** -- the driver's code matches on them -- and
+join before the next turn, always offered, never ranked against the server's.
+Set aside with a `notice`, the rest still joining: a definition not marked
+`runs: client`, a name that is not `^[A-Za-z0-9_-]{1,64}$`, the reserved
+`ask_user` and `find_tools` or a name starting `mcp__`, `device__` or `app__`,
+one over 64 KB, anything past 128, and a name the session already offers. An
+empty list withdraws them.
+
+**A call goes out, its result comes back** -- the device lines exactly
+([Device tools](#device-tools-a-connected-device-offers-its-own-files-and-shell)):
+`tool_request` with the session's `call_id` (`dt-<n>`), the `device` (the
+driver's name), the tool's `name` and `arguments`; any `tool_progress`; one
+`tool_result`. No gate here decides: the server asks no prompt and no mode of
+its reaches a client's tool -- the driver decides each call. The session's
+`tool_call` events name the driver in `device`. A `cancel` while a call waits
+sends `tool_cancel` and fails the call (`… whether its call took effect is
+unknown`). A driver whose connection drops has its call failed:
+
+```text
+Error: portfolio disconnected before answering search_postings; whether its call took effect is unknown. Its tools are unavailable until it reconnects.
+```
+
+and its tools leave before the next turn; declaring them again returns them.
+
+**Over the network**, a paired app's `tools` line is held to its scope: only
+where it grants `tools:client` (a new scope does; `--deny tools:client`
+withholds it), else `net_refused` with `scope_refused`'s words. Its tools
+reach only the sessions it drives, and since 60c **the tasks it started**: a
+task run by the app with `--tools` offers what the app's connection declares
+-- with or without a session on that connection -- while the connection
+lives, its calls going out over it under `task-call-<n>` ids
+([http-api.md → The served task](http-api.md#the-served-task)).
+
+The OpenAI door takes the same tools in OpenAI's own shape and hands the
+calls back in the response instead ([http-api.md → Client
+tools](http-api.md#client-tools)).
 
 ## Everything else is a CLI command
 

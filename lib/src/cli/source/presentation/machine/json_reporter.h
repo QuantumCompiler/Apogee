@@ -102,8 +102,12 @@ struct MachineCapabilities {
     bool structured_output = false;
     /// Whether a connected device may offer its own tools (60b): a network
     /// session's child (`--device-tools`). It then announces the device
-    /// lines too; a stdio session announces none of them.
+    /// lines too.
     bool device_tools = false;
+    /// Whether the driver -- a client app -- may declare its own tools (60c):
+    /// a session with tools, on stdio and over the network. It then announces
+    /// the same lines.
+    bool client_tools = false;
 };
 
 class JsonReporter final : public agentloop::Reporter {

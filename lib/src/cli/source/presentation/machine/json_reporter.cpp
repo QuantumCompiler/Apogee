@@ -99,6 +99,14 @@ void JsonReporter::begin_session(std::string_view model, const MachineCapabiliti
         // A network session's child (60b): its device may offer its own
         // tools. Said only there, so a stdio session's bytes are unchanged.
         announced["device_tools"] = true;
+    }
+    if (capabilities.client_tools) {
+        // A session with tools (60c): its driver may declare its own tools,
+        // on stdio with no server as over the network.
+        announced["client_tools"] = true;
+    }
+    if (capabilities.device_tools || capabilities.client_tools) {
+        // The lines both share, announced once.
         for (const LineSpec& line : machine_device_events()) {
             announced["events"].push_back(std::string{line.type});
         }

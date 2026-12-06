@@ -6,6 +6,7 @@
 #include <chrono>
 #include <iomanip>
 #include <random>
+#include <set>
 #include <sstream>
 #include <utility>
 
@@ -270,6 +271,13 @@ struct Handler::ChatCall {
     /// `response_format`'s schema as its author wrote it (59h); empty for
     /// prose -- no `response_format`, or `text`.
     std::string response_schema;
+    /// The app's own tools (60c), from `tools`: handed back, never run.
+    /// Empty when the request sent none, or `tool_choice: "none"`.
+    std::vector<agent::Tool> client_tools;
+    /// `tool_mode` was given, not defaulted.
+    bool tool_mode_given = false;
+    /// `parallel_tool_calls: false`: one client call handed back a step.
+    bool one_call = false;
 };
 
 /// Everything one turn needs, decided before any model is called.
@@ -295,6 +303,9 @@ struct Handler::TurnPlan {
     std::vector<std::string> withheld;
     /// The schema the answer is held to (59h); empty for prose.
     std::string response_schema;
+    /// The app's own tools (60c), and `parallel_tool_calls: false`.
+    std::vector<agent::Tool> client_tools;
+    bool one_call = false;
 };
 
 struct Handler::TurnOutcome {
@@ -307,6 +318,9 @@ struct Handler::TurnOutcome {
     /// A turn held to a schema (59h): its verdict. `answer` is then the
     /// conforming JSON, compact.
     std::optional<agentloop::StructuredResult> structured;
+    /// The app's calls handed back (60c): the turn waits on its `tool`
+    /// messages, and the response says `finish_reason: "tool_calls"`.
+    std::vector<harness::ToolCall> pending_calls;
 };
 
 std::shared_ptr<std::mutex> Handler::session_lock(const std::string& id) {
@@ -486,6 +500,203 @@ namespace {
                                              {"apogee_raw", structured.answer}}};
 }
 
+/// The server's own tools a request on `backend` is offered, before
+/// `tool_mode`: the suite's pin on it, else every tool, narrowed to an app's
+/// scope (59f) -- with the ranker that goes with them.
+struct ServerOffer {
+    const agent::ToolRegistry* registry = nullptr;
+    std::shared_ptr<const agentloop::ToolRanker> ranker;
+    std::unique_ptr<agent::ToolRegistry> narrowed;
+};
+
+[[nodiscard]] ServerOffer server_offer(const HandlerOptions& options,
+                                       const agent::ToolRegistry* tools, const std::string& backend,
+                                       const secrets::AppScope* scope) {
+    ServerOffer out;
+    out.registry = tools;
+    out.ranker = options.tool_ranker;
+    if (const auto pinned = options.pinned_tools.find(backend);
+        tools != nullptr && pinned != options.pinned_tools.end()) {
+        out.registry = pinned->second.registry.get();
+        out.ranker = pinned->second.ranker;
+    }
+    // An app is offered its scope's classes alone (59f): the registry
+    // narrowed, a tool outside never registered, and a granted class a
+    // standing grant the config's deny still beats.
+    if (scope != nullptr && out.registry != nullptr) {
+        out.narrowed =
+            std::make_unique<agent::ToolRegistry>(scope::narrow_tools(*out.registry, *scope));
+        out.registry = out.narrowed.get();
+        // The server's ranker ranks the whole registry; the narrowed one is
+        // offered whole.
+        out.ranker = nullptr;
+    }
+    return out;
+}
+
+/// What OpenAI's function calling asks that this door reads (60c), parsed:
+/// the app's tools, and whether a step hands back one call or all.
+struct ClientTools {
+    std::vector<agent::Tool> tools;
+    bool one_call = false;
+};
+
+/// `tools`, `tool_choice` and `parallel_tool_calls` read (60c), and the
+/// legacy `functions` and `function_call` refused: what this door cannot
+/// honor is a 400 that says why, never ignored. `origin` names the app, or
+/// is empty on the open plane.
+[[nodiscard]] ClientTools parse_client_tools(const nlohmann::json& body,
+                                             const std::string& origin) {
+    for (const char* legacy : {"functions", "function_call"}) {
+        if (const auto found = body.find(legacy); found != body.end() && !found->is_null()) {
+            throw HttpError{.message = std::string{legacy} +
+                                       " is the legacy form of function calling, which this "
+                                       "server does not take: send tools, each {\"type\": "
+                                       "\"function\", \"function\": {...}}"};
+        }
+    }
+    ClientTools out;
+    bool offered = true;
+    if (const auto choice = body.find("tool_choice"); choice != body.end() && !choice->is_null()) {
+        constexpr std::string_view kAccepted = "(accepted: auto, none)";
+        if (choice->is_string() && choice->get<std::string>() == "none") {
+            offered = false;
+        } else if (choice->is_string() && choice->get<std::string>() == "auto") {
+            // The default.
+        } else if (choice->is_string() && choice->get<std::string>() == "required") {
+            throw HttpError{.message =
+                                "tool_choice: 'required' is not honored here -- no backend "
+                                "this server drives can be held to a tool call " +
+                                std::string{kAccepted}};
+        } else if (choice->is_object()) {
+            throw HttpError{.message =
+                                "tool_choice: naming a function is not honored here -- no "
+                                "backend this server drives can be held to one " +
+                                std::string{kAccepted}};
+        } else {
+            throw HttpError{
+                .message = "tool_choice: unknown value " +
+                           choice->dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) +
+                           " " + std::string{kAccepted}};
+        }
+    }
+    if (const auto parallel = body.find("parallel_tool_calls");
+        parallel != body.end() && !parallel->is_null()) {
+        if (!parallel->is_boolean()) {
+            throw HttpError{.message = "parallel_tool_calls must be true or false"};
+        }
+        out.one_call = !parallel->get<bool>();
+    }
+    const auto tools = body.find("tools");
+    if (tools == body.end() || tools->is_null()) {
+        return out;
+    }
+    if (!tools->is_array()) {
+        throw HttpError{.message = "tools must be an array of {\"type\": \"function\", ...}"};
+    }
+    if (tools->size() > agent::kMostClientTools) {
+        throw HttpError{.message = "tools holds " + std::to_string(tools->size()) +
+                                   " tools; a request may offer at most " +
+                                   std::to_string(agent::kMostClientTools)};
+    }
+    std::set<std::string, std::less<>> names;
+    std::size_t index = 0;
+    for (const nlohmann::json& entry : *tools) {
+        const std::string at = "tools[" + std::to_string(index++) + "]";
+        if (!entry.is_object() || !entry.contains("type") || !entry["type"].is_string() ||
+            entry["type"].get<std::string>() != "function") {
+            throw HttpError{.message = at + ": only type \"function\" is taken"};
+        }
+        if (entry.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace).size() >
+            agent::kMostClientDefinitionBytes) {
+            throw HttpError{.message = at + " is over the " +
+                                       std::to_string(agent::kMostClientDefinitionBytes / 1024) +
+                                       " KB one tool may take"};
+        }
+        const auto function = entry.find("function");
+        if (function == entry.end() || !function->is_object() || !function->contains("name") ||
+            !(*function)["name"].is_string()) {
+            throw HttpError{.message = at + ": function.name is required"};
+        }
+        agent::Tool tool;
+        tool.name = harness::valid_utf8((*function)["name"].get<std::string>());
+        if (const auto description = function->find("description");
+            description != function->end() && description->is_string()) {
+            tool.description = harness::valid_utf8(description->get<std::string>());
+        }
+        if (const auto parameters = function->find("parameters");
+            parameters != function->end() && !parameters->is_null()) {
+            if (!parameters->is_object()) {
+                throw HttpError{.message =
+                                    at + ": function.parameters must be a JSON Schema object"};
+            }
+            tool.parameters_schema =
+                parameters->dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+        }
+        tool.kind = "other";
+        tool.runs = agent::ToolRuns::Client;
+        tool.permission = agent::ToolPermission::Client;
+        tool.origin = agent::ToolOrigin{.kind = agent::ToolOriginKind::Client, .server = origin};
+        tool.hints =
+            agent::ToolHints{.read_only = false, .destructive = false, .open_world = false};
+        tool.device_gated = true;
+        // Never run here: the loop hands its calls back. A body that ran would
+        // be a server-side execution of the app's tool, which nothing may be.
+        tool.run = [name = tool.name](std::string_view) {
+            return agent::ToolOutcome{
+                "Error: " + name + " is the client's own tool; this server never runs it.", true};
+        };
+        if (const std::string refused = agent::validate(tool); !refused.empty()) {
+            throw HttpError{.message = at + ": " + refused};
+        }
+        if (!names.insert(tool.name).second) {
+            throw HttpError{.message = at + ": the tool '" + tool.name + "' is offered twice"};
+        }
+        out.tools.push_back(std::move(tool));
+    }
+    if (!offered) {
+        out.tools.clear();
+    }
+    return out;
+}
+
+/// The pending client calls `history` ends on (60c): the last assistant
+/// message's calls that no `tool` message after it answers.
+[[nodiscard]] std::vector<std::string> unanswered_calls(
+    const std::vector<harness::ChatMessage>& history) {
+    std::size_t at = history.size();
+    while (at > 0 && history[at - 1].role == harness::Role::Tool) {
+        --at;
+    }
+    if (at == 0 || history[at - 1].role != harness::Role::Assistant) {
+        return {};
+    }
+    std::set<std::string, std::less<>> answered;
+    for (std::size_t index = at; index < history.size(); ++index) {
+        answered.insert(history[index].tool_call_id);
+    }
+    std::vector<std::string> out;
+    for (const harness::ToolCall& call : history[at - 1].tool_calls) {
+        if (!answered.contains(call.id)) {
+            out.push_back(call.id);
+        }
+    }
+    return out;
+}
+
+/// A call handed back, in OpenAI's shape (60c): `index` only when streamed.
+[[nodiscard]] nlohmann::json handed_call(const harness::ToolCall& call,
+                                         std::optional<std::size_t> index) {
+    nlohmann::json out = nlohmann::json::object();
+    if (index.has_value()) {
+        out["index"] = *index;
+    }
+    out["id"] = call.id;
+    out["type"] = "function";
+    out["function"] = {{"name", call.name}, {"arguments", harness::valid_utf8(call.arguments)}};
+    return out;
+}
+
 }  // namespace
 
 Handler::TurnPlan Handler::plan_turn(const ChatCall& call) {
@@ -497,6 +708,32 @@ Handler::TurnPlan Handler::plan_turn(const ChatCall& call) {
     plan.events = call.events;
     plan.tool_mode = call.tool_mode;
     plan.response_schema = call.response_schema;
+    plan.client_tools = call.client_tools;
+    plan.one_call = call.one_call;
+    if (!plan.client_tools.empty() && call.session_id.empty()) {
+        // A stateless request is offered the app's tools alone (60c): the
+        // server-run half of a paused step would have nowhere to be kept.
+        if (call.tool_mode_given && call.tool_mode == ToolMode::All) {
+            throw HttpError{.message =
+                                "tool_mode \"all\" with tools needs a session: the "
+                                "server's own tools join an app's only on one -- send "
+                                "session_id (\"new\" mints one), or leave tool_mode out"};
+        }
+        plan.tool_mode = ToolMode::None;
+    }
+    if (!plan.client_tools.empty() && plan.tool_mode == ToolMode::All) {
+        // On a session the server's own tools sit beside the app's (60c): a
+        // name both offer would leave the model one name for two tools.
+        const ServerOffer offer = server_offer(options_, tools_, plan.backend, scope);
+        for (const agent::Tool& tool : plan.client_tools) {
+            if (offer.registry != nullptr && offer.registry->find(tool.name) != nullptr) {
+                throw HttpError{.message = "the tool '" + tool.name +
+                                           "' clashes with a tool this server offers the "
+                                           "session -- rename yours, or send tool_mode \"none\" "
+                                           "to leave the server's own tools out"};
+            }
+        }
+    }
 
     const harness::Config& config = harness_->config();
     plan.temperature = call.temperature.has_value()
@@ -598,6 +835,35 @@ Handler::TurnOutcome Handler::run_turn(TurnPlan& plan, agentloop::Reporter& repo
     TurnOutcome outcome;
     std::vector<harness::ChatMessage> history =
         plan.session.has_value() ? plan.session->messages : std::vector<harness::ChatMessage>{};
+    // A turn paused on the app's own calls (60c): this request continues it,
+    // and must answer every pending call first, with nothing ahead of them.
+    bool continuing = false;
+    if (plan.session.has_value()) {
+        if (std::optional<std::vector<harness::ChatMessage>> paused =
+                take_paused(plan.session->chat_id);
+            paused.has_value()) {
+            const std::vector<std::string> pending = unanswered_calls(*paused);
+            std::set<std::string, std::less<>> answered;
+            bool foreign = false;
+            for (const harness::ChatMessage& message : plan.incoming) {
+                if (message.role != harness::Role::Tool) {
+                    break;
+                }
+                foreign =
+                    foreign || std::ranges::find(pending, message.tool_call_id) == pending.end();
+                answered.insert(message.tool_call_id);
+            }
+            if (foreign || answered.size() != pending.size()) {
+                pause(plan.session->chat_id, std::move(*paused));
+                throw HttpError{.message = "this session's turn waits on the app's calls " +
+                                           join(pending, ", ") +
+                                           ": send a tool message answering each of them "
+                                           "first, and nothing else before them"};
+            }
+            history = std::move(*paused);
+            continuing = true;
+        }
+    }
 
     // Context is measured against what is ABOUT TO BE SENT -- the history plus
     // this turn -- the same rule the chat surface earned the hard way.
@@ -618,7 +884,7 @@ Handler::TurnOutcome Handler::run_turn(TurnPlan& plan, agentloop::Reporter& repo
         }
         sse->emit_meta(warning);
     }
-    if (plan.session.has_value() && usage.should_compact() && !history.empty()) {
+    if (plan.session.has_value() && !continuing && usage.should_compact() && !history.empty()) {
         // Compacts the PRIOR history only: folding the message the client
         // just sent into a summary of the conversation so far would summarise
         // away the question being asked. A stateless request owns its own
@@ -662,30 +928,31 @@ Handler::TurnOutcome Handler::run_turn(TurnPlan& plan, agentloop::Reporter& repo
     // whole conversation, so there is no last turn here to keep tools from.
     std::optional<agentloop::ToolSelection> selection;
     // The toolset the active suite pins on this backend, when it pins one
-    // (27d); every tool otherwise.
-    const agent::ToolRegistry* offered = tools_;
-    std::shared_ptr<const agentloop::ToolRanker> ranker = options_.tool_ranker;
-    if (const auto pinned = options_.pinned_tools.find(plan.backend);
-        tools_ != nullptr && pinned != options_.pinned_tools.end()) {
-        offered = pinned->second.registry.get();
-        ranker = pinned->second.ranker;
-    }
-    // An app is offered its scope's classes alone (59f): the registry
-    // narrowed, a tool outside never registered, and a granted class a
-    // standing grant the config's deny still beats.
+    // (27d); every tool otherwise -- narrowed to an app's scope (59f).
     const secrets::AppScope* scope = app_scope_of(plan.caller);
-    std::optional<agent::ToolRegistry> narrowed;
-    if (scope != nullptr && offered != nullptr) {
-        narrowed = scope::narrow_tools(*offered, *scope);
-        offered = &*narrowed;
-        // The server's ranker ranks the whole registry; the narrowed one is
-        // offered whole.
-        ranker = nullptr;
+    const ServerOffer offer = server_offer(options_, tools_, plan.backend, scope);
+    const agent::ToolRegistry* offered = offer.registry;
+    const std::shared_ptr<const agentloop::ToolRanker>& ranker = offer.ranker;
+    const bool server_tools =
+        offered != nullptr && plan.tool_mode == ToolMode::All && !offered->empty();
+    // The app's own tools (60c) beside them: offered every step, never
+    // ranked, and handed back -- never run.
+    std::optional<agent::ToolRegistry> with_client;
+    if (!plan.client_tools.empty()) {
+        with_client.emplace(server_tools ? *offered : agent::ToolRegistry{});
+        for (const agent::Tool& tool : plan.client_tools) {
+            with_client->add(tool);
+        }
+        loop_options.tools = &*with_client;
+        loop_options.hand_back = true;
+        loop_options.hand_back_one = plan.one_call;
     }
-    if (offered != nullptr && plan.tool_mode == ToolMode::All && !offered->empty()) {
-        loop_options.tools = offered;
+    if (server_tools) {
+        if (!with_client.has_value()) {
+            loop_options.tools = offered;
+        }
         if (ranker != nullptr) {
-            selection.emplace(ranker, offered->size());
+            selection.emplace(ranker, loop_options.tools->size());
             loop_options.tool_selection = &*selection;
         }
         loop_options.permission = scope != nullptr
@@ -804,13 +1071,27 @@ Handler::TurnOutcome Handler::run_turn(TurnPlan& plan, agentloop::Reporter& repo
     outcome.usage = result.usage;
     outcome.finish_reason = result.finish_reason;
     outcome.hit_iteration_limit = result.hit_iteration_limit;
+    outcome.pending_calls = result.pending_calls;
+    // What the server ran, and nothing else: an app's own calls are in
+    // `tool_calls`, never `apogee_tool_calls` (60c).
+    const auto clients = [&plan](const std::string& name) {
+        return std::ranges::any_of(plan.client_tools,
+                                   [&name](const agent::Tool& tool) { return tool.name == name; });
+    };
     for (auto it = history.begin() + static_cast<std::ptrdiff_t>(base); it != history.end(); ++it) {
         for (const harness::ToolCall& call : it->tool_calls) {
-            outcome.tools_used.push_back(call.name);
+            if (!clients(call.name)) {
+                outcome.tools_used.push_back(call.name);
+            }
         }
     }
 
-    if (plan.session.has_value()) {
+    if (plan.session.has_value() && !outcome.pending_calls.empty()) {
+        // Paused on the app (60c): held in memory, committed once the turn
+        // completes. No lane is held while the app works.
+        pause(plan.session->chat_id, std::move(history));
+        outcome.session_id = plan.session->chat_id;
+    } else if (plan.session.has_value()) {
         // The history the loop extended is the transcript: transient context
         // never landed in it, and thinking never reached it. What the client
         // received is what is saved.
@@ -881,8 +1162,19 @@ void Handler::stream_turn(TurnPlan& plan, const WriteFn& write) {
             reporter.emit_meta(count);
         }
 
-        nlohmann::json last = chat_chunk(plan.identity, nlohmann::json::object(),
-                                         std::string{openai_finish_reason(outcome.finish_reason)});
+        std::string finish{openai_finish_reason(outcome.finish_reason)};
+        if (!outcome.pending_calls.empty()) {
+            // The app's calls, handed back (60c): `delta.tool_calls`, keyed
+            // by index, then the finish that says so.
+            nlohmann::json calls = nlohmann::json::array();
+            for (std::size_t index = 0; index < outcome.pending_calls.size(); ++index) {
+                calls.push_back(handed_call(outcome.pending_calls[index], index));
+            }
+            (void)writer.send(chat_chunk(
+                plan.identity, nlohmann::json{{"tool_calls", std::move(calls)}}, std::nullopt));
+            finish = "tool_calls";
+        }
+        nlohmann::json last = chat_chunk(plan.identity, nlohmann::json::object(), finish);
         if (!outcome.session_id.empty()) {
             last["session_id"] = outcome.session_id;
         }
@@ -921,11 +1213,15 @@ HttpResponse Handler::chat_completions(const HttpRequest& request) {
         ChatCall call;
         call.model = optional_string(body, "model");
         call.messages = parse_messages(body);
-        if (const auto tools = body.find("tools");
-            tools != body.end() && !tools->is_null() && !(tools->is_array() && tools->empty())) {
-            throw HttpError{.message =
-                                "client-side tools are not supported: the server runs its own tool "
-                                "loop and returns only the final answer (tool_mode selects it)"};
+        // The app's own tools (60c): OpenAI's function calling, handed back.
+        ClientTools client = parse_client_tools(
+            body, request.caller.has_value() ? request.caller->name : std::string{});
+        call.client_tools = std::move(client.tools);
+        call.one_call = client.one_call;
+        if (const secrets::AppScope* scope = app_scope_of(request.caller);
+            scope != nullptr && !call.client_tools.empty() &&
+            !scope::has_tool_class(*scope, "client")) {
+            throw scope_error(*request.caller, "offering its own tools", "tools:client");
         }
         call.stream = optional_bool(body, "stream");
         call.temperature = optional_number(body, "temperature");
@@ -938,6 +1234,7 @@ HttpResponse Handler::chat_completions(const HttpRequest& request) {
                                 "tool_mode: unknown value '" + mode + "' (accepted: all, none)"};
         }
         call.tool_mode = *parsed_mode;
+        call.tool_mode_given = !mode.empty();
         call.events = optional_bool(body, "apogee_events");
         call.session_id = optional_string(body, "session_id");
         // Honored, a no-op, or refused (59h); independent of `tools`, so an
@@ -985,10 +1282,22 @@ HttpResponse Handler::chat_completions(const HttpRequest& request) {
                 throw not_conforming(*outcome.structured);
             }
             nlohmann::json message{{"role", "assistant"}, {"content", outcome.answer}};
+            std::string finish{openai_finish_reason(outcome.finish_reason)};
+            if (!outcome.pending_calls.empty()) {
+                // The app's calls, handed back (60c): OpenAI's shape, its
+                // content null when the step said nothing.
+                if (outcome.answer.empty()) {
+                    message["content"] = nullptr;
+                }
+                nlohmann::json calls = nlohmann::json::array();
+                for (const harness::ToolCall& handed : outcome.pending_calls) {
+                    calls.push_back(handed_call(handed, std::nullopt));
+                }
+                message["tool_calls"] = std::move(calls);
+                finish = "tool_calls";
+            }
             nlohmann::json choice{
-                {"index", 0},
-                {"message", std::move(message)},
-                {"finish_reason", std::string{openai_finish_reason(outcome.finish_reason)}}};
+                {"index", 0}, {"message", std::move(message)}, {"finish_reason", finish}};
             nlohmann::json response{{"id", plan.identity.id},
                                     {"object", "chat.completion"},
                                     {"created", plan.identity.created},
@@ -1248,10 +1557,15 @@ HttpResponse Handler::list_sessions(const HttpRequest& request) {
         if (!may_see(summary.owner, request.caller)) {
             continue;
         }
-        data.push_back(nlohmann::json{{"session_id", summary.id},
-                                      {"model", summary.backend},
-                                      {"turn_count", summary.turns},
-                                      {"last_active", format_utc(summary.last_active)}});
+        nlohmann::json entry{{"session_id", summary.id},
+                             {"model", summary.backend},
+                             {"turn_count", summary.turns},
+                             {"last_active", format_utc(summary.last_active)}};
+        // A turn paused on the app's own calls (60c), said only then.
+        if (std::vector<std::string> waiting = waiting_on(summary.id); !waiting.empty()) {
+            entry["waiting_on_client_tools"] = std::move(waiting);
+        }
+        data.push_back(std::move(entry));
     }
     return json_response(200, nlohmann::json{{"object", "list"}, {"data", std::move(data)}});
 }
@@ -1261,17 +1575,49 @@ HttpResponse Handler::get_session(const HttpRequest& request, std::string_view i
     if (!session.has_value() || !may_see(sessions_.owner(id), request.caller)) {
         return to_response(session_not_found(id));
     }
-    return json_response(200, nlohmann::json{{"session_id", session->chat_id},
-                                             {"model", session->backend},
-                                             {"turn_count", session->turns},
-                                             {"compactions", session->compactions},
-                                             {"messages", session->messages}});
+    nlohmann::json body{{"session_id", session->chat_id},
+                        {"model", session->backend},
+                        {"turn_count", session->turns},
+                        {"compactions", session->compactions},
+                        {"messages", session->messages}};
+    if (std::vector<std::string> waiting = waiting_on(session->chat_id); !waiting.empty()) {
+        body["waiting_on_client_tools"] = std::move(waiting);
+    }
+    return json_response(200, body);
+}
+
+std::optional<std::vector<harness::ChatMessage>> Handler::take_paused(const std::string& id) {
+    const std::lock_guard lock{paused_mutex_};
+    const auto found = paused_.find(id);
+    if (found == paused_.end()) {
+        return std::nullopt;
+    }
+    std::vector<harness::ChatMessage> out = std::move(found->second);
+    paused_.erase(found);
+    return out;
+}
+
+void Handler::pause(const std::string& id, std::vector<harness::ChatMessage> history) {
+    const std::lock_guard lock{paused_mutex_};
+    // A session that ended -- evicted or deleted -- drops its paused turn.
+    std::erase_if(paused_, [this, &id](const auto& entry) {
+        return entry.first != id && !sessions_.get(entry.first).has_value();
+    });
+    paused_[id] = std::move(history);
+}
+
+std::vector<std::string> Handler::waiting_on(const std::string& id) {
+    const std::lock_guard lock{paused_mutex_};
+    const auto found = paused_.find(id);
+    return found == paused_.end() ? std::vector<std::string>{} : unanswered_calls(found->second);
 }
 
 HttpResponse Handler::delete_session(const HttpRequest& request, std::string_view id) {
     if (!may_see(sessions_.owner(id), request.caller) || !sessions_.erase(id)) {
         return to_response(session_not_found(id));
     }
+    // A turn it paused goes with it (60c).
+    (void)take_paused(std::string{id});
     HttpResponse out;
     out.status = 204;
     out.content_type.clear();

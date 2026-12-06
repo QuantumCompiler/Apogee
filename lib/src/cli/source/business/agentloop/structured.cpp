@@ -214,6 +214,14 @@ StructuredResult run_bound(const harness::Harness& harness,
         result.run = run(harness, history, attempt_options, reporter);
         result.answer = result.run.answer;
         result.attempts += 1;
+        if (!result.run.pending_calls.empty()) {
+            // A turn that handed calls back (60c) has no answer yet: the
+            // schema governs the answer its continuation gives.
+            result.conforms = true;
+            result.json.reset();
+            result.errors.clear();
+            return;
+        }
         result.json = extract_json(result.answer);
         if (!result.json.has_value()) {
             result.errors = {"/: the answer is not a JSON object"};

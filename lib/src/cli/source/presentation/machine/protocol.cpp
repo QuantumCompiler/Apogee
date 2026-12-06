@@ -16,7 +16,7 @@ namespace {
 // Each event's fields beside `type`. Every event but `session` may also carry
 // `turn` (28f): added once, where the schema is rendered, not restated here.
 
-constexpr std::array<FieldSpec, 7> kCapabilities{{
+constexpr std::array<FieldSpec, 8> kCapabilities{{
     {"events", "array", true, "Every event type this build can write.", {}, "string"},
     {"accepts", "array", true, "The line types this session reads on stdin.", {}, "string"},
     {"tools", "boolean", true, "Whether the model can call tools in this session.", {}, {}},
@@ -38,6 +38,14 @@ constexpr std::array<FieldSpec, 7> kCapabilities{{
      false,
      "A network session's (60b): its devices may offer their own tools with a tools line. "
      "Absent elsewhere.",
+     {},
+     {}},
+    {"client_tools",
+     "boolean",
+     false,
+     "A session with tools (60c): its driver -- an app -- may declare its own tools with a "
+     "tools line whose definitions run on the client, and answer each tool_request. Absent "
+     "where the session has no tools.",
      {},
      {}},
 }};
@@ -230,8 +238,8 @@ constexpr std::array<FieldSpec, 5> kToolCall{{
     {"device",
      "string",
      false,
-     "Where the call ran (60b): the connected device whose tool it is; absent for a tool that "
-     "runs here.",
+     "Where the call ran (60b): the connected device -- or, since 60c, the client app -- whose "
+     "tool it is; absent for a tool that runs here.",
      {},
      {}},
 }};
@@ -783,13 +791,14 @@ constexpr std::array<FieldSpec, 2> kToolOrigin{{
     {"kind",
      "string",
      true,
-     "native, mcp, served, symphony or device -- a string that may grow.",
+     "native, mcp, served, symphony, device or client -- a string that may grow.",
      {},
      {}},
     {"server",
      "string",
      false,
-     "The MCP server or device it came from; absent for any other origin.",
+     "The MCP server, device or client app it came from (stdio for a local driver, 60c); absent "
+     "for any other origin.",
      {},
      {}},
 }};
@@ -809,7 +818,8 @@ constexpr std::array<FieldSpec, 10> kToolDefinition{{
      "string",
      true,
      "What the gate does with a call: read (never asks), edit (accept-edits runs it), write, "
-     "outbound (asked per host) or listed (allowed where the config lists it) -- may grow.",
+     "outbound (asked per host), listed (allowed where the config lists it) or client (a client "
+     "app's own, which it decides, 60c) -- may grow.",
      {},
      {}},
     {"kind",
@@ -828,20 +838,23 @@ constexpr std::array<FieldSpec, 10> kToolDefinition{{
     {"runs",
      "string",
      true,
-     "harness (the process whose loop calls it) or device (a connected device) -- may grow.",
+     "harness (the process whose loop calls it), device (a connected device) or client (a "
+     "client app's own code, never run by Apogee, 60c) -- may grow.",
      {},
      {}},
     {"origin", "object", true, "Where the definition came from.", kToolOrigin, {}},
 }};
 
 // Device tools (60b): a connected device's own tools, declared, called and
-// answered over the session's connection.
+// answered over the session's connection -- and, since 60c, a client app's
+// own tools, on the same lines.
 constexpr std::array<FieldSpec, 4> kToolsLine{{
     {"device",
      "string",
      false,
-     "The device offering them. Over the network the relay names it, whatever the line says; "
-     "over stdio it is the driver's word (local when absent).",
+     "The device -- or client app -- offering them. Over the network the relay names it, "
+     "whatever the line says; over stdio it is the driver's word (local when absent, or stdio "
+     "for a client's own tools).",
      {},
      {}},
     {"grant", "string", false, "The folder the device's person granted.", {}, {}},
@@ -849,7 +862,8 @@ constexpr std::array<FieldSpec, 4> kToolsLine{{
      "array",
      true,
      "Every tool offered, each a tool definition (#/$defs/tool_definition); an empty list "
-     "withdraws them.",
+     "withdraws them. Definitions marked runs: client make the line a client app's own tools "
+     "(60c), kept by their own names.",
      kToolDefinition,
      {}},
     {"disconnected",
@@ -862,8 +876,8 @@ constexpr std::array<FieldSpec, 4> kToolsLine{{
 
 constexpr std::array<FieldSpec, 4> kToolRequest{{
     {"call_id", "string", true, "The call, as its progress, result and cancel name it.", {}, {}},
-    {"device", "string", true, "The device whose tool it is.", {}, {}},
-    {"name", "string", true, "The tool, by the name the device declared.", {}, {}},
+    {"device", "string", true, "The device -- or client app -- whose tool it is.", {}, {}},
+    {"name", "string", true, "The tool, by the name it was declared by.", {}, {}},
     {"arguments",
      "object|string",
      true,
@@ -874,7 +888,7 @@ constexpr std::array<FieldSpec, 4> kToolRequest{{
 
 constexpr std::array<FieldSpec, 2> kToolCancel{{
     {"call_id", "string", true, "The call the turn's cancel ended.", {}, {}},
-    {"device", "string", true, "The device whose tool it is.", {}, {}},
+    {"device", "string", true, "The device -- or client app -- whose tool it is.", {}, {}},
 }};
 
 constexpr std::array<FieldSpec, 3> kToolProgress{{
@@ -1027,22 +1041,23 @@ constexpr std::array<LineSpec, 4> kNetworkInbound{{
 
 constexpr std::array<LineSpec, 2> kDeviceOutbound{{
     LineSpec{"tool_request",
-             "A call to a connected device's own tool (60b), for that device alone: run it under "
-             "its own gate and answer with tool_result.",
+             "A call to a connected device's own tool (60b), or a client app's (60c), for it "
+             "alone: run it under its own gate and answer with tool_result.",
              kToolRequest},
     LineSpec{"tool_cancel",
-             "The turn was cancelled while a device's call was out (60b): stop it if you can; "
-             "its result will be dropped.",
+             "The turn was cancelled while a device's or client's call was out (60b, 60c): stop "
+             "it if you can; its result will be dropped.",
              kToolCancel},
 }};
 
 constexpr std::array<LineSpec, 3> kDeviceInbound{{
     LineSpec{"tools",
-             "A device's own tools offered to the session it drives (60b), for its next turn; "
-             "an empty list withdraws them.",
+             "A device's own tools offered to the session it drives (60b) -- or a client app's "
+             "own, marked runs: client (60c) -- for its next turn; an empty list withdraws them.",
              kToolsLine},
-    LineSpec{"tool_progress", "Progress on a device's call -- droppable.", kToolProgress},
-    LineSpec{"tool_result", "A device's call answered.", kToolResult},
+    LineSpec{"tool_progress", "Progress on a device's or client's call -- droppable.",
+             kToolProgress},
+    LineSpec{"tool_result", "A device's or client's call answered.", kToolResult},
 }};
 
 template <std::size_t N>

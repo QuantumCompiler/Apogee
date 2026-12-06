@@ -36,7 +36,7 @@ Tracks 59 and 60 make Apogee something other apps build on:
 - paired apps, each held to a scope ([59f](../../../assistant/cli/MILESTONES.md#2026-11-30--paired-apps-with-scopes-backlog-item-59f-an-app-pairs-like-a-device-and-is-held-to-the-scope-the-person-approves));
 - discovery of what an app may use ([59g](../../../assistant/cli/MILESTONES.md#2026-11-30--capability-discovery-backlog-item-59g-an-app-asks-once-what-its-scope-lets-it-use));
 - structured output on every door ([59h](../../../assistant/cli/MILESTONES.md#2026-11-30--structured-output-on-every-door-backlog-item-59h-every-door-holds-an-answer-to-a-schema-and-refuses-one-it-cannot));
-- an app's own tools on both doors ([60c](app-tools-on-every-door.md));
+- an app's own tools on both doors ([60c](../../../assistant/cli/MILESTONES.md#2026-12-05--app-tools-on-every-door-backlog-item-60c-an-apps-own-tools-on-every-door));
 - the client core as a Swift package (darwin [7d](../../darwin/v0.2.4/apogeekit-swift-package.md));
 - the integrator's guide and its compatibility promise ([60d](building-an-app-on-apogee.md)).
 
@@ -142,7 +142,7 @@ This item writes the integration's law the same way, with its enforcement named.
 
 ## Links
 
-- **Blocked by:** [60d](building-an-app-on-apogee.md) (and through it on [60c](app-tools-on-every-door.md) and darwin [7d](../../darwin/v0.2.4/apogeekit-swift-package.md)) · **Blocks:** —
+- **Blocked by:** [60d](building-an-app-on-apogee.md) (and through it on darwin [7d](../../darwin/v0.2.4/apogeekit-swift-package.md); [60c](../../../assistant/cli/MILESTONES.md#2026-12-05--app-tools-on-every-door-backlog-item-60c-an-apps-own-tools-on-every-door) shipped 2026-12-05) · **Blocks:** —
 - **Sibling:** darwin [7e](../../darwin/v0.2.4/maintaining-apogeekit.md), the same duty for the package's side.
-- **Relates to:** [59f](../../../assistant/cli/MILESTONES.md#2026-11-30--paired-apps-with-scopes-backlog-item-59f-an-app-pairs-like-a-device-and-is-held-to-the-scope-the-person-approves), [59g](../../../assistant/cli/MILESTONES.md#2026-11-30--capability-discovery-backlog-item-59g-an-app-asks-once-what-its-scope-lets-it-use), [59h](../../../assistant/cli/MILESTONES.md#2026-11-30--structured-output-on-every-door-backlog-item-59h-every-door-holds-an-answer-to-a-schema-and-refuses-one-it-cannot), [60c](app-tools-on-every-door.md), darwin [7d](../../darwin/v0.2.4/apogeekit-swift-package.md), [60d](building-an-app-on-apogee.md); [ADR 0002](../../../adrs/cli/mode-parity.md), [ADR 0006](../../../adrs/cli/backwards-compatibility.md), ADR 0007, [ADR 0010](../../../adrs/cli/the-shell-is-a-mode.md), [the GUI's ADR 0003](../../../adrs/gui/parity.md), [the ADR index](../../../adrs/cli/README.md).
+- **Relates to:** [59f](../../../assistant/cli/MILESTONES.md#2026-11-30--paired-apps-with-scopes-backlog-item-59f-an-app-pairs-like-a-device-and-is-held-to-the-scope-the-person-approves), [59g](../../../assistant/cli/MILESTONES.md#2026-11-30--capability-discovery-backlog-item-59g-an-app-asks-once-what-its-scope-lets-it-use), [59h](../../../assistant/cli/MILESTONES.md#2026-11-30--structured-output-on-every-door-backlog-item-59h-every-door-holds-an-answer-to-a-schema-and-refuses-one-it-cannot), [60c](../../../assistant/cli/MILESTONES.md#2026-12-05--app-tools-on-every-door-backlog-item-60c-an-apps-own-tools-on-every-door), darwin [7d](../../darwin/v0.2.4/apogeekit-swift-package.md), [60d](building-an-app-on-apogee.md); [ADR 0002](../../../adrs/cli/mode-parity.md), [ADR 0006](../../../adrs/cli/backwards-compatibility.md), ADR 0007, [ADR 0010](../../../adrs/cli/the-shell-is-a-mode.md), [the GUI's ADR 0003](../../../adrs/gui/parity.md), [the ADR index](../../../adrs/cli/README.md).
 - **Scheduling:** earmarked for v0.2.4 (track 60).

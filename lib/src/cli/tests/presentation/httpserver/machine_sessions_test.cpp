@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -14,6 +15,7 @@
 #include <optional>
 #include <random>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -378,7 +380,8 @@ struct Fixture {
     explicit Fixture(
         std::size_t replay_bytes = std::size_t{8} * 1024 * 1024, std::size_t max_sessions = 16,
         std::function<std::shared_ptr<void>(apogee::platform::ChildProcess&, const std::string&)>
-            channel = {}) {
+            channel = {},
+        const std::function<void(MachineSessionsOptions&)>& adjust = {}) {
         std::filesystem::create_directories(work.path() / "project" / "sub");
         std::filesystem::create_directories(work.path() / "elsewhere");
         MachineSessionsOptions options;
@@ -391,6 +394,9 @@ struct Fixture {
         options.channel = std::move(channel);
         options.start_child = [this](const apogee::platform::ChildCommand& command,
                                      std::string& error) { return spawner.start(command, error); };
+        if (adjust) {
+            adjust(options);
+        }
         sessions = std::make_unique<MachineSessions>(std::move(options));
     }
 
@@ -1312,17 +1318,166 @@ TEST_CASE("a device that declared tools and drops has them withdrawn for it, sai
     CHECK(child->written() == after);
 }
 
-TEST_CASE("an app's tools line is refused, never written to the child",
-          "[httpserver][machine_network][60b]") {
-    Fixture fixture;
-    Served app{*fixture.sessions, "portfolio"};
-    app->set_view(app_view("portfolio", {"mock"}));
-    std::shared_ptr<ChildState> child = fixture.open(app, {{"model", "mock"}}, "c-app");
-    app->push(tools_line(one_tool()));
-    const std::optional<json> refused = app->wait_type("net_refused");
-    REQUIRE(refused);
-    CHECK((*refused)["reason"].get<std::string>().find("an app's tools are not offered") !=
-          std::string::npos);
-    std::this_thread::sleep_for(100ms);
-    CHECK(child->written() == 0);
+TEST_CASE("an app's own tools line reaches the child named for it, only where its scope grants",
+          "[httpserver][machine_network][60c]") {
+    const json own = json::array({json{{"name", "search_postings"},
+                                       {"description", "The app's job store"},
+                                       {"input_schema", json{{"type", "object"}}},
+                                       {"permission", "client"},
+                                       {"kind", "search"},
+                                       {"runs", "client"}}});
+    {
+        // Withheld (`--deny tools:client`): refused, never written.
+        Fixture fixture;
+        Served app{*fixture.sessions, "portfolio"};
+        app->set_view(app_view("portfolio", {"mock"}));
+        std::shared_ptr<ChildState> child = fixture.open(app, {{"model", "mock"}}, "c-app");
+        app->push(tools_line(own));
+        const std::optional<json> refused = app->wait_type("net_refused");
+        REQUIRE(refused);
+        CHECK((*refused)["reason"].get<std::string>().find("tools:client") != std::string::npos);
+        std::this_thread::sleep_for(100ms);
+        CHECK(child->written() == 0);
+    }
+    {
+        // Granted: a device's own toolsets are still not an app's to offer.
+        Fixture fixture;
+        Served app{*fixture.sessions, "portfolio"};
+        apogee::secrets::DeviceView view = app_view("portfolio", {"mock"});
+        view.scope->tools = {"client"};
+        app->set_view(view);
+        std::shared_ptr<ChildState> child = fixture.open(app, {{"model", "mock"}}, "c-app");
+        app->push(tools_line(one_tool()));
+        const std::optional<json> refused = app->wait_type("net_refused");
+        REQUIRE(refused);
+        CHECK((*refused)["reason"].get<std::string>().find("runs: client") != std::string::npos);
+        CHECK(child->written() == 0);
+        // Its own, named for its connection whatever the line says.
+        json line = tools_line(own);
+        line["device"] = "someone-else";
+        app->push(line);
+        const std::optional<json> written =
+            child_line(*child, [](const json& l) { return l.value("type", "") == "tools"; });
+        REQUIRE(written);
+        CHECK((*written)["device"] == "portfolio");
+        CHECK((*written)["tools"][0]["runs"] == "client");
+        // The child's request for it goes to that app alone.
+        child->say(json{{"type", "tool_request"},
+                        {"call_id", "dt-1"},
+                        {"device", "portfolio"},
+                        {"name", "search_postings"},
+                        {"arguments", json::object()}});
+        REQUIRE(app->wait_type("tool_request"));
+    }
+}
+
+TEST_CASE("an app's own tools reach the tasks it started, with no session, and their results alone",
+          "[httpserver][machine_network][60c]") {
+    const json own = json::array({json{{"name", "search_postings"},
+                                       {"description", "The app's job store"},
+                                       {"input_schema", json{{"type", "object"}}},
+                                       {"permission", "client"},
+                                       {"kind", "search"},
+                                       {"runs", "client"}}});
+
+    struct Hub {
+        std::mutex mutex;
+        std::vector<std::pair<std::string, json>> declared;
+        std::vector<const void*> connections;
+        std::function<bool(std::string_view)> send;
+        std::vector<json> delivered;
+        std::vector<const void*> dropped;
+    };
+
+    const auto hub = std::make_shared<Hub>();
+    const auto hooks = [hub](MachineSessionsOptions& options) {
+        options.app_tools_declare = [hub](const std::string& app, const void* connection,
+                                          std::function<bool(std::string_view)> send,
+                                          const nlohmann::json& line) {
+            const std::lock_guard lock{hub->mutex};
+            hub->declared.emplace_back(app, line);
+            hub->connections.push_back(connection);
+            hub->send = std::move(send);
+        };
+        options.app_tools_deliver = [hub](const std::string& /*app*/, const nlohmann::json& line) {
+            const std::lock_guard lock{hub->mutex};
+            if (line.value("call_id", "") != "task-1") {
+                return false;  // not a task's call
+            }
+            hub->delivered.push_back(line);
+            return true;
+        };
+        options.app_tools_drop = [hub](const void* connection) {
+            const std::lock_guard lock{hub->mutex};
+            hub->dropped.push_back(connection);
+        };
+    };
+    const auto declared_count = [hub]() {
+        const std::lock_guard lock{hub->mutex};
+        return hub->declared.size();
+    };
+    const auto settled = [](const std::function<bool()>& done) {
+        const auto deadline = std::chrono::steady_clock::now() + 5s;
+        while (!done() && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(10ms);
+        }
+        return done();
+    };
+    {
+        // Withheld (`--deny tools:client`): refused, and no task is told.
+        Fixture fixture{std::size_t{8} * 1024 * 1024, 16, {}, hooks};
+        Served app{*fixture.sessions, "portfolio"};
+        app->set_view(app_view("portfolio", {"mock"}));
+        app->push(tools_line(own));
+        const std::optional<json> refused = app->wait_type("net_refused");
+        REQUIRE(refused);
+        CHECK((*refused)["reason"].get<std::string>().find("tools:client") != std::string::npos);
+        CHECK(declared_count() == 0);
+    }
+    const void* connection = nullptr;
+    {
+        Fixture fixture{std::size_t{8} * 1024 * 1024, 16, {}, hooks};
+        Served app{*fixture.sessions, "portfolio"};
+        apogee::secrets::DeviceView view = app_view("portfolio", {"mock"});
+        view.scope->tools = {"client"};
+        app->set_view(view);
+        // No session: declared for its tasks, named for its connection.
+        json line = tools_line(own);
+        line["device"] = "someone-else";
+        app->push(line);
+        REQUIRE(settled([&] { return declared_count() == 1; }));
+        {
+            const std::lock_guard lock{hub->mutex};
+            CHECK(hub->declared.front().first == "portfolio");
+            CHECK(hub->declared.front().second["device"] == "portfolio");
+            connection = hub->connections.front();
+            // A task's call goes out over this connection.
+            CHECK(hub->send(R"({"type":"tool_request","call_id":"task-1"})"));
+        }
+        REQUIRE(app->wait_type("tool_request"));
+        // Its result is the task's; a result for no task's call, with no
+        // session to take it, is refused.
+        app->push(json{{"type", "tool_result"},
+                       {"call_id", "task-1"},
+                       {"content", "[3 postings]"},
+                       {"is_error", false}});
+        REQUIRE(settled([&] {
+            const std::lock_guard lock{hub->mutex};
+            return hub->delivered.size() == 1;
+        }));
+        {
+            const std::lock_guard lock{hub->mutex};
+            CHECK(hub->delivered.front()["device"] == "portfolio");
+        }
+        app->push(json{{"type", "tool_result"},
+                       {"call_id", "nobody's"},
+                       {"content", "x"},
+                       {"is_error", false}});
+        const std::optional<json> refused = app->wait_type("net_refused");
+        REQUIRE(refused);
+        CHECK((*refused)["reason"].get<std::string>().find("no session") != std::string::npos);
+    }
+    // The connection closed: its tasks told.
+    const std::lock_guard lock{hub->mutex};
+    CHECK(std::ranges::find(hub->dropped, connection) != hub->dropped.end());
 }

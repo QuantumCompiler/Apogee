@@ -39,6 +39,7 @@
 #include "contracts/paths.h"
 #include "contracts/suggested_command.h"
 #include "contracts/utf8.h"
+#include "devicetools/remote.h"
 #include "harness/harness.h"
 #include "harness/lanes.h"
 #include "harness/roles.h"
@@ -1101,6 +1102,20 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
                                          base_model_tools_note(session.backend));
         }
     }
+    // An app's own tools (60c): a served task an app started, whose scope
+    // grants `tools:client`, offers the tools that app's connection declares
+    // -- run in the app's code, never here -- while that connection lives;
+    // dropped, the app's call in flight fails with its outcome unknown and
+    // its tools are out by the next round, the task going on with the
+    // server's.
+    std::shared_ptr<devicetools::RemoteDevices> app_tools;
+    if (task.tools && what.server != nullptr && what.server->app_tools != nullptr &&
+        what.grant.has_value() && scope::has_tool_class(what.grant->scope, "client")) {
+        app_tools = what.server->app_tools->follow(
+            what.grant->app, devicetools::RemoteOptions{.on_log = [](std::string_view line) {
+                logger::log(logger::Level::Info, "task", std::string{line});
+            }});
+    }
     // Watched, never widened by the watching: every call the gate lets through
     // recorded with its authority, every refusal with its reason.
     const tasks::WatchedGate watched = recorder.watch(composed.gate.permission, composed.standing,
@@ -1210,6 +1225,22 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
         // just so -- as a kill would -- so the round, run again on resume, is
         // said once in the conversation.
         const logger::Session before = session;
+        if (app_tools != nullptr) {
+            // The app's tools as its connection declared them since the last
+            // round (60c): in, or out for a connection gone.
+            app_tools->set_turn(request.cancellation);
+            const devicetools::RemoteDevices::Applied applied = app_tools->apply(registry);
+            for (const std::string& note : applied.notes) {
+                if (machine_reporter != nullptr) {
+                    machine_reporter->on_notice(note);
+                } else {
+                    notice(note);
+                }
+            }
+            if (applied.changed) {
+                observed = recorder.observe(registry);
+            }
+        }
         tasks::TurnResult result;
         try {
             const ChatTurnResult chat =

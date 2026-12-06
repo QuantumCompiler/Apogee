@@ -27,6 +27,10 @@
 #include "tasks/recipe.h"
 #include "tasks/task.h"
 
+namespace apogee::devicetools {
+class AppToolHub;
+}  // namespace apogee::devicetools
+
 /// `apogee task` -- a goal in, the application drives it (27h).
 ///
 /// `task run "<goal>" --require …` creates a task, and with it an ordinary
@@ -88,6 +92,10 @@ struct ServedTaskServer {
     std::filesystem::path config_path{};
     harness::Harness* harness = nullptr;
     const backends::BuildResult* built = nullptr;
+    /// An app's own tools for the tasks it started (60c): a task of an app
+    /// whose scope grants `tools:client` offers them while the app's
+    /// connection lives. Null, none.
+    devicetools::AppToolHub* app_tools = nullptr;
 };
 
 /// What a run asks for: a new task -- its goal and its whole policy, as

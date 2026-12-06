@@ -106,6 +106,18 @@ struct MachineSessionsOptions {
     /// The backends a suite's members name (59f), so an app's `suite` is
     /// held to its scope. Unset, an app names no suite.
     std::function<std::vector<std::string>(const std::string& suite)> suite_backends{};
+    /// An app's own tools for the tasks it started (60c), a served task
+    /// running apart from any session child. `app_tools_declare`: the app's
+    /// connection (an opaque key, and the way to send to it) declared or
+    /// withdrew its own tools. `app_tools_deliver`: a result or progress
+    /// line from the app -- true when one of its tasks' calls takes it, so
+    /// the session never sees it. `app_tools_drop`: the connection closed.
+    /// Unset, an app's lines reach its session alone.
+    std::function<void(const std::string& app, const void* connection,
+                       std::function<bool(std::string_view)> send, const nlohmann::json& line)>
+        app_tools_declare{};
+    std::function<bool(const std::string& app, const nlohmann::json& line)> app_tools_deliver{};
+    std::function<void(const void* connection)> app_tools_drop{};
 };
 
 class NetworkSession;

@@ -2,6 +2,7 @@
 
 #include <nlohmann/json_fwd.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -42,20 +43,32 @@ enum class ToolPermission : std::uint8_t {
     /// A served call (54b): allowed only where the config lists it, never
     /// prompted.
     Listed,
+    /// A client app's own tool (60c): run by the app, decided by the app, and
+    /// reaching nothing of this side's -- so no checker here is asked.
+    Client,
 };
 
 /// Where a tool runs: in the harness -- the process whose loop calls it, the
-/// CLI itself when it runs alone -- or on a connected device (60b).
-enum class ToolRuns : std::uint8_t { Harness, Device };
+/// CLI itself when it runs alone -- on a connected device (60b), or in a
+/// client app's own code, which Apogee never sees (60c).
+enum class ToolRuns : std::uint8_t { Harness, Device, Client };
 
 /// Where a definition came from.
-enum class ToolOriginKind : std::uint8_t { Native, Mcp, Served, Symphony, Device };
+enum class ToolOriginKind : std::uint8_t { Native, Mcp, Served, Symphony, Device, Client };
 
 struct ToolOrigin {
     ToolOriginKind kind = ToolOriginKind::Native;
-    /// The MCP server (or device) it came from; empty for any other origin.
+    /// The MCP server, device or client app it came from -- a client's
+    /// paired name, or `stdio` for a local driver (60c); empty for any other
+    /// origin.
     std::string server{};
 };
+
+/// The most tools one client may declare at once (60c): OpenAI's own limit.
+inline constexpr std::size_t kMostClientTools = 128;
+
+/// The most bytes one client definition may take, as JSON (60c).
+inline constexpr std::size_t kMostClientDefinitionBytes = std::size_t{64} * 1024;
 
 /// One tool, described.
 struct ToolDefinition {
@@ -80,8 +93,9 @@ struct ToolDefinition {
 /// ACP's ToolKind words, the set `kind` takes.
 [[nodiscard]] std::span<const std::string_view> tool_kinds() noexcept;
 
-/// The words of the JSON form: `read`, `edit`, `write`, `outbound`, `listed`;
-/// `harness`, `device`; `native`, `mcp`, `served`, `symphony`, `device`.
+/// The words of the JSON form: `read`, `edit`, `write`, `outbound`, `listed`,
+/// `client`; `harness`, `device`, `client`; `native`, `mcp`, `served`,
+/// `symphony`, `device`, `client`.
 [[nodiscard]] std::string_view to_string(ToolPermission permission) noexcept;
 [[nodiscard]] std::string_view to_string(ToolRuns runs) noexcept;
 [[nodiscard]] std::string_view to_string(ToolOriginKind origin) noexcept;
@@ -103,7 +117,14 @@ struct ToolDefinition {
 
 /// Why `definition` cannot be offered, or empty: a name that is empty, too
 /// long or not `[A-Za-z0-9_-]`, an input schema that is not a JSON object, or
-/// a kind outside `tool_kinds()`. What 60b runs on a device's offer.
+/// a kind outside `tool_kinds()`. What 60b runs on a device's offer. A
+/// client's definition (`runs: client`, 60c) may also not take a reserved
+/// name (`client_name_refusal`).
 [[nodiscard]] std::string validate(const ToolDefinition& definition);
+
+/// Why a client tool may not be called `name`, or empty (60c): `ask_user`
+/// and `find_tools` are the loop's own, and `mcp__`, `device__` and `app__`
+/// name tools of other origins.
+[[nodiscard]] std::string client_name_refusal(std::string_view name);
 
 }  // namespace apogee::agent

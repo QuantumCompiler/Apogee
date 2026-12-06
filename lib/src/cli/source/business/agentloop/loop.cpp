@@ -77,17 +77,24 @@ std::string selection_query(const Options& options,
 /// naming the rest, then `ask_user` -- which is offered whenever someone can
 /// answer it.
 std::vector<harness::Tool> step_tools(const std::vector<harness::Tool>& tools,
-                                      const ToolSelection* selection, bool active) {
+                                      const ToolSelection* selection, bool active,
+                                      const agent::ToolRegistry* registry) {
     if (selection == nullptr || !active) {
         return tools;
     }
+    // A client's own tools (60c) are always offered, never ranked: the app
+    // chose them for this request.
+    const auto clients = [registry](const std::string& name) {
+        const agent::Tool* tool = registry != nullptr ? registry->find(name) : nullptr;
+        return tool != nullptr && tool->runs == agent::ToolRuns::Client;
+    };
     std::vector<harness::Tool> out;
     std::vector<std::string> hidden;
     std::optional<harness::Tool> question;
     for (const harness::Tool& tool : tools) {
         if (tool.name == kQuestionToolName) {
             question = tool;
-        } else if (selection->offered(tool.name)) {
+        } else if (clients(tool.name) || selection->offered(tool.name)) {
             out.push_back(tool);
         } else {
             hidden.push_back(tool.name);
@@ -353,6 +360,16 @@ RunResult run(const harness::Harness& harness, std::vector<harness::ChatMessage>
     // one file three times and ran the shell eight), and the answer it needs
     // is already in its history.
     std::map<std::string, int> call_counts;
+    // A run that continues a turn whose calls were handed back (60c) counts
+    // the calls that turn already made, so a repeated hand-back is held as
+    // any repeated call is.
+    if (!history.empty() && history.back().role == harness::Role::Tool) {
+        for (std::size_t index = turn_start; index < history.size(); ++index) {
+            for (const harness::ToolCall& earlier : history[index].tool_calls) {
+                ++call_counts[call_key(earlier)];
+            }
+        }
+    }
 
     // Tools that said they cannot work for the rest of this turn
     // (`ToolOutcome::unavailable`): no longer offered, and a call that still
@@ -405,7 +422,7 @@ RunResult run(const harness::Harness& harness, std::vector<harness::ChatMessage>
         // answer instead of another tool call. Set before the messages: the
         // budget counts the definitions too.
         if (!final_pass) {
-            request.tools = step_tools(tools, selection, selecting);
+            request.tools = step_tools(tools, selection, selecting, options.tools);
             std::erase_if(request.tools, [&withdrawn](const harness::Tool& tool) {
                 return withdrawn.contains(tool.name);
             });
@@ -595,13 +612,50 @@ RunResult run(const harness::Harness& harness, std::vector<harness::ChatMessage>
         // assistant message with unanswered tool calls.
         const std::size_t mark = history.size();
 
-        harness::ChatMessage assistant = harness::ChatMessage::assistant(
-            trim(streamed_text.empty() ? response.message.content.plain_text() : streamed_text));
-        assistant.tool_calls = calls;
+        // A client's own calls (60c), handed back rather than run: never
+        // dispatched. With `hand_back_one`, only the first leaves; the rest
+        // are taken out of the step unrun.
+        std::vector<harness::ToolCall> step_calls = calls;
+        std::vector<harness::ToolCall> handed;
+        const auto hands_back = [&options](const harness::ToolCall& call) {
+            if (!options.hand_back || options.tools == nullptr) {
+                return false;
+            }
+            const agent::Tool* tool = options.tools->find(call.name);
+            return tool != nullptr && tool->runs == agent::ToolRuns::Client;
+        };
+        if (options.hand_back && options.hand_back_one) {
+            bool first = true;
+            std::vector<std::string> dropped;
+            std::erase_if(step_calls, [&](const harness::ToolCall& call) {
+                if (!hands_back(call)) {
+                    return false;
+                }
+                if (std::exchange(first, false)) {
+                    return false;
+                }
+                dropped.push_back(call.name);
+                return true;
+            });
+            if (!dropped.empty()) {
+                std::string line =
+                    "parallel_tool_calls is false: handed back only the first "
+                    "client call; not handed back or run:";
+                for (const std::string& name : dropped) {
+                    line += " " + name;
+                }
+                reporter.on_notice(line);
+            }
+        }
+
+        const std::string step_text =
+            trim(streamed_text.empty() ? response.message.content.plain_text() : streamed_text);
+        harness::ChatMessage assistant = harness::ChatMessage::assistant(step_text);
+        assistant.tool_calls = step_calls;
         history.push_back(std::move(assistant));
 
         try {
-            for (const harness::ToolCall& call : calls) {
+            for (const harness::ToolCall& call : step_calls) {
                 options.cancellation.throw_if_cancelled();
 
                 if (options.ask && call.name == kQuestionToolName) {
@@ -678,6 +732,12 @@ RunResult run(const harness::Harness& harness, std::vector<harness::ChatMessage>
                     continue;
                 }
 
+                if (hands_back(call)) {
+                    // The client's to run (60c): nothing here touches it.
+                    handed.push_back(call);
+                    continue;
+                }
+
                 // Tool-argument validation (27g), between selection and
                 // execution: a gated tool's call is checked before the gate
                 // ever sees it. Round one's objection is the call's result,
@@ -736,6 +796,23 @@ RunResult run(const harness::Harness& harness, std::vector<harness::ChatMessage>
             history.resize(mark);
             reporter.on_clear_status();
             throw;
+        }
+
+        if (!handed.empty()) {
+            // The turn pauses for the client (60c): the calls go back in the
+            // model's order, the step's text with them, and the history ends
+            // with the assistant message and the server's own results. The
+            // calls handed back are answered after the server's, so a
+            // provider reads every result in one tool block.
+            if (streamed) {
+                reporter.on_answer_end();
+            } else {
+                reporter.on_clear_status();
+            }
+            result.pending_calls = std::move(handed);
+            result.answer = step_text;
+            result.finish_reason = harness::FinishReason::ToolCalls;
+            return result;
         }
     }
 }

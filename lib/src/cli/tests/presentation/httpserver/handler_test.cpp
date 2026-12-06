@@ -595,18 +595,279 @@ TEST_CASE("a served request with many tools offers the ones its question needs",
     CHECK(offers("find_tools"));
 }
 
-TEST_CASE("client-side tools are refused rather than silently ignored", "[httpserver][tools]") {
-    const Fixture fixture;
-    nlohmann::json body = chat_body("hi");
-    body["tools"] = nlohmann::json::array({nlohmann::json{
-        {"type", "function"}, {"function", {{"name", "mine"}, {"parameters", {}}}}}});
-    const HttpResponse response = fixture.send(post("/v1/chat/completions", body));
-    CHECK(response.status == 400);
-    CHECK(parsed(response)["error"]["message"].get<std::string>().find("client-side tools") !=
+// ---------------------------------------------------------------------------
+// An app's own tools (60c): handed back, never run
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/// One OpenAI function tool, as a stock client sends it.
+nlohmann::json function_tool(std::string name) {
+    return nlohmann::json{
+        {"type", "function"},
+        {"function",
+         {{"name", std::move(name)},
+          {"description", "Searches the app's own job store."},
+          {"parameters", {{"type", "object"}, {"properties", {{"q", {{"type", "string"}}}}}}}}}};
+}
+
+nlohmann::json with_client_tool(nlohmann::json body) {
+    body["tools"] = nlohmann::json::array({function_tool("search_postings")});
+    return body;
+}
+
+MockTurn calls_search() {
+    ToolCall call;
+    call.id = "call_1";
+    call.name = "search_postings";
+    call.arguments = R"({"q":"rust"})";
+    return tool_turn({call});
+}
+
+}  // namespace
+
+TEST_CASE("an app's tool call is handed back with finish_reason tool_calls, and nothing runs",
+          "[httpserver][tools][60c]") {
+    const Fixture fixture{{calls_search(), text_turn("saw {{last_tool_result}}")}};
+    const HttpResponse response =
+        fixture.send(post("/v1/chat/completions", with_client_tool(chat_body("find rust jobs"))));
+    REQUIRE(response.status == 200);
+    const nlohmann::json body = parsed(response);
+    const nlohmann::json& choice = body["choices"][0];
+    CHECK(choice["finish_reason"] == "tool_calls");
+    CHECK(choice["message"]["role"] == "assistant");
+    CHECK(choice["message"]["content"].is_null());
+    REQUIRE(choice["message"]["tool_calls"].size() == 1);
+    const nlohmann::json& call = choice["message"]["tool_calls"][0];
+    CHECK(call["id"] == "call_1");
+    CHECK(call["type"] == "function");
+    CHECK(call["function"]["name"] == "search_postings");
+    CHECK(call["function"]["arguments"] == R"({"q":"rust"})");
+    CHECK_FALSE(call.contains("index"));
+    CHECK_FALSE(body.contains("apogee_tool_calls"));
+    CHECK_FALSE(response.headers.contains("X-Apogee-Tools-Used"));
+    // The model was called once: the turn stopped there.
+    CHECK(fixture.provider->turn_count() == 1);
+    // The app's tool was offered as the app wrote it.
+    REQUIRE(fixture.provider->requests().back().tools.size() == 1);
+    CHECK(fixture.provider->requests().back().tools[0].name == "search_postings");
+
+    // The stateless continuation: the history re-sent with the tool message.
+    nlohmann::json next = with_client_tool(chat_body("find rust jobs"));
+    next["messages"].push_back(choice["message"]);
+    next["messages"].push_back(
+        {{"role", "tool"}, {"tool_call_id", "call_1"}, {"content", "[3 postings]"}});
+    const HttpResponse answered = fixture.send(post("/v1/chat/completions", next));
+    REQUIRE(answered.status == 200);
+    const nlohmann::json final_body = parsed(answered);
+    CHECK(final_body["choices"][0]["finish_reason"] == "stop");
+    CHECK(final_body["choices"][0]["message"]["content"] == "saw [3 postings]");
+    CHECK_FALSE(final_body["choices"][0]["message"].contains("tool_calls"));
+}
+
+TEST_CASE("a streamed hand-back sends delta.tool_calls, then tool_calls, then DONE",
+          "[httpserver][tools][sse][60c]") {
+    const Fixture fixture{{calls_search()}};
+    nlohmann::json body = with_client_tool(chat_body("find rust jobs"));
+    body["stream"] = true;
+    const Frames parsed_frames = frames(collect(fixture.send(post("/v1/chat/completions", body))));
+    CHECK(parsed_frames.done);
+    CHECK(parsed_frames.done_last);
+    REQUIRE(parsed_frames.data.size() >= 2);
+    const nlohmann::json& last = parsed_frames.data.back();
+    CHECK(last["choices"][0]["finish_reason"] == "tool_calls");
+    CHECK_FALSE(last.contains("apogee_tool_calls"));
+    const nlohmann::json& calls = parsed_frames.data[parsed_frames.data.size() - 2];
+    const nlohmann::json& delta = calls["choices"][0]["delta"]["tool_calls"];
+    REQUIRE(delta.size() == 1);
+    CHECK(delta[0]["index"] == 0);
+    CHECK(delta[0]["id"] == "call_1");
+    CHECK(delta[0]["type"] == "function");
+    CHECK(delta[0]["function"]["name"] == "search_postings");
+    CHECK(delta[0]["function"]["arguments"] == R"({"q":"rust"})");
+}
+
+TEST_CASE("on a session the server's tool runs, only the app's is handed back, and the turn ends",
+          "[httpserver][tools][session][60c]") {
+    ToolCall server_call;
+    server_call.id = "c_server";
+    server_call.name = "echo";
+    server_call.arguments = R"({"text":"hi"})";
+    ToolCall client_call;
+    client_call.id = "c_client";
+    client_call.name = "search_postings";
+    client_call.arguments = R"({"q":"rust"})";
+    const Fixture fixture{
+        {tool_turn({server_call, client_call}), text_turn("done: {{last_tool_result}}")},
+        served_default(),
+        true};
+    nlohmann::json first = with_client_tool(chat_body("look"));
+    first["session_id"] = "new";
+    const HttpResponse paused = fixture.send(post("/v1/chat/completions", first));
+    REQUIRE(paused.status == 200);
+    const nlohmann::json paused_body = parsed(paused);
+    const std::string id = paused_body["session_id"].get<std::string>();
+    const nlohmann::json& handed = paused_body["choices"][0]["message"]["tool_calls"];
+    REQUIRE(handed.size() == 1);
+    CHECK(handed[0]["id"] == "c_client");
+    // The server's own ran, and is named as it always was.
+    CHECK(paused_body["apogee_tool_calls"] == nlohmann::json::array({"echo"}));
+    // Listed as waiting on the app's call; the paused half not yet saved.
+    const nlohmann::json listed = parsed(fixture.send(get("/v1/sessions/" + id)));
+    CHECK(listed["waiting_on_client_tools"] == nlohmann::json::array({"c_client"}));
+    CHECK(listed["turn_count"] == 0);
+
+    // A continuation that answers nothing is refused, naming the pending id.
+    nlohmann::json wrong = with_client_tool(chat_body("never mind"));
+    wrong["session_id"] = id;
+    const HttpResponse refused = fixture.send(post("/v1/chat/completions", wrong));
+    CHECK(refused.status == 400);
+    CHECK(parsed(refused)["error"]["message"].get<std::string>().find("c_client") !=
           std::string::npos);
+
+    // The continuation carries only the tool message.
+    nlohmann::json next{
+        {"session_id", id},
+        {"tools", nlohmann::json::array({function_tool("search_postings")})},
+        {"messages",
+         nlohmann::json::array({nlohmann::json{
+             {"role", "tool"}, {"tool_call_id", "c_client"}, {"content", "[3 postings]"}}})}};
+    const HttpResponse finished = fixture.send(post("/v1/chat/completions", next));
+    REQUIRE(finished.status == 200);
+    CHECK(parsed(finished)["choices"][0]["message"]["content"] == "done: [3 postings]");
+    CHECK(parsed(finished)["choices"][0]["finish_reason"] == "stop");
+
+    // The saved chat holds both calls and both results.
+    const nlohmann::json detail = parsed(fixture.send(get("/v1/sessions/" + id)));
+    CHECK_FALSE(detail.contains("waiting_on_client_tools"));
+    CHECK(detail["turn_count"] == 1);
+    const apogee::logger::LoadedSession loaded = apogee::logger::load(id, {});
+    std::vector<std::string> results;
+    std::size_t calls = 0;
+    for (const ChatMessage& message : loaded.session.messages) {
+        calls += message.tool_calls.size();
+        if (message.role == Role::Tool) {
+            results.push_back(message.tool_call_id);
+        }
+    }
+    CHECK(calls == 2);
+    std::ranges::sort(results);
+    CHECK(results == std::vector<std::string>{"c_client", "c_server"});
+}
+
+TEST_CASE("what the door cannot honor is a 400 that says why, never ignored",
+          "[httpserver][tools][60c]") {
+    const Fixture fixture{{text_turn("mock response")}, served_default(), true};
+    const auto refusal = [&fixture](const nlohmann::json& body) {
+        const HttpResponse response = fixture.send(post("/v1/chat/completions", body));
+        CHECK(response.status == 400);
+        return parsed(response)["error"]["message"].get<std::string>();
+    };
+    nlohmann::json functions = chat_body("hi");
+    functions["functions"] = nlohmann::json::array({{{"name", "mine"}}});
+    CHECK(refusal(functions).find("send tools") != std::string::npos);
+    nlohmann::json function_call = chat_body("hi");
+    function_call["function_call"] = "auto";
+    CHECK(refusal(function_call).find("function_call") != std::string::npos);
+    nlohmann::json required = with_client_tool(chat_body("hi"));
+    required["tool_choice"] = "required";
+    CHECK(refusal(required).find("accepted: auto, none") != std::string::npos);
+    nlohmann::json named = with_client_tool(chat_body("hi"));
+    named["tool_choice"] = {{"type", "function"}, {"function", {{"name", "search_postings"}}}};
+    CHECK(refusal(named).find("naming a function") != std::string::npos);
+    nlohmann::json reserved = chat_body("hi");
+    reserved["tools"] = nlohmann::json::array({function_tool("find_tools")});
+    CHECK(refusal(reserved).find("reserved") != std::string::npos);
+    nlohmann::json prefixed = chat_body("hi");
+    prefixed["tools"] = nlohmann::json::array({function_tool("mcp__x__y")});
+    CHECK(refusal(prefixed).find("mcp__") != std::string::npos);
+    nlohmann::json bad_name = chat_body("hi");
+    bad_name["tools"] = nlohmann::json::array({function_tool("no spaces")});
+    CHECK(refusal(bad_name).find("letters, digits") != std::string::npos);
+    nlohmann::json many = chat_body("hi");
+    many["tools"] = nlohmann::json::array();
+    for (int index = 0; index < 129; ++index) {
+        many["tools"].push_back(function_tool("t" + std::to_string(index)));
+    }
+    CHECK(refusal(many).find("at most 128") != std::string::npos);
+    nlohmann::json big = chat_body("hi");
+    nlohmann::json heavy = function_tool("heavy");
+    heavy["function"]["description"] = std::string(70 * 1024, 'x');
+    big["tools"] = nlohmann::json::array({heavy});
+    CHECK(refusal(big).find("64 KB") != std::string::npos);
+    nlohmann::json stateless_all = with_client_tool(chat_body("hi"));
+    stateless_all["tool_mode"] = "all";
+    CHECK(refusal(stateless_all).find("session_id") != std::string::npos);
+    nlohmann::json clash = chat_body("hi");
+    clash["tools"] = nlohmann::json::array({function_tool("echo")});
+    clash["session_id"] = "new";
+    const std::string clashed = refusal(clash);
+    CHECK(clashed.find("'echo' clashes") != std::string::npos);
+    CHECK(clashed.find("tool_mode \"none\"") != std::string::npos);
+    // Nothing reached the model.
+    CHECK(fixture.provider->turn_count() == 0);
     // An empty list is what some clients send by default, and means nothing.
-    body["tools"] = nlohmann::json::array();
-    CHECK(fixture.send(post("/v1/chat/completions", body)).status == 200);
+    nlohmann::json empty = chat_body("hi");
+    empty["tools"] = nlohmann::json::array();
+    CHECK(fixture.send(post("/v1/chat/completions", empty)).status == 200);
+}
+
+TEST_CASE("a stateless request with tools offers the app's tools alone; tool_choice none, none",
+          "[httpserver][tools][60c]") {
+    const Fixture fixture{{text_turn("mock response")}, served_default(), true};
+    CHECK(fixture.send(post("/v1/chat/completions", with_client_tool(chat_body("hi")))).status ==
+          200);
+    const auto& tools = fixture.provider->requests().back().tools;
+    REQUIRE(tools.size() == 1);
+    CHECK(tools[0].name == "search_postings");
+    nlohmann::json none = with_client_tool(chat_body("hi"));
+    none["tool_choice"] = "none";
+    CHECK(fixture.send(post("/v1/chat/completions", none)).status == 200);
+    // The app's tools withheld; the server's follow tool_mode as before.
+    REQUIRE(fixture.provider->requests().back().tools.size() == 1);
+    CHECK(fixture.provider->requests().back().tools[0].name == "echo");
+}
+
+TEST_CASE("parallel_tool_calls false hands back the first client call and says so",
+          "[httpserver][tools][60c]") {
+    ToolCall a{"c1", "search_postings", "{}"};
+    ToolCall b{"c2", "read_posting", "{}"};
+    const Fixture fixture{{tool_turn({a, b})}};
+    nlohmann::json body = chat_body("hi");
+    body["tools"] =
+        nlohmann::json::array({function_tool("search_postings"), function_tool("read_posting")});
+    body["parallel_tool_calls"] = false;
+    body["stream"] = true;
+    body["apogee_events"] = true;
+    const Frames parsed_frames = frames(collect(fixture.send(post("/v1/chat/completions", body))));
+    const nlohmann::json& delta =
+        parsed_frames.data[parsed_frames.data.size() - 2]["choices"][0]["delta"]["tool_calls"];
+    REQUIRE(delta.size() == 1);
+    CHECK(delta[0]["id"] == "c1");
+    bool said = false;
+    for (const nlohmann::json& frame : metas(parsed_frames)) {
+        said = said || (frame["meta"]["type"] == "notice" &&
+                        frame["meta"]["detail"].get<std::string>().find("read_posting") !=
+                            std::string::npos);
+    }
+    CHECK(said);
+    nlohmann::json bogus = with_client_tool(chat_body("hi"));
+    bogus["parallel_tool_calls"] = "no";
+    CHECK(fixture.send(post("/v1/chat/completions", bogus)).status == 400);
+}
+
+TEST_CASE("a request without tools answers byte for byte as before", "[httpserver][tools][60c]") {
+    // The golden: the fields a stock client reads, and nothing new.
+    const Fixture fixture;
+    const nlohmann::json body = parsed(fixture.send(post("/v1/chat/completions", chat_body("hi"))));
+    const nlohmann::json& message = body["choices"][0]["message"];
+    CHECK(message == nlohmann::json{{"role", "assistant"}, {"content", "mock response"}});
+    CHECK(body["choices"][0]["finish_reason"] == "stop");
+    std::vector<std::string> keys;
+    for (const auto& [key, value] : body.items()) {
+        keys.push_back(key);
+    }
+    CHECK(keys == std::vector<std::string>{"choices", "created", "id", "model", "object"});
 }
 
 // ---------------------------------------------------------------------------

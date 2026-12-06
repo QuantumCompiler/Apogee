@@ -155,6 +155,19 @@ struct Options {
     int max_iterations = 12;
 
     harness::CancellationToken cancellation;
+
+    /// Hand a client's own tools' calls back rather than run them (60c): a
+    /// call to a tool marked `runs: client` is never dispatched -- the step's
+    /// other calls run as any do, then the run returns with the client's in
+    /// `RunResult::pending_calls`, before the model is called again. The
+    /// OpenAI door's mode. Off, such a tool is dispatched like any other: a
+    /// live connection's, whose `run` asks the app over its link.
+    bool hand_back = false;
+
+    /// With `hand_back`, only the step's first client call is handed back
+    /// (OpenAI's `parallel_tool_calls: false`): the rest leave the step
+    /// unrun, said in a notice.
+    bool hand_back_one = false;
 };
 
 struct RunResult {
@@ -183,6 +196,13 @@ struct RunResult {
     /// Whether max_iterations was hit and the answer came from the
     /// tools-withdrawn final call.
     bool hit_iteration_limit = false;
+
+    /// The client's calls handed back (60c, `Options::hand_back`), in the
+    /// model's order; empty when the run answered. Non-empty, `answer` is the
+    /// step's text, `finish_reason` is `ToolCalls`, and `history` ends with
+    /// the assistant message and any results the server ran: a run started
+    /// on it with the client's `tool` results appended continues the turn.
+    std::vector<harness::ToolCall> pending_calls;
 
     /// Inlined attachments some request of the run could not send (26d): the
     /// caller retrieves them from then on.

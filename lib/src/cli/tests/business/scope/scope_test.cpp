@@ -85,13 +85,14 @@ AppScope only(std::vector<std::string> backends) {
 
 }  // namespace
 
-TEST_CASE("the default scope is the default backend, written out, and nothing else",
-          "[scope][59f]") {
+TEST_CASE("the default scope is the default backend, written out, and its own tools",
+          "[scope][59f][60c]") {
     const Config config = two_backends();
     const AppScope scope = sc::default_scope(config);
     CHECK(scope.backends == std::vector<std::string>{"mock"});
     CHECK(scope.collections.empty());
-    CHECK(scope.tools.empty());
+    // 60c: an app may offer its own tools by default; no server class.
+    CHECK(scope.tools == std::vector<std::string>{"client"});
     CHECK(scope.commands.empty());
     CHECK(scope.tasks.empty());
 }
@@ -284,6 +285,31 @@ TEST_CASE("the scope is said in plain words before a code", "[scope][59f]") {
     const std::string tools = sc::describe_scope("portfolio", "this machine", wide, "/srv/work");
     CHECK(has(tools, "read files under /srv/work"));
     CHECK(has(tools, "write files and run shell commands under /srv/work"));
+    // 60c: its own tools said plainly, and never as a server class.
+    AppScope own = only({"mock"});
+    own.tools = {"client"};
+    const std::string offers = sc::describe_scope("portfolio", "this machine", own, "/srv/work");
+    CHECK(has(offers, "It may not use tools"));
+    CHECK(has(offers, "It may offer its own tools; Apogee never runs them."));
+    CHECK_FALSE(has(tools, "its own tools"));
+}
+
+TEST_CASE("an app's own tools are the client class, and a scope without it drops them",
+          "[scope][60c]") {
+    apogee::agent::Tool own;
+    own.name = "search_postings";
+    own.runs = apogee::agent::ToolRuns::Client;
+    own.run = [](std::string_view) { return apogee::agent::ToolOutcome{}; };
+    CHECK(sc::tool_class(own) == "client");
+    apogee::agent::ToolRegistry registry;
+    registry.add(own);
+    AppScope with = only({"mock"});
+    with.tools = {"client"};
+    CHECK(sc::narrow_tools(registry, with).find("search_postings") != nullptr);
+    CHECK(sc::narrow_tools(registry, only({"mock"})).find("search_postings") == nullptr);
+    AppScope denied = with;
+    CHECK(sc::apply_scope_items(denied, {}, {"tools:client"}).empty());
+    CHECK_FALSE(sc::has_tool_class(denied, "client"));
 }
 
 TEST_CASE("a scope that lost any part is narrowed", "[scope][59f]") {
