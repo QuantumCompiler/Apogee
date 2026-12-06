@@ -23,7 +23,10 @@
 /// minted over HTTP: it is said here, on the server's own terminal, or to a
 /// local front end over pipes (`--json`). `devices list` and `devices
 /// revoke` are the admin plane's `GET /v1/admin/devices` and `POST
-/// /v1/admin/devices/revoke`, views only.
+/// /v1/admin/devices/revoke`, views only. `devices admin NAME on|off` (62g)
+/// marks a device as one that may administer the server through the command
+/// door: made here alone, never over HTTP or through a door, like a pairing
+/// code.
 namespace apogee::commands {
 
 /// What `devices pair` offers a device.
@@ -60,6 +63,10 @@ struct PairingOffer {
 
 /// `devices pair --json`: the offer, its QR payload among it.
 [[nodiscard]] nlohmann::json pairing_document(const PairingOffer& offer);
+
+/// `devices admin NAME on|off`'s text face (62g): what the device may now do,
+/// or no longer do, and the line that undoes it.
+[[nodiscard]] std::string render_admin_mark(const secrets::AdminMark& mark, bool on);
 
 /// `devices list`'s text face.
 [[nodiscard]] std::string render_device_list(const std::vector<secrets::DeviceView>& devices);

@@ -1135,6 +1135,21 @@ if(UNIX)
     # with the old set answering, a default -m holds said as held, and on
     # POSIX SIGHUP reloading a serve whose stderr is a file and stopping one
     # on a pseudo-terminal. Skips (77) without curl or python3.
+    # Administering is local, plus the devices you mark (62g), on the real
+    # binary: the admin-mode spike's probe as its fixture. The admin token's
+    # six writes answer from loopback as before; an unmarked device's config
+    # write through the command door is 403 refused_remotely with config.json
+    # untouched, a mark flips it to 200 and an unmark back at the next
+    # request; an app's administering is refused; check says the remote
+    # administering in force; the audit names the marks and decisions, no
+    # token. Loopback only. Skips (77) without curl or python3.
+    add_test(NAME cli.admin_local_only
+        COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sh/admin_local_only.sh"
+            $<TARGET_FILE:apogee>
+            ${CMAKE_CURRENT_BINARY_DIR}/admin-local-only-home
+    )
+    set_tests_properties(cli.admin_local_only PROPERTIES TIMEOUT 180 SKIP_RETURN_CODE 77)
+
     add_test(NAME cli.serve_reload
         COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sh/serve_reload.sh"
             $<TARGET_FILE:apogee>

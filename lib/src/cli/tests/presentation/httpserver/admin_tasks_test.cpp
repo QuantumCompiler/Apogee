@@ -62,6 +62,7 @@ struct Fixture {
 
     static HttpRequest get(const std::string& path) {
         HttpRequest request;
+        request.remote_address = "127.0.0.1";  // this machine (62g)
         request.method = "GET";
         request.path = path;
         return request;

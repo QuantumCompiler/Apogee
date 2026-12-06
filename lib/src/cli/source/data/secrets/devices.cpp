@@ -32,6 +32,9 @@ struct StoredDevice {
     std::string device{};
     std::optional<AppScope> scope{};
     std::optional<AppScope> requested{};
+    /// The owner's mark (62g): a device's alone.
+    bool admin = false;
+    std::string admin_since{};
 };
 
 /// The pairing waiting, as stored. Private for the same reason.
@@ -127,7 +130,9 @@ DeviceView view_of(const StoredDevice& device) {
                       .last_seen = device.last_seen.empty() ? device.paired_at : device.last_seen,
                       .device = device.device,
                       .scope = device.scope,
-                      .requested = device.requested};
+                      .requested = device.requested,
+                      .admin = device.admin,
+                      .admin_since = device.admin_since};
 }
 
 bool is_app_row(const StoredDevice& device) {
@@ -210,6 +215,13 @@ std::unique_ptr<DeviceRegistry::State> read_state(const std::filesystem::path& p
             if (const auto asked = entry.find("requested"); asked != entry.end()) {
                 device.requested = app_scope_from_json(*asked);
             }
+        } else if (const auto mark = entry.find("admin");
+                   mark != entry.end() && mark->is_boolean()) {
+            // An older file has no field: unmarked (62g).
+            device.admin = mark->get<bool>();
+            if (device.admin) {
+                device.admin_since = entry.value("admin_since", std::string{});
+            }
         }
         state->devices.push_back(std::move(device));
     }
@@ -244,6 +256,11 @@ void write_state(const std::filesystem::path& path, const DeviceRegistry::State&
             if (device.requested.has_value()) {
                 row["requested"] = app_scope_to_json(*device.requested);
             }
+        } else if (device.admin) {
+            // Written only when marked, so an unmarked registry is byte for
+            // byte what 59a wrote (62g).
+            row["admin"] = true;
+            row["admin_since"] = device.admin_since;
         }
         devices.push_back(std::move(row));
     }
@@ -716,6 +733,51 @@ std::optional<DeviceView> DeviceRegistry::authenticate(std::string_view token) {
         }
     }
     return view;
+}
+
+AdminMark DeviceRegistry::set_admin(std::string_view name, bool on) {
+    const std::lock_guard<std::mutex> guard{mutex_};
+    const std::string stamp = utc_text(now());
+    AdminMark mark;
+    {
+        // An app or an unknown name writes nothing: read, never locked.
+        const State& state = current();
+        const auto row =
+            std::find_if(state.devices.begin(), state.devices.end(),
+                         [&](const StoredDevice& d) { return same_name(d.name, name); });
+        if (row == state.devices.end()) {
+            return mark;
+        }
+        mark.found = true;
+        mark.app = is_app_row(*row);
+        mark.device = view_of(*row);
+        if (mark.app || row->admin == on) {
+            return mark;
+        }
+    }
+    mark = mutate([&](State& state) {
+        AdminMark made;
+        for (StoredDevice& device : state.devices) {
+            if (!same_name(device.name, name)) {
+                continue;
+            }
+            made.found = true;
+            made.app = is_app_row(device);
+            if (!made.app && device.admin != on) {
+                device.admin = on;
+                device.admin_since = on ? stamp : std::string{};
+                made.changed = true;
+            }
+            made.device = view_of(device);
+        }
+        return made;
+    });
+    if (mark.changed) {
+        tell(RegistryChange{.act = on ? "admin on" : "admin off",
+                            .kind = std::string{kDeviceKind},
+                            .names = {mark.device.name}});
+    }
+    return mark;
 }
 
 bool DeviceRegistry::revoke(std::string_view name) {

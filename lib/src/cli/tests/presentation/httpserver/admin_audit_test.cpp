@@ -214,16 +214,21 @@ TEST_CASE("a refused credential is unknown at its peer, and names no token",
     const std::string wrong = std::string{kAdminToken.substr(0, kAdminToken.size() - 1)} + "X";
     CHECK(fixture
               .send("PUT", "/v1/admin/permissions/write_file", wrong, {{"level", "allow"}},
-                    "10.0.0.8")
+                    "127.0.0.8")
               .status == 401);
-    // A refused read is recorded too: the gate's refusal is the act.
-    CHECK(fixture.send("GET", "/v1/admin/audit", "", nullptr, "10.0.0.7").status == 401);
+    // A refused read is recorded too: the gate's refusal is the act. Since
+    // 62g a peer that is not this machine is refused before any token is
+    // read, recorded by its address alone.
+    CHECK(fixture.send("GET", "/v1/admin/audit", kAdminToken, nullptr, "10.0.0.7").status == 403);
     const std::vector<nlohmann::json> entries = fixture.entries();
     REQUIRE(entries.size() == 2);
-    CHECK(entries.at(0).at("actor") == nlohmann::json{{"kind", "unknown"}, {"peer", "10.0.0.8"}});
+    CHECK(entries.at(0).at("actor") == nlohmann::json{{"kind", "unknown"}, {"peer", "127.0.0.8"}});
     CHECK(entries.at(0).at("outcome") == "refused");
     CHECK(entries.at(0).at("status") == 401);
-    CHECK(entries.at(1).at("actor").at("peer") == "10.0.0.7");
+    CHECK(entries.at(1).at("actor") == nlohmann::json{{"kind", "unknown"}, {"peer", "10.0.0.7"}});
+    CHECK(entries.at(1).at("outcome") == "refused");
+    CHECK(entries.at(1).at("status") == 403);
+    CHECK(entries.at(1).at("reason") == "forbidden");
     const std::string bytes = fixture.bytes();
     CHECK(bytes.find(wrong) == std::string::npos);
     CHECK(bytes.find("audit-admin-token") == std::string::npos);
@@ -288,9 +293,9 @@ TEST_CASE("GET /v1/admin/audit: the one builder's document, its filters, a bad w
     REQUIRE(
         fixture.send("PUT", "/v1/admin/permissions/write_file", kAdminToken, {{"level", "allow"}})
             .status == 200);
-    CHECK(
-        fixture.send("PUT", "/v1/admin/permissions/write_file", "", {{"level", "deny"}}, "10.0.0.8")
-            .status == 401);
+    CHECK(fixture
+              .send("PUT", "/v1/admin/permissions/write_file", "", {{"level", "deny"}}, "127.0.0.8")
+              .status == 401);
 
     const auto read = [&fixture](std::map<std::string, std::string> query) {
         HttpRequest request;

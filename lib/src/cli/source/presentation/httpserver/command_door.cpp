@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "contracts/cancellation.h"
+#include "contracts/suggested_command.h"
 #include "contracts/utf8.h"
 #include "events/bus.h"
 #include "httpserver/caller.h"
@@ -88,6 +89,27 @@ void keep_tail(std::string& tail, std::string_view bytes, std::size_t bound) {
     return found != object.end() && found->is_string() ? found->get<std::string>() : std::string{};
 }
 
+/// Why `caller` may not run the administering row `words` (62g), or empty
+/// when it may: a device its owner marked runs it; an app never does; any
+/// other device is told the line that marks it, made at the server's Mac.
+[[nodiscard]] std::string administer_refusal(std::string_view words,
+                                             const secrets::DeviceView& caller) {
+    if (caller.is_app()) {
+        return "refused: '" + std::string{words} +
+               "' administers this server, and an app never administers it, whatever its "
+               "scope";
+    }
+    if (caller.admin) {
+        return {};
+    }
+    const std::string name = secrets::clean_device_name(caller.name);
+    return "refused: '" + std::string{words} + "' administers this server, and runs only for a " +
+           "device its owner marked -- on the server's Mac, '" +
+           harness::render(harness::SuggestedCommand{
+               .verbs = {"devices", "admin", name.empty() ? std::string{"NAME"} : name, "on"}}) +
+           "' marks " + (name.empty() ? std::string{"it"} : name);
+}
+
 /// The words a log line names a command by: its row's, never its operands.
 [[nodiscard]] std::string logged_words(const DoorVerdict& verdict) {
     return verdict.words.empty() ? std::string{"an unclassified command"} : verdict.words;
@@ -143,6 +165,8 @@ std::string_view to_string(DoorKind kind) noexcept {
             return "task";
         case DoorKind::Refused:
             return "refused";
+        case DoorKind::Administer:
+            return "administer";
     }
     return "refused";
 }
@@ -655,6 +679,20 @@ std::optional<HttpResponse> CommandDoor::refuse(const std::vector<std::string>& 
         error.extra["door"] = std::string{to_string(verdict.kind)};
         return to_response(error);
     }
+    // Administering (62g): a device its owner marked, and no other caller.
+    if (verdict.kind == DoorKind::Administer) {
+        if (const std::string refused = administer_refusal(verdict.words, device);
+            !refused.empty()) {
+            HttpError error;
+            error.status = 403;
+            error.type = std::string{kRefusedRemotely};
+            error.message = refused;
+            error.extra["words"] = verdict.words;
+            error.extra["door"] = std::string{to_string(verdict.kind)};
+            return to_response(error);
+        }
+        return std::nullopt;
+    }
     // A paired app runs the families its scope names alone (59f), checked
     // before anything runs; a task is held to its kinds where it starts.
     if (device.is_app() && verdict.kind != DoorKind::Task) {
@@ -851,7 +889,7 @@ HttpResponse CommandDoor::start_job(const HttpRequest& request, const secrets::D
     if (verdict.kind == DoorKind::Task) {
         return start_task(body, std::move(argv), device);
     }
-    if (verdict.kind == DoorKind::Command) {
+    if (verdict.kind == DoorKind::Command || verdict.kind == DoorKind::Administer) {
         // A command run as a job relays its text, as a long text verb does.
         verdict.streams = false;
     }
@@ -1084,16 +1122,40 @@ HttpResponse CommandDoor::commands(const secrets::DeviceView& caller) const {
 }
 
 nlohmann::json CommandDoor::commands_for(const secrets::DeviceView& caller) const {
+    nlohmann::json rows = nlohmann::json::array();
+    // Whether each row would run for this caller (62g): an administering row
+    // for a device its owner marked alone, said with the refusal it meets.
+    // A session row runs at its own door, and a task row when tasks are served.
+    const auto runs = [this](std::string_view door) {
+        return door != "refused" && (door != "task" || options_.task);
+    };
     if (!caller.is_app()) {
-        return options_.commands;
+        for (nlohmann::json row : options_.commands) {
+            const std::string door = row.value("door", std::string{});
+            if (door == to_string(DoorKind::Administer)) {
+                const std::string refused =
+                    administer_refusal(row.value("words", std::string{}), caller);
+                row["runs"] = refused.empty();
+                if (!refused.empty()) {
+                    row["reason"] = refused;
+                }
+            } else {
+                row["runs"] = runs(door);
+            }
+            rows.push_back(std::move(row));
+        }
+        return rows;
     }
     // The app's own classification (59f): what its scope keeps from it is
     // refused, said in the words a run would refuse it with.
     const secrets::AppScope scope = caller.scope.value_or(secrets::AppScope{});
-    nlohmann::json rows = nlohmann::json::array();
     for (nlohmann::json row : options_.commands) {
         const std::string door = row.value("door", std::string{});
-        if (door == "command" || door == "job") {
+        row["runs"] = runs(door);
+        if (door == to_string(DoorKind::Administer)) {
+            row["runs"] = false;
+            row["reason"] = administer_refusal(row.value("words", std::string{}), caller);
+        } else if (door == "command" || door == "job") {
             std::vector<std::string> words;
             std::istringstream in{row.value("words", std::string{})};
             for (std::string word; in >> word;) {
@@ -1103,11 +1165,13 @@ nlohmann::json CommandDoor::commands_for(const secrets::DeviceView& caller) cons
                 !refused.empty()) {
                 row["door"] = std::string{to_string(DoorKind::Refused)};
                 row["reason"] = refused;
+                row["runs"] = false;
                 row.erase("stream");
             }
         } else if (door == "task" && scope.tasks.empty()) {
             row["door"] = std::string{to_string(DoorKind::Refused)};
             row["reason"] = scope::scope_refused("a task", caller.name, "task:goal");
+            row["runs"] = false;
         }
         rows.push_back(std::move(row));
     }

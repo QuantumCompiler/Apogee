@@ -89,8 +89,9 @@ inline constexpr std::string_view kServerBusy = "server_busy";
 inline constexpr std::string_view kServerError = "server_error";
 
 /// Whether `host` -- a bind host or a peer address -- can only be this machine:
-/// `127.x.x.x`, `::1` (bracketed or not), `localhost`. Fail-closed: anything
-/// unrecognisable is not loopback.
+/// `127.x.x.x`, `::1` (bracketed or not), `localhost`, and since 62g the
+/// IPv4-mapped `::ffff:127.x.x.x` a dual-stack socket reports for a local
+/// caller. Fail-closed: anything unrecognisable is not loopback.
 [[nodiscard]] bool is_loopback_host(std::string_view host);
 
 [[nodiscard]] HttpResponse json_response(int status, const nlohmann::json& body);

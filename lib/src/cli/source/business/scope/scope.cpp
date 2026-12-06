@@ -117,12 +117,22 @@ const std::vector<std::string>& tool_classes() {
     return classes;
 }
 
+const std::vector<std::string>& administer_families() {
+    // Who may do what (`apps`, `devices`, `auth`, `config`), and the owner's
+    // record of it (`audit`, 62g): an app that could edit them could widen
+    // its own ceiling.
+    static const std::vector<std::string> families{"apps", "audit", "auth", "config", "devices"};
+    return families;
+}
+
 const std::vector<std::string>& never_an_apps_families() {
-    // Who may do what (`apps`, `devices`, `auth`, `config`): an app that
-    // could edit them could widen its own ceiling. And the verbs that reset,
-    // remove or run the server itself.
-    static const std::vector<std::string> families{"apps",  "devices",   "auth", "config",
-                                                   "reset", "uninstall", "serve"};
+    // The administering families, then the verbs that reset, remove or run
+    // the server itself -- built from the one list, never a second.
+    static const std::vector<std::string> families = [] {
+        std::vector<std::string> out = administer_families();
+        out.insert(out.end(), {"reset", "uninstall", "serve"});
+        return out;
+    }();
     return families;
 }
 

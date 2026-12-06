@@ -368,6 +368,12 @@ const std::map<std::string, Classification>& table() {
         {"devices pair",
          carve_out("a pairing code is a live credential, said only on the server's own terminal "
                    "or to a local front end over pipes")},
+        // The owner's mark (62g): made at the server's Mac, never over HTTP --
+        // a device administering the server could otherwise mark itself.
+        {"devices admin",
+         carve_out("the mark is made at the server's Mac, over pipes or at its terminal: the "
+                   "admin plane answers this machine only, and a device never marks itself or "
+                   "another")},
         // The paired apps (59f): list, scope and revoke have their twins,
         // shaped as the devices' -- a name in the body; pair is carved out
         // as the devices' is, its scope approved on the server's terminal.
@@ -494,6 +500,7 @@ TEST_CASE("every CLI subcommand is classified, and every twin's route is registe
         CHECK(registered);
 
         HttpRequest probe;
+        probe.remote_address = "127.0.0.1";  // this machine (62g)
         probe.method = classification.method;
         std::string path = classification.path;
         if (const std::size_t id = path.find("{id}"); id != std::string::npos) {
@@ -526,6 +533,7 @@ TEST_CASE(
               "/v1/admin/training/pipelines/x/resume", "/v1/admin/training/regime",
               "/v1/admin/training/regime/run"}) {
             HttpRequest request;
+            request.remote_address = "127.0.0.1";  // this machine (62g)
             request.method = method;
             request.path = path;
             request.headers["authorization"] = "Bearer secret";
@@ -571,6 +579,7 @@ TEST_CASE(
         }
         for (const std::string& path : paths) {
             HttpRequest request;
+            request.remote_address = "127.0.0.1";  // this machine (62g)
             request.method = method;
             request.path = path;
             request.headers["authorization"] = "Bearer secret";
@@ -603,6 +612,7 @@ TEST_CASE("the admin prefix is gated before routing, and mounted only when given
     const Mux bare{handler};
     CHECK_FALSE(bare.admin_mounted());
     HttpRequest request;
+    request.remote_address = "127.0.0.1";  // this machine (62g)
     request.method = "GET";
     request.path = "/v1/admin/backends";
     CHECK(bare.dispatch(request).status == 404);
@@ -635,6 +645,7 @@ TEST_CASE("the admin prefix is gated before routing, and mounted only when given
 
     // The public plane is untouched by the gate.
     HttpRequest health;
+    health.remote_address = "127.0.0.1";  // this machine (62g)
     health.method = "GET";
     health.path = "/health";
     CHECK(mux.dispatch(health).status == 200);

@@ -118,6 +118,7 @@ struct Fixture {
 
     [[nodiscard]] static HttpRequest get(const std::string& path) {
         HttpRequest out;
+        out.remote_address = "127.0.0.1";  // this machine (62g)
         out.method = "GET";
         out.path = path;
         return out;

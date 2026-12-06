@@ -44,6 +44,10 @@
 /// **Every word is classified** before anything runs: the classifier
 /// (`cli/remote_parity`, handed in by `serve`) is the door's one source of
 /// refusals -- `403 refused_remotely` in its words, the runner never called.
+/// An `Administer` verdict (62g) is decided by the caller: it runs for a
+/// device its owner marked, read fresh from the registry at each request
+/// (`DeviceView::admin`), and for no other caller. The door judges a device
+/// by its credential, never its peer, so loopback is held as the network is.
 ///
 /// Socket-free, and free of `cli/`: the runner, the child starter and the
 /// classifier are values `serve_cmd` wires, so every route is tested with a
@@ -64,6 +68,12 @@ enum class DoorKind : std::uint8_t {
     Task,
     /// Not run over the network, for the reason recorded.
     Refused,
+    /// Administering the server (62g): its settings and who may reach it.
+    /// Run as a `Command`, and only for a paired device its owner marked at
+    /// the server's Mac (`DeviceView::admin`); refused `403
+    /// refused_remotely` to every other device and to every app, whatever
+    /// its scope, the runner never called.
+    Administer,
 };
 
 [[nodiscard]] std::string_view to_string(DoorKind kind) noexcept;
@@ -218,6 +228,9 @@ public:
 
     /// `GET /v1/harness/commands`. An app's is its own classification
     /// (59f): a row outside its families, or never an app's, `refused`.
+    /// Each row says, for the asking caller, whether it would run (`runs`,
+    /// 62g): an `administer` row for a device its owner marked alone, with
+    /// the refusal it would meet otherwise.
     [[nodiscard]] HttpResponse commands() const;
     [[nodiscard]] HttpResponse commands(const secrets::DeviceView& caller) const;
     /// The rows `commands(caller)` answers: the classification as `caller`

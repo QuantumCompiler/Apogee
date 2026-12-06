@@ -245,4 +245,20 @@ private:
 /// Whether `path` is under the control plane's prefix.
 [[nodiscard]] bool is_admin_path(std::string_view path) noexcept;
 
+/// Whether `request` comes from this machine, as the admin plane asks it
+/// (62g), before its token is read: the socket's own peer is loopback
+/// (`is_loopback_host`), and the request carries no `Forwarded` or
+/// `X-Forwarded-For` header -- a same-host proxy's mark. Under
+/// `--allow-remote` (`allow_remote`, the Host check off), its `Host` must
+/// also be a loopback name, since a proxy on the same Mac brings every remote
+/// caller in as a loopback peer. A proxy that rewrites `Host` to `localhost`
+/// and strips the forwarding headers defeats this, and the reference says
+/// so.
+[[nodiscard]] bool admin_peer_is_local(const HttpRequest& request, bool allow_remote);
+
+/// The admin plane's refusal of a peer that is not this machine (62g): `403
+/// forbidden`, naming where administering happens. It echoes nothing of the
+/// request.
+[[nodiscard]] HttpResponse admin_remote_refusal();
+
 }  // namespace apogee::httpserver

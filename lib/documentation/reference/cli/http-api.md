@@ -441,7 +441,24 @@ init`), another program's stdio protocol (`mcp serve`, `__mcp-tools`,
 `__quantize`, `acp` and its `registration`), a terminal (`tui`, `agents
 edit`, `symphonies edit`), `chats recall` (26l), `auth add` (a literal secret
 from a non-loopback peer, as `PUT /v1/admin/auth/{id}` refuses it) and
-`devices pair` (a code is never minted over the network). It is matched by
+`devices pair` and `devices admin` (a code is never minted over the
+network, and a device never marks itself or another); or **administer**
+*(62g, 2026-12-06)*, the verbs that change the server's settings and access
+or read the owner's view of it -- every `config` write (`config get`, `path`
+and `scan` are reads and stay commands), `auth clear`, `mcp
+create|enable|disable`, `providers register`, `devices list|revoke`, `apps
+list|scope|revoke`, `serve status|activity|reload`, `serve service status`
+and `audit list`, and the flag forms `check --fix`, `providers scan
+--register` and `config scan --register` (a row's flag after its words
+raises a command to administer). An administer verb runs, as a command or a
+job, only for a paired device its owner marked at the server's Mac with
+`apogee devices admin NAME on`, judged by the device's credential, not its
+peer, read fresh at each request; an unmarked device and every app are
+refused `403 refused_remotely` with `"door":"administer"`, naming the verb
+and, for a device, the mark that would allow it. The families
+(`apps`, `audit`, `auth`, `config`, `devices`, plus `mcp`, `providers` and
+`serve`'s owner rows) are one list (`scope::administer_families`), which an
+app's never-its families read too. It is matched by
 word prefix, the longest row first, as the shell's exec line matches its
 refusals; words no row begins are refused naming no command. A refusal is
 `403`:
@@ -593,7 +610,11 @@ record, `200`; `404` for an unknown id.
 ### `GET /v1/harness/commands`
 
 The classification itself, so a device can say a refusal before it asks:
-`{"object":"list","data":[{"words":"models list","door":"command"},{"words":"models pull","door":"job","stream":"stream-json"},{"words":"reset","door":"refused","reason":"…"},…]}`.
+`{"object":"list","data":[{"words":"models list","door":"command","runs":true},{"words":"models pull","door":"job","stream":"stream-json","runs":true},{"words":"config set","door":"administer","reason":"…","runs":false},{"words":"check --fix","door":"administer","flag":"--fix","reason":"…","runs":false},{"words":"reset","door":"refused","reason":"…"},…]}`.
+*(62g, 2026-12-06.)* `runs` says whether the row runs for this caller: an
+administer row is `true` only for a device its owner marked, and its
+`reason` is then the refusal a run would get; a row with `flag` is a flag
+form that raises its command to administer.
 To a [paired app](#apps-and-their-scopes) (59f) it answers the app's own
 classification: a row outside its command families, or in a family never an
 app's, is `refused` with the `scope_refused` words a run would say, and a
@@ -1066,6 +1087,27 @@ apogee serve --print-admin-token
   that can set a header, not a bare browser `EventSource`.
 - There is no separate bind flag for this plane. A non-loopback bind already
   needs `--allow-remote` (above), and the bearer is required on top of it.
+- **The plane answers this machine only.** *(62g, 2026-12-06.)* Before the
+  token is read, a request from a peer that is not loopback (`127.0.0.0/8`,
+  `::1`, or either mapped into IPv6), or that carries a `Forwarded` or
+  `X-Forwarded-For` header, or -- on a server started with `--allow-remote`
+  -- whose `Host` is missing or is not a loopback name, is answered `403
+  forbidden`: "the admin plane answers this machine only -- administer on the
+  server's Mac, or from a device its owner marked ('apogee devices admin NAME
+  on' there), through the command door". The token is never compared, so a
+  right or wrong one gets the same answer, and the refusal is audited at its
+  peer. A reverse proxy on the same Mac is refused by its forwarding header;
+  one that rewrites `Host` to `localhost` and strips those headers defeats
+  the check, so administer such a deployment over pipes or from a marked
+  device. There is no flag that reopens the plane to the network. **To
+  migrate a remote script**, pair it as a device (`apogee devices pair
+  --print-token --name NAME`), mark it at the server's Mac (`apogee devices
+  admin NAME on`), and send its commands through [the command
+  door](#the-command-door) (`POST /v1/harness/run` with the same words the
+  CLI takes). *Revised 2026-12-06 (62g): before it, the plane answered any
+  peer that held the token, on any bind `--allow-remote` opened; 59d's
+  recorded default was that the token served scripts and the operator from
+  anywhere.*
 
 Every write reads the config fresh from disk, reloads the server it was sent
 to, and reports `applied` (the fields the server now serves, `[{field, from,
@@ -2713,7 +2755,12 @@ The twin of `apogee devices list --json` (59a): `{"object":"list","data":[{"obje
 views only — no token and no hash, which the view has no field for — and a
 `warning` when the registry cannot be read (it then admits nobody). Since 59f
 it lists the paired apps too, `kind` `app`, each with its `device` and
-`scope` (and `requested_scope` when it asked for one).
+`scope` (and `requested_scope` when it asked for one). Since 62g each device
+row carries `admin` (whether its owner marked it to administer through
+[the command door](#the-command-door)) and, when marked, `admin_since`; an
+app's row has neither, since an app never administers. The mark is made
+only by `apogee devices admin NAME on|off` at the server's Mac: it has no
+twin here, so nothing reachable by a token sets it.
 
 ### `POST /v1/admin/devices/revoke`
 

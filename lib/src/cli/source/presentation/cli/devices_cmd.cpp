@@ -3,6 +3,7 @@
 #include <CLI/CLI.hpp>
 
 #include <algorithm>
+#include <array>
 #include <iostream>
 #include <memory>
 #include <qrcodegen.hpp>
@@ -27,6 +28,8 @@ constexpr std::string_view kCrockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 constexpr std::size_t kCodeLength = 10;
 constexpr std::size_t kSecretLength = 26;
 constexpr int kQuietZone = 2;
+/// What `devices admin` takes (62g): on, then off.
+constexpr std::array<std::string_view, 2> kAdminStates{"on", "off"};
 
 [[noreturn]] void fail(const std::string& message) {
     say_note(kVerb, message);
@@ -176,10 +179,12 @@ std::string render_device_list(const std::vector<secrets::DeviceView>& devices) 
     }
     std::ostringstream out;
     out << column("NAME", name_width + 2) << column("KIND", kind_width + 2) << column("PAIRED", 22)
-        << "LAST SEEN\n";
+        << column("LAST SEEN", 22) << "ADMIN\n";
     for (const secrets::DeviceView& device : devices) {
+        // The owner's mark (62g): an app has none to have.
+        const std::string admin = device.is_app() ? "-" : (device.admin ? "yes" : "no");
         out << column(device.name, name_width + 2) << column(device.kind, kind_width + 2)
-            << column(device.paired_at, 22) << device.last_seen << "\n";
+            << column(device.paired_at, 22) << column(device.last_seen, 22) << admin << "\n";
     }
     return out.str();
 }
@@ -229,7 +234,29 @@ std::string_view DevicesCommand::name() const noexcept {
 }
 
 std::string_view DevicesCommand::summary() const noexcept {
-    return "Pair, list and revoke the devices the server admits";
+    return "Pair, list, mark and revoke the devices the server admits";
+}
+
+std::string render_admin_mark(const secrets::AdminMark& mark, bool on) {
+    const std::string& name = mark.device.name;
+    const auto line = [&](bool to) {
+        return harness::render(harness::SuggestedCommand{
+            .verbs = {"devices", "admin", name, to ? std::string{"on"} : std::string{"off"}}});
+    };
+    std::ostringstream out;
+    if (on) {
+        out << (mark.changed ? "marked " + name : name + " is already marked")
+            << ": it may now administer this server through the command door -- its settings, "
+               "keys, MCP servers and providers, the paired devices and apps, and the owner's "
+               "view of the server and its audit\n";
+        out << "'" << line(false) << "' undoes it\n";
+    } else {
+        out << (mark.changed ? "unmarked " + name : name + " is not marked")
+            << ": it may no longer administer this server -- from its next request, its "
+               "administering commands are refused\n";
+        out << "'" << line(true) << "' marks it again\n";
+    }
+    return out.str();
 }
 
 void DevicesCommand::bind(CLI::App& root, const RootContext& context) {
@@ -355,6 +382,63 @@ void DevicesCommand::bind(CLI::App& root, const RootContext& context) {
             return;
         }
         std::cout << render_device_list(devices);
+    });
+
+    // --- admin (62g) ---------------------------------------------------------
+    struct AdminFlags {
+        std::string name;
+        std::string state;
+        bool json = false;
+    };
+
+    auto admin_flags = std::make_shared<AdminFlags>();
+    CLI::App* admin = cmd->add_subcommand(
+        "admin",
+        "Mark (on) or unmark (off) a paired device as one that may administer this server "
+        "through the command door; made here, at the server's Mac, never through a door");
+    admin
+        ->add_option("name", admin_flags->name,
+                     "The device's name, as list shows it (case ignored)")
+        ->type_name(kPairedDeviceValue)
+        ->required();
+    admin->add_option("state", admin_flags->state, "on marks it, off unmarks it")
+        ->type_name(words_value(kAdminStates))
+        ->required();
+    admin->add_flag("--json", admin_flags->json,
+                    "Print the device as JSON, as devices list --json does, with whether it "
+                    "changed");
+    admin->callback([&context, admin_flags]() {
+        if (std::ranges::find(kAdminStates, admin_flags->state) == kAdminStates.end()) {
+            fail("'" + admin_flags->state + "' is not on or off");
+        }
+        const bool on = admin_flags->state == kAdminStates.front();
+        secrets::DeviceRegistry registry{secrets::devices_path(config_path_for(context))};
+        const std::string wanted = secrets::clean_device_name(admin_flags->name);
+        secrets::AdminMark mark;
+        try {
+            mark = registry.set_admin(wanted, on);
+        } catch (const std::runtime_error& e) {
+            fail(e.what());
+        }
+        if (!mark.found) {
+            fail("no paired device named '" + wanted + "' -- '" +
+                 harness::render(harness::SuggestedCommand{.verbs = {"devices", "list"}}) +
+                 "' shows them");
+        }
+        if (mark.app) {
+            fail("'" + mark.device.name +
+                 "' is an app, and an app is never admin-capable: it is held to the scope '" +
+                 harness::render(
+                     harness::SuggestedCommand{.verbs = {"apps", "scope", mark.device.name}}) +
+                 "' sets");
+        }
+        if (admin_flags->json) {
+            nlohmann::json document = httpserver::device_json(mark.device);
+            document["changed"] = mark.changed;
+            write_document(std::cout, document);
+            return;
+        }
+        std::cout << render_admin_mark(mark, on);
     });
 
     // --- revoke ------------------------------------------------------------

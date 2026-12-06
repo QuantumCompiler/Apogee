@@ -110,6 +110,9 @@ inline constexpr const char* kReviewSkillValue = "REVIEW_SKILL";
 inline constexpr const char* kReviewTargetValue = "REVIEW_TARGET";
 /// A paired device, by name (59a) -- what `devices revoke` takes.
 inline constexpr const char* kDeviceValue = "DEVICE";
+/// A paired device and never an app, by name (62g) -- what `devices admin`
+/// marks.
+inline constexpr const char* kPairedDeviceValue = "PAIRED_DEVICE";
 /// A paired app, by name (59f) -- what `apps scope` and `apps revoke` take.
 inline constexpr const char* kAppValue = "APP";
 /// One part of an app's scope, `KIND:NAME` (59f) -- what `apps pair
@@ -222,7 +225,7 @@ inline constexpr const char* kProviderValue = "PROVIDER";
 
 /// Every name kind above, for the protocol to recognise and a test to hold
 /// each to a source.
-inline constexpr std::array<std::string_view, 62> kNameValues{kCollectionValue,
+inline constexpr std::array<std::string_view, 63> kNameValues{kCollectionValue,
                                                               kCollectionListValue,
                                                               kGraphValue,
                                                               kNamedGraphValue,
@@ -282,6 +285,7 @@ inline constexpr std::array<std::string_view, 62> kNameValues{kCollectionValue,
                                                               kRegisterLevelValue,
                                                               kDrafterValue,
                                                               kDeviceValue,
+                                                              kPairedDeviceValue,
                                                               kAppValue,
                                                               kScopeItemValue};
 

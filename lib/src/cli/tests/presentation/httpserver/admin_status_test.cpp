@@ -81,6 +81,7 @@ struct Fixture {
 
     [[nodiscard]] HttpResponse status(const std::string& bearer) const {
         HttpRequest request;
+        request.remote_address = "127.0.0.1";  // this machine (62g)
         request.method = "GET";
         request.path = "/v1/admin/status";
         if (!bearer.empty()) {
@@ -135,6 +136,7 @@ TEST_CASE("a session made over the inference plane is counted live",
           "[httpserver][admin][status]") {
     const Fixture fixture;
     HttpRequest chat;
+    chat.remote_address = "127.0.0.1";  // this machine (62g)
     chat.method = "POST";
     chat.path = "/v1/chat/completions";
     nlohmann::json body_in;

@@ -108,6 +108,7 @@ struct Fixture {
                                     const std::string& body = {},
                                     const std::string& bearer = std::string{kToken}) const {
         HttpRequest request;
+        request.remote_address = "127.0.0.1";  // this machine (62g)
         request.method = method;
         request.path = path;
         request.body = body;

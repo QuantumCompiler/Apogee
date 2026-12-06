@@ -26,6 +26,7 @@
 #include "cli/remote_parity.h"
 #include "cli/serve_activity.h"
 #include "cli/serve_build.h"
+#include "cli/serve_cmd.h"
 #include "cli/serve_reload.h"
 #include "cli/serve_service_cmd.h"
 #include "cli/serve_status.h"
@@ -1115,6 +1116,7 @@ TEST_CASE("the admin token reaches no runtime record, serve status or status rou
     apogee::httpserver::HttpRequest request;
     request.method = "GET";
     request.path = "/v1/admin/status";
+    request.remote_address = "127.0.0.1";  // this machine (62g)
     request.headers["authorization"] = "Bearer " + std::string{kTokenProbe};
     const apogee::httpserver::HttpResponse route = mux.dispatch(request);
     REQUIRE(route.status == 200);
@@ -1513,6 +1515,94 @@ TEST_CASE("no prompt, tool argument, path, key, token or pairing code reaches th
          {kProviderKey, kPrompt, std::string_view{"leak-prompt-zebra"}, kPath,
           std::string_view{"file-body-pangolin"}, kDevice, kAdmin, std::string_view{almost}, kCode,
           std::string_view{"pairing-secret-heron"}, kQuery}) {
+        INFO(secret);
+        CHECK(everything.find(secret) == std::string::npos);
+        CHECK(everything.find(apogee::models::sha256_hex(secret)) == std::string::npos);
+    }
+}
+
+TEST_CASE(
+    "no admin or device token reaches a 62g refusal, start note, check row, mark or audit "
+    "record (62g)",
+    "[secrets][leak][audit][62g]") {
+    constexpr std::string_view kAdmin = "leak-62g-admin-token-ocelot-5eed5eed5eed5eed";
+    constexpr std::string_view kDevice =
+        "apd_62a5000111122223333444455556666777788889999aaaabbbbccccddddeeee";
+    const apogee::testing::CliHome home{"backends:\n  mock:\n    type: mock\n"};
+    apogee::secrets::DeviceRegistry registry{apogee::secrets::devices_path(home.config_path())};
+    (void)registry.add("dev", "desktop", kDevice);
+    // The CLI half, recorded by the root's own recorder in this home.
+    std::string said;
+    std::string out;
+    std::string err;
+    REQUIRE(home.run({"devices", "admin", "dev", "on"}, &out, &err) == 0);
+    said += out + err;
+    REQUIRE(home.run({"devices", "admin", "dev", "on", "--json"}, &out, &err) == 0);
+    said += out + err;
+    REQUIRE(home.run({"check"}, &out, &err) >= 0);
+    said += out + err;
+    // The served half, recorded as serve's root records it.
+    const std::filesystem::path dir = home.home() / "served-audit";
+    apogee::audit::open(apogee::audit::RecorderOptions{.dir = dir});
+    (void)apogee::secrets::set_registry_observer([](const apogee::secrets::RegistryChange& c) {
+        apogee::audit::AuditEntry entry;
+        entry.target = c.names;
+        entry.detail["registry"] = c.act;
+        apogee::audit::record_in_scope(std::move(entry));
+    });
+
+    apogee::harness::Harness harness{apogee::harness::Config{}};
+    apogee::httpserver::Handler handler{harness, {}, nullptr};
+    apogee::events::Bus bus;
+    apogee::httpserver::JobRegistry jobs{bus};
+    apogee::httpserver::AdminOptions admin_options;
+    admin_options.config_path = home.config_path();
+    apogee::httpserver::AdminHandler admin{admin_options, jobs, bus};
+    apogee::httpserver::Mux mux{handler, admin, std::string{kAdmin}};
+    const apogee::httpserver::DeviceGate gate{registry, "sha256//pin"};
+    apogee::httpserver::CommandDoorOptions door_options;
+    door_options.run = [](const apogee::httpserver::DoorRequest&) {
+        return apogee::httpserver::DoorResult{.exit = 0};
+    };
+    door_options.classify = [](const std::vector<std::string>& argv) {
+        return apogee::commands::remote_door(argv);
+    };
+    door_options.commands = apogee::commands::remote_commands_json();
+    apogee::httpserver::CommandDoor door{std::move(door_options)};
+    mux.mount_harness(gate);
+    mux.mount_door(door);
+    const auto send = [&mux](std::string path, std::string_view bearer, std::string peer,
+                             std::string body) {
+        apogee::httpserver::HttpRequest request;
+        request.method = "POST";
+        request.path = std::move(path);
+        request.remote_address = std::move(peer);
+        request.headers["host"] = "127.0.0.1:8080";
+        request.headers["authorization"] = "Bearer " + std::string{bearer};
+        request.body = std::move(body);
+        return mux.dispatch(request);
+    };
+    const std::string asked = R"({"argv":["config","set-default","mock"]})";
+    const auto remote = send("/v1/admin/backends/default", kAdmin, "192.0.2.10", "{}");
+    CHECK(remote.status == 403);
+    said += remote.body;
+    const auto allowed = send("/v1/harness/run", kDevice, "192.0.2.10", asked);
+    CHECK(allowed.status == 200);
+    said += apogee::commands::render_admin_mark(registry.set_admin("dev", false), false);
+    const auto refused = send("/v1/harness/run", kDevice, "192.0.2.10", asked);
+    CHECK(refused.status == 403);
+    said += refused.body;
+    said += apogee::commands::remote_admin_note(registry.list());
+    (void)apogee::secrets::set_registry_observer({});
+    apogee::audit::close();
+
+    const std::string records = every_byte(dir) + every_byte(home.home() / "audit");
+    REQUIRE(records.find("admin on") != std::string::npos);
+    REQUIRE(records.find("admin off") != std::string::npos);
+    REQUIRE(records.find("192.0.2.10") != std::string::npos);
+    REQUIRE(records.find("config set-default") != std::string::npos);
+    const std::string everything = said + records;
+    for (const std::string_view secret : {kAdmin, kDevice}) {
         INFO(secret);
         CHECK(everything.find(secret) == std::string::npos);
         CHECK(everything.find(apogee::models::sha256_hex(secret)) == std::string::npos);

@@ -174,7 +174,7 @@ All hermetic: a temp `APOGEE_HOME`, the mock backend with a script that calls `w
   - [59e](../../../assistant/cli/MILESTONES.md#2026-11-30--tasks-outlive-the-connection-backlog-item-59e-a-task-runs-on-the-server-whatever-becomes-of-the-connection), the served task whose any-device control this narrows.
   - [59f](../../../assistant/cli/MILESTONES.md#2026-11-30--paired-apps-with-scopes-backlog-item-59f-an-app-pairs-like-a-device-and-is-held-to-the-scope-the-person-approves), apps that never answer a card. That stays true, and an app of a member's is held to that member's access.
   - [62f](../../../assistant/cli/MILESTONES.md#2026-12-05--audit-log-backlog-item-62f-who-changed-approved-or-used-what), the audit log, whose entries carry each answer.
-  - [62g](administering-local-and-marked-devices.md), administering locally plus marked devices.
+  - [62g](../../../assistant/cli/MILESTONES.md#2026-12-06--administering-local-and-marked-devices-backlog-item-62g-administering-is-local-plus-the-devices-you-mark), administering locally plus marked devices.
   - GUI [7a](../../darwin/v0.2.4/app-connection-local-or-server.md), the app's permission card, which draws the option description it is given.
   - darwin [10c](../../darwin/macos/v0.2.4/people-screens.md), people in the server window, where the owner sees and clears a member's grants.
 - **Revises:** 59b's first-answer default and 59e's any-device control default, for people (Decision log, 2026-11-14).

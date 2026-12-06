@@ -37,10 +37,32 @@ struct RemoteRow {
     bool streams = false;
 };
 
+/// A flag that turns a read into administering (62g): `check --fix`,
+/// `providers scan --register`, `config scan --register` -- matched by word,
+/// alone or `FLAG=VALUE`, after the row's own words.
+struct AdministerFlag {
+    std::string_view words;
+    std::string_view flag;
+    std::string_view detail;
+};
+
 /// Every row, today's truth.
 [[nodiscard]] std::span<const RemoteRow> remote_rows() noexcept;
 
-/// The door's verdict on `argv`, the words after `apogee`: a word before the
+/// Every administering flag.
+[[nodiscard]] std::span<const AdministerFlag> administer_flags() noexcept;
+
+/// The families the classification law holds every leaf of (62g):
+/// `scope::administer_families()` -- the one list, never an app's -- and
+/// `mcp`, `providers` and `serve`, whose leaves split between administering,
+/// named reads and refusals. Every leaf in them is `Administer`, a `Command`
+/// with its read said, or `Refused`; and no `Administer` row lies outside
+/// them.
+[[nodiscard]] const std::vector<std::string>& administered_families();
+
+/// The door's verdict on `argv`, the words after `apogee` -- whoever sends it:
+/// an `Administer` verdict is the door's to run or refuse by its caller's
+/// mark (62g). A word before the
 /// first verb that is a flag (the root flags `--config`, `--custom`, the
 /// channels) is refused, since a door command runs under serve's own root;
 /// otherwise the longest row whose words begin `argv`, matched word by word

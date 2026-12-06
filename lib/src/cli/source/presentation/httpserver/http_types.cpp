@@ -22,6 +22,13 @@ bool is_loopback_host(std::string_view host) {
     if (h.size() >= 2 && h.front() == '[' && h.back() == ']') {
         h = h.substr(1, h.size() - 2);
     }
+    // A dual-stack socket reports a local IPv4 caller in its mapped form.
+    for (const std::string_view mapped : {"::ffff:", "0:0:0:0:0:ffff:"}) {
+        if (h.starts_with(mapped)) {
+            h.erase(0, mapped.size());
+            return h.starts_with("127.");
+        }
+    }
     return h == "localhost" || h == "::1" || h == "0:0:0:0:0:0:0:1" || h.starts_with("127.");
 }
 

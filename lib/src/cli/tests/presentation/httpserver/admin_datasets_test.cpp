@@ -421,6 +421,7 @@ TEST_CASE("the datasets routes are gated and the literal paths are never dataset
                                                           {"GET", "/v1/admin/datasets/x"},
                                                           {"DELETE", "/v1/admin/datasets/x"}}) {
         HttpRequest probe;
+        probe.remote_address = "127.0.0.1";  // this machine (62g)
         probe.method = method;
         probe.path = path;
         INFO(method << " " << path);
@@ -428,6 +429,7 @@ TEST_CASE("the datasets routes are gated and the literal paths are never dataset
     }
 
     HttpRequest kits;
+    kits.remote_address = "127.0.0.1";  // this machine (62g)
     kits.method = "GET";
     kits.path = "/v1/admin/datasets/kits";
     kits.headers["authorization"] = "Bearer secret";

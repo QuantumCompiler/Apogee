@@ -128,8 +128,11 @@ std::vector<std::string> capability_leaves(const nlohmann::json& rows) {
     }
     for (const nlohmann::json& row : rows) {
         const std::string words = row.value("words", std::string{});
+        // A row the caller would not run -- refused, or administering it is
+        // not marked for (62g) -- and an administering flag's row are absent.
         if (words.empty() || words.starts_with("__") ||
-            row.value("door", std::string{}) == "refused") {
+            row.value("door", std::string{}) == "refused" || !row.value("runs", true) ||
+            row.contains("flag")) {
             continue;
         }
         out.push_back(words);

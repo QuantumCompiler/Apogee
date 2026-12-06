@@ -1739,6 +1739,40 @@ void check_background_service(CheckReport& report, const CheckInputs& inputs) {
     }
 }
 
+/// The "Remote administering" row (62g): which paired devices the owner
+/// marked to administer this server through the command door, from the
+/// registry alone. Ok and informational either way -- local only is the
+/// default, and a home with no registry is local only.
+void check_remote_admin(CheckReport& report, const CheckInputs& inputs) {
+    if (inputs.config_path.empty()) {
+        return;
+    }
+    std::vector<std::string> marked;
+    const std::filesystem::path devices = secrets::devices_path(inputs.config_path);
+    std::error_code code;
+    if (std::filesystem::exists(devices, code)) {
+        const secrets::DeviceRegistry registry{devices};
+        for (const secrets::DeviceView& device : registry.list()) {
+            if (device.admin && !device.is_app()) {
+                marked.push_back(device.name);
+            }
+        }
+    }
+    if (marked.empty()) {
+        add(report, Status::Ok, "Server", "Remote administering",
+            "local only -- '" + harness::printed_program() +
+                " devices admin NAME on' allows a paired device");
+        return;
+    }
+    std::string names;
+    for (const std::string& name : marked) {
+        names += (names.empty() ? "" : ", ") + name;
+    }
+    add(report, Status::Ok, "Server", "Remote administering",
+        "allowed from " + std::to_string(marked.size()) +
+            (marked.size() == 1 ? " device (" : " devices (") + names + ")");
+}
+
 /// The native toolsets: the permission keys, the sandbox root, the toolset
 /// switches, and whether `git` is there to be spawned. Warnings, never
 /// failures -- a keyless, toolless install is valid.
@@ -3393,6 +3427,7 @@ CheckReport run_checks(const CheckInputs& inputs) {
     check_server(report, inputs);
     check_audit(report, inputs);
     check_background_service(report, inputs);
+    check_remote_admin(report, inputs);
     say(inputs, "checking models");
     check_models(report, inputs);
     return report;

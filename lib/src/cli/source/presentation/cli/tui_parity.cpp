@@ -78,11 +78,12 @@ constexpr std::array kSurfaces{
     ShellSurface{"voice", RunnerCovered,
                  "speech from a voice model in the store (50a): the exec line (37h) runs it as "
                  "typed"},
-    // `devices` (59a): list and revoke are a short listing and one word;
-    // pair is refused below.
+    // `devices` (59a): list, revoke and since 62g admin are a short listing
+    // and one line each; pair is refused below.
     ShellSurface{"devices", RunnerCovered,
-                 "the paired devices (59a): list and revoke run on the exec line (37h) as "
-                 "typed; pair is refused there, a code said on the server's own terminal"},
+                 "the paired devices (59a): list, revoke and admin (62g, the mark made on the "
+                 "server's Mac, which the shell is) run on the exec line (37h) as typed; pair is "
+                 "refused there, a code said on the server's own terminal"},
     // `apps` (59f): list, scope and revoke are a short listing and one
     // line; pair is refused below, as the devices' is.
     ShellSurface{"apps", RunnerCovered,

@@ -476,6 +476,24 @@ std::string serve_summary(const ServeSummaryInput& input) {
     return summary;
 }
 
+std::string remote_admin_note(const std::vector<secrets::DeviceView>& devices) {
+    std::vector<std::string> marked;
+    for (const secrets::DeviceView& device : devices) {
+        if (device.admin && !device.is_app()) {
+            marked.push_back(device.name);
+        }
+    }
+    std::string out = "/v1/admin answers this machine only; remote administering: ";
+    if (marked.empty()) {
+        return out + "off -- '" +
+               harness::render(
+                   harness::SuggestedCommand{.verbs = {"devices", "admin", "NAME", "on"}}) +
+               "' on this Mac allows a paired device, through the command door";
+    }
+    return out + "from the device" + (marked.size() == 1 ? " " : "s ") + join(marked) +
+           ", through the command door";
+}
+
 std::string_view ServeCommand::name() const noexcept {
     return "serve";
 }
@@ -1043,6 +1061,11 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
             mux.set_devices_only(true);
         }
         mux.set_openai_door(flags->openai_door);
+        // Who may administer from off this Mac (62g): said when the server
+        // can be reached from another machine at all.
+        if (!loopback || flags->allow_remote) {
+            note(remote_admin_note(devices.list()));
+        }
 
         if (flags->preload) {
             preload(*initial, {}, flags->verbose);

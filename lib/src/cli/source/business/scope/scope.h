@@ -31,8 +31,17 @@ using secrets::AppScope;
 /// The tool permission classes a scope may grant (60a's derivation).
 [[nodiscard]] const std::vector<std::string>& tool_classes();
 
+/// The families whose purpose is the server's settings and who may reach it
+/// (62g): `apps`, `audit`, `auth`, `config`, `devices` -- every leaf of them
+/// is administering or a read the owner keeps, so none is ever an app's. The
+/// one list: the network door's classification law (`cli/remote_parity`)
+/// reads it for the families it holds every leaf of, and
+/// `never_an_apps_families` is built from it.
+[[nodiscard]] const std::vector<std::string>& administer_families();
+
 /// The command families that decide who may do what, and the ones that
-/// replace or stop the server: never an app's, whatever its scope.
+/// replace or stop the server: never an app's, whatever its scope --
+/// `administer_families()` and then `reset`, `uninstall` and `serve`.
 [[nodiscard]] const std::vector<std::string>& never_an_apps_families();
 
 /// The scope a new app gets: the backend `models.default` names now,

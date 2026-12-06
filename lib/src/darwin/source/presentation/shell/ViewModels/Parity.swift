@@ -79,7 +79,7 @@ public enum ParityTable {
         // --- the console's: run there as typed ----------------------------------
         CommandPlace("analyze", .console, "a one-shot agent workflow over an input"),
         CommandPlace("complete", .console, "a one-shot completion for scripts; a session is the conversation's place"),
-        CommandPlace("devices", .console, "the devices paired to this Mac's server (the CLI's 59a): list and revoke; pair is refused -- its code is a live credential, said once at a prompt"),
+        CommandPlace("devices", .console, "the devices paired to this Mac's server (the CLI's 59a): list, revoke, and admin on|off, the mark that lets a device administer through the door (the CLI's 62g); pair is refused -- its code is a live credential, said once at a prompt"),
         CommandPlace("apps", .console, "the apps paired to this Mac's server, each with its scope (the CLI's 59f): list, scope and revoke; pair is refused -- its code or token is a live credential, said once at a prompt"),
         CommandPlace("audit", .console, "who changed, approved or used what on this install and its server (the CLI's 62f): audit list, read-only -- names and outcomes, never contents"),
         // --- carved out: no place, refused with the reason ----------------------

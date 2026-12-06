@@ -80,6 +80,14 @@ nlohmann::json device_json(const secrets::DeviceView& device) {
                        {"kind", device.kind},
                        {"paired_at", device.paired_at},
                        {"last_seen", device.last_seen}};
+    if (!device.is_app()) {
+        // The owner's mark (62g), additive: whether this device may
+        // administer the server through the command door, and since when.
+        out["admin"] = device.admin;
+        if (device.admin) {
+            out["admin_since"] = device.admin_since;
+        }
+    }
     if (device.is_app()) {
         // Additive, on an app's row alone: a device's view is unchanged.
         out["device"] = device.device;

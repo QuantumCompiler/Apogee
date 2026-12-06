@@ -7,6 +7,7 @@
 #include <string>
 #include <utility>
 
+#include "contracts/suggested_command.h"
 #include "contracts/utf8.h"
 #include "httpserver/activity.h"
 #include "httpserver/admin_activity.h"
@@ -752,6 +753,33 @@ bool is_admin_path(std::string_view path) noexcept {
     return path == kAdminPrefix || path.starts_with("/v1/admin/");
 }
 
+bool admin_peer_is_local(const HttpRequest& request, bool allow_remote) {
+    if (!is_loopback_host(request.remote_address)) {
+        return false;
+    }
+    // A forwarding header is a proxy's: whoever it speaks for is not here.
+    if (request.headers.contains("forwarded") || request.headers.contains("x-forwarded-for")) {
+        return false;
+    }
+    if (!allow_remote) {
+        // The Host check ahead of every route already held the name.
+        return true;
+    }
+    const auto host = request.headers.find("host");
+    return host != request.headers.end() && is_loopback_name(host_of_authority(host->second));
+}
+
+HttpResponse admin_remote_refusal() {
+    return error_response(
+        403,
+        "the admin plane answers this machine only -- administer on the server's Mac, or from a "
+        "device its owner marked ('" +
+            harness::render(
+                harness::SuggestedCommand{.verbs = {"devices", "admin", "NAME", "on"}}) +
+            "' there), through the command door",
+        kForbidden);
+}
+
 std::optional<std::string> match_route(std::string_view pattern, std::string_view path) {
     std::string captured;
     while (true) {
@@ -956,7 +984,15 @@ HttpResponse Mux::dispatch(const HttpRequest& request) const {
     // Who may reach the server at all, ahead of every route and the admin
     // gate (57n): a page's forged request learns nothing about either. Its
     // refusal is counted against the peer, as anonymous (62e).
-    const std::string refusal = request_refusal(request, host_check_);
+    std::string refusal = request_refusal(request, host_check_);
+    // The admin plane answers this machine only (62g): a peer that is not is
+    // refused here, before `resolve` would compare its bearer -- so a remote
+    // caller can never test a guess against the token.
+    const bool admin_remote = refusal.empty() && is_admin_path(request.path) &&
+                              !admin_peer_is_local(request, !host_check_);
+    if (admin_remote) {
+        refusal = "admin plane";
+    }
     const Resolved resolved =
         refusal.empty() ? resolve(request)
                         : Resolved{.caller = caller_view(std::nullopt, request.remote_address)};
@@ -970,8 +1006,10 @@ HttpResponse Mux::dispatch(const HttpRequest& request) const {
         scope.emplace(audited->scope(audited));
     }
     if (activity_ == nullptr) {
-        HttpResponse response =
-            refusal.empty() ? route(held, resolved) : error_response(403, refusal, kForbidden);
+        HttpResponse response = refusal.empty()
+                                    ? route(held, resolved)
+                                    : (admin_remote ? admin_remote_refusal()
+                                                    : error_response(403, refusal, kForbidden));
         close_audit(audited, request, response);
         if (response.streamed() && audited != nullptr) {
             response.stream = [kept = std::move(audited), body = std::move(response.stream)](
@@ -997,7 +1035,8 @@ HttpResponse Mux::dispatch(const HttpRequest& request) const {
     }
     HttpResponse response;
     if (!refusal.empty()) {
-        response = error_response(403, refusal, kForbidden);
+        response =
+            (admin_remote ? admin_remote_refusal() : error_response(403, refusal, kForbidden));
     } else {
         held.activity = entry;
         response = route(held, resolved);

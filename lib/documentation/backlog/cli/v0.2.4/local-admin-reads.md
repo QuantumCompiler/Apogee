@@ -202,7 +202,7 @@ No **[user]** call blocks this item.
   - [62b](../../../assistant/cli/MILESTONES.md#2026-12-05--serve-reload-and-served-vs-disk-backlog-item-62b-a-config-change-reaches-the-running-server-and-what-it-serves-is-read-against-the-file): what the running server applies against what the file says.
   - [62e](../../../assistant/cli/MILESTONES.md#2026-12-05--connections-and-activity-backlog-item-62e-who-is-connected-to-the-running-server-and-what-each-credential-has-used): connections and activity keyed by credential.
   - [62f](../../../assistant/cli/MILESTONES.md#2026-12-05--audit-log-backlog-item-62f-who-changed-approved-or-used-what): the audit log, which records renames and cancels.
-  - [62g](administering-local-and-marked-devices.md): which credentials may administer.
+  - [62g](../../../assistant/cli/MILESTONES.md#2026-12-06--administering-local-and-marked-devices-backlog-item-62g-administering-is-local-plus-the-devices-you-mark): which credentials may administer.
   - [63a](people-on-one-server.md): people that devices and apps belong to.
   - darwin [10a](../../darwin/macos/v0.2.4/design-the-server-window.md): the pairing sheet, the devices and apps lists and the policy pane, drawn against these words.
   - darwin [7a](../../darwin/v0.2.4/app-connection-local-or-server.md): the client side of pairing, whose `PairingCode` decodes the payload this item prints.

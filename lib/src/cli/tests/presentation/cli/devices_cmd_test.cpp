@@ -158,3 +158,62 @@ TEST_CASE("a supplied pair is both files or neither", "[cli][devices]") {
     // The flags win over the config.
     CHECK(apogee::commands::supplied_tls(config, "/f.pem", "/g.pem")->key == "/g.pem");
 }
+
+TEST_CASE("devices admin marks and unmarks a device, says what it may do and the undoing line",
+          "[cli][devices][62g]") {
+    const apogee::testing::CliHome home{std::string{kConfig}};
+    apogee::secrets::DeviceRegistry registry{apogee::secrets::devices_path(home.config_path())};
+    const std::string token = apogee::httpserver::mint_device_token();
+    (void)registry.add("dev", "desktop", token);
+    std::string out;
+    std::string err;
+    REQUIRE(home.run({"devices", "admin", "DEV", "on"}, &out, &err) == 0);
+    CHECK(out.find("marked dev") != std::string::npos);
+    CHECK(out.find("may now administer this server") != std::string::npos);
+    CHECK(out.find("devices admin dev off' undoes it") != std::string::npos);
+    CHECK(registry.authenticate(token)->admin);
+
+    // On twice says so, and succeeds.
+    out.clear();
+    REQUIRE(home.run({"devices", "admin", "dev", "on"}, &out, &err) == 0);
+    CHECK(out.find("already marked") != std::string::npos);
+
+    out.clear();
+    REQUIRE(home.run({"devices", "list", "--json"}, &out, &err) == 0);
+    const nlohmann::json listed = nlohmann::json::parse(out);
+    CHECK(listed["data"][0]["admin"] == true);
+    CHECK(listed["data"][0]["admin_since"].is_string());
+    out.clear();
+    REQUIRE(home.run({"devices", "list"}, &out, &err) == 0);
+    CHECK(out.find("ADMIN") != std::string::npos);
+    CHECK(out.find("yes") != std::string::npos);
+
+    out.clear();
+    REQUIRE(home.run({"devices", "admin", "dev", "off", "--json"}, &out, &err) == 0);
+    const nlohmann::json off = nlohmann::json::parse(out);
+    CHECK(off["object"] == "device");
+    CHECK(off["name"] == "dev");
+    CHECK(off["admin"] == false);
+    CHECK(off["changed"] == true);
+    CHECK_FALSE(off.contains("admin_since"));
+    CHECK_FALSE(registry.authenticate(token)->admin);
+    CHECK(out.find(token) == std::string::npos);
+}
+
+TEST_CASE("devices admin refuses an unknown name and an app's, each naming why",
+          "[cli][devices][62g]") {
+    const apogee::testing::CliHome home{std::string{kConfig}};
+    apogee::secrets::DeviceRegistry registry{apogee::secrets::devices_path(home.config_path())};
+    (void)registry.add_app("portfolio", "this machine", apogee::secrets::AppScope{},
+                           apogee::httpserver::mint_app_token());
+    std::string out;
+    std::string err;
+    CHECK(home.run({"devices", "admin", "tablet", "on"}, &out, &err) != 0);
+    CHECK(err.find("no paired device named 'tablet'") != std::string::npos);
+    err.clear();
+    CHECK(home.run({"devices", "admin", "portfolio", "on"}, &out, &err) != 0);
+    CHECK(err.find("an app is never admin-capable") != std::string::npos);
+    err.clear();
+    CHECK(home.run({"devices", "admin", "portfolio", "maybe"}, &out, &err) != 0);
+    CHECK_FALSE(registry.list().front().admin);
+}

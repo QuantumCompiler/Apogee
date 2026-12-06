@@ -73,6 +73,12 @@ struct DeviceView {
     /// What the app asked for at its exchange, recorded beside its scope and
     /// never applied; absent when it asked for nothing.
     std::optional<AppScope> requested{};
+    /// Whether the owner marked this device to administer the server through
+    /// the command door (62g): `devices admin NAME on`, made at the server's
+    /// Mac. Never an app's; a file with no field reads false.
+    bool admin = false;
+    /// RFC 3339 UTC, when the mark was made; empty when unmarked.
+    std::string admin_since{};
 
     /// Whether the row is a paired app (59f).
     [[nodiscard]] bool is_app() const noexcept {
@@ -108,6 +114,18 @@ struct RedeemOffer {
     std::string kind{};
     /// An app's `requested_scope`: recorded, never applied.
     std::optional<AppScope> requested{};
+};
+
+/// What `set_admin` came to (62g).
+struct AdminMark {
+    /// A row is named so (case ignored).
+    bool found = false;
+    /// The row is an app's: never marked, and nothing written.
+    bool app = false;
+    /// The mark moved: false when it already stood as asked.
+    bool changed = false;
+    /// The device as it now stands.
+    DeviceView device{};
 };
 
 /// Mints the token the exchange hands back: an app's when `app`.
@@ -228,6 +246,13 @@ public:
     /// most once per `kLastSeenWriteInterval`. A registry that cannot be read
     /// admits nobody.
     [[nodiscard]] std::optional<DeviceView> authenticate(std::string_view token);
+
+    /// Marks (`on`) or unmarks the device `name` (case ignored) as one that
+    /// may administer the server through the command door (62g), under the
+    /// registry's lock. An app's row and an unknown name write nothing and
+    /// say which (`AdminMark`); a mark already standing as asked writes
+    /// nothing either. Throws as `begin_pairing` does.
+    AdminMark set_admin(std::string_view name, bool on);
 
     /// Removes the device named `name` (case ignored). False when there is
     /// none. Throws as `begin_pairing` does.

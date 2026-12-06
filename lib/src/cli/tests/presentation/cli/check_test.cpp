@@ -5171,11 +5171,12 @@ TEST_CASE(
 
 namespace {
 
-/// The Server rows (62a), by detail.
+/// The Server rows (62a), by detail -- the server's own, not 62g's remote
+/// administering row beside them.
 std::vector<const apogee::commands::CheckRow*> server_rows(const CheckReport& report) {
     std::vector<const apogee::commands::CheckRow*> rows;
     for (const apogee::commands::CheckRow& row : report.rows) {
-        if (row.section == "Server") {
+        if (row.section == "Server" && row.name != "Remote administering") {
             rows.push_back(&row);
         }
     }
@@ -5468,4 +5469,41 @@ TEST_CASE("check's Audit row: nothing yet, private days, a loose file --fix tigh
     const CheckReport fixed = run_checks(inputs);
     REQUIRE(row_with(fixed, "Audit") != nullptr);
     CHECK(row_with(fixed, "Audit")->status == Status::Ok);
+}
+
+TEST_CASE("the Remote administering row: local only, then the marked devices by name, Ok both",
+          "[commands][check][server][62g]") {
+    Install install;
+    install.seed();
+    CheckInputs inputs = inputs_for(install);
+    install.write("config/config.yaml", "backends:\n  local:\n    type: mock\n");
+    load_into(inputs);
+    const auto admin_row = [&inputs]() {
+        const CheckReport report = run_checks(inputs);
+        for (const apogee::commands::CheckRow& row : report.rows) {
+            if (row.name == "Remote administering") {
+                return row;
+            }
+        }
+        FAIL("no Remote administering row");
+        return apogee::commands::CheckRow{};
+    };
+    // No registry at all: local only, and nothing is made.
+    const std::filesystem::path devices = apogee::secrets::devices_path(inputs.config_path);
+    CHECK(admin_row().status == Status::Ok);
+    CHECK(admin_row().section == "Server");
+    CHECK(admin_row().detail.starts_with("local only"));
+    CHECK_FALSE(std::filesystem::exists(devices));
+
+    apogee::secrets::DeviceRegistry registry{devices};
+    (void)registry.add("dev", "desktop", "apd_check-62g-dev");
+    (void)registry.add("phone", "phone", "apd_check-62g-phone");
+    CHECK(admin_row().detail.starts_with("local only"));
+    REQUIRE(registry.set_admin("dev", true).changed);
+    CHECK(admin_row().status == Status::Ok);
+    CHECK(admin_row().detail == "allowed from 1 device (dev)");
+    REQUIRE(registry.set_admin("phone", true).changed);
+    CHECK(admin_row().detail == "allowed from 2 devices (dev, phone)");
+    CHECK(run_checks(inputs).passed());
+    CHECK(render_report(run_checks(inputs), false).find("apd_check") == std::string::npos);
 }

@@ -2,6 +2,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -321,4 +322,22 @@ TEST_CASE("a scope that lost any part is narrowed", "[scope][59f]") {
     AppScope no_tools = only({"mock", "other"});
     CHECK_FALSE(sc::still_covers(no_tools, wide));
     CHECK(sc::still_covers(only({"MOCK"}), only({"mock"})));
+}
+
+TEST_CASE("never an app's families are the administering families plus the server's ground",
+          "[scope][62g]") {
+    std::vector<std::string> expected = sc::administer_families();
+    for (const char* ground : {"reset", "uninstall", "serve"}) {
+        expected.emplace_back(ground);
+    }
+    CHECK(sc::never_an_apps_families() == expected);
+    for (const char* family : {"apps", "audit", "auth", "config", "devices"}) {
+        CHECK(std::ranges::find(sc::administer_families(), family) !=
+              sc::administer_families().end());
+    }
+    // The audit is the owner's record: an app is never handed it (62g).
+    AppScope scope;
+    scope.commands = {"audit"};
+    CHECK(sc::command_refusal({"audit", "list"}, scope, "portfolio").find("never an app's") !=
+          std::string::npos);
 }

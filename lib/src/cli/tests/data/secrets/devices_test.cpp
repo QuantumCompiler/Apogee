@@ -451,3 +451,97 @@ TEST_CASE("the registry tells its observer each write by name and kind, never a 
         CHECK(change.reason.find("482913") == std::string::npos);
     }
 }
+
+TEST_CASE("a device's admin mark round-trips, is written 0600 and is read fresh by a second reader",
+          "[secrets][devices][62g]") {
+    Fixture fixture;
+    (void)fixture.registry.add("dev", "desktop", kToken);
+    DeviceRegistry server{devices_path(fixture.config)};
+    REQUIRE(server.authenticate(kToken).has_value());
+    CHECK_FALSE(server.authenticate(kToken)->admin);
+
+    const apogee::secrets::AdminMark on = fixture.registry.set_admin("DEV", true);
+    CHECK(on.found);
+    CHECK_FALSE(on.app);
+    CHECK(on.changed);
+    CHECK(on.device.name == "dev");
+    CHECK(on.device.admin);
+    CHECK_FALSE(on.device.admin_since.empty());
+    CHECK(private_file(fixture.registry.path()));
+    const nlohmann::json stored = nlohmann::json::parse(bytes(fixture.registry.path()));
+    CHECK(stored["devices"][0]["admin"] == true);
+    CHECK(stored["devices"][0]["admin_since"].is_string());
+    // The second reader sees the mark at its next request, and `off` too.
+    CHECK(server.authenticate(kToken)->admin);
+    CHECK(fixture.registry.list().front().admin);
+
+    // On twice says so: nothing changed.
+    CHECK_FALSE(fixture.registry.set_admin("dev", true).changed);
+
+    const apogee::secrets::AdminMark off = fixture.registry.set_admin("dev", false);
+    CHECK(off.found);
+    CHECK(off.changed);
+    CHECK_FALSE(off.device.admin);
+    CHECK(off.device.admin_since.empty());
+    CHECK_FALSE(server.authenticate(kToken)->admin);
+    CHECK(private_file(fixture.registry.path()));
+}
+
+TEST_CASE("an app is never marked, an unknown name is refused, and each says which",
+          "[secrets][devices][62g]") {
+    Fixture fixture;
+    apogee::secrets::AppScope scope;
+    scope.backends = {"mock"};
+    (void)fixture.registry.add_app(
+        "portfolio", "this machine", scope,
+        "apa_0b5e1111222233334444555566667777888899990000aaaabbbbccccddddffff");
+    const std::string before = bytes(fixture.registry.path());
+    const apogee::secrets::AdminMark app = fixture.registry.set_admin("Portfolio", true);
+    CHECK(app.found);
+    CHECK(app.app);
+    CHECK_FALSE(app.changed);
+    const apogee::secrets::AdminMark none = fixture.registry.set_admin("nobody", true);
+    CHECK_FALSE(none.found);
+    CHECK_FALSE(none.app);
+    CHECK(bytes(fixture.registry.path()) == before);
+}
+
+TEST_CASE(
+    "an older registry with no admin field reads unmarked, and a re-paired device starts "
+    "unmarked",
+    "[secrets][devices][62g]") {
+    Fixture fixture;
+    std::filesystem::create_directories(fixture.registry.path().parent_path());
+    {
+        std::ofstream out{fixture.registry.path(), std::ios::binary};
+        out << R"({"version":1,"devices":[{"name":"old","kind":"phone","paired_at":"2026-11-29T00:00:00Z","last_seen":"","token_sha256":")"
+            << apogee::models::sha256_hex(kToken) << R"("}]})";
+    }
+    REQUIRE(fixture.registry.list().size() == 1);
+    CHECK_FALSE(fixture.registry.list().front().admin);
+    CHECK_FALSE(fixture.registry.authenticate(kToken)->admin);
+
+    // Revoke takes the mark with the row; pairing the name again starts off.
+    CHECK(fixture.registry.set_admin("old", true).changed);
+    CHECK(fixture.registry.revoke("old"));
+    (void)fixture.registry.add("old", "phone", kToken);
+    CHECK_FALSE(fixture.registry.list().front().admin);
+}
+
+TEST_CASE("the registry tells its observer a mark and an unmark by name",
+          "[secrets][devices][audit][62g]") {
+    Fixture fixture;
+    (void)fixture.registry.add("dev", "desktop", kToken);
+    std::vector<apogee::secrets::RegistryChange> heard;
+    (void)apogee::secrets::set_registry_observer(
+        [&heard](const apogee::secrets::RegistryChange& change) { heard.push_back(change); });
+    (void)fixture.registry.set_admin("dev", true);
+    (void)fixture.registry.set_admin("dev", true);
+    (void)fixture.registry.set_admin("dev", false);
+    (void)apogee::secrets::set_registry_observer({});
+    REQUIRE(heard.size() == 2);
+    CHECK(heard.at(0).act == "admin on");
+    CHECK(heard.at(0).kind == "device");
+    CHECK(heard.at(0).names == std::vector<std::string>{"dev"});
+    CHECK(heard.at(1).act == "admin off");
+}

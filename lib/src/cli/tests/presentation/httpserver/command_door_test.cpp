@@ -288,7 +288,26 @@ TEST_CASE("every door path is 401 for an unpaired request, and the classificatio
     CHECK(fixture.recorder->calls.empty());
     const HttpResponse listed = fixture.send("GET", "/v1/harness/commands");
     REQUIRE(listed.status == 200);
-    CHECK(parsed(listed)["data"] == apogee::commands::remote_commands_json());
+    // The table's rows, each with whether it runs for this (unmarked) device;
+    // an administering row says the refusal it would meet (62g).
+    nlohmann::json served = parsed(listed)["data"];
+    for (nlohmann::json& row : served) {
+        CHECK(row.contains("runs"));
+        if (row["door"] == "administer") {
+            CHECK(row["runs"] == false);
+            CHECK(row["reason"].get<std::string>().find("devices admin phone on") !=
+                  std::string::npos);
+            row.erase("reason");
+        }
+        row.erase("runs");
+    }
+    nlohmann::json table = apogee::commands::remote_commands_json();
+    for (nlohmann::json& row : table) {
+        if (row["door"] == "administer") {
+            row.erase("reason");
+        }
+    }
+    CHECK(served == table);
     CHECK(fixture.send("GET", "/v1/harness/jobs/job_none").status == 404);
 
     // No door mounted: the plane says so.
@@ -412,11 +431,13 @@ TEST_CASE("an app's command outside its families is refused, the runner never ca
     CHECK(parsed(refused)["error"]["type"] == "scope_refused");
     CHECK(parsed(refused)["error"]["message"].get<std::string>().find(
               "apps scope portfolio --allow") != std::string::npos);
-    // A family never an app's, whatever its scope says.
     const HttpResponse never = as_app(fixture, token, "POST", "/v1/harness/run",
                                       nlohmann::json{{"argv", {"apps", "list"}}}.dump());
+    // An administering family is never an app's, whatever its scope says
+    // (62g): refused as administering, never asked of its scope.
     CHECK(never.status == 403);
-    CHECK(parsed(never)["error"]["type"] == "scope_refused");
+    CHECK(parsed(never)["error"]["type"] == "refused_remotely");
+    CHECK(parsed(never)["error"]["door"] == "administer");
     // A job outside them too.
     CHECK(as_app(fixture, token, "POST", "/v1/harness/jobs",
                  nlohmann::json{{"argv", {"models", "pull", "x"}}}.dump())
@@ -458,7 +479,7 @@ TEST_CASE("an app's command listing is its own classification", "[httpserver][do
     const nlohmann::json app = parsed(as_app(fixture, token, "GET", "/v1/harness/commands"));
     CHECK(door_of(app, "models list") == "command");
     CHECK(door_of(app, "chats list") == "refused");
-    CHECK(door_of(app, "devices list") == "refused");
+    CHECK(door_of(app, "devices list") == "administer");
     const nlohmann::json device = parsed(fixture.send("GET", "/v1/harness/commands"));
     CHECK(door_of(device, "chats list") == "command");
 }
@@ -495,4 +516,160 @@ TEST_CASE(
     CHECK(entries.at(0).at("outcome") == "ok");
     CHECK(entries.at(1).at("outcome") == "refused");
     CHECK(entries.at(1).at("target") == nlohmann::json::array({"reset"}));
+}
+
+namespace {
+
+/// The door's matrix (62g): who runs which class, the runner the witness.
+struct Caller {
+    std::string label;
+    std::string token;
+    bool app = false;
+};
+
+}  // namespace
+
+TEST_CASE("administering runs only for a marked device: the caller-by-class matrix",
+          "[httpserver][door][62g]") {
+    Fixture fixture;
+    (void)fixture.registry.add("dev", "desktop", "apd_62g-marked-device-token");
+    REQUIRE(fixture.registry.set_admin("dev", true).changed);
+    apogee::secrets::AppScope widest;
+    widest.backends = {"mock"};
+    widest.commands = {"models", "chats", "mcp", "providers", "check", "knowledge"};
+    const std::string app_token = apogee::httpserver::mint_app_token();
+    (void)fixture.registry.add_app("portfolio", "this machine", widest, app_token);
+    const std::vector<Caller> callers{{"unmarked", fixture.token, false},
+                                      {"marked", "apd_62g-marked-device-token", false},
+                                      {"app", app_token, true}};
+    const std::vector<std::vector<std::string>> administering{
+        {"config", "set-permission", "run_command", "allow"},
+        {"auth", "clear", "openai"},
+        {"mcp", "create", "x"},
+        {"check", "--fix"},
+        {"providers", "scan", "--register"},
+        {"devices", "revoke", "phone"},
+        {"serve", "status"},
+        {"audit", "list"}};
+    const std::vector<std::vector<std::string>> local_only{{"devices", "admin", "dev", "on"},
+                                                           {"devices", "pair"},
+                                                           {"apps", "pair"},
+                                                           {"serve"},
+                                                           {"serve", "service", "restart"}};
+    for (const Caller& caller : callers) {
+        const auto send = [&](const std::vector<std::string>& argv) {
+            HttpRequest out;
+            out.method = "POST";
+            out.path = "/v1/harness/run";
+            // Loopback too: the door judges the credential, never the peer.
+            out.remote_address = "127.0.0.1";
+            out.headers["host"] = "127.0.0.1:8080";
+            out.headers["authorization"] = "Bearer " + caller.token;
+            out.body = nlohmann::json{{"argv", argv}}.dump();
+            return fixture.mux.dispatch(out);
+        };
+        INFO(caller.label);
+        // A Command row runs for every caller (an app within its scope).
+        fixture.recorder->calls.clear();
+        CHECK(send({"models", "list"}).status == 200);
+        CHECK(fixture.recorder->calls.size() == 1);
+        for (const std::vector<std::string>& argv : administering) {
+            fixture.recorder->calls.clear();
+            const HttpResponse response = send(argv);
+            INFO(argv.at(0) << " " << argv.at(1));
+            if (caller.label == "marked") {
+                CHECK(response.status == 200);
+                CHECK(fixture.recorder->calls.size() == 1);
+                continue;
+            }
+            CHECK(response.status == 403);
+            CHECK(parsed(response)["error"]["type"] == "refused_remotely");
+            CHECK(parsed(response)["error"]["door"] == "administer");
+            const std::string message = parsed(response)["error"]["message"];
+            CHECK(message.find(caller.app ? "an app never administers it"
+                                          : "devices admin phone on") != std::string::npos);
+            CHECK(message.find(caller.token) == std::string::npos);
+            CHECK(fixture.recorder->calls.empty());
+        }
+        for (const std::vector<std::string>& argv : local_only) {
+            fixture.recorder->calls.clear();
+            INFO(argv.front());
+            CHECK(send(argv).status == 403);
+            CHECK(fixture.recorder->calls.empty());
+        }
+    }
+}
+
+TEST_CASE("a mark turned off between two requests refuses the second, and a job is held alike",
+          "[httpserver][door][62g]") {
+    Fixture fixture;
+    REQUIRE(fixture.registry.set_admin("phone", true).changed);
+    const nlohmann::json asked{{"argv", {"config", "set-default", "mock"}}};
+    CHECK(fixture.run(asked).status == 200);
+    REQUIRE(fixture.registry.set_admin("phone", false).changed);
+    fixture.recorder->calls.clear();
+    const HttpResponse refused = fixture.run(asked);
+    CHECK(refused.status == 403);
+    CHECK(parsed(refused)["error"]["message"].get<std::string>().find(
+              "'config set-default' administers this server") != std::string::npos);
+    CHECK(fixture.send("POST", "/v1/harness/jobs", asked.dump()).status == 403);
+    CHECK(fixture.recorder->calls.empty());
+}
+
+TEST_CASE("the command listing says, for the asking caller, whether each row would run",
+          "[httpserver][door][62g]") {
+    Fixture fixture;
+    const auto row_of = [](const nlohmann::json& listing, std::string_view words) {
+        for (const nlohmann::json& row : listing["data"]) {
+            if (row["words"] == words) {
+                return row;
+            }
+        }
+        return nlohmann::json{};
+    };
+    const nlohmann::json unmarked = parsed(fixture.send("GET", "/v1/harness/commands"));
+    CHECK(row_of(unmarked, "config set-permission")["door"] == "administer");
+    CHECK(row_of(unmarked, "config set-permission")["runs"] == false);
+    CHECK(row_of(unmarked, "config set-permission")["reason"].get<std::string>().find(
+              "devices admin phone on") != std::string::npos);
+    CHECK(row_of(unmarked, "check --fix")["door"] == "administer");
+    CHECK(row_of(unmarked, "models list")["runs"] == true);
+    CHECK(row_of(unmarked, "devices pair")["runs"] == false);
+    REQUIRE(fixture.registry.set_admin("phone", true).changed);
+    const nlohmann::json marked = parsed(fixture.send("GET", "/v1/harness/commands"));
+    CHECK(row_of(marked, "config set-permission")["runs"] == true);
+    CHECK(row_of(marked, "serve status")["runs"] == true);
+    CHECK(row_of(marked, "serve service restart")["runs"] == false);
+}
+
+TEST_CASE("an administering request and its refusal are audited by device name",
+          "[httpserver][door][audit][62g]") {
+    Fixture fixture;
+    const std::filesystem::path dir = fixture.home.path() / "audit";
+    apogee::audit::open(apogee::audit::RecorderOptions{.dir = dir});
+    CHECK(
+        fixture.run(nlohmann::json{{"argv", {"config", "set-permission", "run_command", "allow"}}})
+            .status == 403);
+    (void)fixture.registry.set_admin("phone", true);
+    CHECK(
+        fixture.run(nlohmann::json{{"argv", {"config", "set-permission", "run_command", "allow"}}})
+            .status == 200);
+    apogee::audit::close();
+    std::vector<nlohmann::json> entries;
+    for (const auto& item : std::filesystem::directory_iterator(dir)) {
+        std::ifstream in{item.path(), std::ios::binary};
+        for (std::string line; std::getline(in, line);) {
+            CHECK(line.find(fixture.token) == std::string::npos);
+            CHECK(line.find("run_command") == std::string::npos);
+            entries.push_back(nlohmann::json::parse(line));
+        }
+    }
+    REQUIRE(entries.size() == 2);
+    CHECK(entries.at(0).at("actor").at("name") == "phone");
+    CHECK(entries.at(0).at("outcome") == "refused");
+    CHECK(entries.at(0).at("reason") == "refused_remotely");
+    CHECK(entries.at(0).at("target") == nlohmann::json::array({"config set-permission"}));
+    CHECK(entries.at(1).at("actor").at("name") == "phone");
+    CHECK(entries.at(1).at("outcome") == "ok");
+    CHECK(entries.at(1).at("target") == nlohmann::json::array({"config set-permission"}));
 }

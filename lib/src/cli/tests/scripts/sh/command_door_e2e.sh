@@ -209,8 +209,13 @@ cmp -s "$WORK_DIR/knowledge-list.local.out" "$WORK_DIR/knowledge-list.door.out" 
     || fail "knowledge list through the door is not the empty document: $(cat "$WORK_DIR/knowledge-list.door.out")"
 
 # --- an edit: the config byte-identical to the local command's ------------------
+# Administering (62g): refused until the owner marks the device on this Mac.
 CONFIG="$APOGEE_HOME/config/config.json"
 cp "$CONFIG" "$WORK_DIR/config.before"
+OUT="$(device status POST /v1/harness/run '{"argv":["config","add-backend","door-mock","--type","mock","--model","m2"]}')"
+[ "$(echo "$OUT" | head -1)" = "403" ] || fail "an unmarked device's add-backend answered $(echo "$OUT" | head -1)"
+cmp -s "$CONFIG" "$WORK_DIR/config.before" || fail "a refused add-backend touched the config"
+"$APOGEE_BIN" devices admin probe on </dev/null >/dev/null 2>&1 || fail "devices admin probe on"
 REMOTE="$(device run "$WORK_DIR/add.door" '["config","add-backend","door-mock","--type","mock","--model","m2"]')"
 [ "$REMOTE" = "0" ] || fail "config add-backend through the door exited $REMOTE: $(cat "$WORK_DIR/add.door.err")"
 cp "$CONFIG" "$WORK_DIR/config.door"

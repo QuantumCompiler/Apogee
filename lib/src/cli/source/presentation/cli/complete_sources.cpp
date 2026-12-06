@@ -861,6 +861,17 @@ NameList list_names(std::string_view kind, const CompletionContext& context) {
             }
         }
         list.none = "no paired devices -- 'apogee devices pair' pairs one";
+    } else if (kind == kPairedDeviceValue) {
+        // A device the owner may mark (62g): never an app's row.
+        if (!context.config_path.empty()) {
+            const secrets::DeviceRegistry registry{secrets::devices_path(context.config_path)};
+            for (const secrets::DeviceView& device : registry.list()) {
+                if (!device.is_app() && !has_space(device.name)) {
+                    list.names.push_back(device.name);
+                }
+            }
+        }
+        list.none = "no paired devices -- 'apogee devices pair' pairs one";
     } else if (kind == kAppValue) {
         // The registry's apps (59f), by name, as `apps list` reads them.
         if (!context.config_path.empty()) {
@@ -892,6 +903,7 @@ NameList list_names(std::string_view kind, const CompletionContext& context) {
             const std::string words{row.words};
             const std::string family = words.substr(0, words.find(' '));
             if (row.kind != httpserver::DoorKind::Refused &&
+                row.kind != httpserver::DoorKind::Administer &&
                 std::ranges::find(scope::never_an_apps_families(), family) ==
                     scope::never_an_apps_families().end() &&
                 std::ranges::find(families, family) == families.end()) {
