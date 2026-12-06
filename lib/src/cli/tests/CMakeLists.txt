@@ -311,6 +311,7 @@ add_library(apogee_tests_business OBJECT
     business/training/cycle_test.cpp
     business/tasks/task_test.cpp
     business/tasks/ledger_test.cpp
+    business/tasks/queue_test.cpp
     business/tasks/event_log_test.cpp
     business/tasks/policy_test.cpp
     business/tasks/unattended_test.cpp

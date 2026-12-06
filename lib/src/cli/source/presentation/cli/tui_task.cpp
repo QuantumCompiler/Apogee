@@ -28,8 +28,8 @@ namespace {
 struct LastTasks {
     std::mutex mutex;
     std::map<std::string, tasks::Task> by_id;
-    /// The task the lock's live holder runs, as the read found it.
-    std::optional<std::string> running;
+    /// Every task running now, as the read found them (63e: several may).
+    std::vector<std::string> running;
 };
 
 /// A stream that hands each line written to it to `line`: a run's events,
@@ -161,11 +161,15 @@ private:
 /// starting and no event has named it; empty when the lock is another
 /// process's, or nobody's.
 [[nodiscard]] std::string own_locked_task() {
-    const std::optional<tasks::LockHolder> holder = tasks::lock_holder(harness::tasks_dir());
-    if (!holder.has_value() || !holder->running || holder->pid != platform::current_process_id()) {
-        return {};
+    // Any slot of this folder's person (63e): several may run.
+    const std::filesystem::path root = harness::tasks_dir();
+    for (const tasks::LockHolder& holder : tasks::running_tasks(root)) {
+        if (holder.pid == platform::current_process_id() &&
+            holder.person == tasks::person_of_root(root)) {
+            return holder.task_id;
+        }
     }
-    return holder->task_id;
+    return {};
 }
 
 }  // namespace
@@ -284,8 +288,9 @@ tui::ListOptions task_view_options(const RootContext& context,
         const std::filesystem::path root = harness::tasks_dir();
         std::vector<std::string> problems;
         std::vector<tasks::Task> all = tasks::list_tasks(root, &problems);
-        const std::optional<tasks::LockHolder> holder = tasks::lock_holder(root);
-        const nlohmann::json document = tasks::to_json(tasks::make_task_list(all, true, holder));
+        // Every running task shown running (63e), a waiting one as queued.
+        const nlohmann::json document =
+            tasks::to_json(tasks::make_task_list(all, true, tasks::running_tasks(root)));
         std::vector<tui::ListRow> rows;
         for (const nlohmann::json& summary : document["data"]) {
             const std::string status = field(summary, "status");
@@ -305,9 +310,12 @@ tui::ListOptions task_view_options(const RootContext& context,
         }
         {
             const std::lock_guard lock{last->mutex};
-            last->running = holder.has_value() && holder->running && !holder->task_id.empty()
-                                ? std::optional<std::string>{holder->task_id}
-                                : std::nullopt;
+            last->running.clear();
+            for (const tasks::Task& task : all) {
+                if (tasks::task_running(root, task.id)) {
+                    last->running.push_back(task.id);
+                }
+            }
             last->by_id.clear();
             for (tasks::Task& task : all) {
                 std::string id = task.id;
@@ -343,7 +351,9 @@ tui::ListOptions task_view_options(const RootContext& context,
         return [last, request](const tui::ListRow& row) {
             const std::lock_guard lock{last->mutex};
             const tasks::Task* task = task_of(*last, row.key);
-            return task != nullptr && task_stoppable(*task, request, last->running == row.key);
+            return task != nullptr &&
+                   task_stoppable(*task, request,
+                                  std::ranges::find(last->running, row.key) != last->running.end());
         };
     };
     options.actions = {

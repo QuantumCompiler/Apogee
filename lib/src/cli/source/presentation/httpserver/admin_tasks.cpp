@@ -25,7 +25,7 @@ HttpResponse admin_list_tasks(const HttpRequest& request, const secrets::PeopleR
     const std::filesystem::path root = harness::tasks_dir();
     const std::vector<tasks::Task> listed = tasks::list_tasks(root);
     nlohmann::json body =
-        tasks::to_json(tasks::make_task_list(listed, all == "true", tasks::lock_holder(root)));
+        tasks::to_json(tasks::make_task_list(listed, all == "true", tasks::running_tasks(root)));
     // A member's tasks, as metadata (63b) -- said only once there are
     // members, so an install with none answers as before.
     if (people != nullptr && !people->list().empty()) {
@@ -55,7 +55,7 @@ HttpResponse admin_get_task(std::string_view id, const secrets::PeopleRegistry* 
         return error_response(500, "task '" + std::string{id} + "''s ledger cannot be read");
     }
     return json_response(200,
-                         tasks::to_json(tasks::make_task_view(*task, tasks::lock_holder(root))));
+                         tasks::to_json(tasks::make_task_view(*task, tasks::running_tasks(root))));
 }
 
 }  // namespace apogee::httpserver

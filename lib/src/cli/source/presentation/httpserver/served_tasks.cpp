@@ -62,37 +62,43 @@ public:
     ServedRun(ServedRun&&) = delete;
     ServedRun& operator=(ServedRun&&) = delete;
 
-    void launch(const ServedTasksOptions& options, ServedTaskRequest request) {
-        thread_ = std::thread{[this, &options, request = std::move(request)]() {
-            ServedTaskHooks hooks;
-            hooks.stop = stop_;
-            hooks.diagnostics = &diagnostics_;
-            hooks.started = [this](const std::string& id) {
-                const std::lock_guard lock{mutex_};
-                task_id_ = id;
-                changed_.notify_all();
-            };
-            int code = 1;
-            try {
-                // Every model call of the run is its person's (63c).
-                const harness::CallGateScope gated{request.gate};
-                code = options.run(request, hooks);
-            } catch (const std::exception& e) {
-                diagnostics_ << "apogee task: " << e.what() << "\n";
-            }
-            diagnostics_.flush();
-            std::string id;
-            {
-                const std::lock_guard lock{mutex_};
-                exit_ = code;
-                ended_ = true;
-                id = task_id_;
-                changed_.notify_all();
-            }
-            if (options.on_log && !id.empty()) {
-                options.on_log("task " + id + " ended -> exit " + std::to_string(code));
-            }
-        }};
+    void launch(const ServedTasksOptions& options, ServedTaskRequest request,
+                std::function<void()> ended) {
+        thread_ =
+            std::thread{[this, &options, request = std::move(request), ended = std::move(ended)]() {
+                ServedTaskHooks hooks;
+                hooks.stop = stop_;
+                hooks.diagnostics = &diagnostics_;
+                hooks.started = [this](const std::string& id) {
+                    const std::lock_guard lock{mutex_};
+                    task_id_ = id;
+                    changed_.notify_all();
+                };
+                int code = 1;
+                try {
+                    // Every model call of the run is its person's (63c).
+                    const harness::CallGateScope gated{request.gate};
+                    code = options.run(request, hooks);
+                } catch (const std::exception& e) {
+                    diagnostics_ << "apogee task: " << e.what() << "\n";
+                }
+                diagnostics_.flush();
+                std::string id;
+                {
+                    const std::lock_guard lock{mutex_};
+                    exit_ = code;
+                    ended_ = true;
+                    id = task_id_;
+                    changed_.notify_all();
+                }
+                if (options.on_log && !id.empty()) {
+                    options.on_log("task " + id + " ended -> exit " + std::to_string(code));
+                }
+                // A slot may have freed (63e).
+                if (ended) {
+                    ended();
+                }
+            }};
     }
 
     /// Waits until the run has begun or ended.
@@ -132,7 +138,11 @@ private:
     std::thread thread_;
 };
 
-ServedTasks::ServedTasks(ServedTasksOptions options) : options_{std::move(options)} {}
+ServedTasks::ServedTasks(ServedTasksOptions options) : options_{std::move(options)} {
+    if (options_.waiting) {
+        dispatcher_ = std::thread{[this] { dispatch_loop(); }};
+    }
+}
 
 ServedTasks::~ServedTasks() {
     stop_all();
@@ -157,6 +167,68 @@ void ServedTasks::reap() {
 }
 
 ServedTaskStart ServedTasks::start(const ServedTaskRequest& request) {
+    ServedTaskStart started = start_run(request);
+    // A start that waited may be startable at once by the fair order, and
+    // one that began changes every waiting task's place (63e).
+    kick();
+    return started;
+}
+
+void ServedTasks::kick() {
+    {
+        const std::lock_guard lock{dispatch_mutex_};
+        kicked_ = true;
+    }
+    dispatch_changed_.notify_all();
+}
+
+void ServedTasks::dispatch_loop() {
+    std::unique_lock lock{dispatch_mutex_};
+    for (;;) {
+        dispatch_changed_.wait_for(lock, options_.poll,
+                                   [this] { return kicked_ || dispatch_stopping_; });
+        if (dispatch_stopping_) {
+            return;
+        }
+        kicked_ = false;
+        lock.unlock();
+        dispatch_once();
+        lock.lock();
+    }
+}
+
+void ServedTasks::dispatch_once() {
+    std::vector<ServedTaskRequest> next;
+    try {
+        next = options_.waiting();
+    } catch (const std::exception& e) {
+        if (options_.on_log) {
+            options_.on_log(std::string{"the task queue could not be read: "} + e.what());
+        }
+        return;
+    }
+    for (const ServedTaskRequest& request : next) {
+        {
+            const std::lock_guard lock{mutex_};
+            if (stopping_) {
+                return;
+            }
+        }
+        const ServedTaskStart started = start_run(request);
+        if (started.task_id.empty() && started.exit != 0 && options_.on_queue_refused) {
+            {
+                // A server stopping refused it, not its task: it waits on.
+                const std::lock_guard lock{mutex_};
+                if (stopping_) {
+                    return;
+                }
+            }
+            options_.on_queue_refused(request, started);
+        }
+    }
+}
+
+ServedTaskStart ServedTasks::start_run(const ServedTaskRequest& request) {
     reap();
     auto run = std::make_shared<ServedRun>();
     {
@@ -170,9 +242,9 @@ ServedTaskStart ServedTasks::start(const ServedTaskRequest& request) {
         }
         runs_.push_back(run);
     }
-    run->launch(options_, request);
+    run->launch(options_, request, [this] { kick(); });
     ServedTaskStart started = run->wait_started();
-    if (options_.on_log) {
+    if (options_.on_log && !(started.task_id.empty() && started.exit == 0)) {
         options_.on_log(started.task_id.empty()
                             ? "device " + request.device + " was refused a task -> exit " +
                                   std::to_string(started.exit)
@@ -201,6 +273,16 @@ void ServedTasks::stop_all() {
     }
     for (const std::shared_ptr<ServedRun>& run : runs) {
         run->stop();
+    }
+    // The dispatcher next: no start begins once `stopping_` is set, and one
+    // it began just before was among the runs stopped above.
+    {
+        const std::lock_guard lock{dispatch_mutex_};
+        dispatch_stopping_ = true;
+    }
+    dispatch_changed_.notify_all();
+    if (dispatcher_.joinable() && dispatcher_.get_id() != std::this_thread::get_id()) {
+        dispatcher_.join();
     }
     for (const std::shared_ptr<ServedRun>& run : runs) {
         run->join();

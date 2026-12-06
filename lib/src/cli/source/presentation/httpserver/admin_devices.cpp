@@ -171,11 +171,11 @@ ScopeChangeResult change_app_scope(secrets::DeviceRegistry& registry, std::strin
     if (!scope::still_covers(next, before)) {
         // The app's person's folder (63b), and the tasks it carried there.
         const std::filesystem::path root = harness::tasks_dir_of(app->person);
-        if (const std::optional<std::string> running = tasks::running_task(root)) {
-            std::string error;
-            if (const std::optional<tasks::Task> task = tasks::load_task(root, *running, error);
-                task.has_value() && secrets::owns_record(task->policy.started_via, *app)) {
-                (void)tasks::write_request(root, *running, tasks::Request::Halt);
+        // Every task of the app's that runs (63e: several may).
+        for (const tasks::Task& task : tasks::list_tasks(root)) {
+            if (secrets::owns_record(task.policy.started_via, *app) &&
+                tasks::task_running(root, task.id)) {
+                (void)tasks::write_request(root, task.id, tasks::Request::Halt);
             }
         }
     }

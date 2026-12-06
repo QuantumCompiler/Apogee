@@ -20,11 +20,11 @@
 /// run of the task. The numbering is the file's own and no field is added to
 /// a line here; `task attach` adds `seq` as it serves one.
 ///
-/// **One writer.** The log is written only by the process holding the task
-/// lock (`ledger.h`'s `TaskLock`), so it has one writer and needs no lock of
-/// its own. A line is written whole, with its newline, and a reader serves
-/// only lines that end in one: a `kill -9` mid-write leaves a torn last line
-/// that is never served, and the next writer cuts it off before it appends.
+/// **One writer.** The log is written only by the process holding the
+/// task's writer lock (`ledger.h`'s `WriterLock`, 63e; the one task lock
+/// before it), so it has one writer and needs no lock of its own. A line is written whole, with its
+/// newline, and a reader serves only lines that end in one: a `kill -9` mid-write leaves a torn
+/// last line that is never served, and the next writer cuts it off before it appends.
 ///
 /// The log keeps exactly what the stream carries. A declared answer is in
 /// no event, so it is in no line here.
@@ -134,8 +134,8 @@ struct FollowRequest {
     std::int64_t after = 0;
     /// One line; false stops the follow.
     std::function<bool(const LoggedLine&)> emit{};
-    /// Whether a process runs the task now. Unset, the lock's live holder
-    /// names it (`running_task`).
+    /// Whether a process runs the task now. Unset, `task_running` says so --
+    /// or (63e) the task waits for a slot, `queued`.
     std::function<bool()> running{};
     /// Whether a line is the stream's last (65c). Unset, `is_task_finished`.
     std::function<bool(std::string_view)> finished{};

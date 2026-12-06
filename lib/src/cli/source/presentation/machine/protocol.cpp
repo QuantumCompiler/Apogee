@@ -319,6 +319,17 @@ constexpr std::array<FieldSpec, 5> kTaskFinished{{
     {"transition", "object", true, "The transition, as the ledger wrote it.", {}, {}},
 }};
 
+constexpr std::array<FieldSpec, 3> kTaskQueued{{
+    {"task_id", "string", true, "The task.", {}, {}},
+    {"ahead",
+     "integer|null",
+     true,
+     "How many tasks start before it -- a count, never a name; null where it would never start.",
+     {},
+     {}},
+    {"queued_at", "string", true, "When it joined the line.", {}, {}},
+}};
+
 // A long job's events (52b).
 
 constexpr std::array<FieldSpec, 3> kJob{{
@@ -1033,7 +1044,7 @@ constexpr std::array<FieldSpec, 14> kCapabilityDocument{{
 
 // --- the lines -----------------------------------------------------------------
 
-constexpr std::array<LineSpec, 32> kOutbound{{
+constexpr std::array<LineSpec, 33> kOutbound{{
     LineSpec{"session",
              "Once, first, unprompted: the protocol version, the model, the session's "
              "capabilities.",
@@ -1054,6 +1065,7 @@ constexpr std::array<LineSpec, 32> kOutbound{{
     LineSpec{"result", "Ends a turn, with the whole answer.", kResult},
     LineSpec{"question", "A question that waits for answer lines.", kQuestion},
     LineSpec{"error", "A turn failed: ends it in place of a result.", kError},
+    LineSpec{"task_queued", "A served task waits for a slot, and its place in line.", kTaskQueued},
     LineSpec{"task_started", "A task run started or resumed.", kTaskStarted},
     LineSpec{"task_plan", "A task's plan turn started, or its plan was recorded.", kTaskPlan},
     LineSpec{"task_round", "A task's round started or ended.", kTaskRound},

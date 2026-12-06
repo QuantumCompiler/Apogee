@@ -388,7 +388,8 @@ bool finished(const Task& task) noexcept {
 }
 
 bool live(const Task& task) noexcept {
-    return task.status == kPlanning || task.status == kRunning || task.status == kHalted;
+    return task.status == kPlanning || task.status == kRunning || task.status == kHalted ||
+           task.status == kQueued;
 }
 
 int rounds_used(const Task& task) noexcept {
@@ -615,6 +616,9 @@ nlohmann::json task_to_json(const Task& task) {
     if (!task.recipe.empty()) {
         out["recipe"] = task.recipe;
     }
+    if (!task.queued_at.empty()) {
+        out["queued_at"] = task.queued_at;  // 63e: written only once it waited
+    }
     if (task.stopped_by.has_value()) {
         out["stopped_by"] = actor_to_json(*task.stopped_by);
     }
@@ -641,6 +645,7 @@ Task task_from_json(const nlohmann::json& json) {
     task.status = json.value("status", std::string{kPlanning});
     task.reason = json.value("reason", std::string{});
     task.stopped_by = actor_from_json(json, "stopped_by");
+    task.queued_at = json.value("queued_at", std::string{});
     task.plan = json.value("plan", std::string{});
     task.no_progress = json.value("no_progress", 0);
     task.created_at = json.value("created_at", std::string{});

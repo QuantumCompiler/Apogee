@@ -2210,6 +2210,9 @@ TEST_CASE("every event every emitter writes is the declaration's, field for fiel
         reporter.emit_task_transition(task, index, std::nullopt);
     }
     reporter.emit_task_grant(task, 1, task.rounds.back().allowed.front());
+    // A waiting task's place (63e): a count, and null where it never starts.
+    reporter.emit_task_queued(task.id, 2, "2026-12-06T12:00:00Z");
+    reporter.emit_task_queued(task.id, std::nullopt, "2026-12-06T12:00:00Z");
     // A long job's events (52b), as each verb's relay writes them.
     reporter.begin_job("models pull");
     reporter.emit_stage(1, 3, "convert to F16", "started");

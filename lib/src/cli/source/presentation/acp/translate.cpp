@@ -36,6 +36,7 @@ constexpr std::array kEventRules{
               "the permission sheet (session/request_permission), or ask_user as a form "
               "(elicitation/create) where the host takes one"},
     EventRule{"error", PromptError, "the prompt's error, in Apogee's words"},
+    EventRule{"task_queued", Dropped, "a task's: never written by an execute session"},
     EventRule{"task_started", Dropped, "a task's: never written by an execute session"},
     EventRule{"task_plan", Dropped, "a task's: never written by an execute session"},
     EventRule{"task_round", Dropped, "a task's: never written by an execute session"},

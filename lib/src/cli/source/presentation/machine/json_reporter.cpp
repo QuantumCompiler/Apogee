@@ -529,6 +529,24 @@ void JsonReporter::emit_document(const nlohmann::json& document) {
 
 void JsonReporter::emit_task_transition(const tasks::Task& task, std::size_t index,
                                         const std::optional<tasks::LockHolder>& holder) {
+    std::vector<tasks::LockHolder> running;
+    if (holder.has_value()) {
+        running.push_back(*holder);
+    }
+    emit_task_transition(task, index, running);
+}
+
+void JsonReporter::emit_task_queued(std::string_view task_id, const std::optional<int>& ahead,
+                                    std::string_view queued_at) {
+    nlohmann::json object = event("task_queued");
+    object["task_id"] = std::string{task_id};
+    object["ahead"] = ahead.has_value() ? nlohmann::json(*ahead) : nlohmann::json();
+    object["queued_at"] = std::string{queued_at};
+    write(object);
+}
+
+void JsonReporter::emit_task_transition(const tasks::Task& task, std::size_t index,
+                                        const std::vector<tasks::LockHolder>& holder) {
     if (index >= task.transitions.size()) {
         return;
     }
@@ -602,11 +620,23 @@ void JsonReporter::emit_task_grant(const tasks::Task& task, int round,
 void JsonReporter::emit_task_attached(const tasks::Task& task, std::int64_t after, bool logged,
                                       std::int64_t last_seq,
                                       const std::optional<tasks::LockHolder>& holder) {
+    std::vector<tasks::LockHolder> running;
+    if (holder.has_value()) {
+        running.push_back(*holder);
+    }
+    emit_task_attached(task, after, logged, last_seq, running);
+}
+
+void JsonReporter::emit_task_attached(const tasks::Task& task, std::int64_t after, bool logged,
+                                      std::int64_t last_seq,
+                                      const std::vector<tasks::LockHolder>& holder) {
     nlohmann::json object = event("task_attached");
     object["task_id"] = task.id;
     object["after"] = after;
     object["status"] = task.status;
-    object["live"] = holder.has_value() && holder->running && holder->task_id == task.id;
+    object["live"] = std::ranges::any_of(holder, [&task](const tasks::LockHolder& one) {
+        return one.running && one.task_id == task.id && one.person == task.policy.started_by;
+    });
     object["logged"] = logged;
     object["last_seq"] = last_seq;
     object["task"] = tasks::to_json(tasks::make_task_view(task, holder));

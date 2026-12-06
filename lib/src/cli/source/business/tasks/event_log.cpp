@@ -183,7 +183,14 @@ FollowEnd follow_log(const FollowRequest& request) {
         if (request.running) {
             return request.running();
         }
-        return running_task(request.root) == request.id;
+        // A run of it -- or (63e) its wait for a slot, whose place is
+        // re-told here and whose run's lines follow once a slot frees.
+        if (task_running(request.root, request.id)) {
+            return true;
+        }
+        std::string error;
+        const std::optional<Task> task = load_task(request.root, request.id, error);
+        return task.has_value() && task->status == kQueued;
     };
     std::int64_t next_seq = 1;
     std::uintmax_t offset = 0;

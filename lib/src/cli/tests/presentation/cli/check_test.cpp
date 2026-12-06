@@ -5223,6 +5223,34 @@ TEST_CASE("the doctor reports the people registry, the owner, and a row bound to
     CHECK(find("People registry")->status == Status::Ok);
 }
 
+TEST_CASE("the doctor warns when members are held and tasks.member_slots is 0",
+          "[commands][check][people][63e]") {
+    Install install;
+    install.seed();
+    CheckInputs inputs = inputs_for(install);
+    install.write("config/config.yaml",
+                  "backends:\n  mock:\n    type: mock\ntasks:\n  member_slots: 0\n");
+    load_into(inputs);
+    // No members: nothing to say.
+    const CheckReport none = run_checks(inputs);
+    CHECK(row_with(none, "Task slots") == nullptr);
+
+    apogee::secrets::PeopleRegistry people{apogee::secrets::people_path(inputs.config_path)};
+    (void)people.add("bob", "family", apogee::secrets::AppScope{.backends = {"mock"}}, true);
+    const CheckReport report = run_checks(inputs);
+    const auto* slots = row_with(report, "Task slots");
+    REQUIRE(slots != nullptr);
+    CHECK(slots->status == Status::Warn);
+    CHECK(slots->detail == "tasks.member_slots is 0 -- every task a member starts is refused");
+    CHECK(slots->remedy.find("config set tasks.member_slots 1") != std::string::npos);
+
+    // A pool of one: no row.
+    install.write("config/config.yaml", "backends:\n  mock:\n    type: mock\n");
+    load_into(inputs);
+    const CheckReport pooled = run_checks(inputs);
+    CHECK(row_with(pooled, "Task slots") == nullptr);
+}
+
 namespace {
 
 /// The Server rows (62a), by detail -- the server's own, not 62g's remote

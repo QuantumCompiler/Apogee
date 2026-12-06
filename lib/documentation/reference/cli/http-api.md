@@ -500,8 +500,18 @@ server's config, models and lanes (one more caller, `task`), with the
 server's tools acting in its folder: a request's `cwd` under a `--workspace`,
 else the first workspace for a new task and the task's own folder for a
 resume. A `--suite` other than the one `serve` runs, and a vendor-CLI backend,
-are refused by name. One task runs at a time, under the task lock, as at the
-terminal -- `serve`'s process holds it while its task runs.
+are refused by name. ~~One task runs at a time, under the task lock, as at the
+terminal -- `serve`'s process holds it while its task runs.~~ *Revised
+2026-12-06 (63e):* a task holds a **slot** -- the owner's own
+(`tasks.owner_slots`), or one of the members' pool (`tasks.member_slots`,
+each member at most `tasks.per_member`) -- and a start with no free slot in
+its pool **waits**: its ledger written `queued`, its id answered as any
+start's is, `task_queued` (with `ahead`, its place) in its log, and `serve`
+starting it once a slot frees -- the owner's first in first out, a free member
+slot to the member whose last task started longest ago. A member's task never
+takes the owner's slot. With no members and one owner slot, a second start
+waits behind the first; the owner's `task run` at the terminal is still
+refused while their slot is busy.
 
 The answer waits until the run has begun or been refused. Begun, it is `202`
 with the task's id and the line that follows it:
@@ -864,10 +874,13 @@ that moment; `owner` for the owner's terminal and the admin token), and the
   (absent for the owner) and `started_via` the credential that carried it
   (`app:<name>`, a device's name). *Revised 2026-12-06 (63b, carrying 63e's
   decision):* 59f wrote the credential in `started_by`; a ledger written that
-  way is read with it moved to `started_via`. The one task lock stays the
+  way is read with it moved to `started_via`. ~~The one task lock stays the
   install's (`tasks/task.lock`) until 63e: while another person's task runs,
   a member's start is refused with "the server is running another task",
-  never that task's goal.
+  never that task's goal.~~ *Revised 2026-12-06 (63e):* the slots are the
+  install's, counted under `tasks/` (`task.lock` the owner's first, the rest
+  in `tasks/slots/`); a member's start with no free slot waits its turn, and
+  what it is told of the line is its place, never another person's task.
 - **The owner sees metadata, never contents.** `apogee chats list --person
   NAME|all` and `apogee task list --person NAME|all` (owner-only: refused under
   a member's process and through 59d's door) print `chats.person_list` and
@@ -2959,7 +2972,10 @@ value of `all` but `false` is `400`); `total` counts every task, and `data` is
 `[]` and never null. Since M32 every row carries `interrupted`, decided by the
 same rule as one task's view below, from the same lock: `true` for a task whose
 ledger says it is planning or running with no process left to run it, `false`
-on every other row. A ledger that cannot be read is left out. The body is byte
+on every other row. *Revised 2026-12-06 (63e):* from the task slots and each
+task's own writer lock, so every running task -- one per slot -- reads
+`false`; a waiting task's row adds `queued: true` and `ahead` (its place, or
+`null`), written only on such a row. A ledger that cannot be read is left out. The body is byte
 for byte what `apogee task list --output-format json` prints.
 
 *Since 63b,* once `people.json` holds members the body adds `members`: every

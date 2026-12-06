@@ -232,6 +232,17 @@ public:
     /// ledger: a declared answer's text is in no event.
     void emit_task_transition(const tasks::Task& task, std::size_t index,
                               const std::optional<tasks::LockHolder>& holder);
+    /// The same, from every task running now (63e: several may).
+    void emit_task_transition(const tasks::Task& task, std::size_t index,
+                              const std::vector<tasks::LockHolder>& running);
+
+    /// `task_queued` (63e): the task waits for a slot on `serve` -- its id,
+    /// how many tasks start before it (`ahead`, a count and never a name;
+    /// null where it would never start) and when it joined the line
+    /// (`queued_at`). Said when it joins and again whenever its place
+    /// changes, before the `task_started` of a task that waited.
+    void emit_task_queued(std::string_view task_id, const std::optional<int>& ahead,
+                          std::string_view queued_at);
 
     /// `task_grant`: a call the task's grant let through (27i) in `round` --
     /// the tool, its target and `by: grant`.
@@ -247,6 +258,8 @@ public:
     /// ledger: a declared answer is in no field.
     void emit_task_attached(const tasks::Task& task, std::int64_t after, bool logged,
                             std::int64_t last_seq, const std::optional<tasks::LockHolder>& holder);
+    void emit_task_attached(const tasks::Task& task, std::int64_t after, bool logged,
+                            std::int64_t last_seq, const std::vector<tasks::LockHolder>& running);
 
     /// `pipeline_attached` (65c): the first line `train pipeline attach`
     /// writes, before the pipeline's logged lines -- the pipeline

@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <functional>
 #include <iosfwd>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -142,6 +143,8 @@ struct TaskRunRequest {
     /// config narrowed to its scope, its tools its classes alone, recorded
     /// as the app's.
     std::optional<httpserver::ScopeGrant> grant{};
+    /// `serve`'s dispatcher starting a waiting task (63e).
+    bool from_queue = false;
 };
 
 /// `task run …` or `task resume …` -- the words after `apogee`, as a paired
@@ -211,6 +214,30 @@ struct TaskRunRequest {
 /// the ledger keep who sent it (`stopped_by`), and the reason names them,
 /// except the owner at the server Mac, whose stop reads as it always did.
 [[nodiscard]] std::string request_task_stop(const std::string& id, tasks::Request request);
+
+/// A waiting task the queue says may start now (63e): its person (empty for
+/// the owner's), its id, and the credential that started it (`started_via`),
+/// so `serve` can start it as that credential would.
+struct QueuedStart {
+    std::string person{};
+    std::string id{};
+    std::string started_via{};
+};
+
+/// One look at the install's task queue (63e), as `serve`'s dispatcher takes
+/// it: each waiting task whose place changed since the last look (`told`,
+/// kept by the caller across looks) has its new place said in its event log
+/// under its writer lock -- a task seen for the first time was told its
+/// place when it joined -- and the waiting tasks that may start now are
+/// returned, in the order they start.
+[[nodiscard]] std::vector<QueuedStart> queue_pass(const tasks::SlotLimits& limits,
+                                                  std::map<std::string, std::optional<int>>& told);
+
+/// A waiting task that cannot be started (63e) -- its credential gone, or
+/// its start refused -- ends `failed` with `why`, under its writer lock, so
+/// it never holds the line. Resumable, as any failed task. False when it is
+/// no longer waiting, or another process holds it.
+bool fail_queued_task(const std::string& person, const std::string& id, const std::string& why);
 [[nodiscard]] std::string request_task_stop(const std::string& id, tasks::Request request,
                                             const tasks::Actor& by);
 

@@ -130,6 +130,14 @@ struct TaskView {
     std::string plan;
     /// The plan first, then the rounds, in order.
     std::vector<TurnView> turns;
+    /// The task's person (63e): a member's id, empty for the owner's.
+    std::string person{};
+    /// Waiting for a slot on `serve` (63e).
+    bool queued = false;
+    /// How many tasks start before it, filled by the reader from the queue
+    /// (`place_in_line`); unset where it would never start. A count, never a
+    /// name.
+    std::optional<int> ahead{};
 };
 
 /// One task in a listing.
@@ -143,6 +151,10 @@ struct TaskSummary {
     int rounds_used = 0;
     int rounds_budget = 0;
     std::string goal;
+    /// As `TaskView`'s (63e).
+    std::string person{};
+    bool queued = false;
+    std::optional<int> ahead{};
 };
 
 /// A member's task as the owner sees it (63b): metadata, never contents.
@@ -175,6 +187,8 @@ struct TaskListView {
 /// `task`'s view. `holder` is the task lock's holder now (`lock_holder`):
 /// it says whether a process runs the task.
 [[nodiscard]] TaskView make_task_view(const Task& task, const std::optional<LockHolder>& holder);
+/// The same, from every task running now (63e: `running_tasks`).
+[[nodiscard]] TaskView make_task_view(const Task& task, const std::vector<LockHolder>& running);
 [[nodiscard]] TurnView make_turn_view(const Round& round);
 /// Each check as the newest completed round left it -- `ran` false for
 /// every one before a round has completed.
@@ -182,14 +196,20 @@ struct TaskListView {
 /// `holder` as `make_task_view` takes it: whether a process runs the task.
 [[nodiscard]] TaskSummary make_task_summary(const Task& task,
                                             const std::optional<LockHolder>& holder);
+[[nodiscard]] TaskSummary make_task_summary(const Task& task,
+                                            const std::vector<LockHolder>& running);
 /// `tasks`, newest first as `list_tasks` gives them: the newest `kListLimit`
 /// unless `all`. `holder` is the task lock's holder now, asked once for
 /// every row -- one task runs at a time.
 [[nodiscard]] TaskListView make_task_list(const std::vector<Task>& tasks, bool all,
                                           const std::optional<LockHolder>& holder);
+[[nodiscard]] TaskListView make_task_list(const std::vector<Task>& tasks, bool all,
+                                          const std::vector<LockHolder>& running);
 
 /// `task`'s meta view; `backend` is its conversation's, read by the caller.
 [[nodiscard]] TaskMetaView make_task_meta(const Task& task, const std::optional<LockHolder>& holder,
+                                          std::string backend = {});
+[[nodiscard]] TaskMetaView make_task_meta(const Task& task, const std::vector<LockHolder>& running,
                                           std::string backend = {});
 
 [[nodiscard]] nlohmann::json to_json(const TaskView& view);

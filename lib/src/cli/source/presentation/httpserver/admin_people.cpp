@@ -26,14 +26,12 @@ constexpr std::string_view kConflictType = "conflict";
 void halt_narrowed(const secrets::Person& person) {
     // A person's tasks are the ledgers in their own folder (63b): the
     // running task is theirs when its ledger is there.
+    // Every one that runs (63e: several may).
     const std::filesystem::path root = harness::tasks_dir_of(person.id);
-    const std::optional<std::string> running = tasks::running_task(root);
-    if (!running.has_value()) {
-        return;
-    }
-    std::string error;
-    if (tasks::load_task(root, *running, error).has_value()) {
-        (void)tasks::write_request(root, *running, tasks::Request::Halt);
+    for (const tasks::Task& task : tasks::list_tasks(root)) {
+        if (tasks::task_running(root, task.id)) {
+            (void)tasks::write_request(root, task.id, tasks::Request::Halt);
+        }
     }
 }
 

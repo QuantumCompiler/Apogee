@@ -69,8 +69,8 @@ constexpr std::array<LayoutEntry, 22> kDirectories{{
     // A task's ledger names its goal, its plan and its checks -- the user's
     // own words, and the model's -- so it is as private as the chat it
     // drives (27h).
-    {"tasks", "task ledgers ('apogee task'), one directory per task, and the one-task lock", true,
-     true, LayoutScope::Personal},
+    {"tasks", "task ledgers ('apogee task'), one directory per task, and the task slots' locks",
+     true, true, LayoutScope::Personal},
     // The shipped recipes seed here, and a recipe file the user drops beside
     // them runs by its name too (40c).
     {"recipes",

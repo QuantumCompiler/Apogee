@@ -976,6 +976,25 @@ struct AuditConfig {
     int keep_days = kAuditKeepDaysDefault;
 };
 
+/// The `tasks:` section's bounds (63e).
+inline constexpr int kTaskSlotsMax = 16;
+inline constexpr int kMemberSlotsMax = 64;
+inline constexpr int kQueuePerMemberMax = 1000;
+
+/// The `tasks:` section (63e): how many tasks run at once, and how many may
+/// wait. Every default is today's install: with no members only
+/// `owner_slots` applies, and at 1 an install runs one task at a time.
+struct TasksConfig {
+    /// The owner's own slots, which no member's task ever takes.
+    int owner_slots = 1;
+    /// The slots every member shares; 0 refuses members' tasks.
+    int member_slots = 1;
+    /// The most tasks one member runs at once.
+    int per_member = 1;
+    /// The most tasks one person may have waiting for a slot.
+    int queue_per_member = 10;
+};
+
 /// The `usage:` section (63c): how the owner's own estimate of spend is
 /// labelled. Prices live on each backend entry (`price`).
 struct UsageConfig {
@@ -1327,6 +1346,7 @@ struct Config {
     UpdateConfig update;
     AuditConfig audit;
     UsageConfig usage;
+    TasksConfig tasks;
     ServeConfig serve;
     AttachmentsConfig attachments;
     UiConfig ui;

@@ -2604,6 +2604,27 @@ Config parse_config(std::string_view content, std::string_view origin) {
         }
     }
 
+    if (const YAML::Node tasks = root["tasks"]; tasks.IsDefined() && !tasks.IsNull()) {
+        if (!tasks.IsMap()) {
+            fail(origin, "tasks: expected a mapping");
+        }
+        const auto bounded = [&](const char* key, int low, int high, int& into) {
+            const std::string where = std::string{"tasks."} + key;
+            if (const std::optional<std::int64_t> value = integer(tasks[key], origin, where);
+                value.has_value()) {
+                if (*value < low || *value > high) {
+                    fail(origin, where + ": expected " + std::to_string(low) + " to " +
+                                     std::to_string(high) + ", got " + std::to_string(*value));
+                }
+                into = static_cast<int>(*value);
+            }
+        };
+        bounded("owner_slots", 1, kTaskSlotsMax, config.tasks.owner_slots);
+        bounded("member_slots", 0, kMemberSlotsMax, config.tasks.member_slots);
+        bounded("per_member", 1, kTaskSlotsMax, config.tasks.per_member);
+        bounded("queue_per_member", 0, kQueuePerMemberMax, config.tasks.queue_per_member);
+    }
+
     if (const YAML::Node usage = root["usage"]; usage.IsDefined() && !usage.IsNull()) {
         if (!usage.IsMap()) {
             fail(origin, "usage: expected a mapping");

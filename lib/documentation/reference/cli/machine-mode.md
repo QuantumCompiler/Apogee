@@ -399,6 +399,7 @@ arrive on the stdout of the `task run` it invoked -- and, *since 59e
 | `task_round` | A round began (`round_started`) or ended (`round_ended`); `round` is that round — its outcome, the checks it passed, the model's self-report, what it let through, refused and answered, its tokens. Once it has ended, `checks` is each acceptance check's state and `rounds_used` the budget spent. |
 | `task_grant` | A tool call the task's own grant (`task run --allow`) let through: `round`, `tool`, `target`, `by: "grant"`. Sent after the round's turn, before its `round_ended`. |
 | `task_finished` | The run stopped: `status` (`done`, `exhausted`, `stalled`, `failed`, `halted`, `cancelled`), `reason` naming what did not pass, and `task`, the final view. |
+| `task_queued` | (63e) The task waits for a slot on `serve`: `task_id`, `ahead` -- how many tasks start before it by the fair order, or `null` when it would never start under today's limits (a member's task while `tasks.member_slots` is 0) -- and `queued_at`. Written to the task's log, so a device following it sees it wait; said again when its place changes, and `task_started` follows when the server starts it. Never sent by a terminal run, which is refused when the owner's slot is busy. |
 
 **One event per ledger transition, carrying it.** Every event but `task_grant`
 has `transition` — the transition exactly as the task's ledger wrote it (`at`,
@@ -1402,6 +1403,23 @@ credential starts records `started_by` as the person's id and `started_via`
 as the credential (*revised 2026-12-06:* 59f wrote the credential in
 `started_by`; such a ledger reads with it moved to `started_via`). See
 [http-api.md → Whose data is whose](http-api.md#whose-data-is-whose).
+
+**A served task waits for a slot rather than being refused** (63e,
+2026-12-06). The owner keeps slots of their own (`tasks.owner_slots`,
+default 1) and members share a pool (`tasks.member_slots`, default 1, each
+at most `tasks.per_member` at once). A task `serve` starts with no free slot
+in its pool is written `queued` -- its id said to the device as any start's
+is, `task_queued` in its log -- and `serve` starts it, as a resume, once a
+slot frees: the owner's tasks first in first out on their own slots, a free
+member slot to the member whose last task started longest ago. A waiting
+task's status is `queued`; its ledger gains `queued_at`, and its
+transitions `queued` and, when it is halted or cancelled while waiting,
+`dequeued`. `task status` and `task list --output-format json` add
+`queued: true` and `ahead` to a waiting task, and `person` to a member's --
+fields written only when they hold, so an install with no members reads
+exactly as before. A start past `tasks.queue_per_member` waiting is refused
+naming the key. At a terminal nothing changes: the owner's `task run` is
+refused in today's words while the owner's slot is busy.
 
 **The answer** is the replay, then `net_connected`: the session's events,
 `session` first, then live events as they come. `net_connected` says which

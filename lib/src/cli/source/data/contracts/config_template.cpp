@@ -724,6 +724,20 @@ constexpr std::string_view kConfigTemplate = R"APOGEE(// Apogee configuration.
   //   "keep_days": 90
   // },
 
+  // ── Tasks (how many run at once on a server with people) ─────────────────────
+  // owner_slots are yours alone: no member's task ever takes one, so your own
+  // `apogee task run` never waits behind a member's. Members share
+  // member_slots (0 refuses their tasks), each running at most per_member.
+  // On `apogee serve` a task with no free slot waits its turn -- members' in a
+  // fair order between people -- and at most queue_per_member wait per person.
+  // At a terminal a busy slot refuses, as one task at a time always did.
+  // "tasks": {
+  //   "owner_slots": 1,
+  //   "member_slots": 1,
+  //   "per_member": 1,
+  //   "queue_per_member": 10
+  // },
+
   // ── Usage (what each person served used) ─────────────────────────────────────
   // `apogee serve` counts what each person it serves used, one private file a
   // month under usage/, and holds a member to the cloud limit you grant

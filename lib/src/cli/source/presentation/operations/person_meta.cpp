@@ -96,7 +96,7 @@ nlohmann::json chats_person_list(const std::vector<PersonRef>& people) {
 
 std::vector<tasks::TaskMetaView> task_metas(const PersonRef& person) {
     const std::filesystem::path root = harness::tasks_dir_of(person.folder);
-    const std::optional<tasks::LockHolder> holder = tasks::lock_holder(root);
+    const std::vector<tasks::LockHolder> holder = tasks::running_tasks(root);
     std::vector<tasks::TaskMetaView> out;
     for (const tasks::Task& task : tasks::list_tasks(root)) {
         tasks::TaskMetaView view = tasks::make_task_meta(task, holder, task_backend(task, person));
@@ -143,7 +143,7 @@ std::optional<tasks::TaskMetaView> member_task_meta(const secrets::PeopleRegistr
             return std::nullopt;
         }
         tasks::TaskMetaView view =
-            tasks::make_task_meta(*task, tasks::lock_holder(root), task_backend(*task, ref));
+            tasks::make_task_meta(*task, tasks::running_tasks(root), task_backend(*task, ref));
         view.person = ref.id;
         view.person_name = ref.name;
         return view;

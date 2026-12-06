@@ -59,6 +59,10 @@ inline constexpr std::string_view kStalled = "stalled";
 /// An unrecoverable error, or a question nobody was present to answer.
 /// Resumable.
 inline constexpr std::string_view kFailed = "failed";
+/// Waiting for a task slot on `serve` (63e): its ledger written, no round
+/// run; started by the server when a slot frees. Resumable, and never
+/// interrupted -- no process is meant to run it yet.
+inline constexpr std::string_view kQueued = "queued";
 
 // --- round kinds and outcomes -----------------------------------------------------
 
@@ -81,6 +85,10 @@ inline constexpr std::string_view kPlanRecordedEvent = "plan_recorded";
 inline constexpr std::string_view kRoundStartedEvent = "round_started";
 inline constexpr std::string_view kRoundEndedEvent = "round_ended";
 inline constexpr std::string_view kFinishedEvent = "finished";
+/// The task joined the line for a slot (63e): its status `queued`.
+inline constexpr std::string_view kQueuedEvent = "queued";
+/// A halt or a cancel took a waiting task out of the line (63e).
+inline constexpr std::string_view kDequeuedEvent = "dequeued";
 
 /// The line a round's answer ends with, `TASK STATUS: DONE` or
 /// `TASK STATUS: NOT DONE` -- the model's self-report.
@@ -288,6 +296,9 @@ struct Task {
     /// Who halted or cancelled it, where known (63d): absent before 63d,
     /// and for a stop nobody sent (Ctrl-C, `serve` stopping).
     std::optional<Actor> stopped_by{};
+    /// When it last joined the line for a slot (63e); empty for a task that
+    /// never waited, which writes no key.
+    std::string queued_at{};
     /// The plan turn's answer, quoted into every round.
     std::string plan;
     /// The plan first, then the rounds, in order.
@@ -302,7 +313,8 @@ struct Task {
 /// A status a task cannot move on from: `done` or `exhausted`.
 [[nodiscard]] bool finished(const Task& task) noexcept;
 
-/// Whether the task still holds its session -- planning, running or halted:
+/// Whether the task still holds its session -- planning, running, halted or
+/// (63e) queued:
 /// the session it writes, or will write again, is not to be deleted under
 /// it. Cancelling a task is the way to let its session go.
 [[nodiscard]] bool live(const Task& task) noexcept;

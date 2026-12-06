@@ -1750,6 +1750,26 @@ void check_allowances(CheckReport& report, const CheckInputs& inputs) {
     }
 }
 
+/// The task slots (63e): with members on this server and `tasks.member_slots`
+/// 0, every task a member starts is refused -- said, so the owner who set it
+/// sees what it does.
+void check_task_slots(CheckReport& report, const CheckInputs& inputs) {
+    if (!inputs.config_error.empty() || inputs.config_missing ||
+        inputs.config.tasks.member_slots > 0) {
+        return;
+    }
+    const std::filesystem::path file = secrets::people_path(inputs.config_path);
+    std::error_code code;
+    if (!std::filesystem::exists(file, code) || secrets::PeopleRegistry{file}.list().empty()) {
+        return;
+    }
+    add(report, Status::Warn, "Config", "Task slots",
+        "tasks.member_slots is 0 -- every task a member starts is refused",
+        harness::render(harness::SuggestedCommand{
+            .verbs = {"config", "set"},
+            .parts = {harness::operand("tasks.member_slots"), harness::operand("1")}}));
+}
+
 /// The device registry and the TLS identity's key (59a): never seeded --
 /// `devices pair` and a TLS `serve` make them -- and private when present.
 void check_device_secrets(CheckReport& report, const CheckInputs& inputs) {
@@ -1772,6 +1792,7 @@ void check_device_secrets(CheckReport& report, const CheckInputs& inputs) {
     }
     check_people(report, inputs);
     check_allowances(report, inputs);
+    check_task_slots(report, inputs);
     const std::filesystem::path key = tls::identity_key_path(inputs.config_path);
     if (private_secret_row(
             report, key, "TLS key",

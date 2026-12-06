@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <condition_variable>
 #include <filesystem>
 #include <functional>
@@ -8,6 +9,7 @@
 #include <optional>
 #include <ostream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "contracts/cancellation.h"
@@ -25,11 +27,18 @@
 /// them from a cursor with `net_attach` -- so the device's connection is not
 /// the run's, and its leaving touches nothing.
 ///
-/// **A start answers once the run has begun or been refused.** `start` waits
-/// until the runner says the task's id (every refusal behind it, the ledger
-/// written) or ends first -- then the refusal is the command's exit and its
-/// words, as `task run` says them. One task runs at a time under the task
-/// lock, exactly as at the terminal.
+/// **A start answers once the run has begun, waits, or is refused.** `start`
+/// waits until the runner says the task's id (every refusal behind it, the
+/// ledger written) or ends first -- then the refusal is the command's exit
+/// and its words, as `task run` says them.
+///
+/// **A task with no free slot waits** (63e): the runner writes its ledger
+/// `queued` and says its id, so the device gets the task and follows it.
+/// The **dispatcher**, a thread of this host, starts waiting tasks when a
+/// slot frees -- a run ending, `kick` (a reload, a start), `serve` starting
+/// with tasks left waiting, and a poll for slots another process let go --
+/// asking `ServedTasksOptions::waiting` which may start now, in the fair
+/// order, and starting each through the same `start`.
 ///
 /// **`serve` stopping cancels a running task** through its stop token, the
 /// loop's own cancellation, as SIGTERM cancels one at a terminal (57g): the
@@ -52,6 +61,10 @@ struct ServedTaskRequest {
     /// task draws on their allowance and halts with reason `allowance` past
     /// it. Null meters nothing.
     std::shared_ptr<harness::CallGate> gate{};
+    /// The dispatcher starting a waiting task (63e): it runs only while its
+    /// ledger still says `queued`, and a slot taken in between leaves it
+    /// waiting, the run then ending with no id and exit 0.
+    bool from_queue = false;
 };
 
 /// What the runner is handed beside the request.
@@ -82,6 +95,16 @@ struct ServedTasksOptions {
     /// One line per task started, refused or ended -- the device by its name
     /// and the task by its id, never a goal or a grant. Unset, nothing.
     std::function<void(const std::string&)> on_log{};
+    /// The waiting tasks that may start now, in the order they start, each
+    /// as the request that starts it (63e) -- and, on the way, each waiting
+    /// task's changed place re-told in its log. Unset, no dispatcher runs.
+    std::function<std::vector<ServedTaskRequest>()> waiting{};
+    /// A waiting task the dispatcher started was refused (63e): told, so its
+    /// ledger can say why rather than wait forever.
+    std::function<void(const ServedTaskRequest&, const ServedTaskStart&)> on_queue_refused{};
+    /// How often the dispatcher looks again with nothing to wake it: a slot
+    /// another process let go (the owner's task at a terminal ending).
+    std::chrono::milliseconds poll{2000};
 };
 
 class ServedRun;
@@ -105,16 +128,31 @@ public:
     /// How many runs are still going.
     [[nodiscard]] std::size_t running() const;
 
+    /// Wakes the dispatcher now (63e): a slot may have freed, or the limits
+    /// changed (a reload).
+    void kick();
+
     /// `serve` stops: every run's stop token cancelled, and each waited for.
     void stop_all();
 
 private:
     void reap();
+    [[nodiscard]] ServedTaskStart start_run(const ServedTaskRequest& request);
+    void dispatch_loop();
+    void dispatch_once();
 
     ServedTasksOptions options_;
     mutable std::mutex mutex_;
     std::vector<std::shared_ptr<ServedRun>> runs_;
     bool stopping_ = false;
+
+    std::mutex dispatch_mutex_;
+    std::condition_variable dispatch_changed_;
+    /// Set to look now; the first look is at once, for the tasks a stopped
+    /// server left waiting.
+    bool kicked_ = true;
+    bool dispatch_stopping_ = false;
+    std::thread dispatcher_;
 };
 
 }  // namespace apogee::httpserver

@@ -1076,6 +1076,73 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
                 std::cerr << "apogee serve: " << line << "\n";
             };
         }
+        // The task queue (63e): a task with no free slot waits, and the
+        // dispatcher starts it when one frees -- resumed as the credential
+        // that started it would resume it, on its person's meter. A waiting
+        // task whose credential is gone, or whose start is refused, ends
+        // `failed` saying why, so it never holds the line.
+        auto told = std::make_shared<std::map<std::string, std::optional<int>>>();
+        task_options.waiting = [&holder, &devices, &people, &handler,
+                                told]() -> std::vector<httpserver::ServedTaskRequest> {
+            const auto served = std::static_pointer_cast<const ServedBuild>(holder->current());
+            const tasks::SlotLimits limits = tasks::slot_limits(served->config.tasks);
+            std::vector<httpserver::ServedTaskRequest> out;
+            const std::vector<QueuedStart> next = queue_pass(limits, *told);
+            if (next.empty()) {
+                return out;
+            }
+            const std::vector<secrets::DeviceView> rows = devices.list();
+            for (const QueuedStart& start : next) {
+                httpserver::ServedTaskRequest asked{
+                    .argv = {"task", "resume", start.id}, .cwd = {}, .device = {}};
+                asked.from_queue = true;
+                std::optional<secrets::DeviceView> caller;
+                for (const secrets::DeviceView& row : rows) {
+                    if (!start.started_via.empty() &&
+                        secrets::owns_record(start.started_via, row)) {
+                        caller = httpserver::bind_person(row, &people);
+                        break;
+                    }
+                }
+                if (caller.has_value() && caller->person != start.person) {
+                    caller.reset();
+                }
+                if (!caller.has_value() && !start.person.empty()) {
+                    (void)fail_queued_task(start.person, start.id,
+                                           "the device or app that started it is no longer "
+                                           "paired with this server");
+                    continue;
+                }
+                if (caller.has_value()) {
+                    asked.device = caller->name;
+                    if (caller->scope.has_value()) {
+                        asked.grant = httpserver::grant_of(*caller);
+                    }
+                    asked.gate = handler.meter_for(*caller, *served);
+                } else {
+                    asked.device = "this server";
+                }
+                out.push_back(std::move(asked));
+            }
+            return out;
+        };
+        task_options.on_queue_refused = [](const httpserver::ServedTaskRequest& asked,
+                                           const httpserver::ServedTaskStart& refused) {
+            const std::string person = asked.grant.has_value() ? asked.grant->person : "";
+            std::string why =
+                "its start from the queue was refused (exit " + std::to_string(refused.exit) + ")";
+            if (const std::size_t at = refused.stderr_tail.rfind("apogee task: ");
+                at != std::string::npos) {
+                std::string words = refused.stderr_tail.substr(at + 13);
+                while (!words.empty() && (words.back() == '\n' || words.back() == '\r')) {
+                    words.pop_back();
+                }
+                if (!words.empty()) {
+                    why = "its start from the queue was refused: " + words;
+                }
+            }
+            (void)fail_queued_task(person, asked.argv.back(), why);
+        };
         httpserver::ServedTasks served_tasks{std::move(task_options)};
         door_options.task = [&served_tasks](const httpserver::ServedTaskRequest& asked) {
             return served_tasks.start(asked);
@@ -1329,6 +1396,8 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         std::vector<std::string> served_before = initial->options.served;
         holder->on_reloaded([&, flags](const httpserver::ReloadReport& report) {
             note(reload_line(report));
+            // The task limits may have changed (63e): look at the queue now.
+            served_tasks.kick();
             const auto current = std::static_pointer_cast<const ServedBuild>(holder->current());
             // The summary again after a reload that applied something (57n:
             // what the operator is told is what a client can make happen).

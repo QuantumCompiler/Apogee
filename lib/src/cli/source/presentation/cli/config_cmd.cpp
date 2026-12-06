@@ -240,6 +240,12 @@ const std::vector<FixedRead>& fixed_reads() {
         // How many days the audit log keeps (62f).
         {"audit.keep_days", [](const Config& c) { return std::to_string(c.audit.keep_days); }},
         {"usage.currency", [](const Config& c) { return c.usage.currency; }},
+        {"tasks.owner_slots", [](const Config& c) { return std::to_string(c.tasks.owner_slots); }},
+        {"tasks.member_slots",
+         [](const Config& c) { return std::to_string(c.tasks.member_slots); }},
+        {"tasks.per_member", [](const Config& c) { return std::to_string(c.tasks.per_member); }},
+        {"tasks.queue_per_member",
+         [](const Config& c) { return std::to_string(c.tasks.queue_per_member); }},
         // How clients connect to serve (62c): every key and its value, one
         // per line; each `serve.<key>` is read after the table.
         {"serve", [](const Config& c) { return serve_lines(c); }},

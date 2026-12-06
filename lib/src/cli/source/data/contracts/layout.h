@@ -110,10 +110,10 @@ inline constexpr std::string_view kPeopleDir = "people";
 /// `person`'s `notes/` (63f): what a served request's notes tools work in.
 [[nodiscard]] std::filesystem::path notes_dir_of(std::string_view person);
 
-/// Where the one task lock sits for the ledgers under `tasks_root`: the
-/// install's `<home>/tasks` for a member's `<home>/people/<id>/tasks` (the
-/// lock stays install-wide until 63e's per-person queue), else `tasks_root`
-/// itself.
+/// Where the task slots sit for the ledgers under `tasks_root` (63e): the
+/// install's `<home>/tasks` for a member's `<home>/people/<id>/tasks`, else
+/// `tasks_root` itself -- the owner's first slot its `task.lock`, every other
+/// under its `slots/`, so one install's slots are counted in one place.
 [[nodiscard]] std::filesystem::path task_lock_dir(const std::filesystem::path& tasks_root);
 
 /// Creates `id`'s root and every personal row under it, plus

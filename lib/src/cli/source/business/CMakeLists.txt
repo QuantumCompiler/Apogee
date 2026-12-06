@@ -289,6 +289,8 @@ apogee_add_module(tasks
     tasks/task.cpp
     tasks/ledger.h
     tasks/ledger.cpp
+    tasks/queue.h
+    tasks/queue.cpp
     tasks/event_log.h
     tasks/event_log.cpp
     tasks/policy.h
