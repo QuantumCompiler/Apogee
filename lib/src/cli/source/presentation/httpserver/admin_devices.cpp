@@ -169,11 +169,12 @@ ScopeChangeResult change_app_scope(secrets::DeviceRegistry& registry, std::strin
     // their next event. A widened scope applies to what it starts next.
     const secrets::AppScope before = app->scope.value_or(secrets::AppScope{});
     if (!scope::still_covers(next, before)) {
-        const std::filesystem::path root = harness::tasks_dir();
+        // The app's person's folder (63b), and the tasks it carried there.
+        const std::filesystem::path root = harness::tasks_dir_of(app->person);
         if (const std::optional<std::string> running = tasks::running_task(root)) {
             std::string error;
             if (const std::optional<tasks::Task> task = tasks::load_task(root, *running, error);
-                task.has_value() && secrets::owns_record(task->policy.started_by, *app)) {
+                task.has_value() && secrets::owns_record(task->policy.started_via, *app)) {
                 (void)tasks::write_request(root, *running, tasks::Request::Halt);
             }
         }

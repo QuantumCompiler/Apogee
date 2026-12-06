@@ -79,12 +79,46 @@ ResetPlan plan_reset(const std::filesystem::path& home, const std::vector<std::s
     if (std::filesystem::is_directory(home, code)) {
         for (const auto& item : std::filesystem::directory_iterator(home, code)) {
             std::string name = item.path().filename().string();
-            if (!contains(keepable, name)) {
+            // Each member's root (63b) is planned below, by the layout's rows.
+            if (!contains(keepable, name) && name != harness::kPeopleDir) {
                 plan.unlisted.push_back(std::move(name));
             }
         }
         // Directory order is the filesystem's; the prompt's is stable.
         std::ranges::sort(plan.unlisted);
+    }
+
+    // The members' roots (63b): a personal row kept is kept under every
+    // person too, and everything else of theirs goes; with none kept, the
+    // people folder goes whole. User data either way.
+    const std::filesystem::path people = home / harness::kPeopleDir;
+    if (std::filesystem::is_directory(people, code)) {
+        std::vector<std::string> personal_kept;
+        for (const harness::LayoutEntry& entry : harness::personal_rows()) {
+            if (contains(keep, std::string{entry.relative_path})) {
+                personal_kept.emplace_back(entry.relative_path);
+            }
+        }
+        if (personal_kept.empty()) {
+            plan.rows.push_back(PlannedRow{
+                .name = std::string{harness::kPeopleDir}, .present = true, .user_data = true});
+        } else {
+            std::vector<PlannedRow> theirs;
+            for (const auto& person : std::filesystem::directory_iterator(people, code)) {
+                for (const auto& item : std::filesystem::directory_iterator(person.path(), code)) {
+                    const std::string child = item.path().filename().string();
+                    theirs.push_back(
+                        PlannedRow{.name = (std::filesystem::path{harness::kPeopleDir} /
+                                            person.path().filename() / child)
+                                               .generic_string(),
+                                   .present = true,
+                                   .user_data = true,
+                                   .kept = contains(personal_kept, child)});
+                }
+            }
+            std::ranges::sort(theirs, {}, &PlannedRow::name);
+            plan.rows.insert(plan.rows.end(), theirs.begin(), theirs.end());
+        }
     }
 
     // The secrets store, by the row it lives in -- asked of where the store

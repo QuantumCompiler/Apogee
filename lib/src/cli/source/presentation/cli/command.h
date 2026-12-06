@@ -118,6 +118,9 @@ inline constexpr const char* kAppValue = "APP";
 /// A person on this server, by name (63a): a member, or `owner` -- what
 /// `people rename|remove|access` and `--for` take.
 inline constexpr const char* kPersonValue = "PERSON";
+/// A person, or `all` (63b) -- what the owner's `chats list --person` and
+/// `task list --person` take.
+inline constexpr const char* kPersonOrAllValue = "PERSON_OR_ALL";
 /// A pending pairing still waiting for its code, by id (62h) -- what
 /// `devices pending cancel` takes.
 inline constexpr const char* kPendingPairingValue = "PENDING_PAIRING";
@@ -231,7 +234,7 @@ inline constexpr const char* kProviderValue = "PROVIDER";
 
 /// Every name kind above, for the protocol to recognise and a test to hold
 /// each to a source.
-inline constexpr std::array<std::string_view, 65> kNameValues{kCollectionValue,
+inline constexpr std::array<std::string_view, 66> kNameValues{kCollectionValue,
                                                               kCollectionListValue,
                                                               kGraphValue,
                                                               kNamedGraphValue,
@@ -295,7 +298,8 @@ inline constexpr std::array<std::string_view, 65> kNameValues{kCollectionValue,
                                                               kAppValue,
                                                               kPendingPairingValue,
                                                               kScopeItemValue,
-                                                              kPersonValue};
+                                                              kPersonValue,
+                                                              kPersonOrAllValue};
 
 /// `{a,b}`: a set of words, as a type name spells it.
 template <typename Words>

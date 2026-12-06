@@ -134,6 +134,29 @@ TaskSummary make_task_summary(const Task& task, const std::optional<LockHolder>&
                        .goal = task.goal};
 }
 
+TaskMetaView make_task_meta(const Task& task, const std::optional<LockHolder>& holder,
+                            std::string backend) {
+    return TaskMetaView{
+        .id = task.id,
+        .person = task.policy.started_by.empty() ? std::string{"owner"} : task.policy.started_by,
+        .status = task.status,
+        .interrupted = liveness(task, holder).interrupted,
+        .rounds_used = rounds_used(task),
+        .rounds_budget = task.rounds_budget,
+        .backend = std::move(backend),
+        .created_at = task.created_at,
+        .updated_at = task.updated_at};
+}
+
+nlohmann::json to_json(const TaskMetaView& view) {
+    return nlohmann::json{{"object", "task.meta"},           {"id", view.id},
+                          {"person", view.person},           {"person_name", view.person_name},
+                          {"status", view.status},           {"interrupted", view.interrupted},
+                          {"rounds_used", view.rounds_used}, {"rounds_budget", view.rounds_budget},
+                          {"backend", view.backend},         {"created_at", view.created_at},
+                          {"updated_at", view.updated_at}};
+}
+
 nlohmann::json to_json(const CheckView& view) {
     return nlohmann::json{
         {"kind", view.kind}, {"value", view.value},   {"description", view.description},

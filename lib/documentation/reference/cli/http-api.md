@@ -712,7 +712,7 @@ next event (`net_refused`, `scope changed`).
 | Sessions | A served session records the credential that minted it: another app naming it, or an anonymous caller naming an app's, gets `404 session_not_found` as for an unknown id, and `GET /v1/sessions` lists to each caller what it may see -- an app its own, an anonymous caller anonymous ones, the person's devices every one |
 | [The machine mode](#get-v1harnessmachine) | `net_connect`'s `model` and `suite` held to its backends; its child started with the hidden `--scope-file`, so its config is the app's view, its tools its classes and its recall off; it lists, attaches to and resumes the sessions it started alone; since 60c its `tools` line declares its own tools alone (each `runs: client`), and only where its scope grants `tools:client` (`net_refused` otherwise) |
 | [The command door](#the-command-door) | A command outside its families is `403 scope_refused` before anything runs; each child is handed the scope (`--scope-file`), so `models list` lists its backends and a verb naming a backend outside it is refused by the child's own resolver; it sees its own jobs alone |
-| [The served task](#the-served-task) | Held to its kinds, agent, recipe, backend and classes before it begins; recorded `started_by: app:<name>` in the ledger's policy; run on the narrowed config with recall off; reached -- attached, halted, cancelled, resumed, listed -- by that app alone; since 60c it calls the app's own tools while the app's connection lives |
+| [The served task](#the-served-task) | Held to its kinds, agent, recipe, backend and classes before it begins; recorded `started_via: app:<name>` in the ledger's policy (`started_by: app:<name>` until 63b, which made `started_by` the person: [Whose data is whose](#whose-data-is-whose)); run on the narrowed config with recall off; reached -- attached, halted, cancelled, resumed, listed -- by that app alone; since 60c it calls the app's own tools while the app's connection lives |
 
 **`scope_refused`.** Anything an app asks for outside its scope is refused,
 never silently dropped: `403`, type `scope_refused`, the message naming the
@@ -812,10 +812,10 @@ access.
 | Door | A member's credential |
 |---|---|
 | The inference plane | Held to the access as an app to its scope: `403 scope_refused` naming the person and the line that widens it -- `backend 'other' is outside bob's access -- the owner grants it on the server: apogee people access bob --allow backend:other` |
-| Sessions | A session belongs to its **person**: their devices and apps see it, no one else's -- the owner's devices included (`404 session_not_found`). A Limited member's sessions are never written |
+| Sessions | A session belongs to its **person**: their devices and apps see it, no one else's -- the owner's devices included (`404 session_not_found`). Since 63b its file is in the person's own folder ([Whose data is whose](#whose-data-is-whose)), and the owner's devices may end it (`204`), never read it. A Limited member's sessions are never written |
 | [The machine mode](#get-v1harnessmachine) | Its child is handed the composed scope; sessions are held per person (`person:<id>`); a Limited caller's sessions are private |
 | [The command door](#the-command-door) | Held to the access's command families; the never-a-member's families refused before anything runs; it sees its person's jobs alone |
-| The served task | Held to the access, as an app to its scope |
+| The served task | Held to the access, as an app to its scope; since 63b its ledger and conversation are in the person's folder, `started_by` the person's id and `started_via` the credential, and another person's devices `404` on it. A Limited member's task is refused: nothing of theirs is kept |
 
 **Fail closed.** "No person" means the owner only for a row with no `person`
 field (every row written before 63a). A row naming a person the registry does
@@ -825,6 +825,46 @@ every door, never the owner's; `check` names it.
 **The audit.** Every entry's actor carries `person` (the id, and the name at
 that moment; `owner` for the owner's terminal and the admin token), and the
 `people` verbs and each `--for` binding are entries of their own.
+
+### Whose data is whose
+
+*(63b, 2026-12-06.)* A member's chats, attachments, recall and tasks are
+**theirs**, on disk as well as at every door.
+
+- **A root of their own.** Each member's personal rows live under
+  `<APOGEE_HOME>/people/<id>/` (`0700`): `sessions`, `attachments`,
+  `memory` (their recall index), `notes`, `analyses`, `knowledge` and
+  `tasks`, plus their own `embeddings` and `files` for 63f. It is created
+  when something of theirs is first kept, never for a guest (Limited), and
+  never by a fresh install: with no members there is no `people/` and every
+  file is where it always was. The owner's rows stay where they are.
+- **A session file carries its person.** A member's transcript is written to
+  their `sessions/` at `0600` with an additive `"person"`; a file whose
+  person disagrees with the folder it is in is refused and never listed. A
+  file with no `person` is the owner's. 59f's anonymous bucket stays in the
+  owner's folder, with no person.
+- **Recall is per person.** A member's device's chat child (the machine mode)
+  recalls from, and summarises into, `people/<id>/memory/chats.db` alone; an
+  app still never recalls (59f).
+- **A task's person.** A ledger's `policy.started_by` is the person's `p_` id
+  (absent for the owner) and `started_via` the credential that carried it
+  (`app:<name>`, a device's name). *Revised 2026-12-06 (63b, carrying 63e's
+  decision):* 59f wrote the credential in `started_by`; a ledger written that
+  way is read with it moved to `started_via`. The one task lock stays the
+  install's (`tasks/task.lock`) until 63e: while another person's task runs,
+  a member's start is refused with "the server is running another task",
+  never that task's goal.
+- **The owner sees metadata, never contents.** `apogee chats list --person
+  NAME|all` and `apogee task list --person NAME|all` (owner-only: refused under
+  a member's process and through 59d's door) print `chats.person_list` and
+  `tasks.person_list`: ids, person, backend, turns or rounds, times and size,
+  never a message, a chat's title or name (drawn from the conversation), or a
+  task's goal, plan or checks. `GET /v1/admin/tasks` adds a member's tasks as
+  `task.meta` rows. The owner may end a member's live session; removing the
+  person (`people remove`) deletes their root whole.
+- **Said plainly:** these files sit on the server Mac's disk under the
+  owner's account. Apogee never shows them to the owner; whoever controls
+  that Mac can still read them with any tool.
 
 ## Errors
 
@@ -1149,7 +1189,10 @@ One session's `messages` (the same shape as a request's), with `turn_count` and
 
 ### `DELETE /v1/sessions/{id}`
 
-Ends the live session (`204`). The transcript on disk is untouched.
+Ends the live session (`204`). The transcript on disk is untouched. Since 63b
+the owner's devices may also end a member's live session (`204`) -- an
+administrative act that returns nothing of it; every other caller but the
+session's own person is `404`, as for an id that does not exist.
 
 ## The admin plane
 
@@ -2679,6 +2722,12 @@ ledger says it is planning or running with no process left to run it, `false`
 on every other row. A ledger that cannot be read is left out. The body is byte
 for byte what `apogee task list --output-format json` prints.
 
+*Since 63b,* once `people.json` holds members the body adds `members`: every
+member's tasks as metadata, `[{"object": "task.meta", id, person, person_name,
+status, interrupted, rounds_used, rounds_budget, backend, created_at,
+updated_at}]` -- never a goal, plan, check or policy. With no members the body
+is as before.
+
 **Task control is CLI-only on this plane** -- the training track's split.
 `apogee task run`, `resume`, `halt`, `cancel` and `attach` have no admin
 route: the admin bearer plane stays read-only for tasks. Each is a documented
@@ -2710,6 +2759,9 @@ it. Nor is a path into the private layout: `folder` and a `require_file` check's
 `value` are the user's own. `404` when there is no such task, `400` for an id
 that is not one, `500` when its ledger cannot be read (the message never names
 its path).
+
+*Since 63b,* a member's task answers its `task.meta` view alone (the fields
+`GET /v1/admin/tasks` lists under `members`), never its goal, plan or turns.
 
 ### `GET /v1/admin/permissions`
 

@@ -14,6 +14,7 @@
 #include "backends/mock.h"
 #include "contracts/config.h"
 #include "contracts/layout.h"
+#include "contracts/paths.h"
 #include "events/bus.h"
 #include "harness/harness.h"
 #include "httpserver/admin.h"
@@ -376,9 +377,12 @@ TEST_CASE("a Limited member's session is never written, and a kept one is",
     const auto files = [] {
         std::size_t count = 0;
         std::error_code code;
+        // Every person's sessions folder (63b: a member's are in their own).
         for (const auto& entry :
-             std::filesystem::recursive_directory_iterator(apogee::harness::sessions_dir(), code)) {
-            count += entry.is_regular_file() ? 1U : 0U;
+             std::filesystem::recursive_directory_iterator(apogee::harness::apogee_home(), code)) {
+            count += entry.is_regular_file() && entry.path().parent_path().filename() == "sessions"
+                         ? 1U
+                         : 0U;
         }
         return count;
     };

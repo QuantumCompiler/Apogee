@@ -461,12 +461,14 @@ HttpResponse AdminHandler::pipeline_events(const HttpRequest& request, std::stri
     return admin_pipeline_events(request, id);
 }
 
-HttpResponse AdminHandler::list_tasks(const HttpRequest& request) {
-    return admin_list_tasks(request);
+HttpResponse AdminHandler::list_tasks(const HttpRequest& request) const {
+    const secrets::PeopleRegistry people = people_at(options_.config_path);
+    return admin_list_tasks(request, &people);
 }
 
-HttpResponse AdminHandler::get_task(const HttpRequest& /*request*/, std::string_view id) {
-    return admin_get_task(id);
+HttpResponse AdminHandler::get_task(const HttpRequest& /*request*/, std::string_view id) const {
+    const secrets::PeopleRegistry people = people_at(options_.config_path);
+    return admin_get_task(id, &people);
 }
 
 HttpResponse AdminHandler::list_communities(const HttpRequest& request, std::string_view name) {

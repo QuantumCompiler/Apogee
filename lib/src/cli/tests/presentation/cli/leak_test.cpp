@@ -65,6 +65,7 @@
 #include "httpserver/scope_file.h"
 #include "httpserver/served.h"
 #include "logger/operational.h"
+#include "logger/session.h"
 #include "operations/capabilities.h"
 #include "operations/collections.h"
 #include "operations/read_views.h"
@@ -1719,4 +1720,130 @@ TEST_CASE("no person view, people route, check row or people.json carries a toke
     stored << in.rdbuf();
     clean("people.json", stored.str());
     CHECK(stored.str().find(bob.id) != std::string::npos);
+}
+
+/// Sessions and tasks carry their person (63b): a member's chat and task
+/// goal, planted with one distinctive string, reach none of the owner's
+/// listings, the metadata views, the admin routes, the doctor's rows, the
+/// operational log or the bus -- the owner sees that they exist, never what
+/// they say.
+TEST_CASE(
+    "a member's chat and task reach no owner listing, metadata view, admin route, check "
+    "row, log or event",
+    "[leak][people][63b]") {
+    constexpr std::string_view kMine = "MEMBERPROBE-63b-5c1e";
+    const apogee::testing::CliHome home{
+        "models:\n  default: mock\nbackends:\n  mock:\n    type: "
+        "mock\nmemory:\n  recall: false\n"};
+    std::filesystem::create_directories(home.home() / "logs");
+    std::string out;
+    std::string err;
+    REQUIRE(home.run({"people", "add", "Alice"}, &out, &err) == 0);
+    const apogee::secrets::PeopleRegistry people{apogee::secrets::people_path(home.config_path())};
+    const apogee::secrets::Person alice = *people.by_name("Alice");
+
+    const std::string chat = "20261206-110000-a11c";
+    const std::string probe{kMine};
+    {
+        const apogee::testing::EnvGuard guard{"APOGEE_HOME", home.home().string()};
+        REQUIRE(apogee::harness::seed_person(alice.id).ok());
+        apogee::logger::Session session;
+        session.chat_id = chat;
+        session.backend = "mock";
+        session.person = alice.id;
+        session.title = probe + "-title";
+        session.custom_name = probe + "-name";
+        session.turns = 1;
+        session.messages = {apogee::harness::ChatMessage::user(probe + " my diary"),
+                            apogee::harness::ChatMessage::assistant(probe + " noted")};
+        REQUIRE(apogee::logger::save(session) == apogee::logger::Saved::Written);
+        apogee::tasks::Task task;
+        task.id = "task-20261206-110000";
+        task.goal = probe + " goal";
+        task.session_id = chat;
+        task.policy.started_by = alice.id;
+        task.created_at = task.updated_at = "2026-12-06T11:00:00Z";
+        REQUIRE(apogee::tasks::save_task(apogee::harness::tasks_dir_of(alice.id), task).empty());
+    }
+    // Where it belongs -- else the sweep proves nothing.
+    REQUIRE(every_byte(home.home() / "people" / alice.id).find(probe) != std::string::npos);
+
+    apogee::events::Subscription subscription =
+        apogee::events::subscribe(apogee::events::default_bus());
+    apogee::logger::set_enabled(true);
+
+    struct Restore {
+        Restore() = default;
+
+        ~Restore() {
+            apogee::logger::set_enabled(false);
+        }
+
+        Restore(const Restore&) = delete;
+        Restore& operator=(const Restore&) = delete;
+        Restore(Restore&&) = delete;
+        Restore& operator=(Restore&&) = delete;
+    } const restore;
+
+    const auto clean = [&probe](const std::string& surface, const std::string& text) {
+        INFO(surface << ":\n" << text);
+        CHECK(text.find(probe) == std::string::npos);
+    };
+    const auto cli = [&](std::vector<std::string> argv) {
+        std::string o;
+        std::string e;
+        const int code = home.run(argv, &o, &e);
+        std::string joined;
+        for (const std::string& word : argv) {
+            joined += word + " ";
+        }
+        INFO(joined << e);
+        CHECK(code == 0);
+        clean(joined + "(stdout)", o);
+        clean(joined + "(stderr)", e);
+        return o;
+    };
+    CHECK(cli({"chats", "list", "--person", "all"}).find(chat) != std::string::npos);
+    cli({"chats", "list", "--person", "alice", "--output-format", "json"});
+    cli({"chats", "list"});
+    cli({"chats", "list", "--output-format", "json"});
+    CHECK(cli({"task", "list", "--person", "all"}).find("task-20261206-110000") !=
+          std::string::npos);
+    cli({"task", "list", "--person", "alice", "--output-format", "json"});
+    cli({"task", "list", "--output-format", "json"});
+    cli({"people", "list", "--output-format", "json"});
+    cli({"people", "list"});
+    {
+        std::string o;
+        std::string e;
+        (void)home.run({"check"}, &o, &e);  // the doctor may warn; it never quotes
+        clean("check", o + e);
+        (void)home.run({"check", "--output-format", "json"}, &o, &e);
+        clean("check --output-format json", o + e);
+    }
+    {
+        const apogee::testing::EnvGuard guard{"APOGEE_HOME", home.home().string()};
+        apogee::httpserver::HttpRequest request;
+        request.method = "GET";
+        request.path = "/v1/admin/tasks";
+        const std::string listed = apogee::httpserver::admin_list_tasks(request, &people).body;
+        CHECK(listed.find("task-20261206-110000") != std::string::npos);
+        clean("GET /v1/admin/tasks", listed);
+        clean("GET /v1/admin/tasks/{id}",
+              apogee::httpserver::admin_get_task("task-20261206-110000", &people).body);
+    }
+    clean("event bus", drain(subscription));
+    clean("operational log", logs_under(home.home() / "logs"));
+    // Nothing of hers outside her folder.
+    for (const auto& entry : std::filesystem::directory_iterator{home.home()}) {
+        if (entry.path().filename() == "people") {
+            continue;
+        }
+        std::string bytes = every_byte(entry.path());
+        if (entry.is_regular_file()) {
+            std::ifstream in{entry.path(), std::ios::binary};
+            bytes.append(std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{});
+        }
+        clean("stored " + entry.path().filename().string(), bytes);
+    }
 }

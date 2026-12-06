@@ -3,6 +3,8 @@
 #include <utility>
 
 #include "contracts/config.h"
+#include "contracts/layout.h"
+#include "contracts/paths.h"
 #include "scope/scope.h"
 
 namespace apogee::commands {
@@ -34,6 +36,7 @@ std::string adopt_scope_file(const std::filesystem::path& path) {
     held().reset();
     held_caller().reset();
     harness::set_config_view({});
+    harness::set_process_person({});
     if (path.empty()) {
         return {};
     }
@@ -43,6 +46,19 @@ std::string adopt_scope_file(const std::filesystem::path& path) {
         return error;
     }
     held_caller() = grant;
+    // Whose process this is (63b): a member's, set once, here -- never from
+    // argv or the environment. Their personal rows are theirs from now on: a
+    // kept member's root is made private before anything is written to it,
+    // and a guest's never made at all (nothing of theirs is kept).
+    if (!grant->person.empty()) {
+        harness::set_process_person(grant->person);
+        if (grant->keeps) {
+            if (const harness::SeedResult seeded = harness::seed_person(grant->person);
+                !seeded.ok()) {
+                return seeded.error;
+            }
+        }
+    }
     if (!grant->is_held()) {
         // An owner's device's caller file (62f): named, held to nothing. A
         // member's device is held to their access like an app (63a).
@@ -50,8 +66,17 @@ std::string adopt_scope_file(const std::filesystem::path& path) {
     }
     held() = std::move(grant);
     const secrets::AppScope scope = held()->scope;
-    harness::set_config_view(
-        [scope](harness::Config config) { return scope::narrow_config(config, scope); });
+    // A kept member's own device recalls from their own index (63b), which
+    // their person's root now is; an app never recalls (59f), nor a guest.
+    const bool own_recall = !held()->is_app() && !held()->person.empty() && held()->keeps;
+    harness::set_config_view([scope, own_recall](harness::Config config) {
+        const bool recall = config.memory.recall;
+        harness::Config narrowed = scope::narrow_config(config, scope);
+        if (own_recall) {
+            narrowed.memory.recall = recall;
+        }
+        return narrowed;
+    });
     return {};
 }
 

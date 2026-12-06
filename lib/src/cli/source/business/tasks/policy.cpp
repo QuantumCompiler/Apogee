@@ -137,9 +137,13 @@ nlohmann::json policy_to_json(const AutonomyPolicy& policy) {
     if (!policy.agent.empty()) {
         out["agent"] = policy.agent;
     }
-    // Additive (59f): absent for the person, so their ledgers read as before.
+    // Additive (59f, revised by 63b): absent for the owner, so their
+    // ledgers read as before.
     if (!policy.started_by.empty()) {
         out["started_by"] = policy.started_by;
+    }
+    if (!policy.started_via.empty()) {
+        out["started_via"] = policy.started_via;
     }
     return out;
 }
@@ -172,6 +176,15 @@ AutonomyPolicy policy_from_json(const nlohmann::json& json) {
     policy.grants = normalized_grants(std::move(policy.grants));
     policy.agent = json.value("agent", std::string{});
     policy.started_by = json.value("started_by", std::string{});
+    policy.started_via = json.value("started_via", std::string{});
+    // A 59f-era ledger (63b's migration, as 63e decides it): `started_by`
+    // named the credential and nothing named the person, so the credential
+    // moves to `started_via` and the person is the ledger's folder's.
+    if (policy.started_via.empty() && !policy.started_by.empty() && !json.contains("started_via") &&
+        !policy.started_by.starts_with("p_")) {
+        policy.started_via = std::move(policy.started_by);
+        policy.started_by.clear();
+    }
     return policy;
 }
 

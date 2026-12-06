@@ -1388,6 +1388,17 @@ scope narrowed while it is attached shuts it out at the next event
 The stream itself is unchanged: a scoped session's events are any session's.
 See [http-api.md → Apps and their scopes](http-api.md#apps-and-their-scopes).
 
+**A served child runs as its person** (63b, 2026-12-06). A member's
+credential's child is handed the person in its `--scope-file` (63a), and the
+child runs as that person: its saved chats, attachments, recall index and
+task ledgers are the member's own, under `<APOGEE_HOME>/people/<id>/`, and
+another person's id is unknown to it. A member's device's child recalls from
+their own index; an app's child still never recalls. A task a member's
+credential starts records `started_by` as the person's id and `started_via`
+as the credential (*revised 2026-12-06:* 59f wrote the credential in
+`started_by`; such a ledger reads with it moved to `started_via`). See
+[http-api.md → Whose data is whose](http-api.md#whose-data-is-whose).
+
 **The answer** is the replay, then `net_connected`: the session's events,
 `session` first, then live events as they come. `net_connected` says which
 session (`session`), its `command`, its `state` (`running`, `waiting` while a
@@ -1713,6 +1724,7 @@ the tasks:
 ```bash
 apogee task status task-20261004-120000 --output-format json
 apogee task list --output-format json        # {"object":"list","data":[…],"total":N}; --all for every one
+apogee task list --person NAME|all --output-format json   # owner-only (63b): {"object":"tasks.person_list","data":[{"object":"task.meta","id","person","person_name","status","interrupted","rounds_used","rounds_budget","backend","created_at","updated_at"}]} -- never a goal or plan
 ```
 
 `task status`'s document is the view above, byte for byte the body of `GET
@@ -2095,6 +2107,7 @@ apogee models list --output-format json     # {"object":"list","data":[…],"fol
 apogee models info <backend> --output-format json    # {"name":…,"fields":[{"field":"backend","value":…},…]}
 apogee models status --output-format json            # {"fields":[{"field":"chat","value":…},…],"roles":[{"role":"chat","backend":…,"from":…,"configured":…},…]}
 apogee chats list --output-format json      # {"object":"list","data":[{"id","updated","turns","name","backend","model","origin"},…]}
+apogee chats list --person NAME|all --output-format json   # owner-only (63b): {"object":"chats.person_list","data":[{"object":"chat.meta","id","person","person_name","backend","model","turns","started_at","updated_at","bytes"}]} -- never a title, name or message; `all` is the owner, then every member
 apogee chats info <id|name> --output-format json     # {"object":"chat.info","id",…,"messages","compactions",…,"cwd"}
 apogee chats recall --output-format json    # {"object":"list","data":[{"chat","name","updated","summary"},…],"index","pending"}
 apogee agents list --output-format json     # byte for byte GET /v1/admin/agents

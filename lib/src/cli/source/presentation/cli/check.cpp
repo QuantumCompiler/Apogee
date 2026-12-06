@@ -1567,6 +1567,73 @@ bool private_secret_row(CheckReport& report, const std::filesystem::path& file,
     return true;
 }
 
+/// What under a member's root is readable beyond its owner (63b): the
+/// root, `people/`, and each personal row and extra the layout declares --
+/// enumerated from the declaration, never a list of its own.
+std::vector<std::filesystem::path> loose_person_folders(const std::filesystem::path& home,
+                                                        const std::string& id) {
+    const std::filesystem::path root = home / harness::kPeopleDir / id;
+    std::vector<std::filesystem::path> folders{home / harness::kPeopleDir, root};
+    for (const harness::LayoutEntry& row : harness::personal_rows()) {
+        folders.push_back(root / row.relative_path);
+    }
+    for (const std::string_view extra : harness::person_extras()) {
+        folders.push_back(root / extra);
+    }
+    std::vector<std::filesystem::path> loose;
+    for (const std::filesystem::path& folder : folders) {
+        std::error_code code;
+        if (!std::filesystem::is_directory(folder, code)) {
+            continue;
+        }
+        const std::filesystem::perms mode =
+            std::filesystem::status(folder, code).permissions() & std::filesystem::perms::mask;
+        if ((mode & (std::filesystem::perms::group_all | std::filesystem::perms::others_all)) !=
+            std::filesystem::perms::none) {
+            loose.push_back(folder);
+        }
+    }
+    return loose;
+}
+
+/// One row per member (63b): their root and each personal row `0700`, or
+/// nothing kept yet. Names the person and the folders, never what is in them.
+void check_person_roots(CheckReport& report, const CheckInputs& inputs,
+                        const secrets::PeopleRegistry& people) {
+    for (const secrets::Person& person : people.list()) {
+        const std::string label = "Person " + person.name;
+        std::error_code code;
+        const std::filesystem::path root = inputs.home / harness::kPeopleDir / person.id;
+        if (!std::filesystem::is_directory(root, code)) {
+            add(report, Status::Ok, "Secrets", label,
+                person.keeps ? "nothing kept yet -- their root is made at their first kept record"
+                             : "nothing of theirs is kept (Limited)");
+            continue;
+        }
+        if (!harness::supports_private_modes()) {
+            add(report, Status::Skipped, "Secrets", label,
+                "mode check not applicable on this platform (no POSIX file modes)");
+            continue;
+        }
+        const std::vector<std::filesystem::path> loose =
+            loose_person_folders(inputs.home, person.id);
+        if (loose.empty()) {
+            add(report, Status::Ok, "Secrets", label,
+                "their root and personal folders are private (0700)");
+            continue;
+        }
+        std::string names;
+        for (const std::filesystem::path& folder : loose) {
+            names += (names.empty() ? "" : ", ") +
+                     folder.lexically_relative(inputs.home).generic_string();
+        }
+        add(report, Status::Fail, "Secrets", label,
+            "readable by other users, and it holds what " + person.name + " kept: " + names,
+            chmod_command("700", loose.front().string()) + "   (or: " + harness::printed_program() +
+                " check --fix)");
+    }
+}
+
 /// The people registry (63a): never seeded -- `people add` makes it -- and
 /// private when present; then, once there is one, that this account owns
 /// the home and the file (whoever does is the owner), and any device or app
@@ -1602,6 +1669,7 @@ void check_people(CheckReport& report, const CheckInputs& inputs) {
             "the home or the people registry belongs to another account -- whoever owns them "
             "is this server's owner, not the account running check");
     }
+    check_person_roots(report, inputs, secrets::PeopleRegistry{file});
     const std::filesystem::path devices = secrets::devices_path(inputs.config_path);
     std::error_code code;
     if (!std::filesystem::exists(devices, code)) {
@@ -3612,6 +3680,24 @@ std::vector<std::string> apply_fixes(const CheckInputs& inputs) {
                                              std::filesystem::perm_options::replace, code);
                 if (!code) {
                     done.push_back("set " + raw.string() + " to 0700");
+                }
+            }
+        }
+    }
+    // A member's root and personal folders (63b), made private again.
+    if (harness::supports_private_modes() && !inputs.config_path.empty()) {
+        const secrets::PeopleRegistry people{secrets::people_path(inputs.config_path)};
+        std::error_code exists;
+        if (std::filesystem::exists(people.path(), exists)) {
+            for (const secrets::Person& person : people.list()) {
+                for (const std::filesystem::path& folder :
+                     loose_person_folders(inputs.home, person.id)) {
+                    std::error_code code;
+                    std::filesystem::permissions(folder, std::filesystem::perms::owner_all,
+                                                 std::filesystem::perm_options::replace, code);
+                    if (!code) {
+                        done.push_back("set " + folder.string() + " to 0700");
+                    }
                 }
             }
         }

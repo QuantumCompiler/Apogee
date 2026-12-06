@@ -4,12 +4,12 @@
 |---|---|
 | **Type** | ✨ Feature |
 | **Project** | CLI |
-| **Status** | 🔒 Blocked |
+| **Status** | 🟢 Ready |
 | **Fix version** | v0.2.4 |
 | **Component** | Personal data, third part: every personal writer private by its own code (writer half, no gate), and session-sourced training held to the owner's chats unless a consenting member's are named (training half, gated on 63b) |
 | **Labels** | `people` `privacy` `training` |
 | **Epic** | Track 63 · people and access |
-| **Blocked by** | [63b](sessions-and-tasks-have-a-person.md) (the training half only; the writer half carries no gate and may land first) |
+| **Blocked by** | — |
 | **Blocks** | — |
 | **Reporter** | The admin-mode and people spike (2026-11-14), wall P2 |
 | **Created** | 2026-11-14 |
@@ -18,7 +18,7 @@
 
 ## Summary
 
-Personal files are not always written private: a transcript, a note and an analysis are written at the umask's mode, and only `check --fix` tightens their folders. And training reads every chat on the install behind one install-wide consent switch. This item, the third of the three parts of 63b's split (2026-12-05), has two halves. **The writer half** makes transcripts, notes, analyses, ledgers, the line history and `config.json` written `0600`, and every private folder created `0700`, by the code that writes it; it carries no gate and may land first. **The training half** makes session-sourced datasets and the cycle read the owner's chats only, unless a member's are named and that member has recorded their consent; it is gated on [63b](sessions-and-tasks-have-a-person.md), whose per-person store makes "the owner's chats" a folder.
+Personal files are not always written private: a transcript, a note and an analysis are written at the umask's mode, and only `check --fix` tightens their folders. And training reads every chat on the install behind one install-wide consent switch. This item, the third of the three parts of 63b's split (2026-12-05), has two halves. **The writer half** makes transcripts, notes, analyses, ledgers, the line history and `config.json` written `0600`, and every private folder created `0700`, by the code that writes it; it carries no gate and may land first. **The training half** makes session-sourced datasets and the cycle read the owner's chats only, unless a member's are named and that member has recorded their consent; it is gated on [63b](../../../assistant/cli/MILESTONES.md#2026-12-06--sessions-and-tasks-have-a-person-backlog-item-63b-a-members-chats-recall-and-tasks-are-theirs), whose per-person store makes "the owner's chats" a folder.
 
 ## Description
 
@@ -32,9 +32,9 @@ Personal files are not always written private: a transcript, a note and an analy
 
 The user's calls of 2026-11-14 make `serve` a server for **people**: an owner and members, each with "their own private data (chats, recall, notes, decisions, tasks)", and "the owner sees members' activity and metadata, never their chat contents" ([SPEC.md](../../../assistant/cli/SPEC.md) → Core surfaces 4, "Revised again 2026-11-14"). A dataset built from a member's chats is their text, which the owner could then read, so training is where "never contents" needs the member's own consent. And a promise that a member's files are theirs means little if they are written world-readable.
 
-The writer half is upkeep that holds with or without people: it carries 57e's "private before the first byte" to every personal writer. The training half reads [63b](sessions-and-tasks-have-a-person.md)'s per-person store: after 63b, `logger::list_sessions()` is the owner's sessions by construction.
+The writer half is upkeep that holds with or without people: it carries 57e's "private before the first byte" to every personal writer. The training half reads [63b](../../../assistant/cli/MILESTONES.md#2026-12-06--sessions-and-tasks-have-a-person-backlog-item-63b-a-members-chats-recall-and-tasks-are-theirs)'s per-person store: after 63b, `logger::list_sessions()` is the owner's sessions by construction.
 
-It closes the P2.5 findings of the admin-mode and people spike (2026-11-14) other than the task ledger's starter, which is 63b's; [63b](sessions-and-tasks-have-a-person.md) and [63f](notes-knowledge-and-collections-per-person.md) close the rest of P2.
+It closes the P2.5 findings of the admin-mode and people spike (2026-11-14) other than the task ledger's starter, which is 63b's; [63b](../../../assistant/cli/MILESTONES.md#2026-12-06--sessions-and-tasks-have-a-person-backlog-item-63b-a-members-chats-recall-and-tasks-are-theirs) and [63f](notes-knowledge-and-collections-per-person.md) close the rest of P2.
 
 ### Evidence
 
@@ -83,7 +83,7 @@ Evidence re-checked 2026-11-14 at HEAD (`4acf4a2b`), and the spike's central pro
 | The config editor and `config init` | `config.json` is written `0600` by both. |
 | `layout.cpp:37,41` | `notes` and `analyses` become `private_mode`. |
 
-**The training half (gated on [63b](sessions-and-tasks-have-a-person.md)).**
+**The training half (gated on [63b](../../../assistant/cli/MILESTONES.md#2026-12-06--sessions-and-tasks-have-a-person-backlog-item-63b-a-members-chats-recall-and-tasks-are-theirs)).**
 
 | File | Change |
 |---|---|
@@ -98,7 +98,7 @@ Evidence re-checked 2026-11-14 at HEAD (`4acf4a2b`), and the spike's central pro
   - The knowledge layer's raw archive, already written `0600` (`business/knowledge/store.cpp:44`), and 57e's "private before the first byte", which this item carries to every personal writer.
   - The one layout table's `private_mode` column, which `check --fix` already reads.
 - Siblings:
-  - [63b](sessions-and-tasks-have-a-person.md), the per-person store that makes `list_sessions()` the owner's; the training half is gated on it.
+  - [63b](../../../assistant/cli/MILESTONES.md#2026-12-06--sessions-and-tasks-have-a-person-backlog-item-63b-a-members-chats-recall-and-tasks-are-theirs), the per-person store that makes `list_sessions()` the owner's; the training half is gated on it.
   - [63f](notes-knowledge-and-collections-per-person.md), which moves notes and analyses under the person's root.
   - [63a](../../../assistant/cli/MILESTONES.md#2026-12-06--people-on-one-server-backlog-item-63a-every-credential-belongs-to-a-person), the people a `--person` names.
   - [59d](../../../assistant/cli/MILESTONES.md#2026-11-30--reads-and-commands-over-the-network-backlog-item-59d-a-paired-device-runs-the-servers-own-commands), the door a member's `datasets consent` runs through.
@@ -125,7 +125,7 @@ Probes and tests use a temporary `APOGEE_HOME` and the mock backend (Constraints
 |---|---|---|
 | Whose chats does training read? | `[default]` | Only the owner's. A member's chats join a dataset only when the owner names the member (`--person NAME`) **and** that member has turned on `datasets consent` themselves. The user's call says a member's chats are read when "named", and a dataset is their text, which the owner could then read. So the member's own consent is what keeps "never contents" true. 61a's export follows the same rule. |
 | Where do the line editor's history and the prompt-cache files live? | `[default]` | The line editor's `chat_history` stays the owner's at the root (only the owner types at the server's terminal), written `0600`. A member's per-chat prompt-cache files go under their root. |
-| The per-person store, `person_home`, and `list_sessions()` reading the caller's own | `(consumed decision)` | [63b](sessions-and-tasks-have-a-person.md) |
+| The per-person store, `person_home`, and `list_sessions()` reading the caller's own | `(consumed decision)` | [63b](../../../assistant/cli/MILESTONES.md#2026-12-06--sessions-and-tasks-have-a-person-backlog-item-63b-a-members-chats-recall-and-tasks-are-theirs) |
 | Where notes and analyses are saved for a member | `(consumed decision)` | [63f](notes-knowledge-and-collections-per-person.md) |
 
 No `[user]` call blocks this item.
@@ -134,17 +134,17 @@ No `[user]` call blocks this item.
 
 | Date | Decision | Whose call |
 |---|---|---|
-| 2026-11-14 | Specced from the admin-mode and people spike, as part of 63b's whole design. The user's calls that shape this item: the people are a household or a small team; the owner sees members' metadata, never chat contents, and whoever controls the server Mac can still read its disk, and that is said honestly; the standing law: remote use is an add-on, and the CLI alone and the Mac app over pipes stay complete with no server ([SPEC.md](../../../assistant/cli/SPEC.md) → Core surfaces 4, "Revised again 2026-11-14"; the full list of the day's calls is in [63b](sessions-and-tasks-have-a-person.md)'s Decision log). | the user |
+| 2026-11-14 | Specced from the admin-mode and people spike, as part of 63b's whole design. The user's calls that shape this item: the people are a household or a small team; the owner sees members' metadata, never chat contents, and whoever controls the server Mac can still read its disk, and that is said honestly; the standing law: remote use is an add-on, and the CLI alone and the Mac app over pipes stay complete with no server ([SPEC.md](../../../assistant/cli/SPEC.md) → Core surfaces 4, "Revised again 2026-11-14"; the full list of the day's calls is in [63b](../../../assistant/cli/MILESTONES.md#2026-12-06--sessions-and-tasks-have-a-person-backlog-item-63b-a-members-chats-recall-and-tasks-are-theirs)'s Decision log). | the user |
 | 2026-11-14 | Placement: people and access is CLI track 63, v0.2.4; 63b was gated on 63a and **split first** into three documents, this part's writer half carrying no gate. | the user |
 | 2026-11-14 | The model comes from the prior art (the agent's default, from the spike's summary). The owner is implicit, as the OS account owning `APOGEE_HOME` on the server Mac. Members each have an allowance in 59f's `AppScope` shape, with presets (Full, Family, Limited) and a guest as a member on Limited with nothing kept. The owner's data stays where it is today, so an owner-only install is untouched. | default |
 | 2026-11-18 | 63b moved here from v0.2.7, when the releases were merged; the id was unchanged. | the user |
-| 2026-12-05 | Split from 63b's whole design (`personal-data-has-an-owner.md`, retired) as the third of the three documents its "Split first" listed, with the id 63g. Its writer half carries no gate and may land first; its training half is gated on [63b](sessions-and-tasks-have-a-person.md). The index row and the header carry 63b as the one gate, with the writer half's freedom said beside it. | the user |
+| 2026-12-05 | Split from 63b's whole design (`personal-data-has-an-owner.md`, retired) as the third of the three documents its "Split first" listed, with the id 63g. Its writer half carries no gate and may land first; its training half is gated on [63b](../../../assistant/cli/MILESTONES.md#2026-12-06--sessions-and-tasks-have-a-person-backlog-item-63b-a-members-chats-recall-and-tasks-are-theirs). The index row and the header carry 63b as the one gate, with the writer half's freedom said beside it. | the user |
 | 2026-12-05 | The per-chat prompt-cache row, listed under the parent's third part, goes with the training half: it writes under 63b's `person_home(id)`, so it cannot land before 63b. | default |
 
 ## Out of scope
 
 - The people registry (63a).
-- Sessions, attachments, recall, the task ledger's person and the personal root ([63b](sessions-and-tasks-have-a-person.md)).
+- Sessions, attachments, recall, the task ledger's person and the personal root ([63b](../../../assistant/cli/MILESTONES.md#2026-12-06--sessions-and-tasks-have-a-person-backlog-item-63b-a-members-chats-recall-and-tasks-are-theirs)).
 - Notes, knowledge and collections per person ([63f](notes-knowledge-and-collections-per-person.md)).
 - Encrypting a member's data at rest. The owner's OS account can read the disk, and that is said, not solved.
 - Moving existing owner data.
@@ -152,6 +152,6 @@ No `[user]` call blocks this item.
 
 ## Links
 
-- **Blocked by:** [63b](sessions-and-tasks-have-a-person.md) (the training half only) · **Blocks:** —
+- **Blocked by:** — (63b shipped 2026-12-06, [Milestone AY](../../../assistant/cli/MILESTONES.md#2026-12-06--sessions-and-tasks-have-a-person-backlog-item-63b-a-members-chats-recall-and-tasks-are-theirs)): the per-person store the training half reads · **Blocks:** —
 - **Relates to:** [63a](../../../assistant/cli/MILESTONES.md#2026-12-06--people-on-one-server-backlog-item-63a-every-credential-belongs-to-a-person), [63f](notes-knowledge-and-collections-per-person.md), [59d](../../../assistant/cli/MILESTONES.md#2026-11-30--reads-and-commands-over-the-network-backlog-item-59d-a-paired-device-runs-the-servers-own-commands), [61a](../v0.2.6/sessions-as-training-data.md), darwin [10c](../../darwin/macos/v0.2.4/people-screens.md); [SPEC.md](../../../assistant/cli/SPEC.md) → Core surfaces 4; ADRs [0001](../../../adrs/cli/layer-enforcement.md), [0002](../../../adrs/cli/mode-parity.md), [0006](../../../adrs/cli/backwards-compatibility.md), [0008](../../../adrs/cli/module-map.md), [0010](../../../adrs/cli/the-shell-is-a-mode.md).
-- **Closes:** wall P2.5 of the admin-mode and people spike (2026-11-14), except the task ledger's starter ([63b](sessions-and-tasks-have-a-person.md)); 63b and [63f](notes-knowledge-and-collections-per-person.md) close the rest of P2.
+- **Closes:** wall P2.5 of the admin-mode and people spike (2026-11-14), except the task ledger's starter ([63b](../../../assistant/cli/MILESTONES.md#2026-12-06--sessions-and-tasks-have-a-person-backlog-item-63b-a-members-chats-recall-and-tasks-are-theirs)); 63b and [63f](notes-knowledge-and-collections-per-person.md) close the rest of P2.

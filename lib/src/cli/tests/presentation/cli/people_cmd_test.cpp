@@ -3,17 +3,27 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "cli/task_cmd.h"
+#include "contracts/layout.h"
+#include "contracts/paths.h"
+#include "contracts/types.h"
+#include "httpserver/scope_file.h"
+#include "logger/session.h"
 #include "secrets/devices.h"
 #include "secrets/people.h"
 #include "support/cli_home.h"
+#include "tasks/ledger.h"
+#include "tasks/task.h"
 
 /// `apogee people` and the `--for` bindings (63a), run in process against a
 /// throwaway home with two local mock backends and a vendor CLI: the access
@@ -221,4 +231,202 @@ TEST_CASE("chat and complete answer byte for byte alike with people.json absent,
     std::ostringstream bytes;
     bytes << in.rdbuf();
     CHECK(bytes.str() == "{not json");
+}
+
+// --- 63b: the owner's metadata reads ---------------------------------------------
+
+namespace {
+
+/// Alice, with one saved chat and one task ledger in her own folder, each
+/// holding a distinctive string; the owner with one chat of their own.
+struct Household {
+    apogee::testing::CliHome home{std::string{kConfig}};
+    apogee::secrets::Person alice;
+    std::string chat = "20261206-100000-a11c";
+    std::string task = "task-20261206-100000";
+
+    Household() {
+        REQUIRE(run(home, {"people", "add", "Alice"}).code == 0);
+        alice = *apogee::secrets::PeopleRegistry{apogee::secrets::people_path(home.config_path())}
+                     .by_name("Alice");
+        REQUIRE(apogee::harness::seed_person(alice.id).ok());
+        apogee::logger::Session session;
+        session.chat_id = chat;
+        session.backend = "mock";
+        session.person = alice.id;
+        session.title = "ALICE-TITLE-63B";
+        session.custom_name = "ALICE-NAME-63B";
+        session.turns = 1;
+        session.messages = {apogee::harness::ChatMessage::user("ALICE-PRIVATE-63B"),
+                            apogee::harness::ChatMessage::assistant("ok")};
+        REQUIRE(apogee::logger::save(session) == apogee::logger::Saved::Written);
+        apogee::tasks::Task ledger;
+        ledger.id = task;
+        ledger.goal = "ALICE-GOAL-63B";
+        ledger.session_id = chat;
+        ledger.policy.started_by = alice.id;
+        ledger.created_at = ledger.updated_at = "2026-12-06T10:00:00Z";
+        REQUIRE(apogee::tasks::save_task(apogee::harness::tasks_dir_of(alice.id), ledger).empty());
+        apogee::logger::Session mine;
+        mine.chat_id = "20261206-090000-0000";
+        mine.backend = "mock";
+        mine.turns = 1;
+        mine.messages = {apogee::harness::ChatMessage::user("owner's own")};
+        REQUIRE(apogee::logger::save(mine) == apogee::logger::Saved::Written);
+    }
+};
+
+}  // namespace
+
+TEST_CASE("chats list --person shows a member's chats as metadata, never a title or a message",
+          "[cli][people][63b]") {
+    const Household house;
+    // The owner's own listing never holds hers.
+    const Run own = run(house.home, {"chats", "list", "--output-format", "json"});
+    REQUIRE(own.code == 0);
+    CHECK_FALSE(has(own.out, house.chat));
+
+    const Run listed =
+        run(house.home, {"chats", "list", "--person", "alice", "--output-format", "json"});
+    REQUIRE(listed.code == 0);
+    const nlohmann::json body = nlohmann::json::parse(listed.out);
+    CHECK(body["object"] == "chats.person_list");
+    REQUIRE(body["data"].size() == 1);
+    const nlohmann::json& row = body["data"][0];
+    CHECK(row["object"] == "chat.meta");
+    CHECK(row["id"] == house.chat);
+    CHECK(row["person"] == house.alice.id);
+    CHECK(row["backend"] == "mock");
+    CHECK(row["turns"] == 1);
+    CHECK(row["bytes"].get<std::uint64_t>() > 0);
+    for (const std::string& text : {listed.out, listed.err}) {
+        CHECK_FALSE(has(text, "ALICE-PRIVATE-63B"));
+        CHECK_FALSE(has(text, "ALICE-TITLE-63B"));
+        CHECK_FALSE(has(text, "ALICE-NAME-63B"));
+    }
+    // The text form says the same facts, and `all` the owner's too.
+    const Run text = run(house.home, {"chats", "list", "--person", "all"});
+    REQUIRE(text.code == 0);
+    CHECK(has(text.out, house.chat));
+    CHECK(has(text.out, "20261206-090000-0000"));
+    CHECK_FALSE(has(text.out, "ALICE-PRIVATE-63B"));
+    CHECK_FALSE(has(text.out, "ALICE-TITLE-63B"));
+    // Nobody by that name.
+    const Run nobody = run(house.home, {"chats", "list", "--person", "zed"});
+    CHECK(nobody.code != 0);
+    CHECK(has(nobody.err, "no person named 'zed'"));
+}
+
+TEST_CASE("task list --person shows a member's tasks as metadata, never the goal",
+          "[cli][people][63b]") {
+    const Household house;
+    const Run own = run(house.home, {"task", "list", "--output-format", "json"});
+    REQUIRE(own.code == 0);
+    CHECK_FALSE(has(own.out, house.task));
+
+    const Run listed =
+        run(house.home, {"task", "list", "--person", "Alice", "--output-format", "json"});
+    REQUIRE(listed.code == 0);
+    const nlohmann::json body = nlohmann::json::parse(listed.out);
+    CHECK(body["object"] == "tasks.person_list");
+    REQUIRE(body["data"].size() == 1);
+    CHECK(body["data"][0]["object"] == "task.meta");
+    CHECK(body["data"][0]["id"] == house.task);
+    CHECK(body["data"][0]["backend"] == "mock");
+    CHECK_FALSE(has(listed.out, "ALICE-GOAL-63B"));
+    const Run text = run(house.home, {"task", "list", "--person", "alice"});
+    REQUIRE(text.code == 0);
+    CHECK(has(text.out, house.task));
+    CHECK_FALSE(has(text.out, "ALICE-GOAL-63B"));
+}
+
+TEST_CASE("chats and task list refuse --person to a member's own process", "[cli][people][63b]") {
+    const Household house;
+    std::string error;
+    const std::unique_ptr<apogee::httpserver::ScopeFile> file =
+        apogee::httpserver::ScopeFile::write(
+            apogee::httpserver::ScopeGrant{.device = "Alice's phone",
+                                           .scope = house.alice.access,
+                                           .kind = "device",
+                                           .person = house.alice.id,
+                                           .held = true},
+            house.home.home(), error);
+    REQUIRE(file != nullptr);
+    const std::string grant = file->path().string();
+    for (const std::vector<std::string>& line :
+         {std::vector<std::string>{"--scope-file", grant, "chats", "list", "--person", "all"},
+          std::vector<std::string>{"--scope-file", grant, "task", "list", "--person", "all"}}) {
+        const Run refused = run(house.home, line);
+        CHECK(refused.code != 0);
+        CHECK(has(refused.err, "--person is the owner's"));
+    }
+    // Her own listing is hers alone.
+    const Run hers =
+        run(house.home, {"--scope-file", grant, "chats", "list", "--output-format", "json"});
+    REQUIRE(hers.code == 0);
+    CHECK(has(hers.out, house.chat));
+    CHECK_FALSE(has(hers.out, "20261206-090000-0000"));
+    const Run tasks =
+        run(house.home, {"--scope-file", grant, "task", "list", "--output-format", "json"});
+    REQUIRE(tasks.code == 0);
+    CHECK(has(tasks.out, house.task));
+}
+
+TEST_CASE("people remove deletes the member's root with their credentials", "[cli][people][63b]") {
+    const Household house;
+    const std::filesystem::path root = apogee::harness::person_home(house.alice.id);
+    REQUIRE(std::filesystem::exists(root));
+    const Run removed = run(house.home, {"people", "remove", "Alice", "--yes"});
+    REQUIRE(removed.code == 0);
+    CHECK(has(removed.err + removed.out, "everything kept of theirs"));
+    CHECK_FALSE(std::filesystem::exists(root));
+}
+
+TEST_CASE("another member cannot attach to, halt, cancel, resume or read a member's task",
+          "[cli][people][63b]") {
+    Household house;
+    REQUIRE(run(house.home, {"people", "add", "Bob"}).code == 0);
+    const apogee::secrets::Person bob =
+        *apogee::secrets::PeopleRegistry{apogee::secrets::people_path(house.home.config_path())}
+             .by_name("Bob");
+    std::string error;
+    const std::unique_ptr<apogee::httpserver::ScopeFile> file =
+        apogee::httpserver::ScopeFile::write(apogee::httpserver::ScopeGrant{.device = "Bob's phone",
+                                                                            .scope = bob.access,
+                                                                            .kind = "device",
+                                                                            .person = bob.id,
+                                                                            .held = true},
+                                             house.home.home(), error);
+    REQUIRE(file != nullptr);
+    const std::string grant = file->path().string();
+    for (const char* verb : {"halt", "cancel", "status"}) {
+        INFO(verb);
+        const Run refused = run(house.home, {"--scope-file", grant, "task", verb, house.task});
+        CHECK(refused.code != 0);
+        CHECK_FALSE(has(refused.out + refused.err, "ALICE-GOAL-63B"));
+    }
+    const Run listed =
+        run(house.home, {"--scope-file", grant, "task", "list", "--output-format", "json"});
+    REQUIRE(listed.code == 0);
+    CHECK_FALSE(has(listed.out, house.task));
+    // Attaching over the network looks in the caller's person's folder alone.
+    const auto attach = [&](const std::string& person) {
+        return apogee::commands::attach_task_stream(
+            house.task, 0, [](std::string_view) { return true; }, [] { return true; },
+            apogee::harness::tasks_dir_of(person));
+    };
+    CHECK_FALSE(attach(bob.id).empty());
+    CHECK(attach(house.alice.id).empty());
+    // A served resume for bob looks in his folder: not there.
+    apogee::commands::TaskRunRequest request;
+    request.resuming = true;
+    request.resume = house.task;
+    request.grant = apogee::httpserver::ScopeGrant{
+        .device = "Bob's phone", .kind = "device", .person = bob.id, .held = true};
+    std::ostringstream events;
+    std::ostringstream said;
+    request.diagnostics = &said;
+    CHECK(apogee::commands::run_task_events(apogee::commands::RootContext{}, {}, request, events) !=
+          0);
+    CHECK_FALSE(has(said.str(), "ALICE-GOAL-63B"));
 }

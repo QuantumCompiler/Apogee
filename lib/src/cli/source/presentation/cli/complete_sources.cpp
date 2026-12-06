@@ -895,9 +895,12 @@ NameList list_names(std::string_view kind, const CompletionContext& context) {
             }
         }
         list.none = "no pairing is waiting -- 'apogee devices pair' begins one";
-    } else if (kind == kPersonValue) {
+    } else if (kind == kPersonValue || kind == kPersonOrAllValue) {
         // The people (63a): `owner`, then each member, as `people list`
-        // names them.
+        // names them -- and, for the owner's metadata reads, `all` (63b).
+        if (kind == kPersonOrAllValue) {
+            list.names.emplace_back("all");
+        }
         list.names.emplace_back(secrets::kOwnerWord);
         if (!context.config_path.empty()) {
             const secrets::PeopleRegistry people{secrets::people_path(context.config_path)};

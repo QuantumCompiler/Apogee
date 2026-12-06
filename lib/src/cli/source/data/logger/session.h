@@ -230,6 +230,15 @@ struct Session {
     /// anywhere, as `started_at` answers when. Empty for a chat begun anywhere
     /// else, which writes nothing, so it saves exactly as before.
     std::string origin;
+    /// Whose chat it is (63b): a member's person id, for a chat a member's
+    /// device or app began on the server. Stamped at the first save from the
+    /// process's person (or, for a served session, the caller's), written
+    /// only when set and never rewritten by a resume, as `origin` is. Empty
+    /// -- every chat before 63b, and every chat at all on an install with no
+    /// members -- is the owner's, so it saves exactly as before. The file
+    /// lives in its person's folder, and one whose person disagrees with the
+    /// folder it is found in is refused on load and never listed.
+    std::string person;
     /// The folder an ACP host began this chat in (56c), as its `session/new`
     /// named it -- what its `session/list` filters by. Empty, as `origin` is,
     /// for a chat no host began, writing nothing.
@@ -366,6 +375,12 @@ bool learn_deleted(Session& session);
 /// and delete keyed on it stays on that chat's own files.
 [[nodiscard]] LoadedSession load(const std::string& name, const KnownDependencies& known);
 
+/// `load` from `person`'s folder (63b; empty: the owner's), from any process
+/// -- the server's own, which resumes a member's served task. A file whose
+/// person is not `person` is refused as `load` refuses it.
+[[nodiscard]] LoadedSession load_of(const std::string& name, const KnownDependencies& known,
+                                    std::string_view person);
+
 /// What renaming a backend did to the saved chats (46a).
 struct SessionSweep {
     /// How many chats now name the new backend.
@@ -390,6 +405,14 @@ struct SessionSweep {
 /// listed -- and offered, resumed by `--continue`, shown by the apps -- is
 /// what `load` opens.
 [[nodiscard]] std::vector<Session> list_sessions();
+
+/// `person`'s saved sessions (63b; empty: the owner's), from any process --
+/// the owner's metadata reads (`chats list --person`), which render no
+/// contents of what this returns.
+[[nodiscard]] std::vector<Session> list_sessions_of(std::string_view person);
+
+/// The file `session` is saved in: its person's folder.
+[[nodiscard]] std::filesystem::path session_file(const Session& session);
 
 /// The most recently updated session, or nullopt when there are none.
 /// What `--continue` resolves to.

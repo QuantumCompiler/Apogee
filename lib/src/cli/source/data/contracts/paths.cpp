@@ -6,6 +6,7 @@
 #include <system_error>
 #include <utility>
 
+#include "contracts/layout.h"
 #include "contracts/suggested_command.h"
 #include "platform/platform.h"
 
@@ -26,6 +27,17 @@ struct FlagSlot {
 
 FlagSlot& slot() {
     static FlagSlot instance;
+    return instance;
+}
+
+/// This process's person (63b), under its own lock.
+struct PersonSlot {
+    std::mutex mutex;
+    std::string person;
+};
+
+PersonSlot& person_slot() {
+    static PersonSlot instance;
     return instance;
 }
 
@@ -254,6 +266,31 @@ std::filesystem::path install_home() {
 
 std::filesystem::path config_dir() {
     return apogee_home() / "config";
+}
+
+std::string process_person() {
+    PersonSlot& held = person_slot();
+    const std::scoped_lock lock{held.mutex};
+    return held.person;
+}
+
+void set_process_person(std::string person) {
+    PersonSlot& held = person_slot();
+    const std::scoped_lock lock{held.mutex};
+    held.person = std::move(person);
+}
+
+std::filesystem::path personal_home() {
+    const std::string person = process_person();
+    return person.empty() ? apogee_home() : person_home(person);
+}
+
+ProcessPersonScope::ProcessPersonScope(std::string person) : previous_{process_person()} {
+    set_process_person(std::move(person));
+}
+
+ProcessPersonScope::~ProcessPersonScope() {
+    set_process_person(std::move(previous_));
 }
 
 std::filesystem::path config_file_in(const std::filesystem::path& config_directory) {

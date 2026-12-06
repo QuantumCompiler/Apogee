@@ -30,6 +30,7 @@
 #include "cli/event_log_tee.h"
 #include "cli/helpers.h"
 #include "cli/interrupt.h"
+#include "cli/people_cmd.h"
 #include "cli/permissions.h"
 #include "cli/suite_residency.h"
 #include "contracts/assets.h"
@@ -501,9 +502,13 @@ void print_status(std::ostream& out, const tasks::Task& task, const tasks::TaskV
 /// Whether `task` is one `grant` may reach (59f): every task for the person
 /// (none), else those its app started -- by its id, or (62h) by its name or a
 /// former one, as a task recorded before ids or before a rename was.
+///
+/// Since 63b a person's tasks are the ledgers in their own folder, so a
+/// member's device reaches every one of theirs by construction; an app is
+/// still held to those it carried (`started_via`).
 [[nodiscard]] bool reachable(const tasks::Task& task, const httpserver::ScopeGrant* grant) {
-    return grant == nullptr ||
-           secrets::owns_record(task.policy.started_by, httpserver::grant_row(*grant));
+    return grant == nullptr || !grant->is_app() ||
+           secrets::owns_record(task.policy.started_via, httpserver::grant_row(*grant));
 }
 
 /// The task `id` names -- or, unnamed, the running one or the newest -- among
@@ -718,7 +723,25 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
     // asked anything: the run reads no input, so there is no one to answer.
     const bool machine_mode = flags.output_format == OutputFormat::StreamJson;
     const bool decorate = !machine_mode && platform::is_terminal(platform::StandardStream::Out);
-    const fs::path root = harness::tasks_dir();
+    // Whose task it is (63b): a served task's caller's person -- it runs in
+    // the server's own process -- else this process's. Its ledger and its
+    // conversation live in that person's folder.
+    const std::string task_person =
+        what.grant.has_value() ? what.grant->person : harness::process_person();
+    const fs::path root =
+        what.grant.has_value() ? harness::tasks_dir_of(task_person) : harness::tasks_dir();
+    if (what.grant.has_value() && !task_person.empty()) {
+        // A member's served task: nothing of a guest's is kept (63a), and a
+        // member's folder is made private before its first ledger.
+        if (!what.grant->keeps) {
+            fail_user(
+                "nothing is kept for this person on this server, so a task cannot run "
+                "for them");
+        }
+        if (const harness::SeedResult seeded = harness::seed_person(task_person); !seeded.ok()) {
+            fail_user(seeded.error);
+        }
+    }
 
     harness::Config config;
     fs::path config_path;
@@ -771,10 +794,12 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
             }
         }
         policy = policy_from_flags(flags);
-        // Who started it (59f): an app's own, which it alone reaches.
-        policy.started_by = what.grant.has_value()
-                                ? secrets::record_owner(httpserver::grant_row(*what.grant))
-                                : task_starter();
+        // Whose it is (63b: the person) and the credential that carried the
+        // start (59f's: an app's own, which it alone reaches).
+        policy.started_by = task_person;
+        policy.started_via = what.grant.has_value()
+                                 ? secrets::record_owner(httpserver::grant_row(*what.grant))
+                                 : task_starter();
         task_id = tasks::new_task_id(root, minted);
     }
     // The agent whose policy the task runs under, read as the config has it
@@ -812,7 +837,8 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
             fail_user(refused);
         }
         try {
-            logger::LoadedSession loaded_session = logger::load(task.session_id, known);
+            logger::LoadedSession loaded_session =
+                logger::load_of(task.session_id, known, task_person);
             session = std::move(loaded_session.session);
             for (const logger::ResumeWarning& warning : loaded_session.warnings) {
                 diag() << "[resume] " << warning.message << "\n";
@@ -850,6 +876,7 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
         session.chat_id = logger::new_chat_id();
         task.session_id = session.chat_id;
         session.task = task.id;
+        session.person = task_person;
         session.title = sanitize_title("task: " + task.goal);
     }
 
@@ -1715,7 +1742,33 @@ void TaskCommand::bind(CLI::App& root, const RootContext& context) {
     list->add_flag("--all", list_flags->all,
                    "Every task, not only the newest " + std::to_string(tasks::kListLimit));
     add_read_format(list, list_flags);
-    list->callback([list_flags]() {
+    auto person = std::make_shared<std::string>();
+    list->add_option("--person", *person,
+                     "The owner's view of a person's tasks, or all: metadata alone -- id, "
+                     "status, rounds, backend and times, never a goal or a plan")
+        ->type_name(kPersonOrAllValue);
+    list->callback([&context, list_flags, person]() {
+        if (!person->empty()) {
+            // The owner's metadata read (63b): never contents.
+            const nlohmann::json document =
+                operations::tasks_person_list(people_for_metadata(context, *person));
+            if (list_flags->read_format == ReadFormat::Json) {
+                write_document(std::cout, document);
+                return;
+            }
+            if (document["data"].empty()) {
+                std::cout << "no tasks\n";
+                return;
+            }
+            for (const nlohmann::json& row : document["data"]) {
+                std::cout << row["id"].get<std::string>() << "  "
+                          << row["person_name"].get<std::string>() << "  "
+                          << row["status"].get<std::string>() << "  "
+                          << row["rounds_used"].get<int>() << "/" << row["rounds_budget"].get<int>()
+                          << " rounds  updated " << row["updated_at"].get<std::string>() << "\n";
+            }
+            return;
+        }
         const fs::path tasks_root = harness::tasks_dir();
         std::vector<std::string> problems;
         std::vector<tasks::Task> all = tasks::list_tasks(tasks_root, &problems);
@@ -1868,8 +1921,10 @@ int run_task_events(const RootContext& context, const MachineBudgetSource& machi
     try {
         if (request.resuming || !request.resume.empty()) {
             // An app resumes the tasks it started alone (59f).
-            what.existing = find_task(harness::tasks_dir(), request.resume, false,
-                                      request.grant.has_value() ? &*request.grant : app_grant());
+            what.existing = find_task(
+                request.grant.has_value() ? harness::tasks_dir_of(request.grant->person)
+                                          : harness::tasks_dir(),
+                request.resume, false, request.grant.has_value() ? &*request.grant : app_grant());
             if (what.folder.empty() && request.server != nullptr) {
                 // A served resume works where the task was started.
                 what.folder = what.existing->working_directory;
@@ -1975,8 +2030,8 @@ std::string parse_task_request(const std::vector<std::string>& argv, TaskRunRequ
 
 std::string attach_task_stream(const std::string& id, std::int64_t after,
                                const std::function<bool(std::string_view)>& emit,
-                               const std::function<bool()>& stop) {
-    const fs::path root = harness::tasks_dir();
+                               const std::function<bool()>& stop, const fs::path& ledgers) {
+    const fs::path root = ledgers.empty() ? harness::tasks_dir() : ledgers;
     tasks::Task task;
     try {
         task = find_task(root, id, /*prefer_running=*/true);
@@ -2036,9 +2091,11 @@ std::string request_task_stop(const std::string& id, tasks::Request request) {
     // A new run still starting (57u): the lock names its task before its
     // ledger is written. The request is left for it, and the run reads it
     // before any model call.
+    // Only where the lock is this folder's own (63b): a member's folder
+    // shares the install's lock, which may name another person's run.
     if (const std::optional<std::string> running = tasks::running_task(root);
-        running.has_value() && (id.empty() || id == *running) &&
-        !tasks::ledger_written(root, *running)) {
+        harness::task_lock_dir(root) == root && running.has_value() &&
+        (id.empty() || id == *running) && !tasks::ledger_written(root, *running)) {
         if (const std::string failure = tasks::write_request(root, *running, request);
             !failure.empty()) {
             throw std::runtime_error("could not ask task " + *running + " to " + verb + ": " +

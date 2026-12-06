@@ -54,9 +54,16 @@ struct AutonomyPolicy {
     std::vector<std::string> grants;
     /// The agent whose policy the task runs under (`--agent`), or empty.
     std::string agent;
-    /// Who started it (59f): `app:<name>` for a paired app's, which that app
-    /// alone reaches; empty -- and a ledger written before it -- the person.
+    /// Whose task it is (63b, as 63e decides it): a member's person id, or
+    /// empty -- the owner's, and every ledger written before -- since the
+    /// ledger's folder is its person's.
     std::string started_by{};
+    /// The credential that carried the start (59f's key, renamed by the same
+    /// revision): `app:<id>` or `device:<id>`, which an app alone of a
+    /// person's credentials is held to; empty for a terminal or a pipe. A
+    /// 59f-era ledger -- `started_by` naming a credential, no `started_via`
+    /// -- is read with that credential here and its person the folder's.
+    std::string started_via{};
 
     [[nodiscard]] bool grants_tool(std::string_view tool) const noexcept;
 };

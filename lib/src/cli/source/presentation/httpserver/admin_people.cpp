@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "contracts/layout.h"
+#include "logger/operational.h"
 #include "operations/read_views.h"
 #include "tasks/ledger.h"
 #include "tasks/recipe.h"
@@ -22,24 +23,17 @@ constexpr std::string_view kConflictType = "conflict";
 /// task one of the person's devices or apps started halts at its next round
 /// boundary, resumable within the new access. Their live sessions are shut
 /// out at their next event by the gate, which composes the access fresh.
-void halt_narrowed(const secrets::PeopleRegistry& people, const secrets::Person& person) {
-    const std::filesystem::path root = harness::tasks_dir();
+void halt_narrowed(const secrets::Person& person) {
+    // A person's tasks are the ledgers in their own folder (63b): the
+    // running task is theirs when its ledger is there.
+    const std::filesystem::path root = harness::tasks_dir_of(person.id);
     const std::optional<std::string> running = tasks::running_task(root);
     if (!running.has_value()) {
         return;
     }
     std::string error;
-    const std::optional<tasks::Task> task = tasks::load_task(root, *running, error);
-    if (!task.has_value()) {
-        return;
-    }
-    // The device registry lives beside the people registry, always.
-    const secrets::DeviceRegistry devices{people.path().parent_path() / secrets::kDevicesFileName};
-    for (const secrets::DeviceView& row : devices.list()) {
-        if (row.person == person.id && secrets::owns_record(task->policy.started_by, row)) {
-            (void)tasks::write_request(root, *running, tasks::Request::Halt);
-            return;
-        }
+    if (tasks::load_task(root, *running, error).has_value()) {
+        (void)tasks::write_request(root, *running, tasks::Request::Halt);
     }
 }
 
@@ -284,7 +278,7 @@ PeopleAct change_access(secrets::PeopleRegistry& people, const PeopleContext& co
     }
     if (result.outcome == secrets::PeopleOutcome::Done &&
         !scope::still_covers(result.person.access, found->access)) {
-        halt_narrowed(people, result.person);
+        halt_narrowed(result.person);
     }
     PeopleAct act;
     act.person = result.person;
@@ -332,6 +326,12 @@ PeopleAct remove_person(secrets::PeopleRegistry& people, secrets::DeviceRegistry
     if (result.outcome == secrets::PeopleOutcome::NotFound) {
         return refused(404, "no person named '" + secrets::clean_person_name(name) + "'",
                        kNotFoundType);
+    }
+    // Their data goes whole with them (63b): every personal row of their
+    // root, enumerated from the layout, then the root.
+    if (const std::string left = harness::remove_person_home(result.person.id); !left.empty()) {
+        logger::log(logger::Level::Warn, "people",
+                    "removed " + result.person.name + " but not all of their folder: " + left);
     }
     PeopleAct act;
     act.person = result.person;

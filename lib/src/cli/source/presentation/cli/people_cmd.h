@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "cli/command.h"
+#include "operations/person_meta.h"
 #include "secrets/devices.h"
 #include "secrets/people.h"
 
@@ -36,6 +37,14 @@ namespace apogee::commands {
 /// (`, edited`), whether anything is kept, their devices and apps -- and a
 /// line where a preset's expansion today holds more than the row.
 [[nodiscard]] std::string render_people(const nlohmann::json& document);
+
+/// The people the owner's `--person WORD` names (63b) -- `all`, `owner` or a
+/// member's name -- for `chats list --person` and `task list --person`.
+/// Throws CLI's user error, said on stderr, for a run that is not the
+/// owner's (a member's process, or one held to an app's grant: "--person is
+/// the owner's"), and for a name nobody has.
+[[nodiscard]] std::vector<operations::PersonRef> people_for_metadata(const RootContext& context,
+                                                                     std::string_view word);
 
 class PeopleCommand final : public Command {
 public:

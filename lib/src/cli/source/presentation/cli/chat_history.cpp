@@ -15,6 +15,7 @@
 #include "cli/chat_recall.h"
 #include "cli/datasets.h"
 #include "cli/helpers.h"
+#include "cli/people_cmd.h"
 #include "cli/task_cmd.h"
 #include "contracts/config.h"
 #include "contracts/errors.h"
@@ -390,7 +391,33 @@ void ChatsCommand::bind(CLI::App& root, const RootContext& context) {
     CLI::App* list = cmd->add_subcommand("list", "List saved conversations, newest first");
     auto format = std::make_shared<ReadFormat>(ReadFormat::Text);
     add_read_format(list, format);
-    list->callback([format]() {
+    auto person = std::make_shared<std::string>();
+    list->add_option("--person", *person,
+                     "The owner's view of a person's chats, or all: metadata alone -- id, "
+                     "backend, turns, times and size, never a title or a message")
+        ->type_name(kPersonOrAllValue);
+    list->callback([&context, format, person]() {
+        if (!person->empty()) {
+            // The owner's metadata read (63b): never contents.
+            const nlohmann::json document =
+                operations::chats_person_list(people_for_metadata(context, *person));
+            if (*format == ReadFormat::Json) {
+                write_document(std::cout, document);
+                return;
+            }
+            if (document["data"].empty()) {
+                std::cout << "no saved conversations\n";
+                return;
+            }
+            for (const nlohmann::json& row : document["data"]) {
+                std::cout << row["id"].get<std::string>() << "  "
+                          << row["person_name"].get<std::string>() << "  "
+                          << row["backend"].get<std::string>() << "  " << row["turns"].get<int>()
+                          << " turn(s)  updated " << row["updated_at"].get<std::string>() << "  "
+                          << row["bytes"].get<std::uintmax_t>() << " bytes\n";
+            }
+            return;
+        }
         const std::vector<logger::Session> sessions = logger::list_sessions();
         if (*format == ReadFormat::Json) {
             // The row's facts, one object each, newest first (28h).

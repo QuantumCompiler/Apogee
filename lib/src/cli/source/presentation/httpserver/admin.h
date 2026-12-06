@@ -192,8 +192,8 @@ public:
     /// The tasks slice (27j) -- reads only; `task run|resume|halt|cancel` are
     /// parity carve-outs with no route. Off the ledgers alone: nothing of the
     /// handler's is read.
-    [[nodiscard]] static HttpResponse list_tasks(const HttpRequest& request);
-    [[nodiscard]] static HttpResponse get_task(const HttpRequest& request, std::string_view id);
+    [[nodiscard]] HttpResponse list_tasks(const HttpRequest& request) const;
+    [[nodiscard]] HttpResponse get_task(const HttpRequest& request, std::string_view id) const;
 
     [[nodiscard]] HttpResponse list_permissions(const HttpRequest& request);
     [[nodiscard]] HttpResponse put_permission(const HttpRequest& request, std::string_view tool);

@@ -7,6 +7,7 @@
 #include <sstream>
 #include <stdexcept>
 
+#include "cli/app_view.h"
 #include "cli/apps_cmd.h"
 #include "cli/helpers.h"
 #include "cli/notes.h"
@@ -140,6 +141,25 @@ std::string render_people(const nlohmann::json& document) {
         }
     }
     return out.str() + drift;
+}
+
+std::vector<operations::PersonRef> people_for_metadata(const RootContext& context,
+                                                       std::string_view word) {
+    // The owner's view of whose data is whose: never a member's, nor an
+    // app's -- through the door it is an administering flag besides (62g).
+    if (!harness::process_person().empty() ||
+        (scope_caller() != nullptr && scope_caller()->is_held())) {
+        fail(
+            "--person is the owner's: it reads other people's chats and tasks as metadata, at "
+            "the server's own prompt");
+    }
+    std::string error;
+    const secrets::PeopleRegistry people{secrets::people_path(config_path_for(context))};
+    std::vector<operations::PersonRef> named = operations::people_named(people, word, error);
+    if (!error.empty()) {
+        fail(error + " -- '" + list_line() + "' shows them");
+    }
+    return named;
 }
 
 std::string_view PeopleCommand::name() const noexcept {
@@ -295,12 +315,14 @@ void PeopleCommand::bind(CLI::App& root, const RootContext& context) {
     auto remove_flags = std::make_shared<RemoveFlags>();
     auto remove_format = std::make_shared<ReadFormat>(ReadFormat::Text);
     CLI::App* remove = cmd->add_subcommand(
-        "remove", "Remove a member: their devices and apps are revoked with them");
+        "remove",
+        "Remove a member: their devices and apps are revoked, and everything kept of theirs "
+        "deleted, with them");
     remove->add_option("name", remove_flags->name, "The member's name, as list shows it")
         ->type_name(kPersonValue)
         ->required();
     remove->add_flag("-y,--yes", remove_flags->yes,
-                     "Do not ask: their devices and apps ARE revoked");
+                     "Do not ask: their devices and apps ARE revoked, and their data deleted");
     add_read_format(remove, remove_format);
     remove->callback([&context, remove_flags, remove_format]() {
         const std::filesystem::path config_path = config_path_for(context);
@@ -320,7 +342,8 @@ void PeopleCommand::bind(CLI::App& root, const RootContext& context) {
             std::cerr << "removing " << found->name << " revokes "
                       << (rows.empty() ? std::string{"nothing: they have no device or app"}
                                        : joined(nlohmann::json(rows)))
-                      << "\n";
+                      << ", and deletes everything kept of theirs on this server -- their chats, "
+                         "recall and tasks\n";
         }
         switch (confirm_removal("people remove", remove_flags->yes, !stdin_is_piped(), std::cin,
                                 std::cerr, std::cerr)) {

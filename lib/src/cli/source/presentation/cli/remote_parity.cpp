@@ -314,6 +314,15 @@ constexpr std::array kFlags{
     AdministerFlag{"config scan", "--register",
                    "registers the store's models into the server's config -- administering "
                    "(62g)"},
+    // The owner's view of whose data is whose (63b): metadata of other
+    // people's chats and tasks -- never a member's, whose device is never
+    // marked.
+    AdministerFlag{"chats list", "--person",
+                   "the owner's view of other people's chats, as metadata -- administering "
+                   "(63b)"},
+    AdministerFlag{"task list", "--person",
+                   "the owner's view of other people's tasks, as metadata -- administering "
+                   "(63b)"},
 };
 
 /// Whether `word` is `flag`, alone or with its value joined by `=`.

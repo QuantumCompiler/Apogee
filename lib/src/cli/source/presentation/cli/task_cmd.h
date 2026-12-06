@@ -182,9 +182,13 @@ struct TaskRunRequest {
 /// run before the log existed gets `task_attached` alone, its ledger's
 /// history in it. Returns why it is refused -- no such task, a cursor past
 /// the log's end naming its last `seq` -- or empty once it ran.
+///
+/// `root` is the ledgers' folder (63b): a served caller's person's, or --
+/// empty -- this process's own.
 [[nodiscard]] std::string attach_task_stream(const std::string& id, std::int64_t after,
                                              const std::function<bool(std::string_view)>& emit,
-                                             const std::function<bool()>& stop = {});
+                                             const std::function<bool()>& stop = {},
+                                             const std::filesystem::path& root = {});
 
 /// `task status <id>` as the command prints it (37e): the Task view's card.
 /// Throws std::runtime_error in the command's words for a task not found.

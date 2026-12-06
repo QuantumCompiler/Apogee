@@ -200,7 +200,7 @@ TEST_CASE("a narrowed scope halts the app's running task; a widened one touches 
     task.id = "task-20261130-120000";
     task.goal = "find work";
     task.created_at = "2026-11-30T12:00:00Z";
-    task.policy.started_by = "app:portfolio";
+    task.policy.started_via = "app:portfolio";
     REQUIRE(apogee::tasks::save_task(root, task).empty());
     std::string error;
     std::optional<apogee::tasks::TaskLock> lock =
@@ -234,7 +234,7 @@ TEST_CASE("a narrowed scope halts the task a renamed app started under its old n
     task.goal = "find work";
     task.created_at = "2026-12-06T12:00:00Z";
     // Written by name, as 59f wrote it, before the rename.
-    task.policy.started_by = "app:portfolio";
+    task.policy.started_via = "app:portfolio";
     REQUIRE(apogee::tasks::save_task(root, task).empty());
     std::string error;
     std::optional<apogee::tasks::TaskLock> lock =

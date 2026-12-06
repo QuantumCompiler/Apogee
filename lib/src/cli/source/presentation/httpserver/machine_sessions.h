@@ -96,14 +96,19 @@ struct MachineSessionsOptions {
     /// line sent through `emit`, until the task's stream ends or `stop`
     /// says so. Returns why it is refused, or empty. Unset, `net_attach` is
     /// refused.
-    std::function<std::string(const std::string& task_id, std::int64_t after,
-                              const std::function<bool(std::string_view)>& emit,
+    /// `person` is the caller's (63b: a member's id, or empty for the
+    /// owner's): the task is looked for in that person's folder alone, so
+    /// another person's is a task that is not there.
+    std::function<std::string(const std::string& person, const std::string& task_id,
+                              std::int64_t after, const std::function<bool(std::string_view)>& emit,
                               const std::function<bool()>& stop)>
         task_attach{};
-    /// Who started a task (59f): `app:<name>`, or empty for the person --
-    /// read from its ledger, so an app follows only its own. Unset, every
-    /// task is the person's.
-    std::function<std::string(const std::string& task_id)> task_starter{};
+    /// The credential that carried a task's start (59f; `started_via` since
+    /// 63b): `app:<id>`, or empty -- read from its ledger in `person`'s
+    /// folder, so an app follows only its own. Unset, every task is the
+    /// person's.
+    std::function<std::string(const std::string& person, const std::string& task_id)>
+        task_starter{};
     /// The backends a suite's members name (59f), so an app's `suite` is
     /// held to its scope. Unset, an app names no suite.
     std::function<std::vector<std::string>(const std::string& suite)> suite_backends{};

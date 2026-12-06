@@ -334,7 +334,7 @@ TEST_CASE("an app's task outside its kinds is refused, and one inside is its own
     server.wait_idle();
     const t::Task done = server.task(started.task_id);
     CHECK(done.status == t::kDone);
-    CHECK(done.policy.started_by == "app:portfolio");
+    CHECK(done.policy.started_via == "app:portfolio");
 
     // Another app cannot resume it: as a task that is not there.
     const ServedTaskStart other =
@@ -399,7 +399,7 @@ TEST_CASE("a task is its app's by id, and a renamed app still reaches what it st
                           .grant = with_id});
     REQUIRE_FALSE(by_id.task_id.empty());
     server.wait_idle();
-    CHECK(server.task(by_id.task_id).policy.started_by == "app:a1b2c3d4");
+    CHECK(server.task(by_id.task_id).policy.started_via == "app:a1b2c3d4");
     const ServedTaskStart by_name = server.tasks->start(
         ServedTaskRequest{.argv = {"task", "run", "Find the answer", "--require", "42"},
                           .cwd = server.folder(),
@@ -407,7 +407,7 @@ TEST_CASE("a task is its app's by id, and a renamed app still reaches what it st
                           .grant = app_grant("portfolio", {"goal"})});
     REQUIRE_FALSE(by_name.task_id.empty());
     server.wait_idle();
-    CHECK(server.task(by_name.task_id).policy.started_by == "app:portfolio");
+    CHECK(server.task(by_name.task_id).policy.started_via == "app:portfolio");
 
     // Renamed: the same id, the old name kept as a former one. Both tasks are
     // still its own, through its scope file as through the server.

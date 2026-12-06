@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "contracts/config_edit.h"
+#include "contracts/paths.h"
 #include "contracts/types.h"
 #include "support/env_guard.h"
 
@@ -1371,4 +1372,98 @@ TEST_CASE("a hand-written file named by its id loads as before, a legacy one wit
     CHECK(loaded.warnings[0].kind == WarningKind::SchemaLegacy);
     CHECK(apogee::logger::load("my chat", {}).session.chat_id == "my chat");
     CHECK(apogee::logger::list_sessions().size() == 2);
+}
+
+// --- 63b: a session carries its person ------------------------------------------
+
+namespace {
+
+constexpr const char* kAlice = "p_a11ce00000000001";
+
+[[nodiscard]] bool private_file(const std::filesystem::path& path) {
+    const std::filesystem::perms mode =
+        std::filesystem::status(path).permissions() & std::filesystem::perms::mask;
+    return (mode & (std::filesystem::perms::group_all | std::filesystem::perms::others_all)) ==
+           std::filesystem::perms::none;
+}
+
+}  // namespace
+
+TEST_CASE("a member's session carries its person and lives in their own folder, 0600",
+          "[chat][session][63b]") {
+    const TempDir home{"session-person-" + std::to_string(std::random_device{}())};
+    const EnvGuard guard{"APOGEE_HOME", home.path().string()};
+
+    // The owner's: no person written, at the root, private too.
+    Session owners = sample();
+    owners.chat_id = "20261206-100000-0001";
+    REQUIRE(apogee::logger::save(owners) == apogee::logger::Saved::Written);
+    const std::filesystem::path owner_file = home.path() / "sessions" / (owners.chat_id + ".json");
+    REQUIRE(std::filesystem::exists(owner_file));
+    CHECK_FALSE(nlohmann::json::parse(std::ifstream{owner_file}).contains("person"));
+#if !defined(_WIN32)
+    CHECK(private_file(owner_file));
+#endif
+
+    // A member's, saved by the server's own process (no person of its own).
+    Session alices = sample();
+    alices.chat_id = "20261206-100000-0002";
+    alices.person = kAlice;
+    REQUIRE(apogee::logger::save(alices) == apogee::logger::Saved::Written);
+    const std::filesystem::path alice_file =
+        home.path() / "people" / kAlice / "sessions" / (alices.chat_id + ".json");
+    REQUIRE(std::filesystem::exists(alice_file));
+    CHECK(nlohmann::json::parse(std::ifstream{alice_file}).value("person", "") == kAlice);
+#if !defined(_WIN32)
+    CHECK(private_file(alice_file));
+#endif
+    CHECK_FALSE(std::filesystem::exists(home.path() / "sessions" / (alices.chat_id + ".json")));
+
+    // The owner lists their own alone, and cannot load hers by id.
+    std::vector<std::string> listed;
+    for (const Session& session : apogee::logger::list_sessions()) {
+        listed.push_back(session.chat_id);
+    }
+    CHECK(listed == std::vector<std::string>{owners.chat_id});
+    CHECK_THROWS(apogee::logger::load(alices.chat_id, {}));
+
+    // Alice's process lists hers alone, and a session it starts is stamped.
+    const apogee::harness::ProcessPersonScope alice{kAlice};
+    listed.clear();
+    for (const Session& session : apogee::logger::list_sessions()) {
+        listed.push_back(session.chat_id);
+    }
+    CHECK(listed == std::vector<std::string>{alices.chat_id});
+    CHECK(apogee::logger::load(alices.chat_id, {}).session.person == kAlice);
+    CHECK_THROWS(apogee::logger::load(owners.chat_id, {}));
+    Session fresh = sample();
+    fresh.chat_id = "20261206-100000-0003";
+    REQUIRE(apogee::logger::save(fresh) == apogee::logger::Saved::Written);
+    CHECK(fresh.person == kAlice);
+    CHECK(std::filesystem::exists(home.path() / "people" / kAlice / "sessions" /
+                                  (fresh.chat_id + ".json")));
+}
+
+TEST_CASE("a session file whose person disagrees with its folder is refused and never listed",
+          "[chat][session][63b]") {
+    const TempDir home{"session-misplaced-" + std::to_string(std::random_device{}())};
+    const EnvGuard guard{"APOGEE_HOME", home.path().string()};
+    // A member's file dropped into the owner's folder.
+    Session stray = sample();
+    stray.chat_id = "20261206-100000-0004";
+    stray.person = kAlice;
+    std::filesystem::create_directories(home.path() / "sessions");
+    std::ofstream{home.path() / "sessions" / (stray.chat_id + ".json")}
+        << apogee::logger::serialize(stray);
+    CHECK(apogee::logger::list_sessions().empty());
+    CHECK_THROWS(apogee::logger::load(stray.chat_id, {}));
+    // And one with no person in a member's folder is not theirs either.
+    Session bare = sample();
+    bare.chat_id = "20261206-100000-0005";
+    std::filesystem::create_directories(home.path() / "people" / kAlice / "sessions");
+    std::ofstream{home.path() / "people" / kAlice / "sessions" / (bare.chat_id + ".json")}
+        << apogee::logger::serialize(bare);
+    const apogee::harness::ProcessPersonScope alice{kAlice};
+    CHECK(apogee::logger::list_sessions().empty());
+    CHECK_THROWS(apogee::logger::load(bare.chat_id, {}));
 }

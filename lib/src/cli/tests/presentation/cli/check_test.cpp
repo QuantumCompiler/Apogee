@@ -5561,3 +5561,55 @@ TEST_CASE("the Remote administering row: local only, then the marked devices by 
     CHECK(run_checks(inputs).passed());
     CHECK(render_report(run_checks(inputs), false).find("apd_check") == std::string::npos);
 }
+
+TEST_CASE("the doctor has one row per member whose root is kept, owner-only, and --fix tightens it",
+          "[commands][check][people][63b]") {
+    Install install;
+    install.seed();
+    CheckInputs inputs = inputs_for(install);
+    install.write("config/config.yaml", "backends:\n  mock:\n    type: mock\n");
+    load_into(inputs);
+    const auto find = [&](std::string_view name) -> std::optional<apogee::commands::CheckRow> {
+        const CheckReport report = run_checks(inputs);
+        if (const auto* found = row_with(report, std::string{name})) {
+            return *found;
+        }
+        return std::nullopt;
+    };
+    apogee::secrets::PeopleRegistry people{apogee::secrets::people_path(inputs.config_path)};
+    const apogee::secrets::Person alice =
+        people.add("alice", "family", apogee::secrets::AppScope{.backends = {"mock"}}, true);
+    // Nothing kept yet: a row saying so.
+    REQUIRE(find("Person alice").has_value());
+    CHECK(find("Person alice")->status == Status::Ok);
+    CHECK(find("Person alice")->detail.find("nothing kept yet") != std::string::npos);
+
+    const std::filesystem::path root = inputs.home / "people" / alice.id;
+    for (const apogee::harness::LayoutEntry& row : apogee::harness::personal_rows()) {
+        std::filesystem::create_directories(root / row.relative_path);
+        std::filesystem::permissions(root / row.relative_path, std::filesystem::perms::owner_all,
+                                     std::filesystem::perm_options::replace);
+    }
+    std::filesystem::permissions(root, std::filesystem::perms::owner_all,
+                                 std::filesystem::perm_options::replace);
+    std::filesystem::permissions(root.parent_path(), std::filesystem::perms::owner_all,
+                                 std::filesystem::perm_options::replace);
+    if (!apogee::harness::supports_private_modes()) {
+        CHECK(find("Person alice")->status == Status::Skipped);
+        return;
+    }
+    CHECK(find("Person alice")->status == Status::Ok);
+    CHECK(find("Person alice")->detail.find("0700") != std::string::npos);
+
+    // A row readable by others: a Fail, and --fix tightens it.
+    std::filesystem::permissions(root / "sessions", std::filesystem::perms::group_read,
+                                 std::filesystem::perm_options::add);
+    CHECK(find("Person alice")->status == Status::Fail);
+    CHECK(find("Person alice")->detail.find("sessions") != std::string::npos);
+    bool tightened = false;
+    for (const std::string& line : apogee::commands::apply_fixes(inputs)) {
+        tightened = tightened || line.find((root / "sessions").string()) != std::string::npos;
+    }
+    CHECK(tightened);
+    CHECK(find("Person alice")->status == Status::Ok);
+}

@@ -1846,8 +1846,20 @@ std::vector<std::string> Handler::waiting_on(const std::string& id) {
     return found == paused_.end() ? std::vector<std::string>{} : unanswered_calls(found->second);
 }
 
+/// Whether `caller` may end -- never read -- a session of `person`'s (63b):
+/// the owner's devices may end a member's live session, which drops it from
+/// the server's memory and leaves the transcript the member's.
+[[nodiscard]] bool may_end(const std::string& owner, const std::string& person,
+                           const Caller& caller) {
+    if (may_see(owner, person, caller)) {
+        return true;
+    }
+    return caller.has_value() && !caller->is_app() && caller->person.empty() &&
+           members_record(person);
+}
+
 HttpResponse Handler::delete_session(const HttpRequest& request, std::string_view id) {
-    if (!may_see(sessions_.owner(id), sessions_.person(id), request.caller) ||
+    if (!may_end(sessions_.owner(id), sessions_.person(id), request.caller) ||
         !sessions_.erase(id)) {
         return to_response(session_not_found(id));
     }

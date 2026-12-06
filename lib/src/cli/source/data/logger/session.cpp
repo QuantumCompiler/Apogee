@@ -61,7 +61,8 @@ std::string string_field(const nlohmann::json& object, std::string_view key,
     if (!chat_id_error(id).empty()) {
         return false;
     }
-    const std::filesystem::path own = session_path(id);
+    // The folder it was read from (63b: a person's own), joined to its id.
+    const std::filesystem::path own = read.parent_path() / (id + ".json");
     if (own == read) {
         return true;  // the same path, as every file Apogee wrote is read
     }
@@ -349,6 +350,10 @@ std::string serialize(const Session& session) {
     if (!session.cwd.empty()) {
         out["cwd"] = session.cwd;
     }
+    // Whose it is (63b): a member's alone writes it.
+    if (!session.person.empty()) {
+        out["person"] = session.person;
+    }
     if (!session.todo.empty()) {
         out["todo"] = harness::todo_to_json(session.todo);
     }
@@ -479,6 +484,7 @@ LoadedSession deserialize(std::string_view text, const KnownDependencies& known)
     // An older file has neither (56c): a chat begun elsewhere.
     session.origin = string_field(parsed, "origin", loaded.warnings);
     session.cwd = string_field(parsed, "cwd", loaded.warnings);
+    session.person = string_field(parsed, "person", loaded.warnings);
     // The todo (41d): an older file has none; a malformed entry is left out,
     // never fatal.
     if (const auto todo = parsed.find("todo"); todo != parsed.end()) {
@@ -614,7 +620,12 @@ Saved save(Session& session) {
         // deleted while it ran (55b): nothing more.
         return Saved::Unwritten;
     }
-    const std::filesystem::path path = session_path(session.chat_id);
+    // Whose it is (63b): stamped once, from the process a member's chat runs
+    // in; a served session arrives stamped with its caller's.
+    if (session.person.empty()) {
+        session.person = harness::process_person();
+    }
+    const std::filesystem::path path = session_file(session);
     if (session.filed_name.has_value()) {
         // The one store is edited from outside too (55b): what the file
         // holds now is read before it is replaced. Gone, it was deleted --
@@ -655,7 +666,9 @@ Saved save(Session& session) {
 
     // The same atomic path the config engine uses: an interrupted write leaves
     // the previous session intact rather than a truncated file.
-    harness::write_file_atomically(path, serialize(stamped));
+    // Private before its first byte (63b, with 63g's writer half): a
+    // transcript is whatever its person typed.
+    harness::write_file_atomically(path, serialize(stamped), /*private_mode=*/true);
     session.filed_name = session.custom_name;
     return Saved::Written;
 }
@@ -665,7 +678,7 @@ bool filed_and_gone(const Session& session) {
         return false;
     }
     std::error_code missing;
-    return !std::filesystem::exists(session_path(session.chat_id), missing);
+    return !std::filesystem::exists(session_file(session), missing);
 }
 
 bool learn_deleted(Session& session) {
@@ -683,23 +696,30 @@ int counted_turns(const Session& session) {
 }
 
 LoadedSession load(const std::string& name, const KnownDependencies& known) {
+    return load_of(name, known, harness::process_person());
+}
+
+LoadedSession load_of(const std::string& name, const KnownDependencies& known,
+                      std::string_view person) {
     std::filesystem::path found;
+    const std::filesystem::path folder = harness::sessions_dir_of(person);
+    const auto file_for = [&folder](const std::string& id) { return folder / (id + ".json"); };
 
     // A chat is named, never pathed (CLI-M57): only a name the rule passes
     // is joined to the folder. Any other is a custom name or a title -- and
     // so is one the filesystem cannot answer for (longer than a file name
     // may be): names are free text.
     std::error_code unanswered;
-    if (chat_id_error(name).empty() && std::filesystem::exists(session_path(name), unanswered)) {
-        found = session_path(name);
+    if (chat_id_error(name).empty() && std::filesystem::exists(file_for(name), unanswered)) {
+        found = file_for(name);
     } else {
         // Not an id: try a custom name or title. A user who renamed a chat
         // should be able to resume it by the name they gave it. The empty
         // name is none (CLI-M57): every chat never renamed has an empty
         // custom name, and `chats delete ""` once deleted the newest.
-        for (const Session& candidate : list_sessions()) {
+        for (const Session& candidate : list_sessions_of(person)) {
             if (!name.empty() && (candidate.custom_name == name || candidate.title == name)) {
-                found = session_path(candidate.chat_id);
+                found = file_for(candidate.chat_id);
                 break;
             }
         }
@@ -727,17 +747,46 @@ LoadedSession load(const std::string& name, const KnownDependencies& known) {
         throw std::runtime_error(found.string() +
                                  " is not a chat this home saved: its id names another file");
     }
+    // A chat is its person's, and lives in their folder (63b): one whose
+    // person is not this folder's -- this process's -- is refused, never
+    // read as the folder's.
+    if (loaded.session.person != person) {
+        throw std::runtime_error(found.string() +
+                                 " is not a chat of this folder's person -- it is refused");
+    }
     // The file as this process found it (55b): what its next save compares.
     loaded.session.filed_name = loaded.session.custom_name;
     return loaded;
 }
 
+namespace {
+void rename_in(const std::filesystem::path& directory, std::string_view old_name,
+               std::string_view new_name, SessionSweep& sweep);
+}  // namespace
+
 SessionSweep rename_session_backend(std::string_view old_name, std::string_view new_name) {
     SessionSweep sweep;
+    // The owner's folder, then every member's (63b): a backend renamed in
+    // the one config is renamed in every chat that names it.
+    std::vector<std::filesystem::path> folders{sessions_dir()};
+    std::error_code listing;
+    for (const auto& person : std::filesystem::directory_iterator{
+             harness::apogee_home() / harness::kPeopleDir, listing}) {
+        folders.push_back(person.path() / "sessions");
+    }
+    for (const std::filesystem::path& directory : folders) {
+        rename_in(directory, old_name, new_name, sweep);
+    }
+    return sweep;
+}
+
+namespace {
+
+void rename_in(const std::filesystem::path& directory, std::string_view old_name,
+               std::string_view new_name, SessionSweep& sweep) {
     std::error_code ec;
-    const std::filesystem::path directory = sessions_dir();
     if (!std::filesystem::exists(directory, ec)) {
-        return sweep;
+        return;
     }
     for (const auto& entry : std::filesystem::directory_iterator{directory, ec}) {
         if (ec || !entry.is_regular_file() || entry.path().extension() != ".json") {
@@ -774,20 +823,25 @@ SessionSweep rename_session_backend(std::string_view old_name, std::string_view 
         }
         try {
             // `serialize`, never `save`: `updated_at` is the last turn's.
-            harness::write_file_atomically(entry.path(), serialize(session));
+            harness::write_file_atomically(entry.path(), serialize(session),
+                                           /*private_mode=*/true);
             ++sweep.renamed;
         } catch (const std::exception&) {
             sweep.failed.push_back(session.chat_id);
         }
     }
-    return sweep;
 }
 
-std::vector<Session> list_sessions() {
+}  // namespace
+
+namespace {
+
+/// The sessions in `directory` that are `person`'s, newest first.
+[[nodiscard]] std::vector<Session> sessions_in(const std::filesystem::path& directory,
+                                               std::string_view person) {
     std::vector<Session> sessions;
 
     std::error_code ec;
-    const std::filesystem::path directory = sessions_dir();
     if (!std::filesystem::exists(directory, ec)) {
         return sessions;
     }
@@ -816,6 +870,10 @@ std::vector<Session> list_sessions() {
             if (!names_its_file(session.chat_id, entry.path())) {
                 continue;
             }
+            // Nor one whose person is not this folder's (63b).
+            if (session.person != person) {
+                continue;
+            }
             sessions.push_back(std::move(session));
         } catch (const std::exception&) {
             continue;
@@ -832,6 +890,22 @@ std::vector<Session> list_sessions() {
         return a.chat_id > b.chat_id;
     });
     return sessions;
+}
+
+}  // namespace
+
+std::vector<Session> list_sessions() {
+    return sessions_in(sessions_dir(), harness::process_person());
+}
+
+std::vector<Session> list_sessions_of(std::string_view person) {
+    return sessions_in(harness::sessions_dir_of(person), person);
+}
+
+std::filesystem::path session_file(const Session& session) {
+    return session.person.empty() || session.person == harness::process_person()
+               ? session_path(session.chat_id)
+               : harness::sessions_dir_of(session.person) / (session.chat_id + ".json");
 }
 
 std::optional<Session> most_recent() {

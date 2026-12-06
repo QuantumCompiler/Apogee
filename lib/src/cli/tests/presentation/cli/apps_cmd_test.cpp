@@ -9,8 +9,11 @@
 #include <string>
 #include <vector>
 
+#include "cli/app_view.h"
 #include "cli/helpers.h"
 #include "contracts/config.h"
+#include "contracts/layout.h"
+#include "contracts/paths.h"
 #include "httpserver/device_auth.h"
 #include "httpserver/scope_file.h"
 #include "scope/scope.h"
@@ -369,4 +372,53 @@ TEST_CASE("apps rename keeps the token, refuses a held name and this machine", "
     CHECK(registry.authenticate(token)->name == "job-hunter");
     // The old name is the row's still: another app cannot take it.
     CHECK(home.run({"apps", "rename", "notes", "portfolio"}, &out, &err) != 0);
+}
+
+TEST_CASE(
+    "a member's child runs as their person: their root seeded, their recall kept, an "
+    "app's still off",
+    "[cli][apps][scope_file][63b]") {
+    const apogee::testing::CliHome home{std::string{kConfig} + "memory:\n  recall: true\n"};
+    const std::string alice = "p_a11ce00000000001";
+    const auto adopt = [&](apogee::httpserver::ScopeGrant grant) {
+        std::string error;
+        const std::unique_ptr<apogee::httpserver::ScopeFile> file =
+            apogee::httpserver::ScopeFile::write(grant, home.home(), error);
+        REQUIRE(file != nullptr);
+        REQUIRE(apogee::commands::adopt_scope_file(file->path()).empty());
+    };
+    const auto recall = [&] {
+        return apogee::harness::load_config(home.home() / "config" / "config.yaml").memory.recall;
+    };
+    // A member's device, kept: their root, private, and their own recall.
+    adopt(apogee::httpserver::ScopeGrant{.device = "Alice's phone",
+                                         .scope = {.backends = {"mock"}},
+                                         .kind = "device",
+                                         .person = alice,
+                                         .held = true});
+    CHECK(apogee::harness::process_person() == alice);
+    CHECK(apogee::harness::sessions_dir() == home.home() / "people" / alice / "sessions");
+    CHECK(std::filesystem::is_directory(home.home() / "people" / alice / "memory"));
+    CHECK(recall());
+    // A member's app: their person, recall still off (59f).
+    adopt(apogee::httpserver::ScopeGrant{.app = "portfolio",
+                                         .device = "Alice's phone",
+                                         .scope = {.backends = {"mock"}},
+                                         .person = alice});
+    CHECK(apogee::harness::process_person() == alice);
+    CHECK_FALSE(recall());
+    // A guest: their person -- never the owner's folder -- and nothing seeded.
+    const std::string guest = "p_9e5700000000001";
+    adopt(apogee::httpserver::ScopeGrant{.device = "Guest's phone",
+                                         .kind = "device",
+                                         .person = guest,
+                                         .held = true,
+                                         .keeps = false});
+    CHECK(apogee::harness::process_person() == guest);
+    CHECK_FALSE(std::filesystem::exists(home.home() / "people" / guest));
+    CHECK_FALSE(recall());
+    // Handed nothing: the owner's again.
+    REQUIRE(apogee::commands::adopt_scope_file({}).empty());
+    CHECK(apogee::harness::process_person().empty());
+    CHECK(recall());
 }

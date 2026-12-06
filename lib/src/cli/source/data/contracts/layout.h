@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <span>
 #include <string>
@@ -31,6 +32,19 @@
 /// anything the row does not say.
 namespace apogee::harness {
 
+/// Whose a row is on a server with several people (63b). The one place that
+/// says it: seeding a person, `check`, `reset` and removing a person
+/// enumerate it, and no second list of personal folders exists anywhere.
+enum class LayoutScope : std::uint8_t {
+    /// Each person's own: the owner's at the root, a member's under
+    /// `people/<id>/` (`person_home`). Read through `personal_home()`.
+    Personal,
+    /// One for everyone the server serves: models, stores, recipes.
+    Shared,
+    /// The server's own: its config, logs, audit -- the owner's to run.
+    Admin,
+};
+
 /// One directory in the contract.
 struct LayoutEntry {
     /// Path relative to `apogee_home()`.
@@ -50,10 +64,65 @@ struct LayoutEntry {
     /// before removing a tree containing any of these, and never delete one
     /// under `--yes` without having said so.
     bool user_data = false;
+
+    /// Whose it is (63b). Deliberately without a default: every row states
+    /// its scope, and a row that left it out is a compiler warning on every
+    /// CI compiler (`-Wmissing-field-initializers`).
+    LayoutScope scope;
 };
 
 /// Every directory `~/.apogee/` must contain, in creation order.
 [[nodiscard]] std::span<const LayoutEntry> data_directories() noexcept;
+
+/// The personal rows (`LayoutScope::Personal`), in the declaration's order.
+[[nodiscard]] std::vector<LayoutEntry> personal_rows();
+
+struct SeedResult;
+
+// --- People (63b) -----------------------------------------------------------
+//
+// A member's personal rows live under `<APOGEE_HOME>/people/<id>/`; the
+// owner's stay at the root, where they always were. `people/` is declared
+// here and never seeded: a fresh install's tree is unchanged, and only a
+// member's first kept record makes it.
+
+/// `people`, the folder every member's root sits in.
+inline constexpr std::string_view kPeopleDir = "people";
+
+/// What a member's root holds besides the personal rows: their own vector
+/// stores and their own folder for the served file tools (63f's).
+[[nodiscard]] std::span<const std::string_view> person_extras() noexcept;
+
+/// `<APOGEE_HOME>/people/<id>`. Throws `std::invalid_argument` for an id
+/// that is empty, `.`/`..`, or holds anything but letters, digits, `_` and
+/// `-`: a person id is a name, never a path.
+[[nodiscard]] std::filesystem::path person_home(std::string_view id);
+
+/// The root of `person`'s personal rows: `apogee_home()` for the owner (an
+/// empty person), else `person_home(person)`.
+[[nodiscard]] std::filesystem::path home_of(std::string_view person);
+
+/// `person`'s `sessions/` and `tasks/`, from any process (the server's own,
+/// which stores a member's served sessions and runs their served tasks).
+[[nodiscard]] std::filesystem::path sessions_dir_of(std::string_view person);
+[[nodiscard]] std::filesystem::path tasks_dir_of(std::string_view person);
+
+/// Where the one task lock sits for the ledgers under `tasks_root`: the
+/// install's `<home>/tasks` for a member's `<home>/people/<id>/tasks` (the
+/// lock stays install-wide until 63e's per-person queue), else `tasks_root`
+/// itself.
+[[nodiscard]] std::filesystem::path task_lock_dir(const std::filesystem::path& tasks_root);
+
+/// Creates `id`'s root and every personal row under it, plus
+/// `person_extras()`, each `0700` (the root and `people/` too). Idempotent.
+/// Only a member whose records are kept is seeded -- never by
+/// `seed_data_directory`.
+[[nodiscard]] SeedResult seed_person(std::string_view id);
+
+/// Removes `id`'s root whole: each personal row and extra it declares, then
+/// whatever else is left of it. Empty on success (absent is success), else
+/// what could not be removed.
+[[nodiscard]] std::string remove_person_home(std::string_view id);
 
 // --- Resolved paths ---------------------------------------------------------
 //
@@ -61,6 +130,11 @@ struct LayoutEntry {
 // concatenating a string: a literal "sessions" spelled in three files is the
 // same drift this file exists to prevent, one level down.
 
+/// The personal accessors -- `sessions_dir`, `attachments_dir`,
+/// `memory_dir` (and with it the recall index and its pending markers),
+/// `notes_dir`, `analyses_dir`, `knowledge_dir` and `tasks_dir` -- resolve
+/// through `personal_home()` (63b): the owner's at the root, a member's
+/// process's under their own root. Every other row is the install's.
 [[nodiscard]] std::filesystem::path sessions_dir();
 /// `<APOGEE_HOME>/attachments` -- each chat's attachment index,
 /// `<chat id>.db`, deleted with the chat (26d). Private, like the sessions.

@@ -95,6 +95,7 @@ add_library(apogee_tests_data OBJECT
     data/contracts/video_project_test.cpp
     data/contracts/todo_test.cpp
     data/contracts/text_diff_test.cpp
+    data/contracts/layout_test.cpp
     data/contracts/paths_test.cpp
     data/contracts/types_test.cpp
     support/channel_guard.h
@@ -460,6 +461,7 @@ add_library(apogee_tests_presentation OBJECT
     presentation/httpserver/admin_devices_test.cpp
     presentation/httpserver/app_scope_test.cpp
     presentation/httpserver/person_access_test.cpp
+    presentation/httpserver/person_sessions_test.cpp
     presentation/httpserver/capabilities_route_test.cpp
     presentation/httpserver/device_auth_test.cpp
     presentation/httpserver/command_door_test.cpp
@@ -1204,6 +1206,19 @@ if(UNIX)
             ${CMAKE_CURRENT_BINARY_DIR}/people-access-home
     )
     set_tests_properties(cli.people_access PROPERTIES TIMEOUT 120)
+
+    # Sessions carry their person (63b) on the real binary: a member's served
+    # chat written to people/<id>/sessions at 0600 under a 0700 root and never
+    # the owner's folder, another member and the owner's device 404 on it,
+    # `chats list --person` showing it as metadata with no word of it, a
+    # Limited member's chat leaving no file, the owner's device ending it
+    # (204), and serve's log never carrying it. Needs curl and python3.
+    add_test(NAME cli.personal_sessions
+        COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sh/personal_sessions.sh"
+            $<TARGET_FILE:apogee>
+            ${CMAKE_CURRENT_BINARY_DIR}/personal-sessions-home
+    )
+    set_tests_properties(cli.personal_sessions PROPERTIES TIMEOUT 120)
 
     # What may I use (59g) on the real binary: __capabilities listing both
     # mock backends and the ingested collections on stdout alone, an app

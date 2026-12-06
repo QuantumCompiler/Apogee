@@ -7,6 +7,7 @@
 #include <sstream>
 #include <utility>
 
+#include "cli/app_view.h"
 #include "cli/registry.h"
 #include "cli/root.h"
 
@@ -58,6 +59,21 @@ int CliHome::run_with(const std::vector<std::string>& args, bool named, std::str
     }
     const std::ostringstream captured;
     const std::ostringstream errors;
+
+    // A run's scope file (and the person it names, 63b) is that run's: the
+    // test's process holds no grant and is the owner's again after it.
+    struct ScopeReset {
+        ScopeReset() = default;
+        ScopeReset(const ScopeReset&) = delete;
+        ScopeReset& operator=(const ScopeReset&) = delete;
+        ScopeReset(ScopeReset&&) = delete;
+        ScopeReset& operator=(ScopeReset&&) = delete;
+
+        ~ScopeReset() {
+            (void)commands::adopt_scope_file({});
+        }
+    } const scope_reset;
+
     std::streambuf* old_out = std::cout.rdbuf(captured.rdbuf());
     std::streambuf* old_err = std::cerr.rdbuf(errors.rdbuf());
     int code = -1;

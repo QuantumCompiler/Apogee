@@ -145,6 +145,26 @@ struct TaskSummary {
     std::string goal;
 };
 
+/// A member's task as the owner sees it (63b): metadata, never contents.
+/// The type has no field for the goal, the plan, a check, a policy or a
+/// round's words, as `backend_view` has none for a key -- so no owner read
+/// can be written that returns them.
+struct TaskMetaView {
+    std::string id;
+    /// The task's person (`started_by`): a member's id, or `owner`.
+    std::string person;
+    /// The person's name as the registry holds it now, filled by the reader.
+    std::string person_name{};
+    std::string status;
+    bool interrupted = false;
+    int rounds_used = 0;
+    int rounds_budget = 0;
+    /// The backend its conversation runs on, when the reader found it.
+    std::string backend{};
+    std::string created_at;
+    std::string updated_at;
+};
+
 /// A listing: the tasks shown, newest first, and how many there are.
 struct TaskListView {
     std::vector<TaskSummary> shown;
@@ -168,7 +188,14 @@ struct TaskListView {
 [[nodiscard]] TaskListView make_task_list(const std::vector<Task>& tasks, bool all,
                                           const std::optional<LockHolder>& holder);
 
+/// `task`'s meta view; `backend` is its conversation's, read by the caller.
+[[nodiscard]] TaskMetaView make_task_meta(const Task& task, const std::optional<LockHolder>& holder,
+                                          std::string backend = {});
+
 [[nodiscard]] nlohmann::json to_json(const TaskView& view);
+/// `{object: "task.meta", id, person, person_name, status, interrupted,
+/// rounds_used, rounds_budget, backend, created_at, updated_at}`.
+[[nodiscard]] nlohmann::json to_json(const TaskMetaView& view);
 [[nodiscard]] nlohmann::json to_json(const TurnView& view);
 [[nodiscard]] nlohmann::json to_json(const CheckView& view);
 [[nodiscard]] nlohmann::json to_json(const TaskSummary& summary);

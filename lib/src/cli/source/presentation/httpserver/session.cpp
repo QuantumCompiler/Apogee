@@ -8,7 +8,9 @@
 #include <utility>
 #include <vector>
 
+#include "contracts/layout.h"
 #include "logger/operational.h"
+#include "secrets/people.h"
 
 namespace apogee::httpserver {
 
@@ -43,6 +45,19 @@ std::string SessionStore::create(const std::string& backend, const logger::Infer
     session.chat_id = logger::new_chat_id();
     session.backend = backend;
     session.params = params;
+    // Whose it is (63b): a member's session is stamped with their person and
+    // saved in their own folder, made private before its first byte. The
+    // owner's and an anonymous caller's (59f's bucket) stay at the root with
+    // no person, as every session before.
+    if (minter.person.starts_with(secrets::kPersonIdPrefix)) {
+        session.person = minter.person;
+        if (kept) {
+            if (const harness::SeedResult seeded = harness::seed_person(session.person);
+                !seeded.ok()) {
+                logger::log(logger::Level::Warn, "serve", seeded.error);
+            }
+        }
+    }
     if (!params.system_prompt.empty()) {
         session.messages.push_back(harness::ChatMessage::system(params.system_prompt));
     }

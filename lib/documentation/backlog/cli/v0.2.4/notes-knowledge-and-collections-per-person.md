@@ -4,12 +4,12 @@
 |---|---|
 | **Type** | ✨ Feature |
 | **Project** | CLI |
-| **Status** | 🔒 Blocked |
+| **Status** | 🟢 Ready |
 | **Fix version** | v0.2.4 |
 | **Component** | Personal data, second part: notes, analyses, the served file tools' folder, knowledge records, collections and graphs, and the one visibility rule retrieval reads through |
 | **Labels** | `people` `privacy` `knowledge` |
 | **Epic** | Track 63 · people and access |
-| **Blocked by** | [63b](sessions-and-tasks-have-a-person.md) |
+| **Blocked by** | — |
 | **Blocks** | — |
 | **Reporter** | The admin-mode and people spike (2026-11-14), wall P2 |
 | **Created** | 2026-11-14 |
@@ -30,11 +30,11 @@ On a server with several people, notes, analyses, knowledge records, collections
 
 ### Background
 
-The user's calls of 2026-11-14 make `serve` a server for **people**: an owner and members, in a household or a small team, each with "their own private data (chats, recall, notes, decisions, tasks)" ([SPEC.md](../../../assistant/cli/SPEC.md) → Core surfaces 4, "Revised again 2026-11-14"). Among them: "collections are shared libraries handed out per person, plus private ones of a member's own; notes and saved decisions are personal by default". [63a](../../../assistant/cli/MILESTONES.md#2026-12-06--people-on-one-server-backlog-item-63a-every-credential-belongs-to-a-person) gives every credential a person, and [63b](sessions-and-tasks-have-a-person.md) gives every member a personal root (`person_home(id)`), the layout's scope column, and the personal accessors (`notes_dir`, `analyses_dir`, `knowledge_raw_dir`) that resolve through it. This item puts notes, knowledge and collections under that root and behind one visibility rule.
+The user's calls of 2026-11-14 make `serve` a server for **people**: an owner and members, in a household or a small team, each with "their own private data (chats, recall, notes, decisions, tasks)" ([SPEC.md](../../../assistant/cli/SPEC.md) → Core surfaces 4, "Revised again 2026-11-14"). Among them: "collections are shared libraries handed out per person, plus private ones of a member's own; notes and saved decisions are personal by default". [63a](../../../assistant/cli/MILESTONES.md#2026-12-06--people-on-one-server-backlog-item-63a-every-credential-belongs-to-a-person) gives every credential a person, and [63b](../../../assistant/cli/MILESTONES.md#2026-12-06--sessions-and-tasks-have-a-person-backlog-item-63b-a-members-chats-recall-and-tasks-are-theirs) gives every member a personal root (`person_home(id)`), the layout's scope column, and the personal accessors (`notes_dir`, `analyses_dir`, `knowledge_raw_dir`) that resolve through it. This item puts notes, knowledge and collections under that root and behind one visibility rule.
 
 63a hands this item a member's own folder for the served file tools ([people-on-one-server.md](../../../assistant/cli/MILESTONES.md#2026-12-06--people-on-one-server-backlog-item-63a-every-credential-belongs-to-a-person), Open questions, "What does each preset hold?": "A folder of a person's own is 63f's").
 
-It closes wall **P2.4** of the admin-mode and people spike (2026-11-14), with [63b](sessions-and-tasks-have-a-person.md) and [63g](private-at-every-writer.md) closing the rest of P2.
+It closes wall **P2.4** of the admin-mode and people spike (2026-11-14), with [63b](../../../assistant/cli/MILESTONES.md#2026-12-06--sessions-and-tasks-have-a-person-backlog-item-63b-a-members-chats-recall-and-tasks-are-theirs) and [63g](private-at-every-writer.md) closing the rest of P2.
 
 ### Evidence
 
@@ -45,9 +45,9 @@ Evidence re-checked 2026-11-14 at HEAD (`4acf4a2b`), and the spike's central pro
    - `notes` and `analyses` are not private (`layout.cpp:37,41`), and on the probe home both were `drwxr-xr-x`. (Marking them private is [63g](private-at-every-writer.md)'s.)
    - A knowledge `Record` has no author or audience (`business/knowledge/record.h:64-85`), and every record goes into one collection, `knowledge` by default (`config.h:863-876`).
    - Collections are `embeddings/<name>.db` (`presentation/operations/collections.cpp:11-13`; `business/tools/rag_query.cpp:19-21`), and graphs are `embeddings/graphs/<name>.db` (`business/agentloop/graph_context.cpp:157-159`), all one namespace.
-   - The knowledge admin routes (`mux.cpp:183-213`) and `GET /v1/admin/tasks*` (`:386-393`) answer the whole install. (The task routes are [63b](sessions-and-tasks-have-a-person.md)'s.)
+   - The knowledge admin routes (`mux.cpp:183-213`) and `GET /v1/admin/tasks*` (`:386-393`) answer the whole install. (The task routes are [63b](../../../assistant/cli/MILESTONES.md#2026-12-06--sessions-and-tasks-have-a-person-backlog-item-63b-a-members-chats-recall-and-tasks-are-theirs)'s.)
 2. **P2.5 — An analysis is saved beside the layout.** An analysis is saved under `home / "analyses"`, derived beside the layout rather than through `analyses_dir()` (`presentation/cli/analyze.cpp:335`), so it would not follow the person. (Its write at the umask's mode, `:358-366`, is [63g](private-at-every-writer.md)'s.)
-3. **P2.2 — The personal rows.** The spike classified `notes`, `analyses` and `knowledge` (raw conversations) among the 7 personal rows, and `embeddings` among the 8 shared ones ([63b](sessions-and-tasks-have-a-person.md), Evidence 3). A member's own collections therefore need a folder of their own under their root, which 63b's `seed_person` creates.
+3. **P2.2 — The personal rows.** The spike classified `notes`, `analyses` and `knowledge` (raw conversations) among the 7 personal rows, and `embeddings` among the 8 shared ones ([63b](../../../assistant/cli/MILESTONES.md#2026-12-06--sessions-and-tasks-have-a-person-backlog-item-63b-a-members-chats-recall-and-tasks-are-theirs), Evidence 3). A member's own collections therefore need a folder of their own under their root, which 63b's `seed_person` creates.
 
 ## Acceptance criteria
 
@@ -86,7 +86,7 @@ Evidence re-checked 2026-11-14 at HEAD (`4acf4a2b`), and the spike's central pro
   - The todo board bound per request on `serve` (41d), which the notes tools copy.
   - 59f's `narrow_config` and its collection scope, which the visibility rule extends.
 - Siblings:
-  - [63b](sessions-and-tasks-have-a-person.md), the personal root, `seed_person` and the personal accessors; this item is gated on it.
+  - [63b](../../../assistant/cli/MILESTONES.md#2026-12-06--sessions-and-tasks-have-a-person-backlog-item-63b-a-members-chats-recall-and-tasks-are-theirs), the personal root, `seed_person` and the personal accessors; this item is gated on it.
   - [63a](../../../assistant/cli/MILESTONES.md#2026-12-06--people-on-one-server-backlog-item-63a-every-credential-belongs-to-a-person), the people and the allowance's `collections` field.
   - [63c](allowances-keys-and-usage.md), the allowance whose `collections` hands out shared libraries, and which shows the notes root in a person's access.
   - [63g](private-at-every-writer.md), which writes the notes and analyses this item moves `0600` in `0700` folders.
@@ -105,7 +105,7 @@ Probes and tests use a temporary `APOGEE_HOME` and the mock backend (Constraints
 
 - **`notes_test` and a served-tools case** — bob's `read_note` of alice's key is not found, and a note written under bob's request lands in bob's root. A file tool under bob's request reads `people/bob/files/`, never `tools.fs_root` or alice's folder.
 - **`scope_test`** gains `visible_collections`' table: shared handed out or not, a member's own, the owner, a spanning graph withheld, a name clash refused.
-- **The contents watch** ([63b](sessions-and-tasks-have-a-person.md)'s `leak_test` twin) gains a distinctive string planted in a member's note, record and collection. Every owner listing, admin response, `check` row, log line (with `-v`) and bus event is then searched for it, and none may carry it.
+- **The contents watch** ([63b](../../../assistant/cli/MILESTONES.md#2026-12-06--sessions-and-tasks-have-a-person-backlog-item-63b-a-members-chats-recall-and-tasks-are-theirs)'s `leak_test` twin) gains a distinctive string planted in a member's note, record and collection. Every owner listing, admin response, `check` row, log line (with `-v`) and bus event is then searched for it, and none may carry it.
 - **The anti-goal** — `chat`, `complete`, `execute` and `task run` with no people configured behave byte for byte as before. A record with no `person` reads as the owner's, and no `people/` appears.
 
 ## Open questions
@@ -115,8 +115,8 @@ Probes and tests use a temporary `APOGEE_HOME` and the mock backend (Constraints
 | Where do a member's served file tools work? | `[default]` | Under their own `people/<id>/files/` (`0700`), never the owner's `tools.fs_root`, so a Family member's `read` class reads their own files and not the launch folder. Said honestly in the approval line and the people screen: the shell (59f's `write` class) runs as the server Mac's OS account, so a `write` grant reaches whatever that account can. Its folder is where it starts, not a wall, and only the Full preset grants it (63a). |
 | How are collection names kept apart, and where do a member's collections live? | `[default]` | A collection's name is unique between the install's shared collections and one person's own. Creating either is refused on a clash, naming the other. A member's own collections and their graphs are files under their root, never config entries. Named multi-collection graphs stay the owner's (config) in this item. |
 | Who may share a record into a shared collection? | `[default]` | Sharing a record is its person's act, `knowledge share ID --into COLLECTION`, allowed where their allowance lets them write that shared collection. The owner shares their own records the same way. The owner never marks a member's record shared, because that would need reading it. |
-| What does a guest keep? | `[default]` | A guest (a member on Limited with nothing kept) gets no personal root at all. Their sessions run as private chats ([63b](sessions-and-tasks-have-a-person.md)), and notes, analyses, captures and tasks are refused naming the preset. |
-| The personal root, `seed_person`, the personal accessors, and the owner's metadata view of a member's data | `(consumed decision)` | [63b](sessions-and-tasks-have-a-person.md) |
+| What does a guest keep? | `[default]` | A guest (a member on Limited with nothing kept) gets no personal root at all. Their sessions run as private chats ([63b](../../../assistant/cli/MILESTONES.md#2026-12-06--sessions-and-tasks-have-a-person-backlog-item-63b-a-members-chats-recall-and-tasks-are-theirs)), and notes, analyses, captures and tasks are refused naming the preset. |
+| The personal root, `seed_person`, the personal accessors, and the owner's metadata view of a member's data | `(consumed decision)` | [63b](../../../assistant/cli/MILESTONES.md#2026-12-06--sessions-and-tasks-have-a-person-backlog-item-63b-a-members-chats-recall-and-tasks-are-theirs) |
 | What an allowance's `collections` grants, and whether it grants writing | `(consumed decision)` | 63c |
 | The allowance's `collections` field and its presets | `(consumed decision)` | 63a |
 | How the people screen shows a member's data | `(consumed decision)` | darwin 10c |
@@ -127,17 +127,17 @@ No `[user]` call blocks this item.
 
 | Date | Decision | Whose call |
 |---|---|---|
-| 2026-11-14 | Specced from the admin-mode and people spike, as part of 63b's whole design. The user's calls that shape this item: the people are a household or a small team, so the design serves both; the owner sees members' metadata, never contents, and whoever controls the server Mac can still read its disk, and that is said honestly; collections are shared libraries handed out per person, plus private ones of a member's own; notes and saved decisions are personal by default; the standing law: remote use is an add-on, and the CLI alone and the Mac app over pipes stay complete with no server ([SPEC.md](../../../assistant/cli/SPEC.md) → Core surfaces 4, "Revised again 2026-11-14"; the full list of the day's calls is in [63b](sessions-and-tasks-have-a-person.md)'s Decision log). | the user |
+| 2026-11-14 | Specced from the admin-mode and people spike, as part of 63b's whole design. The user's calls that shape this item: the people are a household or a small team, so the design serves both; the owner sees members' metadata, never contents, and whoever controls the server Mac can still read its disk, and that is said honestly; collections are shared libraries handed out per person, plus private ones of a member's own; notes and saved decisions are personal by default; the standing law: remote use is an add-on, and the CLI alone and the Mac app over pipes stay complete with no server ([SPEC.md](../../../assistant/cli/SPEC.md) → Core surfaces 4, "Revised again 2026-11-14"; the full list of the day's calls is in [63b](../../../assistant/cli/MILESTONES.md#2026-12-06--sessions-and-tasks-have-a-person-backlog-item-63b-a-members-chats-recall-and-tasks-are-theirs)'s Decision log). | the user |
 | 2026-11-14 | Placement: people and access is CLI track 63, v0.2.4; 63b was gated on 63a and **split first** into three documents. | the user |
 | 2026-11-14 | The model comes from the prior art (the agent's default, from the spike's summary). The owner is implicit, as the OS account owning `APOGEE_HOME` on the server Mac. Members each have an allowance in 59f's `AppScope` shape, with presets (Full, Family, Limited) and a guest as a member on Limited with nothing kept. The owner's data stays where it is today, so an owner-only install is untouched. | default |
 | 2026-11-18 | 63b moved here from v0.2.7, when the releases were merged; the id was unchanged. | the user |
-| 2026-12-05 | Split from 63b's whole design (`personal-data-has-an-owner.md`, retired) as the second of the three documents its "Split first" listed, with the id 63f. Gated on [63b](sessions-and-tasks-have-a-person.md), whose personal root, `seed_person` and accessors it builds on. 63a's hand-over of a member's own folder for the served file tools lands here. | the user |
+| 2026-12-05 | Split from 63b's whole design (`personal-data-has-an-owner.md`, retired) as the second of the three documents its "Split first" listed, with the id 63f. Gated on [63b](../../../assistant/cli/MILESTONES.md#2026-12-06--sessions-and-tasks-have-a-person-backlog-item-63b-a-members-chats-recall-and-tasks-are-theirs), whose personal root, `seed_person` and accessors it builds on. 63a's hand-over of a member's own folder for the served file tools lands here. | the user |
 
 ## Out of scope
 
 - The people registry, allowances and presets (63a).
 - Whose keys pay, usage, and what an allowance's `collections` grants (63c).
-- Sessions, attachments, recall, the task ledger and the personal root ([63b](sessions-and-tasks-have-a-person.md)).
+- Sessions, attachments, recall, the task ledger and the personal root ([63b](../../../assistant/cli/MILESTONES.md#2026-12-06--sessions-and-tasks-have-a-person-backlog-item-63b-a-members-chats-recall-and-tasks-are-theirs)).
 - Writing notes and analyses private, and marking their rows private ([63g](private-at-every-writer.md)).
 - Encrypting a member's data at rest. The owner's OS account can read the disk, and that is said, not solved.
 - Confining the shell beneath the server's OS account. A member's shell starts in their own folder, and that is said, not enforced.
@@ -147,6 +147,6 @@ No `[user]` call blocks this item.
 
 ## Links
 
-- **Blocked by:** [63b](sessions-and-tasks-have-a-person.md) · **Blocks:** —
+- **Blocked by:** — (63b shipped 2026-12-06, [Milestone AY](../../../assistant/cli/MILESTONES.md#2026-12-06--sessions-and-tasks-have-a-person-backlog-item-63b-a-members-chats-recall-and-tasks-are-theirs)): the personal root, `seed_person` and the personal accessors · **Blocks:** —
 - **Relates to:** [63a](../../../assistant/cli/MILESTONES.md#2026-12-06--people-on-one-server-backlog-item-63a-every-credential-belongs-to-a-person), [63c](allowances-keys-and-usage.md), [63g](private-at-every-writer.md), [62f](../../../assistant/cli/MILESTONES.md#2026-12-05--audit-log-backlog-item-62f-who-changed-approved-or-used-what), [59f](../../../assistant/cli/MILESTONES.md#2026-11-30--paired-apps-with-scopes-backlog-item-59f-an-app-pairs-like-a-device-and-is-held-to-the-scope-the-person-approves), [59g](../../../assistant/cli/MILESTONES.md#2026-11-30--capability-discovery-backlog-item-59g-an-app-asks-once-what-its-scope-lets-it-use), darwin [10c](../../darwin/macos/v0.2.4/people-screens.md); [SPEC.md](../../../assistant/cli/SPEC.md) → Core surfaces 4; ADRs [0001](../../../adrs/cli/layer-enforcement.md), [0002](../../../adrs/cli/mode-parity.md), [0006](../../../adrs/cli/backwards-compatibility.md), [0008](../../../adrs/cli/module-map.md), [0010](../../../adrs/cli/the-shell-is-a-mode.md).
-- **Closes:** wall P2.4 of the admin-mode and people spike (2026-11-14); [63b](sessions-and-tasks-have-a-person.md) and [63g](private-at-every-writer.md) close the rest of P2.
+- **Closes:** wall P2.4 of the admin-mode and people spike (2026-11-14); [63b](../../../assistant/cli/MILESTONES.md#2026-12-06--sessions-and-tasks-have-a-person-backlog-item-63b-a-members-chats-recall-and-tasks-are-theirs) and [63g](private-at-every-writer.md) close the rest of P2.

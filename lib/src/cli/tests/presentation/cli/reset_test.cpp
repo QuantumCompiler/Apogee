@@ -47,6 +47,7 @@ namespace {
 using apogee::commands::PlannedRow;
 using apogee::commands::ResetPlan;
 using apogee::harness::LayoutEntry;
+using apogee::harness::LayoutScope;
 
 constexpr std::string_view kModelFile = "models/org--m/gguf/0123456789ab/m.gguf";
 
@@ -141,7 +142,8 @@ struct UserHome {
 [[nodiscard]] std::vector<LayoutEntry> layout_with_fixture_row() {
     std::vector<LayoutEntry> rows{apogee::harness::data_directories().begin(),
                                   apogee::harness::data_directories().end()};
-    rows.push_back({"fixture-row", "a row added to the layout after reset shipped", false, true});
+    rows.push_back({"fixture-row", "a row added to the layout after reset shipped", false, true,
+                    LayoutScope::Shared});
     return rows;
 }
 
@@ -201,12 +203,12 @@ TEST_CASE("the reset plan, word for word", "[commands][reset][plan]") {
     // The golden, over FIXTURE rows handed in place of the layout -- so it pins
     // the prompt's wording without becoming a second list of the real rows.
     const std::array<LayoutEntry, 6> rows{{
-        {"vault", "secrets", true, true},
-        {"chats", "conversations", true, true},
-        {"weights", "models", false, true},
-        {"scratch", "safe to delete", false, false},
-        {"empty", "nothing yet", false, true},
-        {"gone", "never created", false, true},
+        {"vault", "secrets", true, true, LayoutScope::Shared},
+        {"chats", "conversations", true, true, LayoutScope::Shared},
+        {"weights", "models", false, true, LayoutScope::Shared},
+        {"scratch", "safe to delete", false, false, LayoutScope::Shared},
+        {"empty", "nothing yet", false, true, LayoutScope::Shared},
+        {"gone", "never created", false, true, LayoutScope::Shared},
     }};
     const Home home;
     write(home.path / "vault" / "credentials.json", "{}");
@@ -625,4 +627,33 @@ TEST_CASE("reset stops this root's background service first and leaves it instal
               .empty());
     CHECK(apogee::commands::stop_service_for_reset(root, dir.path() / "none", launchd).empty());
     CHECK(launchd.calls.empty());
+}
+
+TEST_CASE("reset treats each member's personal rows as the owner's: kept when the row is kept",
+          "[commands][reset][63b]") {
+    const Home home;
+    populate(home.path);
+    const std::filesystem::path alice = home.path / "people" / "p_a11ce00000000001";
+    write(alice / "sessions" / "20261206-100000-a11c.json", "{}");
+    write(alice / "notes" / "n.md", "a note");
+    write(alice / "embeddings" / "x", "a store");
+
+    // Nothing kept: the people folder goes whole, said as people's data.
+    const ResetPlan none = apogee::commands::plan_reset(home.path, {}, store_in(home.path));
+    CHECK(std::ranges::find(none.unlisted, "people") == none.unlisted.end());
+    const auto people_row = std::ranges::find(none.rows, "people", &PlannedRow::name);
+    REQUIRE(people_row != none.rows.end());
+    CHECK_FALSE(people_row->kept);
+    CHECK(people_row->user_data);
+    CHECK(contains(apogee::commands::describe_plan(none), "people/"));
+
+    // --keep sessions keeps every member's sessions too, and nothing else of theirs.
+    const ResetPlan kept =
+        apogee::commands::plan_reset(home.path, {"sessions"}, store_in(home.path));
+    std::vector<std::string> errors;
+    (void)apogee::commands::execute_reset(kept, errors);
+    CHECK(errors.empty());
+    CHECK(read(alice / "sessions" / "20261206-100000-a11c.json") == "{}");
+    CHECK_FALSE(std::filesystem::exists(alice / "notes"));
+    CHECK_FALSE(std::filesystem::exists(alice / "embeddings"));
 }

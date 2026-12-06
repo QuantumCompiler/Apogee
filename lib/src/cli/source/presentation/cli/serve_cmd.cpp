@@ -935,11 +935,11 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         // A task's log followed from a cursor over the network (59e): the
         // local verb's own core, each line as `task attach` prints it.
         // Who started a task (59f), from its ledger: an app follows its own.
-        machine_options.task_starter = [](const std::string& task_id) {
+        machine_options.task_starter = [](const std::string& person, const std::string& task_id) {
             std::string error;
             const std::optional<tasks::Task> task =
-                tasks::load_task(harness::tasks_dir(), task_id, error);
-            return task.has_value() ? task->policy.started_by : std::string{};
+                tasks::load_task(harness::tasks_dir_of(person), task_id, error);
+            return task.has_value() ? task->policy.started_via : std::string{};
         };
         // The backends a suite's members name (59f), so an app's suite is
         // held to its scope.
@@ -954,10 +954,11 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
             }
             return backends;
         };
-        machine_options.task_attach = [](const std::string& task_id, std::int64_t after,
+        machine_options.task_attach = [](const std::string& person, const std::string& task_id,
+                                         std::int64_t after,
                                          const std::function<bool(std::string_view)>& emit,
                                          const std::function<bool()>& stop) {
-            return attach_task_stream(task_id, after, emit, stop);
+            return attach_task_stream(task_id, after, emit, stop, harness::tasks_dir_of(person));
         };
         machine_options.app_tools_declare =
             [&app_tools](const std::string& app, const void* connection,

@@ -257,3 +257,31 @@ TEST_CASE("the policy is kept in the ledger, and an older ledger reads as the de
     CHECK_THROWS_AS(t::policy_from_json(nlohmann::json{{"grants", nlohmann::json::array({1})}}),
                     std::runtime_error);
 }
+
+TEST_CASE("a ledger's starter is its person, and the credential that carried it started_via",
+          "[tasks][policy][63b]") {
+    // A member's task: the person and the credential, both kept.
+    t::AutonomyPolicy policy;
+    policy.started_by = "p_a11ce00000000001";
+    policy.started_via = "device:d_0001";
+    const nlohmann::json written = t::policy_to_json(policy);
+    CHECK(written.at("started_by") == "p_a11ce00000000001");
+    CHECK(written.at("started_via") == "device:d_0001");
+    const t::AutonomyPolicy read = t::policy_from_json(written);
+    CHECK(read.started_by == "p_a11ce00000000001");
+    CHECK(read.started_via == "device:d_0001");
+
+    // The owner's at the terminal: neither written, as before.
+    const nlohmann::json owners = t::policy_to_json(t::AutonomyPolicy{});
+    CHECK_FALSE(owners.contains("started_by"));
+    CHECK_FALSE(owners.contains("started_via"));
+
+    // A 59f-era ledger: started_by named the credential, with no
+    // started_via -- read as the credential, its person the folder's.
+    const t::AutonomyPolicy older =
+        t::policy_from_json(nlohmann::json{{"on_question", "fail"},
+                                           {"grants", nlohmann::json::array()},
+                                           {"started_by", "app:a_0001"}});
+    CHECK(older.started_by.empty());
+    CHECK(older.started_via == "app:a_0001");
+}

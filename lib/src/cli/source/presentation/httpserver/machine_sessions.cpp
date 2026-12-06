@@ -1080,36 +1080,36 @@ public:
     TaskFollow(TaskFollow&&) = delete;
     TaskFollow& operator=(TaskFollow&&) = delete;
 
-    void start(MachineLink& link, const MachineSessionsOptions& options, std::string task_id,
-               std::int64_t after, const std::atomic<bool>& stopping) {
+    void start(MachineLink& link, const MachineSessionsOptions& options, std::string person,
+               std::string task_id, std::int64_t after, const std::atomic<bool>& stopping) {
         stop();
         halted_ = std::make_shared<std::atomic<bool>>(false);
         std::shared_ptr<std::atomic<bool>> halted = halted_;
         if (options.on_log) {
             options.on_log("device " + link.device() + " attached to task " + task_id);
         }
-        thread_ = std::thread{
-            [&link, &options, &stopping, halted, task_id = std::move(task_id), after]() {
-                const std::string refusal = options.task_attach(
-                    task_id, after,
-                    [&link](std::string_view line) {
-                        if (!link.admitted()) {
-                            (void)link.send(refused_line("device revoked"));
-                            link.close("device revoked");
-                            return false;
-                        }
-                        return link.send(line);
-                    },
-                    [&stopping, halted]() { return halted->load() || stopping.load(); });
-                if (halted->load()) {
-                    return;  // the connection moved on: nothing more is said
-                }
-                if (!refusal.empty()) {
-                    (void)link.send(refused_line(refusal));
-                    return;
-                }
-                link.close("the task's stream ended");
-            }};
+        thread_ = std::thread{[&link, &options, &stopping, halted, person = std::move(person),
+                               task_id = std::move(task_id), after]() {
+            const std::string refusal = options.task_attach(
+                person, task_id, after,
+                [&link](std::string_view line) {
+                    if (!link.admitted()) {
+                        (void)link.send(refused_line("device revoked"));
+                        link.close("device revoked");
+                        return false;
+                    }
+                    return link.send(line);
+                },
+                [&stopping, halted]() { return halted->load() || stopping.load(); });
+            if (halted->load()) {
+                return;  // the connection moved on: nothing more is said
+            }
+            if (!refusal.empty()) {
+                (void)link.send(refused_line(refusal));
+                return;
+            }
+            link.close("the task's stream ended");
+        }};
     }
 
     void stop() {
@@ -1209,18 +1209,22 @@ void MachineSessions::serve(MachineLink& link) {
                 (void)link.send(refused_line("this server follows no task's log", line_id));
                 continue;
             }
+            // Whose folder the task is looked for in (63b): the caller's
+            // person's, so another person's task is one that is not there.
+            const std::optional<secrets::DeviceView> caller = link.credential();
+            const std::string person = caller.has_value() ? caller->person : std::string{};
             // An app follows the tasks it started alone (59f), another's
             // refused as one that is not there.
-            if (const std::optional<secrets::DeviceView> caller = link.credential();
-                caller.has_value() && caller->is_app() &&
+            if (caller.has_value() && caller->is_app() &&
                 (!options_.task_starter ||
-                 !secrets::owns_record(options_.task_starter(task->get<std::string>()), *caller))) {
+                 !secrets::owns_record(options_.task_starter(person, task->get<std::string>()),
+                                       *caller))) {
                 (void)link.send(refused_line("net_attach: no task of app '" + caller->name +
                                                  "' named '" + task->get<std::string>() + "'",
                                              line_id));
                 continue;
             }
-            follow.start(link, options_, task->get<std::string>(), after, stopping_);
+            follow.start(link, options_, person, task->get<std::string>(), after, stopping_);
             continue;
         }
         if (type == "net_leave") {

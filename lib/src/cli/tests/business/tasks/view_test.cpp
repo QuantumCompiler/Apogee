@@ -277,3 +277,35 @@ TEST_CASE("the listing is the newest fifty unless all, and says how many there a
     CHECK(none["data"].empty());
     CHECK(none["total"] == 0);
 }
+
+TEST_CASE("a task's meta view carries no goal, plan, checks or policy", "[tasks][view][63b]") {
+    apogee::tasks::Task task;
+    task.id = "task-20261206-100000";
+    task.goal = "TASK-GOAL-SECRET";
+    task.plan = "TASK-PLAN-SECRET";
+    task.status = "succeeded";
+    task.rounds_budget = 4;
+    task.created_at = "2026-12-06T10:00:00Z";
+    task.updated_at = "2026-12-06T10:05:00Z";
+    task.policy.started_by = "p_a11ce00000000001";
+    task.policy.agent = "AGENT-SECRET";
+    task.checks.push_back(
+        apogee::tasks::Check{.kind = apogee::tasks::CheckKind::Require, .value = "CHECK-SECRET"});
+    const apogee::tasks::TaskMetaView view =
+        apogee::tasks::make_task_meta(task, std::nullopt, "mock");
+    const nlohmann::json json = apogee::tasks::to_json(view);
+    CHECK(json.at("object") == "task.meta");
+    CHECK(json.at("id") == task.id);
+    CHECK(json.at("person") == "p_a11ce00000000001");
+    CHECK(json.at("status") == "succeeded");
+    CHECK(json.at("rounds_budget") == 4);
+    CHECK(json.at("backend") == "mock");
+    CHECK(json.at("created_at") == task.created_at);
+    CHECK(json.at("updated_at") == task.updated_at);
+    const std::string text = json.dump();
+    for (const char* secret :
+         {"TASK-GOAL-SECRET", "TASK-PLAN-SECRET", "AGENT-SECRET", "CHECK-SECRET"}) {
+        INFO(secret);
+        CHECK(text.find(secret) == std::string::npos);
+    }
+}

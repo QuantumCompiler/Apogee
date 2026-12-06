@@ -101,6 +101,8 @@ apogee_add_module(operations
     operations/code_exec_server.cpp
     operations/mcp_presets.h
     operations/mcp_presets.cpp
+    operations/person_meta.h
+    operations/person_meta.cpp
     operations/read_views.h
     operations/renames.h
     operations/renames.cpp

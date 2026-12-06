@@ -1002,7 +1002,8 @@ TEST_CASE("net_attach follows a task's log over the connection and closes it at 
     std::mutex mutex;
     std::vector<std::pair<std::string, std::int64_t>> asked;
     MachineSessionsOptions options;
-    options.task_attach = [&mutex, &asked](const std::string& id, std::int64_t after,
+    options.task_attach = [&mutex, &asked](const std::string&, const std::string& id,
+                                           std::int64_t after,
                                            const std::function<bool(std::string_view)>& emit,
                                            const std::function<bool()>&) -> std::string {
         {
@@ -1048,7 +1049,7 @@ TEST_CASE("a net_leave stops a task's follow and keeps the connection; no core, 
           "[httpserver][machine_network][59e]") {
     std::atomic<bool> stopped{false};
     MachineSessionsOptions options;
-    options.task_attach = [&stopped](const std::string&, std::int64_t,
+    options.task_attach = [&stopped](const std::string&, const std::string&, std::int64_t,
                                      const std::function<bool(std::string_view)>& emit,
                                      const std::function<bool()>& stop) -> std::string {
         (void)emit(R"({"type":"task_attached","task_id":"task-1"})");

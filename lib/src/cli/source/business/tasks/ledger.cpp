@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "contracts/config_edit.h"
+#include "contracts/layout.h"
 #include "contracts/suggested_command.h"
 #include "platform/platform.h"
 
@@ -256,7 +257,7 @@ void discard_unread_request(const std::filesystem::path& root, std::string_view 
 
 std::optional<LockHolder> lock_holder(const std::filesystem::path& root) {
     const std::optional<platform::PidLock::Holder> holder =
-        platform::PidLock::holder(root / kLockFileName);
+        platform::PidLock::holder(harness::task_lock_dir(root) / kLockFileName);
     if (!holder.has_value()) {
         return std::nullopt;
     }
@@ -278,7 +279,8 @@ std::optional<TaskLock> TaskLock::acquire(const std::filesystem::path& root,
     error.clear();
     platform::PidLock::Refusal refusal;
     std::optional<platform::PidLock> lock =
-        platform::PidLock::acquire(root / kLockFileName, task_id, /*take_stale=*/true, refusal);
+        platform::PidLock::acquire(harness::task_lock_dir(root) / kLockFileName, task_id,
+                                   /*take_stale=*/true, refusal);
     if (lock.has_value()) {
         // The lock is this process's now: a request standing was left for a
         // process that ended before reading it. One written from here on is
@@ -292,8 +294,19 @@ std::optional<TaskLock> TaskLock::acquire(const std::filesystem::path& root,
     }
     const platform::PidLock::Holder& holder = *refusal.holder;
     if (holder.label.empty()) {
-        error = "another task holds the lock " + (root / kLockFileName).string() +
+        error = "another task holds the lock " +
+                (harness::task_lock_dir(root) / kLockFileName).string() +
                 " -- one task runs at a time. If none is running, remove the file";
+        return std::nullopt;
+    }
+    // Another person's run holds the install's one lock (63b, until 63e's
+    // slots): said as the server being busy, never that task's id or goal.
+    std::error_code mine;
+    if (harness::task_lock_dir(root) != root &&
+        !std::filesystem::exists(task_dir(root, holder.label), mine)) {
+        error =
+            "the server is running another task -- one task runs at a time; start yours "
+            "once it ends";
         return std::nullopt;
     }
     error =

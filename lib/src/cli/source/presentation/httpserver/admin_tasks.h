@@ -3,6 +3,7 @@
 #include <string_view>
 
 #include "httpserver/http_types.h"
+#include "secrets/people.h"
 
 /// The tasks slice of the control plane (27j) -- **reads only**, the training
 /// track's split verbatim: `task run`, `resume`, `halt` and `cancel` are
@@ -19,13 +20,17 @@ namespace apogee::httpserver {
 /// `GET /v1/admin/tasks[?all=true]`: `{"object": "list", "data": [{id,
 /// status, rounds_used, rounds_budget, goal}], "total": N}`, newest first --
 /// the newest 50 unless `all`, as `task list`. A ledger that cannot be read
-/// is left out, as `task list` leaves it out.
-[[nodiscard]] HttpResponse admin_list_tasks(const HttpRequest& request);
+/// is left out, as `task list` leaves it out. Since 63b, when `people`
+/// (null: none) holds members, their tasks are added as `members`: meta
+/// views (`operations::members_task_metas`), never a goal or a plan.
+[[nodiscard]] HttpResponse admin_list_tasks(const HttpRequest& request,
+                                            const secrets::PeopleRegistry* people = nullptr);
 
 /// `GET /v1/admin/tasks/{id}`: the task's view, as `task status --output-format
 /// json` prints it; `400` for an id that is not one, `404` when there is no
 /// such task, `500` when its ledger cannot be read -- the reason never naming
-/// the ledger's path.
-[[nodiscard]] HttpResponse admin_get_task(std::string_view id);
+/// the ledger's path. A member's task (63b) answers its meta view alone.
+[[nodiscard]] HttpResponse admin_get_task(std::string_view id,
+                                          const secrets::PeopleRegistry* people = nullptr);
 
 }  // namespace apogee::httpserver
