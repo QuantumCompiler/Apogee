@@ -34,7 +34,7 @@ The user's calls of 2026-11-14 make `serve` a server for **people**: an owner an
 
 The writer half is upkeep that holds with or without people: it carries 57e's "private before the first byte" to every personal writer. The training half reads [63b](../../../assistant/cli/MILESTONES.md#2026-12-06--sessions-and-tasks-have-a-person-backlog-item-63b-a-members-chats-recall-and-tasks-are-theirs)'s per-person store: after 63b, `logger::list_sessions()` is the owner's sessions by construction.
 
-It closes the P2.5 findings of the admin-mode and people spike (2026-11-14) other than the task ledger's starter, which is 63b's; [63b](../../../assistant/cli/MILESTONES.md#2026-12-06--sessions-and-tasks-have-a-person-backlog-item-63b-a-members-chats-recall-and-tasks-are-theirs) and [63f](notes-knowledge-and-collections-per-person.md) close the rest of P2.
+It closes the P2.5 findings of the admin-mode and people spike (2026-11-14) other than the task ledger's starter, which is 63b's; [63b](../../../assistant/cli/MILESTONES.md#2026-12-06--sessions-and-tasks-have-a-person-backlog-item-63b-a-members-chats-recall-and-tasks-are-theirs) and [63f](../../../assistant/cli/MILESTONES.md#2026-12-06--notes-knowledge-and-collections-per-person-backlog-item-63f-a-members-notes-records-and-collections-are-theirs) close the rest of P2.
 
 ### Evidence
 
@@ -43,7 +43,7 @@ Evidence re-checked 2026-11-14 at HEAD (`4acf4a2b`), and the spike's central pro
 1. **P2.5 — Personal files are not always written private (the writer half).**
    - A transcript is written at the umask's mode, `harness::write_file_atomically(path, serialize(stamped))` with no `private_mode` (`session.cpp:617`). On the probe it was `-rw-r--r--`, inside a `sessions/` that `check --fix` had made `0700`. The spike's home, made by `config init` then `serve`, had `sessions/` itself at `drwxr-xr-x`.
    - A note is written with `create_directories` and a plain `ofstream` (`business/tools/notes.cpp:80-81`).
-   - An analysis is saved under `home / "analyses"`, derived beside the layout rather than through `analyses_dir()` (`presentation/cli/analyze.cpp:335`), and written at the umask's mode (`:358-366`). (The save folder is [63f](notes-knowledge-and-collections-per-person.md)'s.)
+   - An analysis is saved under `home / "analyses"`, derived beside the layout rather than through `analyses_dir()` (`presentation/cli/analyze.cpp:335`), and written at the umask's mode (`:358-366`). (The save folder is [63f](../../../assistant/cli/MILESTONES.md#2026-12-06--notes-knowledge-and-collections-per-person-backlog-item-63f-a-members-notes-records-and-collections-are-theirs)'s.)
    - `notes` and `analyses` are not private (`layout.cpp:37,41`), and on the probe home both were `drwxr-xr-x`.
 2. **P2.5 — Training reads every chat (the training half).**
    - A dataset built from sessions reads `logger::list_sessions()` whole (`presentation/operations/dataset_core.cpp:22-25`).
@@ -99,7 +99,7 @@ Evidence re-checked 2026-11-14 at HEAD (`4acf4a2b`), and the spike's central pro
   - The one layout table's `private_mode` column, which `check --fix` already reads.
 - Siblings:
   - [63b](../../../assistant/cli/MILESTONES.md#2026-12-06--sessions-and-tasks-have-a-person-backlog-item-63b-a-members-chats-recall-and-tasks-are-theirs), the per-person store that makes `list_sessions()` the owner's; the training half is gated on it.
-  - [63f](notes-knowledge-and-collections-per-person.md), which moves notes and analyses under the person's root.
+  - [63f](../../../assistant/cli/MILESTONES.md#2026-12-06--notes-knowledge-and-collections-per-person-backlog-item-63f-a-members-notes-records-and-collections-are-theirs), which moves notes and analyses under the person's root.
   - [63a](../../../assistant/cli/MILESTONES.md#2026-12-06--people-on-one-server-backlog-item-63a-every-credential-belongs-to-a-person), the people a `--person` names.
   - [59d](../../../assistant/cli/MILESTONES.md#2026-11-30--reads-and-commands-over-the-network-backlog-item-59d-a-paired-device-runs-the-servers-own-commands), the door a member's `datasets consent` runs through.
   - [61a](../v0.2.6/sessions-as-training-data.md): exported sessions, held to this item's consent.
@@ -126,7 +126,7 @@ Probes and tests use a temporary `APOGEE_HOME` and the mock backend (Constraints
 | Whose chats does training read? | `[default]` | Only the owner's. A member's chats join a dataset only when the owner names the member (`--person NAME`) **and** that member has turned on `datasets consent` themselves. The user's call says a member's chats are read when "named", and a dataset is their text, which the owner could then read. So the member's own consent is what keeps "never contents" true. 61a's export follows the same rule. |
 | Where do the line editor's history and the prompt-cache files live? | `[default]` | The line editor's `chat_history` stays the owner's at the root (only the owner types at the server's terminal), written `0600`. A member's per-chat prompt-cache files go under their root. |
 | The per-person store, `person_home`, and `list_sessions()` reading the caller's own | `(consumed decision)` | [63b](../../../assistant/cli/MILESTONES.md#2026-12-06--sessions-and-tasks-have-a-person-backlog-item-63b-a-members-chats-recall-and-tasks-are-theirs) |
-| Where notes and analyses are saved for a member | `(consumed decision)` | [63f](notes-knowledge-and-collections-per-person.md) |
+| Where notes and analyses are saved for a member | `(consumed decision)` | [63f](../../../assistant/cli/MILESTONES.md#2026-12-06--notes-knowledge-and-collections-per-person-backlog-item-63f-a-members-notes-records-and-collections-are-theirs) |
 
 No `[user]` call blocks this item.
 
@@ -145,7 +145,7 @@ No `[user]` call blocks this item.
 
 - The people registry (63a).
 - Sessions, attachments, recall, the task ledger's person and the personal root ([63b](../../../assistant/cli/MILESTONES.md#2026-12-06--sessions-and-tasks-have-a-person-backlog-item-63b-a-members-chats-recall-and-tasks-are-theirs)).
-- Notes, knowledge and collections per person ([63f](notes-knowledge-and-collections-per-person.md)).
+- Notes, knowledge and collections per person ([63f](../../../assistant/cli/MILESTONES.md#2026-12-06--notes-knowledge-and-collections-per-person-backlog-item-63f-a-members-notes-records-and-collections-are-theirs)).
 - Encrypting a member's data at rest. The owner's OS account can read the disk, and that is said, not solved.
 - Moving existing owner data.
 - Several OS accounts on one server Mac, which is already a separate install each.
@@ -153,5 +153,5 @@ No `[user]` call blocks this item.
 ## Links
 
 - **Blocked by:** — (63b shipped 2026-12-06, [Milestone AY](../../../assistant/cli/MILESTONES.md#2026-12-06--sessions-and-tasks-have-a-person-backlog-item-63b-a-members-chats-recall-and-tasks-are-theirs)): the per-person store the training half reads · **Blocks:** —
-- **Relates to:** [63a](../../../assistant/cli/MILESTONES.md#2026-12-06--people-on-one-server-backlog-item-63a-every-credential-belongs-to-a-person), [63f](notes-knowledge-and-collections-per-person.md), [59d](../../../assistant/cli/MILESTONES.md#2026-11-30--reads-and-commands-over-the-network-backlog-item-59d-a-paired-device-runs-the-servers-own-commands), [61a](../v0.2.6/sessions-as-training-data.md), darwin [10c](../../darwin/macos/v0.2.4/people-screens.md); [SPEC.md](../../../assistant/cli/SPEC.md) → Core surfaces 4; ADRs [0001](../../../adrs/cli/layer-enforcement.md), [0002](../../../adrs/cli/mode-parity.md), [0006](../../../adrs/cli/backwards-compatibility.md), [0008](../../../adrs/cli/module-map.md), [0010](../../../adrs/cli/the-shell-is-a-mode.md).
-- **Closes:** wall P2.5 of the admin-mode and people spike (2026-11-14), except the task ledger's starter ([63b](../../../assistant/cli/MILESTONES.md#2026-12-06--sessions-and-tasks-have-a-person-backlog-item-63b-a-members-chats-recall-and-tasks-are-theirs)); 63b and [63f](notes-knowledge-and-collections-per-person.md) close the rest of P2.
+- **Relates to:** [63a](../../../assistant/cli/MILESTONES.md#2026-12-06--people-on-one-server-backlog-item-63a-every-credential-belongs-to-a-person), [63f](../../../assistant/cli/MILESTONES.md#2026-12-06--notes-knowledge-and-collections-per-person-backlog-item-63f-a-members-notes-records-and-collections-are-theirs), [59d](../../../assistant/cli/MILESTONES.md#2026-11-30--reads-and-commands-over-the-network-backlog-item-59d-a-paired-device-runs-the-servers-own-commands), [61a](../v0.2.6/sessions-as-training-data.md), darwin [10c](../../darwin/macos/v0.2.4/people-screens.md); [SPEC.md](../../../assistant/cli/SPEC.md) → Core surfaces 4; ADRs [0001](../../../adrs/cli/layer-enforcement.md), [0002](../../../adrs/cli/mode-parity.md), [0006](../../../adrs/cli/backwards-compatibility.md), [0008](../../../adrs/cli/module-map.md), [0010](../../../adrs/cli/the-shell-is-a-mode.md).
+- **Closes:** wall P2.5 of the admin-mode and people spike (2026-11-14), except the task ledger's starter ([63b](../../../assistant/cli/MILESTONES.md#2026-12-06--sessions-and-tasks-have-a-person-backlog-item-63b-a-members-chats-recall-and-tasks-are-theirs)); 63b and [63f](../../../assistant/cli/MILESTONES.md#2026-12-06--notes-knowledge-and-collections-per-person-backlog-item-63f-a-members-notes-records-and-collections-are-theirs) close the rest of P2.

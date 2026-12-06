@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <array>
+#include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <system_error>
 
@@ -161,6 +163,10 @@ std::filesystem::path tasks_dir_of(std::string_view person) {
     return home_of(person) / "tasks";
 }
 
+std::filesystem::path notes_dir_of(std::string_view person) {
+    return home_of(person) / "notes";
+}
+
 std::filesystem::path task_lock_dir(const std::filesystem::path& tasks_root) {
     // <home>/people/<id>/tasks -> <home>/tasks: the shape `person_home`
     // declares, read back.
@@ -208,6 +214,152 @@ SeedResult seed_person(std::string_view id) {
 #endif
     }
     return result;
+}
+
+std::filesystem::path files_dir_of(std::string_view person) {
+    return person_home(person) / "files";
+}
+
+std::filesystem::path embeddings_dir_of(std::string_view person) {
+    return person.empty() ? embeddings_dir() : person_home(person) / "embeddings";
+}
+
+namespace {
+
+/// The process's reach: set once by a member's child.
+struct ReachSlot {
+    std::mutex mutex;
+    std::optional<CollectionReach> reach;
+};
+
+ReachSlot& reach_slot() {
+    static ReachSlot slot;
+    return slot;
+}
+
+/// The reach bound to this thread, or none.
+thread_local const std::optional<CollectionReach>* thread_reach = nullptr;
+
+[[nodiscard]] std::string store_file(std::string_view name) {
+    return std::string{name} + ".db";
+}
+
+/// The `.db` stems in `dir`, unsorted.
+void stems_in(const std::filesystem::path& dir, std::vector<std::string>& out) {
+    std::error_code code;
+    if (!std::filesystem::is_directory(dir, code)) {
+        return;
+    }
+    for (const auto& entry : std::filesystem::directory_iterator{dir, code}) {
+        if (code) {
+            break;
+        }
+        std::error_code kind;
+        if (entry.is_regular_file(kind) && entry.path().extension() == ".db") {
+            out.push_back(entry.path().stem().string());
+        }
+    }
+}
+
+/// `name`'s store under `folder` (`""` or `graphs`) by the read rule.
+[[nodiscard]] std::filesystem::path reached_store(std::string_view name, std::string_view folder) {
+    const std::string file = store_file(name);
+    const std::filesystem::path shared =
+        folder.empty() ? embeddings_dir() / file : embeddings_dir() / folder / file;
+    const std::optional<CollectionReach> reach = collection_reach();
+    if (!reach.has_value() || reach->person.empty()) {
+        return shared;
+    }
+    const std::filesystem::path own_dir = embeddings_dir_of(reach->person);
+    const std::filesystem::path own = folder.empty() ? own_dir / file : own_dir / folder / file;
+    std::error_code code;
+    if (std::filesystem::exists(own, code)) {
+        return own;
+    }
+    if (std::ranges::find(reach->shared, name) != reach->shared.end()) {
+        return shared;
+    }
+    return own;
+}
+
+}  // namespace
+
+std::optional<CollectionReach> collection_reach() {
+    if (thread_reach != nullptr) {
+        return *thread_reach;
+    }
+    ReachSlot& slot = reach_slot();
+    const std::scoped_lock lock{slot.mutex};
+    return slot.reach;
+}
+
+void set_process_reach(std::optional<CollectionReach> reach) {
+    ReachSlot& slot = reach_slot();
+    const std::scoped_lock lock{slot.mutex};
+    slot.reach = std::move(reach);
+}
+
+CollectionReachScope::CollectionReachScope(std::optional<CollectionReach> reach)
+    : reach_{std::move(reach)}, previous_{thread_reach} {
+    thread_reach = &reach_;
+}
+
+CollectionReachScope::~CollectionReachScope() {
+    thread_reach = previous_;
+}
+
+bool shared_reached(std::string_view name) {
+    const std::optional<CollectionReach> reach = collection_reach();
+    return !reach.has_value() || reach->person.empty() ||
+           std::ranges::find(reach->shared, name) != reach->shared.end();
+}
+
+std::filesystem::path collection_store_path(std::string_view name) {
+    return reached_store(name, {});
+}
+
+std::filesystem::path own_collection_path(std::string_view name) {
+    const std::optional<CollectionReach> reach = collection_reach();
+    const std::string person = reach.has_value() ? reach->person : std::string{};
+    return embeddings_dir_of(person) / store_file(name);
+}
+
+std::filesystem::path shared_collection_path(std::string_view name) {
+    return embeddings_dir() / store_file(name);
+}
+
+std::filesystem::path graph_store_path(std::string_view name) {
+    return reached_store(name, "graphs");
+}
+
+std::vector<std::string> reachable_collection_names() {
+    std::vector<std::string> names;
+    const std::optional<CollectionReach> reach = collection_reach();
+    if (!reach.has_value() || reach->person.empty()) {
+        stems_in(embeddings_dir(), names);
+    } else {
+        stems_in(embeddings_dir_of(reach->person), names);
+        std::vector<std::string> shared;
+        stems_in(embeddings_dir(), shared);
+        for (std::string& name : shared) {
+            if (std::ranges::find(reach->shared, name) != reach->shared.end()) {
+                names.push_back(std::move(name));
+            }
+        }
+    }
+    std::ranges::sort(names);
+    const auto [first, last] = std::ranges::unique(names);
+    names.erase(first, last);
+    return names;
+}
+
+std::vector<std::string> own_collection_names(std::string_view person) {
+    std::vector<std::string> names;
+    if (!person.empty()) {
+        stems_in(embeddings_dir_of(person), names);
+    }
+    std::ranges::sort(names);
+    return names;
 }
 
 std::string remove_person_home(std::string_view id) {

@@ -323,6 +323,12 @@ struct EditFlags {
     std::string db;
 };
 
+struct ShareFlags {
+    std::string id;
+    std::string into;
+    std::string db;
+};
+
 struct ExportFlags {
     std::string format{"json"};
     std::string status;
@@ -800,6 +806,42 @@ void KnowledgeCommand::bind(CLI::App& root, const RootContext& context) {
             require_plain_name(del->db);
         }
         or_fail([&]() { std::cout << delete_knowledge_record(context, del->db, del->id); });
+    });
+
+    // ---- share (63f) --------------------------------------------------------
+    // One of the caller's own records copied into a shared collection their
+    // access hands out: their act, never the owner's on their behalf.
+    auto sh = std::make_shared<ShareFlags>();
+    CLI::App* share = cmd->add_subcommand(
+        "share", "Copy one of your own records into a shared collection, saying it was yours");
+    share->add_option("ID", sh->id, "The record id")->type_name(kRecordValue)->required();
+    share->add_option("--into", sh->into, "The shared collection to copy it into")
+        ->type_name(kCollectionValue)
+        ->required();
+    share
+        ->add_option("--db", sh->db,
+                     "Your collection it is read from (default: knowledge.db, then 'knowledge')")
+        ->type_name(kCollectionValue);
+    share->callback([&context, sh]() {
+        std::filesystem::path config_path;
+        const harness::Config config = load_config_lenient(context, config_path);
+        if (!sh->db.empty()) {
+            require_plain_name(sh->db);
+        }
+        require_plain_name(sh->into);
+        const Providers providers{config, config_path};
+        const CaptureResult result =
+            share_record(providers.harness, config, config_path, sh->db, sh->id, sh->into);
+        if (!result.ok()) {
+            if (result.backend_error) {
+                fail_backend(result.error);
+            }
+            fail_user(result.error);
+        }
+        std::cout << "Shared " << result.record.id << " into \"" << sh->into << "\"\n";
+        for (const std::string& note : result.notes) {
+            say_note("knowledge", note);
+        }
     });
 
     // ---- export -------------------------------------------------------------

@@ -151,4 +151,35 @@ std::optional<tasks::TaskMetaView> member_task_meta(const secrets::PeopleRegistr
     return std::nullopt;
 }
 
+KeptMeta kept_meta(std::string_view person) {
+    KeptMeta out;
+    if (person.empty()) {
+        return out;
+    }
+    std::error_code code;
+    const std::filesystem::path notes = harness::notes_dir_of(person);
+    if (std::filesystem::is_directory(notes, code)) {
+        for (const auto& entry : std::filesystem::directory_iterator{notes, code}) {
+            std::error_code kind;
+            if (entry.is_regular_file(kind) && entry.path().extension() == ".txt") {
+                ++out.notes;
+            }
+        }
+    }
+    for (const std::string& name : harness::own_collection_names(person)) {
+        ++out.collections;
+        std::error_code size;
+        const std::uintmax_t bytes =
+            std::filesystem::file_size(harness::embeddings_dir_of(person) / (name + ".db"), size);
+        out.collections_bytes += size ? 0 : bytes;
+    }
+    return out;
+}
+
+nlohmann::json to_json(const KeptMeta& meta) {
+    return nlohmann::json{{"notes", meta.notes},
+                          {"collections", meta.collections},
+                          {"collections_bytes", meta.collections_bytes}};
+}
+
 }  // namespace apogee::operations

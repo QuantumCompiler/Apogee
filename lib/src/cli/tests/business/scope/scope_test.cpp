@@ -3,12 +3,17 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <random>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "agent/tool.h"
 #include "contracts/config.h"
+#include "contracts/layout.h"
+#include "support/env_guard.h"
 #include "tasks/policy.h"
 
 /// The one narrowing (59f): the config an app sees, the tools it is offered,
@@ -534,4 +539,107 @@ TEST_CASE("a person's access is said in plain words, Limited keeping nothing", "
     const std::string limited = sc::describe_access(
         "carol", sc::preset_access("limited", config, metered_cloud()), false, "/srv");
     CHECK(has(limited, "Nothing of theirs is kept"));
+}
+
+// --- 63f: the one visibility rule -------------------------------------------
+
+namespace {
+
+void store_at(const std::filesystem::path& path) {
+    std::filesystem::create_directories(path.parent_path());
+    std::ofstream{path} << "x";
+}
+
+bool lists(const std::vector<std::string>& names, std::string_view name) {
+    return std::ranges::find(names, name) != names.end();
+}
+
+}  // namespace
+
+TEST_CASE("what each person's retrieval reaches: shared handed out, their own, never another's",
+          "[scope][63f]") {
+    const apogee::testing::TempDir home{"scope-63f-" + std::to_string(std::random_device{}())};
+    const apogee::testing::EnvGuard guard{"APOGEE_HOME", home.path().string()};
+    const std::string alice = "p_a11ce00000000001";
+    const std::string bob = "p_b0b0000000000001";
+    store_at(home.path() / "embeddings" / "handbook.db");
+    store_at(home.path() / "embeddings" / "payroll.db");
+    store_at(home.path() / "people" / alice / "embeddings" / "diary.db");
+    store_at(home.path() / "people" / bob / "embeddings" / "recipes.db");
+    Config config;
+    config.embeddings["handbook"];
+    config.embeddings["payroll"];
+    config.graphs.emplace_back("both", apogee::harness::NamedGraphConfig{});
+    config.graphs.back().second.collections = {"handbook", "payroll"};
+    config.graphs.emplace_back("handbook-only", apogee::harness::NamedGraphConfig{});
+    config.graphs.back().second.collections = {"handbook"};
+    const AppScope bobs{.collections = {"handbook"}};
+
+    struct Row {
+        const char* who;
+        std::string person;
+        const AppScope* access;
+        const char* name;
+        bool shared;
+        bool own;
+    };
+
+    const std::vector<Row> rows{
+        // Shared, handed out or not.
+        {"bob, handed out", bob, &bobs, "handbook", true, false},
+        {"bob, not handed out", bob, &bobs, "payroll", false, false},
+        // A member's own.
+        {"bob, his own", bob, &bobs, "recipes", false, true},
+        {"bob, alice's own", bob, &bobs, "diary", false, false},
+        // The owner: every shared one, no member's own.
+        {"owner, shared", "", nullptr, "payroll", true, false},
+        {"owner, alice's own", "", nullptr, "diary", false, false},
+        // A graph spanning one withheld collection is withheld.
+        {"bob, a spanning graph", bob, &bobs, "both", false, false},
+        {"bob, a graph within his", bob, &bobs, "handbook-only", true, false},
+        {"owner, a spanning graph", "", nullptr, "both", true, false},
+    };
+    for (const Row& row : rows) {
+        INFO(row.who << ": " << row.name);
+        const sc::VisibleCollections seen = sc::visible_collections(row.person, config, row.access);
+        CHECK(lists(seen.shared, row.name) == row.shared);
+        CHECK(lists(seen.own, row.name) == row.own);
+    }
+
+    // The reach a member's request runs under carries both.
+    const apogee::harness::CollectionReach reach = sc::reach_for(bob, config, bobs, true);
+    CHECK(reach.person == bob);
+    CHECK(lists(reach.shared, "handbook"));
+    CHECK(lists(reach.shared, "handbook-only"));
+    CHECK_FALSE(lists(reach.shared, "payroll"));
+    CHECK_FALSE(lists(reach.shared, "both"));
+}
+
+TEST_CASE("a collection's name is one between the shared ones and a person's own", "[scope][63f]") {
+    const apogee::testing::TempDir home{"scope-63f-" + std::to_string(std::random_device{}())};
+    const apogee::testing::EnvGuard guard{"APOGEE_HOME", home.path().string()};
+    const std::string bob = "p_b0b0000000000001";
+    store_at(home.path() / "embeddings" / "handbook.db");
+    store_at(home.path() / "people" / bob / "embeddings" / "recipes.db");
+    Config config;
+    config.embeddings["handbook"];
+    config.embeddings["registered"];
+    // A member's new own collection may not take a shared name, on disk or in the config.
+    CHECK(has(sc::collection_name_clash("handbook", bob, config), "shared collection"));
+    CHECK(has(sc::collection_name_clash("registered", bob, config), "shared collection"));
+    CHECK(sc::collection_name_clash("garden", bob, config).empty());
+    // The owner's new shared one may not take a member's own name -- said without the member
+    // or anything of theirs.
+    const std::string owners = sc::collection_name_clash("recipes", "", config);
+    CHECK(has(owners, "a member's own collection"));
+    CHECK_FALSE(has(owners, bob));
+    CHECK(sc::collection_name_clash("garden", "", config).empty());
+}
+
+TEST_CASE("a member's own collection keeps auto_rag through the narrowing", "[scope][63f]") {
+    Config config = two_backends();
+    config.auto_rag = "recipes";
+    const AppScope access{.backends = {"mock"}, .collections = {"resumes"}};
+    CHECK(sc::narrow_config(config, access).auto_rag.empty());
+    CHECK(sc::narrow_config(config, access, {"recipes"}).auto_rag == "recipes");
 }

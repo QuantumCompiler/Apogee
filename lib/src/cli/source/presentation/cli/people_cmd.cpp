@@ -2,6 +2,7 @@
 
 #include <CLI/CLI.hpp>
 
+#include <cstdint>
 #include <iostream>
 #include <memory>
 #include <sstream>
@@ -113,7 +114,21 @@ std::string render_people(const nlohmann::json& document) {
     out << column("NAME", name_width + 2) << column("ACCESS", 18) << column("KEPT", 6)
         << column("DEVICES", 24) << "APPS\n";
     std::string drift;
+    std::string kept;
     for (const nlohmann::json& row : data) {
+        // What a member keeps of their own (63f): counts and a size, never a
+        // name.
+        if (const auto own = row.find("kept"); own != row.end() && own->is_object()) {
+            const auto notes = own->value("notes", std::uint64_t{0});
+            const auto collections = own->value("collections", std::uint64_t{0});
+            if (notes + collections > 0) {
+                kept += row.value("name", std::string{}) + " keeps " + std::to_string(notes) +
+                        (notes == 1 ? " note" : " notes") + " and " + std::to_string(collections) +
+                        (collections == 1 ? " collection" : " collections") + " of their own (" +
+                        std::to_string(own->value("collections_bytes", std::uint64_t{0})) +
+                        " bytes)\n";
+            }
+        }
         const bool owner = row.value("owner", false);
         std::string access = "owner";
         if (!owner) {
@@ -140,7 +155,7 @@ std::string render_people(const nlohmann::json& document) {
             }
         }
     }
-    return out.str() + drift;
+    return out.str() + kept + drift;
 }
 
 std::vector<operations::PersonRef> people_for_metadata(const RootContext& context,

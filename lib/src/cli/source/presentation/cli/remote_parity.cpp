@@ -246,6 +246,7 @@ constexpr std::array kRows{
     RemoteRow{"knowledge link", Command},
     RemoteRow{"knowledge status", Command},
     RemoteRow{"knowledge delete", Command},
+    RemoteRow{"knowledge share", Command},
     RemoteRow{"knowledge reindex", Command},
     RemoteRow{"knowledge query", Command},
     RemoteRow{"knowledge list", Command},

@@ -422,3 +422,47 @@ TEST_CASE(
     CHECK(apogee::harness::process_person().empty());
     CHECK(recall());
 }
+
+TEST_CASE("a member's child reaches their own collections and the shared ones handed out",
+          "[cli][apps][scope_file][63f]") {
+    const apogee::testing::CliHome home{std::string{kConfig} +
+                                        "auto_rag: recipes\nembeddings:\n  handbook: {}\n  "
+                                        "payroll: {}\n"};
+    const std::string bob = "p_b0b0000000000001";
+    const auto store_at = [](const std::filesystem::path& path) {
+        std::filesystem::create_directories(path.parent_path());
+        std::ofstream{path} << "x";
+    };
+    store_at(home.home() / "embeddings" / "handbook.db");
+    store_at(home.home() / "embeddings" / "payroll.db");
+    store_at(home.home() / "people" / bob / "embeddings" / "recipes.db");
+    std::string error;
+    const std::unique_ptr<apogee::httpserver::ScopeFile> file =
+        apogee::httpserver::ScopeFile::write(
+            apogee::httpserver::ScopeGrant{
+                .device = "Bob's phone",
+                .scope = {.backends = {"mock"}, .collections = {"handbook"}},
+                .kind = "device",
+                .person = bob,
+                .held = true},
+            home.home(), error);
+    REQUIRE(file != nullptr);
+    REQUIRE(apogee::commands::adopt_scope_file(file->path()).empty());
+    const apogee::harness::Config config =
+        apogee::harness::load_config(home.home() / "config" / "config.yaml");
+    // His own collection keeps the config's auto_rag through the narrowing.
+    CHECK(config.auto_rag == "recipes");
+    CHECK(apogee::harness::collection_store_path("recipes") ==
+          home.home() / "people" / bob / "embeddings" / "recipes.db");
+    CHECK(apogee::harness::collection_store_path("handbook") ==
+          home.home() / "embeddings" / "handbook.db");
+    CHECK(apogee::harness::collection_store_path("payroll") ==
+          home.home() / "people" / bob / "embeddings" / "payroll.db");
+    CHECK(apogee::harness::reachable_collection_names() ==
+          std::vector<std::string>{"handbook", "recipes"});
+    // Handed nothing: the owner's again, every shared store reached.
+    REQUIRE(apogee::commands::adopt_scope_file({}).empty());
+    CHECK_FALSE(apogee::harness::collection_reach().has_value());
+    CHECK(apogee::harness::collection_store_path("payroll") ==
+          home.home() / "embeddings" / "payroll.db");
+}

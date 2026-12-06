@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "contracts/host.h"
+#include "operations/person_meta.h"
 #include "scope/scope.h"
 
 namespace apogee::operations {
@@ -271,7 +272,9 @@ nlohmann::json person_json(const secrets::Person& person,
                        {"keeps", person.keeps},
                        {"added_at", person.added_at},
                        {"devices", std::move(devices)},
-                       {"apps", std::move(apps)}};
+                       {"apps", std::move(apps)},
+                       // What they keep of their own (63f): counts and a size.
+                       {"kept", to_json(kept_meta(person.id))}};
     if (preset_now != nullptr && !person.edited) {
         out["preset_adds"] = secrets::app_scope_to_json(scope::beyond(*preset_now, person.access));
     }

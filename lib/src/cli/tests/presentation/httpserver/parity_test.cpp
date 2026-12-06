@@ -119,6 +119,9 @@ const std::map<std::string, Classification>& table() {
         {"knowledge status", twin("PATCH", "/v1/admin/knowledge/{id}")},
         {"knowledge delete", twin("DELETE", "/v1/admin/knowledge/{id}")},
         {"knowledge reindex", twin("POST", "/v1/admin/knowledge/reindex")},
+        {"knowledge share",
+         carve_out("a person's own act (63f): a member runs it in their own process through 59d's "
+                   "command door, and the admin token never shares a member's record for them")},
         {"graph build", twin("POST", "/v1/admin/graph/{id}/build")},
         {"graph update", twin("POST", "/v1/admin/graph/{id}/build")},
         {"graph delete", twin("DELETE", "/v1/admin/graph/{id}")},

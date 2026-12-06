@@ -18,6 +18,7 @@
 #include "agentloop/structured.h"
 #include "agentloop/thinking.h"
 #include "contracts/errors.h"
+#include "contracts/layout.h"
 #include "contracts/utf8.h"
 #include "events/bus.h"
 #include "harness/lanes.h"
@@ -34,6 +35,7 @@
 #include "scope/scope.h"
 #include "secrets/people.h"
 #include "tools/todo.h"
+#include "tools/toolsets.h"
 
 namespace apogee::httpserver {
 namespace {
@@ -1084,6 +1086,36 @@ Handler::TurnOutcome Handler::run_turn(TurnPlan& plan, agentloop::Reporter& repo
     const secrets::AppScope* scope = app_scope_of(plan.caller);
     const ServerOffer offer = server_offer(snap.options, snap.tools.get(), plan.backend, scope);
     const agent::ToolRegistry* offered = offer.registry;
+    // A member's request is theirs (63f): retrieval reaches their own
+    // collections and the shared ones handed out to them, through the
+    // layout's one read rule, and the tools that work in a folder work in
+    // theirs -- one served registry, bound per request as the todo board is.
+    // The owner's credentials and an anonymous caller run as before.
+    const bool member = plan.caller.has_value() && members_record(plan.caller->person);
+    std::optional<harness::CollectionReachScope> reach;
+    std::optional<agent::ToolRegistry> personal;
+    if (member) {
+        const std::string& person = plan.caller->person;
+        const bool keeps = plan.caller->keeps;
+        reach.emplace(scope::reach_for(person, config,
+                                       scope != nullptr ? *scope : secrets::AppScope{}, keeps));
+        if (offered != nullptr) {
+            if (keeps) {
+                if (const harness::SeedResult seeded = harness::seed_person(person); !seeded.ok()) {
+                    logger::log(logger::Level::Warn, "serve", seeded.error);
+                }
+            }
+            tools::ToolsetOptions limits;
+            limits.disabled = config.tools.disabled;
+            personal.emplace(tools::with_person_folders(
+                *offered,
+                tools::PersonFolders{.files = harness::files_dir_of(person),
+                                     .notes = harness::notes_dir_of(person),
+                                     .keeps = keeps},
+                std::move(limits)));
+            offered = &*personal;
+        }
+    }
     const std::shared_ptr<const agentloop::ToolRanker>& ranker = offer.ranker;
     const bool server_tools =
         offered != nullptr && plan.tool_mode == ToolMode::All && !offered->empty();

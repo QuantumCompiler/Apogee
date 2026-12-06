@@ -162,6 +162,34 @@ void register_native_toolsets(agent::ToolRegistry& registry, const ToolsetOption
     });
 }
 
+agent::ToolRegistry with_person_folders(const agent::ToolRegistry& registry,
+                                        const PersonFolders& folders, ToolsetOptions base) {
+    base.fs_root = folders.files;
+    base.working_directory = folders.files;
+    base.notes_dir = folders.notes;
+    // Only the toolsets that work in a folder are made again; retrieval
+    // follows the person through the layout's reach instead.
+    base.disabled.emplace_back(kRagToolset);
+    base.disabled.emplace_back(kGraphToolset);
+    agent::ToolRegistry fresh;
+    register_native_toolsets(fresh, base);
+    agent::ToolRegistry out;
+    out.set_environment(fresh.environment_source());
+    for (const std::string& name : registry.names_as_added()) {
+        const agent::Tool* tool = registry.find(name);
+        if (tool == nullptr) {
+            continue;
+        }
+        const agent::Tool* own = fresh.find(name);
+        if (own == nullptr) {
+            out.add(*tool);
+        } else if (folders.keeps) {
+            out.add(*own);
+        }
+    }
+    return out;
+}
+
 std::string toolset_of(std::string_view tool) {
     if (tool == agent::kFetchUrlToolName || tool == agent::kWebSearchToolName) {
         return "web";

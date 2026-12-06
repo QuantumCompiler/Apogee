@@ -7,6 +7,7 @@
 
 #include "agent/tool.h"
 #include "contracts/config.h"
+#include "contracts/layout.h"
 #include "secrets/app_scope.h"
 #include "tasks/policy.h"
 
@@ -156,9 +157,47 @@ using MeteredCheck = std::function<bool(std::string_view backend)>;
 /// The config the app sees: only the scope's backends (the default
 /// re-pointed to the first of them when outside; a helper role outside
 /// cleared), its collections and the graphs over them alone, no `auto_rag`
-/// outside them, only the agents its task kinds name, no suite reaching a
-/// backend outside it, no symphony, and recall off.
-[[nodiscard]] harness::Config narrow_config(const harness::Config& config, const AppScope& scope);
+/// outside them -- or outside `own`, a member's own collections (63f), which
+/// are never config entries -- only the agents its task kinds name, no suite
+/// reaching a backend outside it, no symphony, and recall off.
+[[nodiscard]] harness::Config narrow_config(const harness::Config& config, const AppScope& scope,
+                                            const std::vector<std::string>& own = {});
+
+/// What one person's retrieval reaches (63f).
+struct VisibleCollections {
+    /// The install's shared collections and named graphs handed out: every
+    /// one for the owner; for a member those their access names, and a named
+    /// graph only when every collection it spans is.
+    std::vector<std::string> shared{};
+    /// The person's own collections on disk (a member's; the owner's own are
+    /// the shared ones).
+    std::vector<std::string> own{};
+};
+
+/// **The one visibility rule** (63f): what `person` (empty: the owner)
+/// reaches under `access` (null: the owner's, whole). `rag_query`,
+/// `auto_rag`, `--rag`, the recalled decisions, the graph tools, graph
+/// expansion and discovery all read through it -- by the reach it makes
+/// (`reach_for`), which the layout's store resolution reads. A member never
+/// reaches another member's own collection, and nor does the owner.
+[[nodiscard]] VisibleCollections visible_collections(std::string_view person,
+                                                     const harness::Config& config,
+                                                     const AppScope* access);
+
+/// The reach a member's request or child runs under: their person, the
+/// shared names `visible_collections` hands them, and whether anything of
+/// theirs is kept.
+[[nodiscard]] harness::CollectionReach reach_for(std::string_view person,
+                                                 const harness::Config& config,
+                                                 const AppScope& access, bool keeps);
+
+/// Why a NEW collection named `name` may not be made by `person` (empty: the
+/// owner), or empty (63f): a collection's name is one between the install's
+/// shared collections and a person's own. A member's may not take a shared
+/// name (a store on disk or a config entry); the owner's may not take a
+/// member's own name -- said without the member or anything of theirs.
+[[nodiscard]] std::string collection_name_clash(std::string_view name, std::string_view person,
+                                                const harness::Config& config);
 
 /// A tool's permission class: `outbound`, `edit`, `write` or `read`,
 /// from `outbound`, `edits` and `writes` -- 60a's derivation, until its

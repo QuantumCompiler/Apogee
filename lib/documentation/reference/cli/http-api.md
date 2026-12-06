@@ -866,6 +866,45 @@ that moment; `owner` for the owner's terminal and the admin token), and the
   owner's account. Apogee never shows them to the owner; whoever controls
   that Mac can still read them with any tool.
 
+*(63f, 2026-12-06.)* A member's notes, analyses, files, knowledge records and
+own collections are theirs too, and collections are **shared libraries handed
+out per person**:
+
+- **Notes and files per request.** One served registry serves everyone: on a
+  member's request the notes tools work in their `people/<id>/notes/`, and the
+  file tools, the shell and git in their `people/<id>/files/` (`0700`) -- never
+  `tools.fs_root`, the launch folder or another member's. The environment note
+  names their folder. The folder is where a member's shell **starts**, not a
+  wall: the shell runs as the server Mac's account, and only an access that
+  grants `tools:write` offers it. A guest (Limited, nothing kept) is offered
+  none of these tools. The owner's requests keep `tools.fs_root`, as before.
+- **Collections: shared, or one person's own.** A shared collection is the
+  install's (`embeddings/`); a member's own are files under
+  `people/<id>/embeddings/`, never config entries. **One visibility rule**
+  decides what a request reaches: the owner every shared collection; a member
+  the shared ones their access names (`collection:NAME`) and their own, a
+  named multi-collection graph only when every collection it spans is handed
+  out. A name resolves to the member's own first, then a shared one handed
+  out. `search_documents`, `list_collections`, `collection_info`, `--rag` and
+  `auto_rag`, recalled decisions, the graph tools and graph expansion all read
+  through it; a shared collection not handed out answers as one that does not
+  exist, and a member's own is never reached for anyone else, the owner
+  included. A collection's name is one between the shared ones and a person's
+  own: a new one of either kind is refused on a clash (the owner's refusal
+  names neither the member nor anything of theirs).
+- **Records.** A member's captures go into their own `knowledge` collection
+  and their raw conversations into their `knowledge/raw`. `apogee knowledge
+  share ID --into COLLECTION` copies one of the caller's own records into a
+  shared collection their access hands out (the owner: any shared one), the
+  copy carrying an additive `"person"` (a member's id; none for the owner's,
+  so a record with no `person` reads as the owner's) and no raw conversation.
+  A guest's capture is refused, naming the preset.
+- **The owner sees counts.** `people list` (and `GET /v1/admin/people`) adds
+  each member's `kept`: `{"notes", "collections", "collections_bytes"}` --
+  never a note's key or text, a collection's name or its chunks. The admin
+  plane's knowledge, embed and graph routes answer the shared collections
+  only.
+
 ## Errors
 
 Every refusal is the OpenAI error envelope, so a stock client library turns it
@@ -2984,10 +3023,12 @@ name is refused `400`, naming `devices rename`.
 ### `GET /v1/admin/people`
 
 The twin of `apogee people list --output-format json` (63a):
-`{"object":"list","data":[{"object":"person","id","name","owner","preset","edited","access","keeps","added_at","devices","apps","preset_adds"?}, …]}`
+`{"object":"list","data":[{"object":"person","id","name","owner","preset","edited","access","keeps","added_at","devices","apps","kept","preset_adds"?}, …]}`
 -- the owner first (`id` `owner`, `owner` `true`, `access` and `preset`
-`null`), then each member; `devices` and `apps` are names, never a token or a
-hash; `preset_adds` is what the member's preset would add today, for an
+`null`, no `kept`), then each member; `devices` and `apps` are names, never a
+token or a hash; `kept` (63f) is `{"notes", "collections",
+"collections_bytes"}`, what the member keeps of their own as counts and a
+size; `preset_adds` is what the member's preset would add today, for an
 access not edited. A `warning` when the file cannot be read.
 
 ### `POST /v1/admin/people`

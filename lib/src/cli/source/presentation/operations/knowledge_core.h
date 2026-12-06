@@ -52,6 +52,10 @@ struct CaptureInputs {
 /// How the record would be, or was, indexed.
 struct StoreDecision {
     std::string db;
+    /// Where the record is written (63f): the caller's own store of `db` --
+    /// a member's under their root, the install's for the owner -- or, for
+    /// `knowledge share`, the install's shared one.
+    std::filesystem::path store{};
     agentloop::Retriever retriever = agentloop::Retriever::Lexical;
     /// The resolver's note, when it fell back and said why.
     std::string note;
@@ -136,6 +140,23 @@ struct CaptureResult {
                                               const std::filesystem::path& config_path,
                                               const CaptureInputs& inputs,
                                               const knowledge::ClerkFn& clerk);
+
+/// `knowledge share ID --into COLLECTION` (63f): one of the caller's own
+/// records, read from their `db` (empty: the default), copied into the
+/// install's shared collection `into` -- a member's only where their access
+/// hands it out, with their `person` set; the owner's with none, so it reads
+/// as the owner's. The copy carries no raw conversation. Refused, nothing
+/// written: an unknown record, `into` the collection it is read from, a
+/// shared collection not handed out, a guest.
+[[nodiscard]] CaptureResult share_record(const harness::Harness& harness,
+                                         const harness::Config& config,
+                                         const std::filesystem::path& config_path,
+                                         std::string_view db, std::string_view id,
+                                         std::string_view into);
+
+/// Why nothing may be kept for the run's person, or empty (63f): a guest's
+/// run (a member on Limited, nothing kept).
+[[nodiscard]] std::string nothing_kept_refusal();
 
 /// The first `width` codepoints of `text` on one line, with an ellipsis
 /// when cut -- for the one-line "Captured ..." confirmation.

@@ -461,6 +461,7 @@ add_library(apogee_tests_presentation OBJECT
     presentation/httpserver/admin_devices_test.cpp
     presentation/httpserver/app_scope_test.cpp
     presentation/httpserver/person_access_test.cpp
+    presentation/httpserver/person_notes_test.cpp
     presentation/httpserver/person_sessions_test.cpp
     presentation/httpserver/capabilities_route_test.cpp
     presentation/httpserver/device_auth_test.cpp

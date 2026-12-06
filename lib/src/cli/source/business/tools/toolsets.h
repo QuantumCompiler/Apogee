@@ -117,4 +117,26 @@ void register_every_native_tool(agent::ToolRegistry& registry);
 
 void register_native_toolsets(agent::ToolRegistry& registry, const ToolsetOptions& options);
 
+/// A member's own folders for the tools that work in one (63f).
+struct PersonFolders {
+    /// Where the file tools are sandboxed and the shell and git start:
+    /// `people/<id>/files/`.
+    std::filesystem::path files{};
+    /// Their `notes/`.
+    std::filesystem::path notes{};
+    /// Whether anything of theirs is kept: a guest's (false) is offered none
+    /// of these tools at all.
+    bool keeps = true;
+};
+
+/// `registry` with its file, shell, git and notes tools bound to a member's
+/// own folders (63f): each such tool it holds replaced by the same tool
+/// registered over `folders` (with `base`'s limits and switches), every other
+/// tool as it was, and the environment note naming their folder. One served
+/// registry so serves every person, as the todo board does. A guest's copy
+/// holds none of them.
+[[nodiscard]] agent::ToolRegistry with_person_folders(const agent::ToolRegistry& registry,
+                                                      const PersonFolders& folders,
+                                                      ToolsetOptions base);
+
 }  // namespace apogee::tools

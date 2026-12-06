@@ -74,6 +74,21 @@ struct ChatMeta {
 /// `{object: "tasks.person_list", data: [task.meta...]}`.
 [[nodiscard]] nlohmann::json tasks_person_list(const std::vector<PersonRef>& people);
 
+/// What a member keeps of their own, as the owner sees it (63f): counts and
+/// a size -- a type with no field for a note's key or text, a collection's
+/// name or its chunks.
+struct KeptMeta {
+    std::size_t notes = 0;
+    std::size_t collections = 0;
+    std::uintmax_t collections_bytes = 0;
+};
+
+/// `person`'s (a member's id) notes and own collections, counted.
+[[nodiscard]] KeptMeta kept_meta(std::string_view person);
+
+/// `{notes, collections, collections_bytes}`.
+[[nodiscard]] nlohmann::json to_json(const KeptMeta& meta);
+
 /// Every member's tasks as meta views (the owner's are read in full
 /// elsewhere): what `GET /v1/admin/tasks` adds as `members`.
 [[nodiscard]] nlohmann::json members_task_metas(const secrets::PeopleRegistry& people);

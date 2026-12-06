@@ -2,11 +2,13 @@
 
 #include <algorithm>
 #include <cctype>
+#include <filesystem>
 #include <iterator>
 #include <optional>
 #include <sstream>
 #include <utility>
 
+#include "contracts/paths.h"
 #include "contracts/suggested_command.h"
 #include "harness/roles.h"
 
@@ -543,7 +545,8 @@ std::string access_line(std::string_view person, std::string_view item) {
                   harness::option("--allow", std::string{item})}});
 }
 
-harness::Config narrow_config(const harness::Config& config, const AppScope& scope) {
+harness::Config narrow_config(const harness::Config& config, const AppScope& scope,
+                              const std::vector<std::string>& own) {
     harness::Config out = config;
     std::erase_if(out.backends,
                   [&](const auto& entry) { return !has_backend(scope, entry.first); });
@@ -584,7 +587,7 @@ harness::Config narrow_config(const harness::Config& config, const AppScope& sco
                    return has_collection(scope, name);
                });
     });
-    if (!has_collection(scope, out.auto_rag)) {
+    if (!has_collection(scope, out.auto_rag) && !contains(own, out.auto_rag)) {
         out.auto_rag.clear();
     }
     std::erase_if(out.agents, [&](const auto& entry) {
@@ -602,6 +605,95 @@ harness::Config narrow_config(const harness::Config& config, const AppScope& sco
     // The person's earlier chats never enter an app's context.
     out.memory.recall = false;
     return out;
+}
+
+VisibleCollections visible_collections(std::string_view person, const harness::Config& config,
+                                       const AppScope* access) {
+    VisibleCollections out;
+    const bool owner = person.empty() || access == nullptr;
+    const auto handed = [&](const std::string& name) {
+        return owner || has_collection(*access, name);
+    };
+    const auto add = [&out](const std::string& name) {
+        if (!contains(out.shared, name)) {
+            out.shared.push_back(name);
+        }
+    };
+    {
+        // The shared stores as the install holds them: what the owner reaches.
+        const harness::CollectionReachScope none{std::nullopt};
+        for (const std::string& name : harness::reachable_collection_names()) {
+            if (handed(name)) {
+                add(name);
+            }
+        }
+    }
+    for (const auto& [name, unused] : config.embeddings) {
+        if (handed(name)) {
+            add(name);
+        }
+    }
+    if (!owner) {
+        // Named in the access, whether or not it exists yet.
+        for (const std::string& name : access->collections) {
+            add(name);
+        }
+    }
+    for (const auto& [name, graph] : config.graphs) {
+        const std::vector<std::string>& over = graph.collections;
+        if (owner || (!over.empty() && std::ranges::all_of(over, handed))) {
+            add(name);
+        }
+    }
+    std::ranges::sort(out.shared);
+    if (!person.empty()) {
+        out.own = harness::own_collection_names(person);
+    }
+    return out;
+}
+
+harness::CollectionReach reach_for(std::string_view person, const harness::Config& config,
+                                   const AppScope& access, bool keeps) {
+    return harness::CollectionReach{.person = std::string{person},
+                                    .shared = visible_collections(person, config, &access).shared,
+                                    .keeps = keeps};
+}
+
+std::string collection_name_clash(std::string_view name, std::string_view person,
+                                  const harness::Config& config) {
+    const std::string quoted = "'" + std::string{name} + "'";
+    if (!person.empty()) {
+        const harness::CollectionReachScope none{std::nullopt};
+        std::error_code code;
+        if (config.find_embedding(name) != nullptr ||
+            std::filesystem::exists(harness::shared_collection_path(name), code)) {
+            return quoted +
+                   " is already a shared collection on this server -- choose another "
+                   "name for your own";
+        }
+        return {};
+    }
+    // Every member's own folder, by the layout's shape; none at all on an
+    // install with no members.
+    std::error_code code;
+    const std::filesystem::path people = harness::apogee_home() / harness::kPeopleDir;
+    if (!std::filesystem::is_directory(people, code)) {
+        return {};
+    }
+    for (const auto& entry : std::filesystem::directory_iterator{people, code}) {
+        if (code) {
+            break;
+        }
+        std::error_code exists;
+        if (entry.is_directory(exists) &&
+            std::filesystem::exists(entry.path() / "embeddings" / (std::string{name} + ".db"),
+                                    exists)) {
+            return quoted +
+                   " is already the name of a member's own collection -- choose "
+                   "another name";
+        }
+    }
+    return {};
 }
 
 std::string tool_class(const agent::Tool& tool) {

@@ -2142,12 +2142,12 @@ apogee apps list --output-format json       # byte for byte GET /v1/admin/apps: 
 apogee apps pair --output-format json       # as devices pair ("object":"app.pairing_offer"), its pending row carrying "on" and "scope"; --print-token: "app.pairing"
 apogee apps scope <name> --output-format json   # the app's view after the edit
 apogee apps rename <name> <new> --output-format json    # the app's view plus "renamed_from","changed"
-apogee people list --output-format json     # byte for byte GET /v1/admin/people: {"object":"list","data":[{"object":"person","id","name","owner","preset","edited","access","keeps","added_at","devices","apps","preset_adds"?}],"warning"?} -- the owner first (63a)
+apogee people list --output-format json     # byte for byte GET /v1/admin/people: {"object":"list","data":[{"object":"person","id","name","owner","preset","edited","access","keeps","added_at","devices","apps","kept","preset_adds"?}],"warning"?} -- the owner first (63a); a member's kept is {"notes","collections","collections_bytes"} (63f)
 apogee people add <name> --output-format json       # the person's view plus "words","disk", as POST /v1/admin/people answers
 apogee people rename <name> <new> --output-format json   # the person's view plus "renamed_from","changed"; <name> may be owner
 apogee people access <name> --output-format json    # the person's view plus "words","changed", as PATCH /v1/admin/people/{id} answers
 apogee people remove <name> --yes --output-format json  # {"object":"person.removed","name","id","revoked":[…]}, as DELETE /v1/admin/people/{id} answers
-apogee knowledge list --output-format json  # {"object":"list","db":…,"data":[records]}
+apogee knowledge list --output-format json  # {"object":"list","db":…,"data":[records]}; a shared record a member shared carries "person" (63f)
 apogee knowledge info <id> --output-format json      # the record, as --json prints it
 apogee knowledge query "<question>" --output-format json   # {"object":"knowledge.query","db",…,"records":[{"record","score"}],"retriever","reranked"}
 apogee embed list --output-format json      # {"object":"list","data":[{"name","chunks","sources","error"?}]}

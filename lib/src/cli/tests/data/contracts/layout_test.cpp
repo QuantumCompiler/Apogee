@@ -166,3 +166,81 @@ TEST_CASE("a fresh install seeds no people folder", "[layout][63b]") {
     REQUIRE(apogee::harness::seed_data_directory().ok());
     CHECK_FALSE(std::filesystem::exists(home.dir.path() / "people"));
 }
+
+// --- 63f: a person's own folders and the collection reach -------------------
+
+namespace {
+
+void touch(const std::filesystem::path& path) {
+    std::filesystem::create_directories(path.parent_path());
+    std::ofstream{path} << "x";
+}
+
+}  // namespace
+
+TEST_CASE("a member's own folders are declared beside their root", "[layout][63f]") {
+    const Home home;
+    const std::filesystem::path mine = home.dir.path() / "people" / "p_a11ce00000000001";
+    CHECK(apogee::harness::files_dir_of("p_a11ce00000000001") == mine / "files");
+    CHECK(apogee::harness::embeddings_dir_of("p_a11ce00000000001") == mine / "embeddings");
+    // The owner's are the install's own, as before.
+    CHECK(apogee::harness::embeddings_dir_of("") == apogee::harness::embeddings_dir());
+}
+
+TEST_CASE("with no reach a collection resolves at the install's root, as before", "[layout][63f]") {
+    const Home home;
+    const std::filesystem::path shared = home.dir.path() / "embeddings";
+    CHECK_FALSE(apogee::harness::collection_reach().has_value());
+    CHECK(apogee::harness::collection_store_path("docs") == shared / "docs.db");
+    CHECK(apogee::harness::own_collection_path("docs") == shared / "docs.db");
+    CHECK(apogee::harness::graph_store_path("docs") == shared / "graphs" / "docs.db");
+    touch(shared / "docs.db");
+    touch(shared / "team.db");
+    CHECK(apogee::harness::reachable_collection_names() ==
+          std::vector<std::string>{"docs", "team"});
+}
+
+TEST_CASE("a member reaches their own first, then a shared one handed to them, never another's",
+          "[layout][63f]") {
+    const Home home;
+    const std::string alice = "p_a11ce00000000001";
+    const std::string bob = "p_b0b0000000000001";
+    const std::filesystem::path shared = home.dir.path() / "embeddings";
+    const std::filesystem::path bobs = home.dir.path() / "people" / bob / "embeddings";
+    touch(shared / "handed.db");
+    touch(shared / "withheld.db");
+    touch(shared / "knowledge.db");
+    touch(shared / "graphs" / "handed.db");
+    touch(shared / "graphs" / "withheld.db");
+    touch(home.dir.path() / "people" / alice / "embeddings" / "diary.db");
+    touch(bobs / "knowledge.db");
+
+    const apogee::harness::CollectionReachScope reach{
+        apogee::harness::CollectionReach{.person = bob, .shared = {"handed", "knowledge"}}};
+    REQUIRE(apogee::harness::collection_reach().has_value());
+    // Handed out: the shared store.
+    CHECK(apogee::harness::collection_store_path("handed") == shared / "handed.db");
+    CHECK(apogee::harness::graph_store_path("handed") == shared / "graphs" / "handed.db");
+    // Not handed out: his own spelling, which does not exist -- never the shared one.
+    CHECK(apogee::harness::collection_store_path("withheld") == bobs / "withheld.db");
+    CHECK(apogee::harness::graph_store_path("withheld") == bobs / "graphs" / "withheld.db");
+    // His own first, even where a shared one of the name is handed out.
+    CHECK(apogee::harness::collection_store_path("knowledge") == bobs / "knowledge.db");
+    // Alice's is never his.
+    CHECK(apogee::harness::collection_store_path("diary") == bobs / "diary.db");
+    // A capture is always his own; a share is always the install's.
+    CHECK(apogee::harness::own_collection_path("handed") == bobs / "handed.db");
+    CHECK(apogee::harness::shared_collection_path("handed") == shared / "handed.db");
+    CHECK(apogee::harness::reachable_collection_names() ==
+          std::vector<std::string>{"handed", "knowledge"});
+}
+
+TEST_CASE("a reach bound to a thread is that thread's alone, and lets go after", "[layout][63f]") {
+    const Home home;
+    {
+        const apogee::harness::CollectionReachScope reach{
+            apogee::harness::CollectionReach{.person = "p_b0b0000000000001", .shared = {}}};
+        CHECK(apogee::harness::collection_reach().has_value());
+    }
+    CHECK_FALSE(apogee::harness::collection_reach().has_value());
+}

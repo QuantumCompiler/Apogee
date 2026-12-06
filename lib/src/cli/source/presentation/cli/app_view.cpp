@@ -37,6 +37,7 @@ std::string adopt_scope_file(const std::filesystem::path& path) {
     held_caller().reset();
     harness::set_config_view({});
     harness::set_process_person({});
+    harness::set_process_reach(std::nullopt);
     if (path.empty()) {
         return {};
     }
@@ -66,12 +67,28 @@ std::string adopt_scope_file(const std::filesystem::path& path) {
     }
     held() = std::move(grant);
     const secrets::AppScope scope = held()->scope;
+    const std::string person = held()->person;
+    const bool keeps = held()->keeps;
+    if (!person.empty()) {
+        // Whose collections this run reaches (63f): their own, and the shared
+        // ones their access hands out -- a named graph among them once the
+        // config says what it spans (below).
+        harness::set_process_reach(harness::CollectionReach{
+            .person = person, .shared = scope.collections, .keeps = keeps});
+    }
     // A kept member's own device recalls from their own index (63b), which
     // their person's root now is; an app never recalls (59f), nor a guest.
-    const bool own_recall = !held()->is_app() && !held()->person.empty() && held()->keeps;
-    harness::set_config_view([scope, own_recall](harness::Config config) {
+    const bool own_recall = !held()->is_app() && !person.empty() && keeps;
+    harness::set_config_view([scope, own_recall, person, keeps](harness::Config config) {
         const bool recall = config.memory.recall;
-        harness::Config narrowed = scope::narrow_config(config, scope);
+        std::vector<std::string> own;
+        if (!person.empty()) {
+            // The one visibility rule over the whole config, so a named graph
+            // is reached only when every collection it spans is (63f).
+            harness::set_process_reach(scope::reach_for(person, config, scope, keeps));
+            own = harness::own_collection_names(person);
+        }
+        harness::Config narrowed = scope::narrow_config(config, scope, own);
         if (own_recall) {
             narrowed.memory.recall = recall;
         }

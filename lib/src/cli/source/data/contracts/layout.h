@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -106,6 +107,8 @@ inline constexpr std::string_view kPeopleDir = "people";
 /// which stores a member's served sessions and runs their served tasks).
 [[nodiscard]] std::filesystem::path sessions_dir_of(std::string_view person);
 [[nodiscard]] std::filesystem::path tasks_dir_of(std::string_view person);
+/// `person`'s `notes/` (63f): what a served request's notes tools work in.
+[[nodiscard]] std::filesystem::path notes_dir_of(std::string_view person);
 
 /// Where the one task lock sits for the ledgers under `tasks_root`: the
 /// install's `<home>/tasks` for a member's `<home>/people/<id>/tasks` (the
@@ -118,6 +121,92 @@ inline constexpr std::string_view kPeopleDir = "people";
 /// Only a member whose records are kept is seeded -- never by
 /// `seed_data_directory`.
 [[nodiscard]] SeedResult seed_person(std::string_view id);
+
+/// `person`'s own folder for the served file tools (63f): `files/` under
+/// their root, where a member's file tools, shell and git start. The owner's
+/// requests keep `tools.fs_root`, so the owner has no such folder.
+[[nodiscard]] std::filesystem::path files_dir_of(std::string_view person);
+
+/// `person`'s own vector stores (63f): `embeddings/` under a member's root,
+/// the install's `embeddings_dir()` for the owner (an empty person). A
+/// member's own collections are files here, never config entries.
+[[nodiscard]] std::filesystem::path embeddings_dir_of(std::string_view person);
+
+// --- Whose collections a run reaches (63f) ----------------------------------
+//
+// A collection is the install's (shared, `embeddings/`) or one member's own
+// (`people/<id>/embeddings/`). With no reach in force -- every standalone
+// run, the owner's every request -- a name resolves at the install's root,
+// as it always did. A member's run carries a reach: their person and the
+// shared names their access hands out (computed by the `scope` module's
+// `visible_collections`, a named graph among them only when every collection
+// it spans is). Every reader of a store resolves its name here, so no door
+// keeps its own idea of whose a collection is.
+
+/// A member's reach.
+struct CollectionReach {
+    /// The member's id (`p_…`).
+    std::string person{};
+    /// The shared collections (and named graphs) handed out to them.
+    std::vector<std::string> shared{};
+    /// Whether anything of theirs is kept (false for a Limited guest).
+    bool keeps = true;
+};
+
+/// The reach in force on this thread (a served request's), else the
+/// process's (a member's child), else none.
+[[nodiscard]] std::optional<CollectionReach> collection_reach();
+
+/// Sets the process's reach -- `adopt_scope_file`'s one call; `nullopt` lets
+/// go of it.
+void set_process_reach(std::optional<CollectionReach> reach);
+
+/// Puts `reach` in force on this thread for the scope's lifetime: a served
+/// request's turn runs under its person's.
+class CollectionReachScope {
+public:
+    explicit CollectionReachScope(std::optional<CollectionReach> reach);
+    ~CollectionReachScope();
+
+    CollectionReachScope(const CollectionReachScope&) = delete;
+    CollectionReachScope& operator=(const CollectionReachScope&) = delete;
+    CollectionReachScope(CollectionReachScope&&) = delete;
+    CollectionReachScope& operator=(CollectionReachScope&&) = delete;
+
+private:
+    std::optional<CollectionReach> reach_;
+    const std::optional<CollectionReach>* previous_ = nullptr;
+};
+
+/// Whether the shared collection (or graph) `name` is reached: always with no
+/// reach, else when it is handed out.
+[[nodiscard]] bool shared_reached(std::string_view name);
+
+/// Where a read of the collection `name` opens: with no reach the install's
+/// `embeddings/<name>.db`; for a member their own first, then a shared one
+/// handed to them, else their own spelling (which a read finds absent) --
+/// never a shared one outside their reach, never another member's.
+[[nodiscard]] std::filesystem::path collection_store_path(std::string_view name);
+
+/// Where a capture writes `name`: the reach's own (a member's), else the
+/// install's.
+[[nodiscard]] std::filesystem::path own_collection_path(std::string_view name);
+
+/// The install's shared `embeddings/<name>.db`, whoever asks: `knowledge
+/// share`'s target.
+[[nodiscard]] std::filesystem::path shared_collection_path(std::string_view name);
+
+/// `collection_store_path`'s rule for a built graph, under `graphs/`.
+[[nodiscard]] std::filesystem::path graph_store_path(std::string_view name);
+
+/// The collections a run reaches, sorted and once each: the stores on disk at
+/// the install's root with no reach; a member's own and the shared ones
+/// handed out that exist.
+[[nodiscard]] std::vector<std::string> reachable_collection_names();
+
+/// The names of `person`'s own collections on disk, sorted (empty for the
+/// owner, whose are the install's).
+[[nodiscard]] std::vector<std::string> own_collection_names(std::string_view person);
 
 /// Removes `id`'s root whole: each personal row and extra it declares, then
 /// whatever else is left of it. Empty on success (absent is success), else

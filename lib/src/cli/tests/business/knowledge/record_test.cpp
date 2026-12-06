@@ -261,3 +261,19 @@ TEST_CASE("the chunk decoder is strict: keyed by its own id, with an intent, or 
         record_from_metadata(record.id, nlohmann::json(no_intent).dump(), error).has_value());
     CHECK(error.find("no intent") != std::string::npos);
 }
+
+TEST_CASE("a shared record says whose it was; one without a person reads as the owner's",
+          "[knowledge][record][63f]") {
+    apogee::knowledge::Record record;
+    record.id = "kr-20261206T120000Z-abcdef";
+    record.intent = "why";
+    record.decision = "what";
+    const nlohmann::json owners = record;
+    // Nothing new for the owner's: byte for byte as before.
+    CHECK_FALSE(owners.contains("person"));
+    CHECK(owners.get<apogee::knowledge::Record>().person.empty());
+    record.person = "p_a11ce00000000001";
+    const nlohmann::json shared = record;
+    CHECK(shared.at("person") == "p_a11ce00000000001");
+    CHECK(shared.get<apogee::knowledge::Record>().person == "p_a11ce00000000001");
+}

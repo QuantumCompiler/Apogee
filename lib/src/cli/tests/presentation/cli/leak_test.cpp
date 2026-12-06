@@ -64,6 +64,8 @@
 #include "httpserver/mux.h"
 #include "httpserver/scope_file.h"
 #include "httpserver/served.h"
+#include "knowledge/record.h"
+#include "knowledge/store.h"
 #include "logger/operational.h"
 #include "logger/session.h"
 #include "operations/capabilities.h"
@@ -1832,6 +1834,110 @@ TEST_CASE(
         clean("GET /v1/admin/tasks/{id}",
               apogee::httpserver::admin_get_task("task-20261206-110000", &people).body);
     }
+    clean("event bus", drain(subscription));
+    clean("operational log", logs_under(home.home() / "logs"));
+    // Nothing of hers outside her folder.
+    for (const auto& entry : std::filesystem::directory_iterator{home.home()}) {
+        if (entry.path().filename() == "people") {
+            continue;
+        }
+        std::string bytes = every_byte(entry.path());
+        if (entry.is_regular_file()) {
+            std::ifstream in{entry.path(), std::ios::binary};
+            bytes.append(std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{});
+        }
+        clean("stored " + entry.path().filename().string(), bytes);
+    }
+}
+
+/// Notes, records and collections per person (63f): a member's note, own
+/// record and own collection, planted with one distinctive string, reach
+/// none of the owner's listings, the people view, the doctor's rows, the
+/// operational log or the bus -- the owner sees counts and a size, never a
+/// note's text, a record's fields or a collection's chunks.
+TEST_CASE(
+    "a member's note, record and own collection reach no owner listing, check row, log or event",
+    "[leak][people][63f]") {
+    constexpr std::string_view kMine = "MEMBERPROBE-63f-9d2a";
+    const apogee::testing::CliHome home{
+        "models:\n  default: mock\nbackends:\n  mock:\n    type: "
+        "mock\nmemory:\n  recall: false\n"};
+    std::filesystem::create_directories(home.home() / "logs");
+    std::string out;
+    std::string err;
+    REQUIRE(home.run({"people", "add", "Alice"}, &out, &err) == 0);
+    const apogee::secrets::PeopleRegistry people{apogee::secrets::people_path(home.config_path())};
+    const apogee::secrets::Person alice = *people.by_name("Alice");
+    const std::string probe{kMine};
+    {
+        const apogee::testing::EnvGuard guard{"APOGEE_HOME", home.home().string()};
+        REQUIRE(apogee::harness::seed_person(alice.id).ok());
+        std::ofstream{apogee::harness::notes_dir_of(alice.id) / (probe + ".txt")} << probe
+                                                                                  << " my note";
+        apogee::knowledge::Store records{
+            apogee::harness::embeddings_dir_of(alice.id) / "knowledge.db",
+            apogee::harness::person_home(alice.id) / "knowledge" / "raw"};
+        apogee::knowledge::Record record;
+        record.id = "kr-20261206T120000Z-a11ce0";
+        record.intent = probe + " why";
+        record.decision = probe + " what";
+        record.timestamp = "2026-12-06T12:00:00Z";
+        records.put(record, {}, probe + " the raw conversation");
+        apogee::embedstore::Store own{apogee::harness::embeddings_dir_of(alice.id) /
+                                      (probe + ".db")};
+        own.replace_source(probe + ".md", {probe + " a chunk"});
+    }
+    REQUIRE(every_byte(home.home() / "people" / alice.id).find(probe) != std::string::npos);
+
+    apogee::events::Subscription subscription =
+        apogee::events::subscribe(apogee::events::default_bus());
+    apogee::logger::set_enabled(true);
+
+    struct Restore {
+        Restore() = default;
+
+        ~Restore() {
+            apogee::logger::set_enabled(false);
+        }
+
+        Restore(const Restore&) = delete;
+        Restore& operator=(const Restore&) = delete;
+        Restore(Restore&&) = delete;
+        Restore& operator=(Restore&&) = delete;
+    } const restore;
+
+    const auto clean = [&probe](const std::string& surface, const std::string& text) {
+        INFO(surface << ":\n" << text);
+        CHECK(text.find(probe) == std::string::npos);
+    };
+    const auto cli = [&](std::vector<std::string> argv) {
+        std::string o;
+        std::string e;
+        (void)home.run(argv, &o, &e);  // a read of nothing may fail; it never quotes
+        std::string joined;
+        for (const std::string& word : argv) {
+            joined += word + " ";
+        }
+        clean(joined + "(stdout)", o);
+        clean(joined + "(stderr)", e);
+        return o;
+    };
+    // The owner sees that she keeps something.
+    const nlohmann::json listed =
+        nlohmann::json::parse(cli({"people", "list", "--output-format", "json"}));
+    CHECK(listed["data"][1]["kept"]["notes"] == 1);
+    CHECK(listed["data"][1]["kept"]["collections"] == 2);
+    cli({"people", "list"});
+    cli({"embed", "list"});
+    cli({"embed", "list", "--output-format", "json"});
+    cli({"knowledge", "list"});
+    cli({"knowledge", "list", "--output-format", "json"});
+    cli({"knowledge", "info", "kr-20261206T120000Z-a11ce0"});
+    cli({"knowledge", "query", "why"});
+    cli({"graph", "list"});
+    cli({"chats", "list", "--person", "all"});
+    cli({"check"});
+    cli({"check", "--output-format", "json"});
     clean("event bus", drain(subscription));
     clean("operational log", logs_under(home.home() / "logs"));
     // Nothing of hers outside her folder.

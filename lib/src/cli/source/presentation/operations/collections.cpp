@@ -9,26 +9,16 @@
 #include "contracts/config_yaml.h"
 #include "contracts/layout.h"
 #include "contracts/paths.h"
+#include "scope/scope.h"
 
 namespace apogee::commands {
 
 std::filesystem::path collection_path(std::string_view name) {
-    return harness::embeddings_dir() / (std::string{name} + ".db");
+    return harness::collection_store_path(name);
 }
 
 std::vector<std::string> collection_names() {
-    std::vector<std::string> names;
-    std::error_code code;
-    for (const auto& entry : std::filesystem::directory_iterator(harness::embeddings_dir(), code)) {
-        if (code) {
-            break;
-        }
-        if (entry.is_regular_file(code) && entry.path().extension() == ".db") {
-            names.push_back(entry.path().stem().string());
-        }
-    }
-    std::ranges::sort(names);
-    return names;
+    return harness::reachable_collection_names();
 }
 
 bool collection_is_new(std::string_view name, const harness::Config* config) {
@@ -118,6 +108,23 @@ CollectionWritePlan plan_collection_write(const CollectionWrite& write) {
         return plan;
     }
     plan.is_new = collection_is_new(write.name, write.config);
+    // Whose the write is (63f). A member never edits the shared config: their
+    // own collections are files under their root, and a shared one handed
+    // out to them is already the install's. A new name of their own may not
+    // take a shared one's -- nor the owner's a member's own -- but a capture
+    // into the default `knowledge` is the person's own by definition.
+    const std::optional<harness::CollectionReach> reach = harness::collection_reach();
+    const std::string person = reach.has_value() ? reach->person : std::string{};
+    if (plan.is_new && !write.records) {
+        const harness::Config none;
+        if (std::string clash = scope::collection_name_clash(
+                write.name, person, write.config != nullptr ? *write.config : none);
+            !clash.empty()) {
+            plan.outcome = CollectionWritePlan::Outcome::Refuse;
+            plan.words = std::move(clash) + std::string{kNothingWritten};
+            return plan;
+        }
+    }
     if (plan.is_new) {
         if (std::string refused = create_error(write.name, write.config); !refused.empty()) {
             plan.outcome = CollectionWritePlan::Outcome::Refuse;
@@ -125,8 +132,9 @@ CollectionWritePlan plan_collection_write(const CollectionWrite& write) {
             return plan;
         }
     }
-    if (write.config == nullptr || write.config_path.empty()) {
-        // Nothing to edit: the caller says the config is missing, as before.
+    if (!person.empty() || write.config == nullptr || write.config_path.empty()) {
+        // Nothing to edit: a member's write (63f), or the caller says the
+        // config is missing, as before.
         return plan;
     }
     // The edits are decided from the file as it is now, read unlocked and

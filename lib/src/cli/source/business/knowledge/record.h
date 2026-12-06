@@ -82,6 +82,10 @@ struct Record {
     std::string timestamp;
     /// The id of the record this one replaces.
     std::string supersedes;
+    /// Whose record it was (63f): a member's id (`p_…`), set when they share
+    /// it into a shared collection; empty -- never written -- for the
+    /// owner's, so a record with no person reads as the owner's.
+    std::string person{};
 };
 
 /// A sortable, collision-resistant id: `kr-<UTC timestamp>-<6 hex>`. The

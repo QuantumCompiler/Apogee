@@ -430,3 +430,36 @@ TEST_CASE("another member cannot attach to, halt, cancel, resume or read a membe
           0);
     CHECK_FALSE(has(said.str(), "ALICE-GOAL-63B"));
 }
+
+TEST_CASE("the owner sees a member's own notes and collections as counts and a size, never names",
+          "[cli][people][63f]") {
+    const apogee::testing::CliHome home{
+        "models:\n  default: mock\nbackends:\n  mock:\n    type: "
+        "mock\n"};
+    std::string out;
+    std::string err;
+    REQUIRE(home.run({"people", "add", "Bob"}, &out, &err) == 0);
+    const apogee::secrets::PeopleRegistry people{apogee::secrets::people_path(home.config_path())};
+    const std::string bob = people.by_name("Bob")->id;
+    // Nothing kept yet: as before.
+    REQUIRE(home.run({"people", "list", "--output-format", "json"}, &out, &err) == 0);
+    const nlohmann::json before = nlohmann::json::parse(out);
+    CHECK(before["data"][1]["kept"] ==
+          nlohmann::json{{"notes", 0}, {"collections", 0}, {"collections_bytes", 0}});
+    const std::filesystem::path root = home.home() / "people" / bob;
+    std::filesystem::create_directories(root / "notes");
+    std::filesystem::create_directories(root / "embeddings");
+    std::ofstream{root / "notes" / "SECRETKEY.txt"} << "x";
+    std::ofstream{root / "notes" / "other.txt"} << "y";
+    std::ofstream{root / "embeddings" / "SECRETNAME.db"} << "12345";
+    REQUIRE(home.run({"people", "list", "--output-format", "json"}, &out, &err) == 0);
+    CHECK(nlohmann::json::parse(out)["data"][1]["kept"] ==
+          nlohmann::json{{"notes", 2}, {"collections", 1}, {"collections_bytes", 5}});
+    CHECK(out.find("SECRET") == std::string::npos);
+    // The owner's own row carries none.
+    CHECK_FALSE(nlohmann::json::parse(out)["data"][0].contains("kept"));
+    REQUIRE(home.run({"people", "list"}, &out, &err) == 0);
+    CHECK(out.find("Bob keeps 2 notes and 1 collection of their own (5 bytes)") !=
+          std::string::npos);
+    CHECK(out.find("SECRET") == std::string::npos);
+}
