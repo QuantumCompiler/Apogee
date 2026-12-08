@@ -1,0 +1,89 @@
+{
+  "data": [
+    {
+      "asks_for": {
+        "backends": [],
+        "collections": [],
+        "commands": [],
+        "tasks": [],
+        "tools": []
+      },
+      "beyond": {
+        "backends": [],
+        "collections": [],
+        "commands": [],
+        "tasks": [],
+        "tools": []
+      },
+      "device": "Sam's iPhone",
+      "kind": "app",
+      "last_seen": "2026-12-08T09:26:05Z",
+      "name": "Shortcuts",
+      "object": "app",
+      "paired_at": "2026-12-08T09:26:05Z",
+      "person": {
+        "id": null,
+        "name": "Owner",
+        "owner": true
+      },
+      "requested": null,
+      "scope": {
+        "backends": [
+          "actor"
+        ],
+        "collections": [],
+        "commands": [],
+        "tasks": [],
+        "tools": [
+          "client",
+          "read"
+        ]
+      }
+    },
+    {
+      "asks_for": {
+        "backends": [],
+        "collections": [],
+        "commands": [],
+        "tasks": [],
+        "tools": []
+      },
+      "beyond": {
+        "backends": [],
+        "collections": [],
+        "commands": [],
+        "tasks": [],
+        "tools": []
+      },
+      "device": "this machine",
+      "kind": "app",
+      "last_seen": "2026-12-08T09:26:05Z",
+      "name": "Notes",
+      "object": "app",
+      "paired_at": "2026-12-08T09:26:05Z",
+      "person": {
+        "id": null,
+        "name": "Owner",
+        "owner": true
+      },
+      "requested": null,
+      "scope": {
+        "backends": [
+          "actor"
+        ],
+        "collections": [
+          "notes"
+        ],
+        "commands": [],
+        "tasks": [
+          "goal"
+        ],
+        "tools": [
+          "client"
+        ]
+      }
+    }
+  ],
+  "object": "list",
+  "pending": []
+}

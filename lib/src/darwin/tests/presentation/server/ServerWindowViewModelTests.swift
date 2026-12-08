@@ -343,19 +343,22 @@ struct ServerWindowTests {
     @Test("Its route is its own, remembered; a place not built opens Server")
     func route() async {
         var remembered: [ServerPlace] = []
-        let model = window(scripted(), remembered: "devices")
+        let model = window(scripted(), remembered: "activity")
         model.remember = { remembered.append($0) }
         #expect(model.route == .server)
         #expect(ServerPlace.remembered("server") == .server)
+        #expect(ServerPlace.remembered("devices") == .devices)
         #expect(ServerPlace.remembered(nil) == .server)
         model.go(.server)
         #expect(remembered.isEmpty)
+        model.go(.apps)
+        #expect(remembered == [.apps])
     }
 
-    @Test("Its keys: ⌘1 Server, live only while it is the key window")
+    @Test("Its keys: ⌘1 Server, ⌘2 Devices, ⌘3 Apps (10d), live only while it is the key window")
     func keys() {
-        #expect(ServerKeyMap.places.map(\.symbols) == ["⌘1"])
-        #expect(ServerKeyMap.places.map(\.label) == ["Server"])
+        #expect(ServerKeyMap.places.map(\.symbols) == ["⌘1", "⌘2", "⌘3"])
+        #expect(ServerKeyMap.places.map(\.label) == ["Server", "Devices", "Apps"])
         #expect(ServerKeyMap.live(whenKey: true) == ServerKeyMap.places)
         #expect(ServerKeyMap.live(whenKey: false).isEmpty)
         #expect(ServerKeyMap.windowID == "server")

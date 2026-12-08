@@ -37,15 +37,31 @@ struct ParityTests {
         #expect(ParityTable.violations(words: []) == ["no command words -- the law would pass vacuously"])
     }
 
-    @Test("today's truth: twenty-seven screens -- serve status, reload and service the Apogee Server window's (GUI 10b) -- serve activity the one gap, by its item (10e), the console's seven -- devices and apps since the CLI's 59a and 59f, audit since its 62f, people since its 63a, usage since its 63c -- the carve-outs, acp among them (5a), the plumbing, __capabilities the fourth (59g), __device-tools the fifth (7b)")
+    @Test("today's truth: twenty-nine screens -- serve status, reload and service the Apogee Server window's (GUI 10b), devices and apps its places since GUI 10d -- serve activity the one gap, by its item (10e), the console's five -- audit since its 62f, people since its 63a, usage since its 63c -- the carve-outs, acp among them (5a), the plumbing, __capabilities the fourth (59g), __device-tools the fifth (7b)")
     func census() {
         func count(_ match: (CommandPlace.Kind) -> Bool) -> Int { ParityTable.places.filter { match($0.kind) }.count }
-        #expect(count { if case .screen = $0 { true } else { false } } == 27)
+        #expect(count { if case .screen = $0 { true } else { false } } == 29)
         #expect(count { if case .queued = $0 { true } else { false } } == 1)
         #expect(ParityTable.place(of: "serve activity")?.kind == .queued(item: "10e"))
-        #expect(count { $0 == .console } == 7)
+        #expect(count { $0 == .console } == 5)
         #expect(count { if case .carvedOut = $0 { true } else { false } } == 5)
         #expect(count { $0 == .plumbing } == 5)
+    }
+
+    /// GUI 10d: devices and apps are the Apogee Server window's places; the
+    /// console still runs their verbs as typed, and pair stays refused there.
+    @Test("10d: devices and apps are Apogee Server places, their verbs still run at the console, pair still refused")
+    func devicesAndAppsRows() throws {
+        for command in ["devices", "apps"] {
+            let place = try #require(ParityTable.place(of: command))
+            #expect(place.kind == .screen(module: "PresentationServer"), "\(command)")
+            #expect(place.remote == .onServer, "\(command)")
+        }
+        for path in [["devices", "list"], ["devices", "pending", "cancel"], ["devices", "admin"], ["apps", "scope"], ["apps", "revoke"]] {
+            #expect(ParityTable.refusal(of: path) == nil, "\(path)")
+        }
+        #expect(ParityTable.refusal(of: ["devices", "pair"]) != nil)
+        #expect(ParityTable.refusal(of: ["apps", "pair"]) != nil)
     }
 
     /// GUI 5a: the CLI's 56a carved `acp` out of the shell -- an agent host

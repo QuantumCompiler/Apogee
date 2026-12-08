@@ -1,0 +1,29 @@
+{
+  "addresses": [
+    "192.0.2.10",
+    "192.0.2.11"
+  ],
+  "code": "FIXTR-PLACE",
+  "expires": "2026-12-08T09:36:05Z",
+  "expires_at": "2026-12-08T09:36:05Z",
+  "name": "Work Mac",
+  "object": "device.pairing_offer",
+  "pending": {
+    "attempts_left": 5,
+    "created": "2026-12-08T09:26:05Z",
+    "expires": "2026-12-08T09:36:05Z",
+    "id": "cd692d4f",
+    "kind": "device",
+    "name": "Work Mac",
+    "object": "pairing",
+    "on": null,
+    "paired_as": null,
+    "person": null,
+    "scope": null,
+    "state": "waiting"
+  },
+  "pin": "sha256//kiKNSDT92KO7i+qF8bGzGyy13SNBq5Ip5gvn419UfCI=",
+  "port": 8080,
+  "qr_payload": "{\"addresses\":[\"192.0.2.10\",\"192.0.2.11\"],\"apogee_pair\":1,\"pin\":\"sha256//kiKNSDT92KO7i+qF8bGzGyy13SNBq5Ip5gvn419UfCI=\",\"port\":8080,\"secret\":\"FIXTUREPLACEHOLDERSECRET00\"}",
+  "secret": "FIXTUREPLACEHOLDERSECRET00"
+}

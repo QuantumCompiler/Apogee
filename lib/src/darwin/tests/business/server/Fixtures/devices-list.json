@@ -1,0 +1,101 @@
+{
+  "data": [
+    {
+      "admin": false,
+      "kind": "script",
+      "last_seen": "2026-12-08T09:26:05Z",
+      "name": "Sam's iPhone",
+      "object": "device",
+      "paired_at": "2026-12-08T09:26:05Z",
+      "person": {
+        "id": null,
+        "name": "Owner",
+        "owner": true
+      }
+    },
+    {
+      "admin": true,
+      "admin_since": "2026-12-08T09:26:05Z",
+      "kind": "script",
+      "last_seen": "2026-12-08T09:26:05Z",
+      "name": "iPad",
+      "object": "device",
+      "paired_at": "2026-12-08T09:26:05Z",
+      "person": {
+        "id": null,
+        "name": "Owner",
+        "owner": true
+      }
+    },
+    {
+      "device": "Sam's iPhone",
+      "kind": "app",
+      "last_seen": "2026-12-08T09:26:05Z",
+      "name": "Shortcuts",
+      "object": "device",
+      "paired_at": "2026-12-08T09:26:05Z",
+      "person": {
+        "id": null,
+        "name": "Owner",
+        "owner": true
+      },
+      "scope": {
+        "backends": [
+          "actor"
+        ],
+        "collections": [],
+        "commands": [],
+        "tasks": [],
+        "tools": [
+          "client",
+          "read"
+        ]
+      }
+    },
+    {
+      "device": "this machine",
+      "kind": "app",
+      "last_seen": "2026-12-08T09:26:05Z",
+      "name": "Notes",
+      "object": "device",
+      "paired_at": "2026-12-08T09:26:05Z",
+      "person": {
+        "id": null,
+        "name": "Owner",
+        "owner": true
+      },
+      "scope": {
+        "backends": [
+          "actor"
+        ],
+        "collections": [
+          "notes"
+        ],
+        "commands": [],
+        "tasks": [
+          "goal"
+        ],
+        "tools": [
+          "client"
+        ]
+      }
+    }
+  ],
+  "object": "list",
+  "pending": [
+    {
+      "attempts_left": 5,
+      "created": "2026-12-08T09:26:05Z",
+      "expires": "2026-12-08T09:36:05Z",
+      "id": "cd692d4f",
+      "kind": "device",
+      "name": "Work Mac",
+      "object": "pairing",
+      "on": null,
+      "paired_as": null,
+      "person": null,
+      "scope": null,
+      "state": "waiting"
+    }
+  ]
+}

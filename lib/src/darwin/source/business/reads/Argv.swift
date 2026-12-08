@@ -94,6 +94,7 @@ public enum Argv {
         "review targets add": ["--skills"],
         "mcp create": ["--args"],
         "video generate": ["--lora"],
+        "apps scope": ["--allow", "--deny"],
     ]
 
     /// `command`, then `options`, then -- when there are any -- `--` and

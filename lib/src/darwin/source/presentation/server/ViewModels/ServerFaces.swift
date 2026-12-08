@@ -237,7 +237,8 @@ extension ServerWindowViewModel {
     }
 
     /// The question each confirm asks, naming what it drops: anything
-    /// connected now -- the count arrives with Activity's read (10e).
+    /// connected now -- the count arrives with Activity's read (10e) -- or the
+    /// device and the apps that go with it (10d), or what the mark allows.
     public func words(_ kind: ServerConfirm) -> ConfirmWords {
         let dropping = "Anything connected now is dropped."
         return switch kind {
@@ -254,6 +255,22 @@ extension ServerWindowViewModel {
                 title: "Remove the background service?",
                 body: "\(dropping) The server no longer starts at login. Your config, devices and people stay.", confirm: "Remove",
                 destructive: true)
+        case .revokeDevice(let name):
+            ConfirmWords(
+                title: "Revoke \(name)?",
+                body: "It can’t reach this server again until it pairs again."
+                    + (devices.apps(on: name).isEmpty ? "" : " Its apps go with it: \(devices.apps(on: name).joined(separator: ", ")).")
+                    , confirm: "Revoke", destructive: true)
+        case .revokeApp(let name):
+            ConfirmWords(
+                title: "Revoke \(name)?", body: "It can’t reach this server again until it pairs again at this Mac.", confirm: "Revoke",
+                destructive: true)
+        case .markAdmin(let name):
+            ConfirmWords(
+                title: "Let \(name) administer this server?",
+                body:
+                    "From that device someone could change the config, pair and revoke devices, and manage people, as you can at this Mac. Off by default; turn it off again here.",
+                confirm: "Allow", destructive: false)
         }
     }
 

@@ -18,9 +18,16 @@ final class PreviewRunner: CommandRunning, Sendable {
     /// Arguments an older binary refuses, with its exit and stderr.
     let refused: [[String]: (Int32, String)]
 
-    init(reads: [[String]: String] = [:], refused: [[String]: (Int32, String)] = [:]) {
+    init(
+        reads: [[String]: String] = [:], refused: [[String]: (Int32, String)] = [:],
+        completions: [String: String] = [
+            "serve": "activity\nreload\nservice\nstatus\n", "devices": "pair\nlist\npending\nrename\nadmin\nrevoke\n",
+            "apps": "pair\nlist\nscope\nrename\nrevoke\n",
+        ]
+    ) {
         self.reads = Mutex(reads)
         self.refused = refused
+        self.completions = completions
     }
 
     func read(binary: URL, _ arguments: [String]) async -> ReadOutcome {
@@ -36,8 +43,12 @@ final class PreviewRunner: CommandRunning, Sendable {
         return .document(ReadDocument(text: text)!)
     }
 
+    /// What each family's completion answers, by its family.
+    let completions: [String: String]
+
     func command(binary: URL, _ arguments: [String]) async -> CommandOutcome {
-        .done(stdout: arguments.first == "__complete" ? "activity\nreload\nservice\nstatus\n" : "")
+        guard arguments.first == "__complete", arguments.count > 1 else { return .done(stdout: "") }
+        return .done(stdout: completions[arguments[1]] ?? "")
     }
 }
 

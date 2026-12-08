@@ -238,3 +238,39 @@ exit 1: apogee train: '-x' is a backend entry (mock), not a snapshot: a backend 
 exit 1: apogee voice: no directory /Users/someone/Music/Apogee for the file	voice say -o /Users/someone/Music/Apogee/graph.wav -- --graph
 exit 1: apogee voice: no directory /Users/someone/Music/Apogee for the file	voice say -o /Users/someone/Music/Apogee/h.wav -- -h
 exit 1: apogee voice: no directory /Users/someone/Music/Apogee for the file	voice say -o /Users/someone/Music/Apogee/x.wav -- -x
+exit 1: apogee devices: no paired device named '-x' -- 'apogee devices list' shows them	devices revoke -- -x
+exit 1: apogee apps: no paired app named '-x' -- 'apogee apps list' shows them	apps revoke -- -x
+exit 1: apogee devices: no paired device named '-x'	devices rename -- -x Renamed
+exit 1: apogee devices: no paired device named 'iPad'	devices rename -- iPad -x
+exit 1: apogee apps: no paired app named '-x'	apps rename -- -x Renamed
+exit 1: apogee apps: no paired app named 'Notes'	apps rename -- Notes -x
+exit 1: apogee devices: no paired device named '-x' -- 'apogee devices list' shows them	devices admin -- -x on
+exit 1: apogee devices: no paired device named '-x' -- 'apogee devices list' shows them	devices admin -- -x off
+exit 1: apogee devices: no pending pairing '-x'	devices pending cancel -- -x
+exit 1: apogee apps: no paired app named '-x' -- 'apogee apps list' shows them	apps scope --grant-requested -- -x
+exit 1: apogee apps: no paired app named '-x' -- 'apogee apps list' shows them	apps scope --allow tools:read --output-format text -- -x
+exit 1: apogee apps: no paired app named '-x' -- 'apogee apps list' shows them	apps scope --deny tools:read --output-format text -- -x
+exit 1: apogee devices: no paired device named '-h' -- 'apogee devices list' shows them	devices revoke -- -h
+exit 1: apogee apps: no paired app named '-h' -- 'apogee apps list' shows them	apps revoke -- -h
+exit 1: apogee devices: no paired device named '-h'	devices rename -- -h Renamed
+exit 1: apogee devices: no paired device named 'iPad'	devices rename -- iPad -h
+exit 1: apogee apps: no paired app named '-h'	apps rename -- -h Renamed
+exit 1: apogee apps: no paired app named 'Notes'	apps rename -- Notes -h
+exit 1: apogee devices: no paired device named '-h' -- 'apogee devices list' shows them	devices admin -- -h on
+exit 1: apogee devices: no paired device named '-h' -- 'apogee devices list' shows them	devices admin -- -h off
+exit 1: apogee devices: no pending pairing '-h'	devices pending cancel -- -h
+exit 1: apogee apps: no paired app named '-h' -- 'apogee apps list' shows them	apps scope --grant-requested -- -h
+exit 1: apogee apps: no paired app named '-h' -- 'apogee apps list' shows them	apps scope --allow tools:read --output-format text -- -h
+exit 1: apogee apps: no paired app named '-h' -- 'apogee apps list' shows them	apps scope --deny tools:read --output-format text -- -h
+exit 1: apogee devices: no paired device named '--graph' -- 'apogee devices list' shows them	devices revoke -- --graph
+exit 1: apogee apps: no paired app named '--graph' -- 'apogee apps list' shows them	apps revoke -- --graph
+exit 1: apogee devices: no paired device named '--graph'	devices rename -- --graph Renamed
+exit 1: apogee devices: no paired device named 'iPad'	devices rename -- iPad --graph
+exit 1: apogee apps: no paired app named '--graph'	apps rename -- --graph Renamed
+exit 1: apogee apps: no paired app named 'Notes'	apps rename -- Notes --graph
+exit 1: apogee devices: no paired device named '--graph' -- 'apogee devices list' shows them	devices admin -- --graph on
+exit 1: apogee devices: no paired device named '--graph' -- 'apogee devices list' shows them	devices admin -- --graph off
+exit 1: apogee devices: no pending pairing '--graph'	devices pending cancel -- --graph
+exit 1: apogee apps: no paired app named '--graph' -- 'apogee apps list' shows them	apps scope --grant-requested -- --graph
+exit 1: apogee apps: no paired app named '--graph' -- 'apogee apps list' shows them	apps scope --allow tools:read --output-format text -- --graph
+exit 1: apogee apps: no paired app named '--graph' -- 'apogee apps list' shows them	apps scope --deny tools:read --output-format text -- --graph

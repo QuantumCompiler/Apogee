@@ -61,7 +61,7 @@ struct ServerPlaceView: View {
 }
 
 /// A section: its heading in capitals over a rule, then its rows.
-private struct ServerSection<Content: View>: View {
+struct ServerSection<Content: View>: View {
     let heading: String
     @ViewBuilder let content: Content
 
@@ -127,7 +127,7 @@ private struct ServerActs: View {
 }
 
 /// A line under a section.
-private struct ServerLine: View {
+struct ServerLine: View {
     let text: String
 
     var body: some View {
@@ -138,7 +138,7 @@ private struct ServerLine: View {
 }
 
 /// One line in place of a part: a fallback, or a read's failure.
-private struct ServerNote: View {
+struct ServerNote: View {
     let text: String
 
     var body: some View {
@@ -219,5 +219,15 @@ private struct ConnectRowView: View {
 #Preview("Server: no longer served while open") {
     ServerPlaceView(model: ServerPreview.window(.gone))
         .frame(width: 820, height: 640)
+}
+#Preview("A section, its line and a note") {
+    VStack(alignment: .leading) {
+        ServerSection(heading: "Paired") {
+            ServerLine(text: "No device is paired.")
+        }
+        ServerNote(text: "This apogee doesn’t pair devices yet.")
+    }
+    .padding()
+    .frame(width: 520)
 }
 #endif

@@ -4,7 +4,8 @@ import PresentationStyles
 import SwiftUI
 
 /// The Apogee Server window (GUI 10b, drawn by 10a): its own sidebar of the
-/// places built, each on its ⌘ key, beside the place shown; titled Apogee
+/// places built, each on its ⌘ key, beside the place shown -- Server, and
+/// since 10d Devices and Apps, with the pairing, scope and rename sheets; titled Apogee
 /// Server, its subtitle the binary's version line. The window publishes its
 /// view-model as the focused scene's, so its keys are live only while it is
 /// the key window, and tells the view-model when it opens, closes, and can or
@@ -32,6 +33,22 @@ public struct ServerWindowView: View {
         } detail: {
             switch model.route {
             case .server: ServerPlaceView(model: model)
+            case .devices: DevicesView(model: model)
+            case .apps: AppsView(model: model)
+            }
+        }
+        .sheet(item: Binding(get: { model.sheet }, set: { if $0 == nil { Task { await model.dismissSheet() } } })) { sheet in
+            switch sheet {
+            case .pair:
+                if let pairing = model.pairing {
+                    PairSheet(model: pairing) { await model.closePairing() }
+                }
+            case .scope:
+                if let editor = model.scopeEditor {
+                    ScopeSheet(model: editor) { model.closeScope() }
+                }
+            case .rename(let subject):
+                RenameSheet(subject: subject, rename: { await model.rename(subject, to: $0) }, cancel: { model.sheet = nil })
             }
         }
         .navigationTitle(model.title)
@@ -103,6 +120,11 @@ private struct WindowVisibility: NSViewRepresentable {
 #Preview("Apogee Server: running as a background service") {
     ServerWindowView(model: ServerPreview.window(.running))
         .frame(width: 1040, height: 760)
+}
+
+#Preview("Apogee Server: Devices") {
+    ServerWindowView(model: ServerPreview.window(.devices))
+        .frame(width: 1040, height: 620)
 }
 
 #Preview("Apogee Server: an older apogee") {

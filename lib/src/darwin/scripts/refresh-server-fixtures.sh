@@ -9,8 +9,18 @@
 # one runs, with a change the file holds that it does not serve, and after it
 # died without removing its record; `config get serve` with the defaults and
 # with a key set; `serve reload`; `serve service status` with no service;
-# and the verbs `__complete serve ""` answers. 10d and 10e add their reads
-# here. The admin-mode spike's probe, kept as the regression fixture.
+# and the verbs `__complete serve ""` answers. Since 10d, the Devices and
+# Apps reads: `devices list`, `apps list` and `devices pending`, empty and
+# with paired devices, apps, a marked device and a waiting pairing; the
+# offer `devices pair` prints; and the verbs `__complete devices ""` and
+# `__complete apps ""` answer. 10e adds its reads here. The admin-mode
+# spike's probe, kept as the regression fixture.
+#
+# The one rewrite (10d): the pairing offer's code and its QR payload's
+# secret are live credentials, so each is written as the one marked
+# placeholder of the same shape (PLACEHOLDER_CODE, PLACEHOLDER_SECRET below,
+# as Fixtures/README.md says), and the offer's addresses -- the recording
+# Mac's own -- as documentation addresses (192.0.2.x).
 #
 # The binary is a required argument (never an installed one by default). It
 # runs in a throwaway HOME and APOGEE_HOME under $TMPDIR on the CLI's mock
@@ -57,21 +67,37 @@ STUB
 chmod +x "$sandbox/bin/launchctl"
 export APOGEE_LAUNCHCTL="$sandbox/bin/launchctl"
 
-# One document, its sandbox paths written as a person's, pretty and sorted.
+# The one marked placeholder for a minted code and a QR secret (10d): the
+# shapes the CLI mints, never a live one.
+PLACEHOLDER_CODE="FIXTR-PLACE"
+PLACEHOLDER_SECRET="FIXTUREPLACEHOLDERSECRET00"
+
+# One document, its sandbox paths written as a person's, a minted code and
+# secret as the placeholder and an offer's addresses as documentation ones,
+# pretty and sorted.
 record() {
   local name="$1"
   shift
   "$binary" "$@" </dev/null 2>"$sandbox/err" | python3 -I -c '
 import json, sys
-sandbox, binary, path = sys.argv[1], sys.argv[2], sys.argv[3]
+sandbox, binary, path, code, secret = sys.argv[1:6]
 text = sys.stdin.read()
 for real, shown in ((binary, "/Users/someone/.local/bin/apogee"), (sandbox + "/apogee", "/Users/someone/.apogee"), (sandbox + "/home", "/Users/someone"), (sandbox, "/Users/someone")):
     text = text.replace(real, shown)
+offer = json.loads(text)
+if isinstance(offer, dict) and str(offer.get("object", "")).endswith("pairing_offer"):
+    if offer.get("code"):
+        text = text.replace(offer["code"], code)
+    if offer.get("secret"):
+        text = text.replace(offer["secret"], secret)
+    for index, address in enumerate(offer.get("addresses") or []):
+        text = text.replace(chr(34) + address + chr(34), chr(34) + "192.0.2.%d" % (10 + index) + chr(34))
+        text = text.replace(chr(92) + chr(34) + address + chr(92) + chr(34), chr(92) + chr(34) + "192.0.2.%d" % (10 + index) + chr(92) + chr(34))
 document = json.loads(text)
 with open(path, "w") as file:
     json.dump(document, file, indent=2, sort_keys=True)
     file.write("\n")
-' "$sandbox" "$binary" "$out/$name"
+' "$sandbox" "$binary" "$out/$name" "$PLACEHOLDER_CODE" "$PLACEHOLDER_SECRET"
 }
 
 printf '{"turns":[{"text":"ok"}]}\n' >"$sandbox/apogee/actor.json"
@@ -83,6 +109,28 @@ printf '{"turns":[{"text":"ok"}]}\n' >"$sandbox/apogee/actor.json"
 record serve-status-none.json serve status --output-format json
 record config-get-serve-defaults.json config get serve --output-format json
 record serve-service-absent.json serve service status --output-format json
+
+# Devices and Apps (10d): what each verb family offers, the empty lists, then
+# two devices and an app paired by token on this terminal (no code minted),
+# one device marked, and a pairing waiting -- its offer the one rewrite.
+"$binary" __complete devices "" </dev/null | grep -v '^-' >"$out/complete-devices.txt"
+"$binary" __complete apps "" </dev/null | grep -v '^-' >"$out/complete-apps.txt"
+record devices-list-empty.json devices list --output-format json
+record apps-list-empty.json apps list --output-format json
+"$binary" devices pair --print-token --name "Sam's iPhone" </dev/null >/dev/null 2>&1
+"$binary" devices pair --print-token --name "iPad" </dev/null >/dev/null 2>&1
+"$binary" apps pair --print-token --name "Shortcuts" --on "Sam's iPhone" --allow tools:read </dev/null >/dev/null 2>&1
+"$binary" apps pair --print-token --name "Notes" --allow collection:notes --allow task:goal </dev/null >/dev/null 2>&1
+"$binary" devices admin iPad on </dev/null >/dev/null
+record devices-pair.json devices pair --name "Work Mac" --output-format json
+record devices-list.json devices list --output-format json
+record devices-pending.json devices pending --output-format json
+record apps-list.json apps list --output-format json
+# An app's pairing waits too: a new code cancels the device's waiting one.
+"$binary" apps pair --name "Raycast" --allow tools:edit --output-format json </dev/null >/dev/null 2>&1
+record apps-list-waiting.json apps list --output-format json
+record devices-pending-ended.json devices pending --output-format json
+"$binary" devices pending cancel --all </dev/null >/dev/null
 
 (cd "$sandbox/work" && exec "$binary" serve --bind 127.0.0.1 --port 0 </dev/null >"$sandbox/serve.out" 2>"$sandbox/serve.err") &
 server_pid=$!

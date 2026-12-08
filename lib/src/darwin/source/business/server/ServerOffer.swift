@@ -34,8 +34,17 @@ public enum ServerRead<Value: Sendable & Equatable>: Sendable, Equatable {
 
     /// A read's outcome, as the window keeps it.
     public init(_ outcome: ReadOutcome, decode: (ReadDocument) -> Value) {
+        if case .document(let document) = outcome {
+            self = .read(decode(document))
+        } else {
+            self.init(failure: outcome)
+        }
+    }
+
+    /// An outcome read as bringing no document: an older binary's refusal,
+    /// or a failure in the CLI's words.
+    init(failure outcome: ReadOutcome) {
         switch outcome {
-        case .document(let document): self = .read(decode(document))
         case .failed(let exit, let tail) where Self.isOlder(exit: exit, stderr: tail.text): self = .older
         default: self = .failed(outcome.failure ?? "apogee said nothing")
         }
@@ -64,6 +73,33 @@ public struct ServerReader: Sendable {
 
     public func settings() async -> ServerRead<ServeSettings> {
         ServerRead(await runner.read(binary: binary, ServerVerbs.settings), decode: ServeSettings.init(document:))
+    }
+
+    /// Devices' read (GUI 10d).
+    public func devices() async -> ServerRead<PairedDevices> {
+        ServerRead(await runner.read(binary: binary, ServerVerbs.devices), decode: PairedDevices.init(document:))
+    }
+
+    /// Apps' read (GUI 10d).
+    public func apps() async -> ServerRead<PairedApps> {
+        ServerRead(await runner.read(binary: binary, ServerVerbs.apps), decode: PairedApps.init(document:))
+    }
+
+    /// Every pairing, the sheet's read-back (GUI 10d).
+    public func pending() async -> ServerRead<PendingPairings> {
+        ServerRead(await runner.read(binary: binary, ServerVerbs.pending), decode: PendingPairings.init(document:))
+    }
+
+    /// A code minted, its offer typed (GUI 10d): the document itself is
+    /// dropped here, so its `secret` goes no further than this call. A
+    /// document that is no offer is a failure.
+    public func pair() async -> ServerRead<PairingTicket> {
+        let outcome = await runner.read(binary: binary, ServerVerbs.pair)
+        if case .document(let document) = outcome {
+            guard let ticket = PairingTicket(document: document) else { return .failed("apogee printed no pairing offer") }
+            return .read(ticket)
+        }
+        return ServerRead(failure: outcome)
     }
 
     /// The verbs the binary has under `family`, as its completion answers

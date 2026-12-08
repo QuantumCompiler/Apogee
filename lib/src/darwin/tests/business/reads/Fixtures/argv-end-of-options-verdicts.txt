@@ -63,3 +63,7 @@ help	embed info -h --output-format json
 exit 106: collection is required	embed delete -x --yes
 help	datasets delete -h --yes
 exit 106: new-name is required	config rename-backend -x fixed
+exit 106: name is required	apps scope --allow tools:read -- -x
+exit 1: apogee apps: no paired app named '-x' -- 'apogee apps list' shows them	apps scope --allow tools:read --output-format text -- -x
+exit 106: name is required	apps scope --deny tools:read -- -x
+exit 1: apogee apps: no paired app named '-x' -- 'apogee apps list' shows them	apps scope --deny tools:read --output-format text -- -x
