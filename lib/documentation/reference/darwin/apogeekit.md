@@ -26,7 +26,7 @@ import BusinessReads     // ReadRunner, the typed reads
 import DataProtocol      // the events, lines and documents as types
 ```
 
-There is no umbrella module: your imports name the layers you reach. The package has no version of its own beyond Apogee's release (`lib/release/VERSION`). Which version requirement to write is [60d](../../backlog/cli/v0.2.4/building-an-app-on-apogee.md)'s guide's to say.
+There is no umbrella module: your imports name the layers you reach. The package has no version of its own beyond Apogee's release (`lib/release/VERSION`). Which version requirement to write is said by the app builders' guide ([apps.md → The compatibility promise](../cli/apps.md#12-the-compatibility-promise), CLI 60d): depend on a release tag, and know that which binaries it works with is decided by `ApogeeKit.schema`, the schema date, not the package's number. The guide's worked example, `JobMatchEngine`, sits beside the sample ([The sample](#the-sample)).
 
 A git dependency clones the whole repository (about 96 MB of history); SwiftPM finds a manifest only at a repository's root, which is why the manifest sits there.
 
@@ -118,6 +118,8 @@ swift run apogee-kit-sample --binary PATH --backend NAME [--prompt TEXT]
 ```
 
 It prints the binary's version line, its `models list` rows and one streamed turn.
+
+Beside it in the same package, the CLI's 60d worked example: `JobMatchEngine` (`Sources/JobMatchEngine/`), a job hunter's engine over the kit -- typed `extractPosting` and `rank` through structured output, `generateApplication` grounded in a collection, `searchJobs` run as a task -- which [apps.md → The Swift package](../cli/apps.md#9-the-swift-package) quotes byte for byte. Its test (`Tests/JobMatchEngineTests/`) runs it against a scripted runner every time, and against a real binary on the mock backend in a throwaway home where one is at hand: `APOGEE_EXAMPLE_BINARY`, else an install in `~/.local/bin`, skipped and said where there is none.
 
 ## Secrets
 

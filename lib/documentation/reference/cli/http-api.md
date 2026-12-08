@@ -6,6 +6,10 @@ makes REST calls to it over the network. It is not for local front-ends: a GUI
 on the same machine drives the CLI over its pipes instead
 ([machine-mode.md](machine-mode.md)), and never over a port.
 
+**Building an app on Apogee?** Start at [apps.md](apps.md), the guide for
+app builders: which door to use, what an app may reach, and the promise that
+keeps what you build working (60d).
+
 This document is the reference for that contract. The route table it describes
 lives in `httpserver/mux.cpp`, and `cli.http_api_conformance` keeps the two in
 step in both directions.
@@ -3406,3 +3410,10 @@ after a successful ingest, the twin of `apogee embed ingest --graph`.
   no-op (`text`), or refused with a 400 -- until then it was silently
   ignored, every type answering `200` with prose. Other standard fields it
   does not name (`n`, `stop`, `seed`, …) are still ignored.
+- ~~**It does not state a version.**~~ *Revised 2026-12-08 (60d):* the HTTP
+  door is versioned by the same schema date as the machine mode: the
+  capability document a paired caller reads at
+  [`GET /v1/harness/capabilities`](#get-v1harnesscapabilities) carries
+  `protocol_version` and `schema`, and within `protocol_version` 1 the door
+  grows only by addition. The promise, in plain words for app builders, is
+  [apps.md → The compatibility promise](apps.md#12-the-compatibility-promise).

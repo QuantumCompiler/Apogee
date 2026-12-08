@@ -1,6 +1,6 @@
 # Reference
 
-Integrator-facing contracts: the machine mode, the HTTP API, tools, training, ACP, one folder per platform. The [documentation router](../CLAUDE.md) says which application a change belongs to.
+Integrator-facing contracts: the machine mode, the HTTP API, tools, training, ACP, one folder per platform. **Building an app on Apogee** starts at [`cli/apps.md`](cli/apps.md), the guide for app builders (60d): which door, what an app may reach, each capability with examples the binary runs, and the compatibility promise; the Swift package is [`darwin/apogeekit.md`](darwin/apogeekit.md). The [documentation router](../CLAUDE.md) says which application a change belongs to.
 
 | Folder | Application |
 |---|---|

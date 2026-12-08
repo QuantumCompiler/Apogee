@@ -5,6 +5,10 @@ executable and speaking over its pipes** — never over localhost. `serve` remai
 the surface for genuine server deployments, where a remote client makes REST
 calls to Apogee running on a host; a local front-end uses this instead.
 
+**Building an app on Apogee?** Start at [apps.md](apps.md), the guide for
+app builders: which door to use, what an app may reach, and the promise that
+keeps what you build working (60d).
+
 This document is the reference for that protocol. The worked example is
 [`reference_driver.py`](../../../src/cli/tests/scripts/py/reference_driver.py), which is also
 the test that keeps this document true.

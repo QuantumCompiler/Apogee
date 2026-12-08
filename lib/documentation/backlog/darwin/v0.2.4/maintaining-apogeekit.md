@@ -56,7 +56,7 @@ The app's other laws are held by ADRs and the layering check (the GUI's [0001](.
   - [8a](../v0.2.5/app-builds-for-ios-and-ipados.md) (v0.2.5) plans GUI ADR 0005 for the Apple platforms. Whichever of the two lands second takes the next number, and its draft is renumbered.
 - **One client core** (the GUI's machine-mode-client rule). The package is the only implementation of the protocol, the transports, the sessions and the reads. The Mac app consumes it, never a copy beside it.
 - **The layers** ([GUI ADR 0001](../../../adrs/gui/layer-enforcement.md)). The package holds only layers below Presentation, and imports no UI framework.
-- **Additive** (the CLI's [ADR 0006](../../../adrs/cli/backwards-compatibility.md)). The package's public interface grows only by addition. A removal or a rename needs a deprecation that ships at least one release first. The package's version is tied to the protocol's schema date, as [60d](../../cli/v0.2.4/building-an-app-on-apogee.md)'s promise states.
+- **Additive** (the CLI's [ADR 0006](../../../adrs/cli/backwards-compatibility.md)). The package's public interface grows only by addition. A removal or a rename needs a deprecation that ships at least one release first. The package's version is tied to the protocol's schema date, as [60d](../../../assistant/cli/MILESTONES.md#2026-12-08--building-an-app-on-apogee-backlog-item-60d-the-guide-for-app-builders-and-the-compatibility-promise)'s promise states.
 - **The anti-goal.** Nothing here makes the Mac app need a server; the child-process transport stays in the package for macOS.
 
 ## Technical approach
@@ -95,7 +95,7 @@ The app's other laws are held by ADRs and the layering check (the GUI's [0001](.
 **Reference.**
 - [7d](../../../assistant/darwin/MILESTONES.md#2026-12-08--apogeekit-swift-package-backlog-item-7d-the-client-core-as-a-swift-package), the package this item maintains.
 - [CLI 60e](../../cli/v0.2.4/maintaining-the-app-integration.md), the integration's law on the harness side, whose census names "the package's support" as one of a capability's duties.
-- [CLI 60d](../../cli/v0.2.4/building-an-app-on-apogee.md), the integrator's guide and the compatibility promise this record enforces for the package.
+- [CLI 60d](../../../assistant/cli/MILESTONES.md#2026-12-08--building-an-app-on-apogee-backlog-item-60d-the-guide-for-app-builders-and-the-compatibility-promise), the integrator's guide and the compatibility promise this record enforces for the package.
 - Darwin [ADR 0004](../../../adrs/darwin/module-schemes-and-previews.md), the precedent for a darwin rule that the layering check enforces.
 
 ## Testing
@@ -111,7 +111,7 @@ The app's other laws are held by ADRs and the layering check (the GUI's [0001](.
 | What does the public-interface check compare, and where does it run? | `[default]` | `swift-api-digester` against a committed baseline, run in the darwin suite; if it proves unreliable on the CI image, a symbol-graph dump compared as JSON |
 | How far ahead of a removal does a deprecation ship, and where is it said? | `[default]` | at least one release before a removal, said in the package's changelog section of the darwin MILESTONES |
 | What the package holds and how it is consumed | `(consumed decision)` | [7d](../../../assistant/darwin/MILESTONES.md#2026-12-08--apogeekit-swift-package-backlog-item-7d-the-client-core-as-a-swift-package) |
-| The compatibility promise's wording | `(consumed decision)` | [CLI 60d](../../cli/v0.2.4/building-an-app-on-apogee.md) |
+| The compatibility promise's wording | `(consumed decision)` | [CLI 60d](../../../assistant/cli/MILESTONES.md#2026-12-08--building-an-app-on-apogee-backlog-item-60d-the-guide-for-app-builders-and-the-compatibility-promise) |
 
 ## Decision log
 
@@ -131,4 +131,4 @@ The app's other laws are held by ADRs and the layering check (the GUI's [0001](.
 - **Blocked by:** [7d](../../../assistant/darwin/MILESTONES.md#2026-12-08--apogeekit-swift-package-backlog-item-7d-the-client-core-as-a-swift-package) · **Blocks:** —
 - **Sibling:** [CLI 60e](../../cli/v0.2.4/maintaining-the-app-integration.md), the integration's law on the harness side
 - **Follows from:** [7d](../../../assistant/darwin/MILESTONES.md#2026-12-08--apogeekit-swift-package-backlog-item-7d-the-client-core-as-a-swift-package), the package this item maintains
-- **Relates to:** [CLI 60d](../../cli/v0.2.4/building-an-app-on-apogee.md) (the compatibility promise); [8a](../v0.2.5/app-builds-for-ios-and-ipados.md) (plans GUI ADR 0005; the ADR numbering); the GUI's [ADR 0001](../../../adrs/gui/layer-enforcement.md) and [ADR 0003](../../../adrs/gui/parity.md); darwin's [ADR 0002](../../../adrs/darwin/presentation-mvvm.md) and [ADR 0004](../../../adrs/darwin/module-schemes-and-previews.md); the CLI's [ADR 0006](../../../adrs/cli/backwards-compatibility.md); the [machine-mode-client rule](../../../assistant/darwin/CLAUDE.md)
+- **Relates to:** [CLI 60d](../../../assistant/cli/MILESTONES.md#2026-12-08--building-an-app-on-apogee-backlog-item-60d-the-guide-for-app-builders-and-the-compatibility-promise) (the compatibility promise); [8a](../v0.2.5/app-builds-for-ios-and-ipados.md) (plans GUI ADR 0005; the ADR numbering); the GUI's [ADR 0001](../../../adrs/gui/layer-enforcement.md) and [ADR 0003](../../../adrs/gui/parity.md); darwin's [ADR 0002](../../../adrs/darwin/presentation-mvvm.md) and [ADR 0004](../../../adrs/darwin/module-schemes-and-previews.md); the CLI's [ADR 0006](../../../adrs/cli/backwards-compatibility.md); the [machine-mode-client rule](../../../assistant/darwin/CLAUDE.md)

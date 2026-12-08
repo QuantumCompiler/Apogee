@@ -1656,6 +1656,23 @@ if(UNIX)
         )
         set_tests_properties(cli.client_tools PROPERTIES TIMEOUT 180)
 
+        # The app builders' guide (60d), reference/cli/apps.md, run against
+        # the real binary: every example it marks runs in a throwaway home on
+        # the mock backend -- the local ones with no device registry or TLS
+        # identity, then with both unreadable; the remote ones against serve
+        # on loopback --port 0 with an app paired in the sandbox -- and its
+        # output is held to the expected block beside it. The Swift example
+        # is held to its file byte for byte; a token-shaped string in the
+        # guide, a chapter with no example, or serve outliving it fails.
+        add_test(NAME cli.apps_guide_conformance
+            COMMAND "${Python3_EXECUTABLE}" -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/py/apps_guide_conformance.py"
+                $<TARGET_FILE:apogee>
+                ${CMAKE_CURRENT_BINARY_DIR}/apps-guide-home
+                ${CMAKE_CURRENT_SOURCE_DIR}/../../../documentation/reference/cli/apps.md
+        )
+        set_tests_properties(cli.apps_guide_conformance PROPERTIES TIMEOUT 180)
+
         # `apogee acp` (56a) driven as an ACP host drives it -- Xcode's Add an
         # Agent -- over pipes: the protocol, a session in a project folder,
         # prompts, cancel, every permission answer, repeated call ids, a mode
