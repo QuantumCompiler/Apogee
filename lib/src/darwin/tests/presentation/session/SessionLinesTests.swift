@@ -484,7 +484,7 @@ struct OneRead: ChildSpawner {
 final class PrintedChild: RunningChild, @unchecked Sendable {
     let lines: AsyncStream<String>
     let stderrTail: BoundedTail
-    var processIdentifier: Int32 { 0 }
+    var processIdentifier: Int32? { 0 }
 
     init(stdout: String, stderr: String) {
         let (lines, continuation) = AsyncStream.makeStream(of: String.self)

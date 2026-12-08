@@ -319,7 +319,7 @@ final class StubbornChild: RunningChild, @unchecked Sendable {
     func say(_ line: String) { continuation.yield(line) }
 
     var stderrTail: BoundedTail { BoundedTail() }
-    var processIdentifier: Int32 { 4343 }
+    var processIdentifier: Int32? { 4343 }
     func write(_ data: Data) throws {}
     func closeInput() { log.withLock { $0.append("closeInput") } }
     func interrupt() { log.withLock { $0.append("interrupt") } }

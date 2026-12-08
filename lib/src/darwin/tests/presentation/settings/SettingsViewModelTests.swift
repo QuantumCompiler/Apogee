@@ -167,7 +167,7 @@ struct SettingsViewModelTests {
 
     @Test("the keyboard list is the design's own")
     func keyboard() {
-        #expect(SettingsViewModel.Pane.allCases.map(\.title) == ["General", "Appearance", "Backends & keys", "Video & voice", "Permissions", "Xcode"])
+        #expect(SettingsViewModel.Pane.allCases.map(\.title) == ["General", "Connections", "Appearance", "Backends & keys", "Video & voice", "Permissions", "Xcode"])
         #expect(SettingsViewModel.Pane.xcode.symbol == "hammer", "listed last, always (GUI 5a)")
     }
 

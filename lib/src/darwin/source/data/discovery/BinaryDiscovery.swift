@@ -110,6 +110,9 @@ public struct BinaryCandidate: Sendable, Equatable {
         case dev
         /// `~/.local/bin/apogee-test`: `make install MODE=test`.
         case test
+        /// A paired server's own binary, over the connection (GUI 7a): the
+        /// URL is the connection's handle, never a file here.
+        case server
     }
 
     public let url: URL
@@ -154,6 +157,10 @@ public enum DiscoveryOutcome: Sendable, Equatable {
     /// No candidate answered: Apogee is not installed where the app looks on
     /// `channel`.
     case notFound(skipped: [SkippedCandidate], channel: InstallChannel = .release)
+    /// The active connection is a paired server, and it did not answer as
+    /// one the app drives (GUI 7a): `server` is its name, `reason` why. The
+    /// app never falls back to this Mac for it.
+    case unreachable(server: String, reason: String)
 
     /// How to install the release CLI, said where no binary was found on the
     /// release channel.
@@ -169,6 +176,7 @@ public enum DiscoveryOutcome: Sendable, Equatable {
     public var skipped: [SkippedCandidate] {
         switch self {
         case .found(_, let skipped), .notFound(let skipped, _): skipped
+        case .unreachable: []
         }
     }
 

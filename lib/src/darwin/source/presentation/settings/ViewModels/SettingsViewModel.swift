@@ -18,6 +18,8 @@ import PresentationShell
 public final class SettingsViewModel {
     public enum Pane: String, CaseIterable, Identifiable, Sendable {
         case general
+        /// This Mac and the paired servers (GUI 7a): second, after General.
+        case connections
         case appearance
         case backends
         case media
@@ -32,6 +34,7 @@ public final class SettingsViewModel {
         public var title: String {
             switch self {
             case .general: "General"
+            case .connections: "Connections"
             case .appearance: "Appearance"
             case .backends: "Backends & keys"
             case .media: "Video & voice"
@@ -43,6 +46,7 @@ public final class SettingsViewModel {
         public var symbol: String {
             switch self {
             case .general: "gearshape"
+            case .connections: "network"
             case .appearance: "paintpalette"
             case .backends: "key"
             case .media: "film"
@@ -217,6 +221,9 @@ public final class SettingsViewModel {
     /// The Xcode pane's reads and changes (GUI 5a), its `check` rows this
     /// view-model's own.
     public let xcode: XcodeSettings
+    /// Settings › Connections (GUI 7a), handed in by the composition; `nil`
+    /// where nothing was (a preview of another pane).
+    public private(set) var connections: ConnectionsSettings?
     private let runner: any CommandRunning
     private let starter: any JobStarting
     private let preferences: Preferences
@@ -246,6 +253,17 @@ public final class SettingsViewModel {
         xcode.rereadCheck = { [weak self] in await self?.rereadCheck() }
         xcode.say = { [weak self] in self?.tell($0) }
     }
+
+    /// Hands in the Connections pane's view-model; its lines are this
+    /// window's, as every pane's.
+    public func attach(_ connections: ConnectionsSettings) {
+        self.connections = connections
+        connections.say = { [weak self] in self?.tell($0) }
+    }
+
+    /// The server in use, by name, while one is: the key rows say a key is
+    /// this Mac's alone for now (7c carries them).
+    public var serverInUse: String? { connections?.serverInUse }
 
     /// The binary this launch found, and -- when discovery passed the
     /// person's override over for it -- that override's path and why (4c).
@@ -510,7 +528,9 @@ public final class SettingsViewModel {
     /// standard input and nowhere else. The key is a parameter, used once and
     /// dropped: nothing here keeps it.
     public func addKey(_ key: String, for provider: String) async {
-        guard let binary = binaryURL, Self.keyProviders.contains(provider) else { return }
+        // A key is this Mac's alone for now: never sent to a server (7a; 7c
+        // carries keys).
+        guard let binary = binaryURL, Self.keyProviders.contains(provider), serverInUse == nil else { return }
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         await change(
@@ -526,7 +546,7 @@ public final class SettingsViewModel {
 
     /// Removes a stored key: `auth clear -- <provider>`.
     public func removeKey(for provider: String) async {
-        guard let binary = binaryURL else { return }
+        guard let binary = binaryURL, serverInUse == nil else { return }
         await change(binary, Argv.line(["auth", "clear"], names: [provider]), done: "\(provider) key removed")
     }
 

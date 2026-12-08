@@ -218,6 +218,8 @@ export interface SessionFace {
     readonly think: string
     readonly meter: { readonly known: boolean; readonly text: string; readonly percent: number; readonly used: string; readonly window: string; readonly warns: boolean }
     readonly inspectorOpen: boolean
+    /** Where it runs, when that is a server (APP-7a): `on studio.local`; empty on This Mac. */
+    readonly runsOn: string
   }
   readonly empty: {
     readonly heading: string
@@ -319,6 +321,8 @@ export class SessionViewModel extends Observable {
   suiteChooser: SuiteChooser | undefined = undefined
   /** The session's name, as the Sessions place lists its chat (1g's `knowName`); else the window's own words. */
   name: string | undefined = undefined
+  /** Where it runs when that is a server (APP-7a), the header's small line: `on studio.local`; empty on This Mac. */
+  runsOn = ''
   /** Told every event, after the transcript has folded it: how the owner reads what a turn changed. */
   observer: ((event: SessionEvent) => void) | undefined = undefined
   /** Where the acts the owner carries out go. */
@@ -404,6 +408,12 @@ export class SessionViewModel extends Observable {
   /** `models.default_suite`, read when a new chat opens: the suite it runs under, which the header names. Empty when none is set. */
   knowDefaultSuite(name: string | undefined): void {
     this.update(() => (this.defaultSuite = name))
+  }
+
+  /** Where the session runs, handed in by the app (APP-7a): `on studio.local` on a server, empty on This Mac. */
+  knowServer(line: string): void {
+    if (this.runsOn === line) return
+    this.update(() => (this.runsOn = line))
   }
 
   /** The session's name, as the Sessions place's list names its chat (1g): the header's title. */
@@ -1395,6 +1405,7 @@ export class SessionViewModel extends Observable {
           warns: meter.warns,
         },
         inspectorOpen: this.inspectorOpen,
+        runsOn: this.runsOn,
       },
       empty: {
         heading: privateMode ? 'Private session' : 'What are we working on?',

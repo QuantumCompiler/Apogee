@@ -8,7 +8,9 @@
  * Inline code is written in backticks, as the page's one code span draws it.
  * Every row, gap, decision and call is the frozen board's text, word for word;
  * after its 108 rows and 24 gaps come the eight the shipped items handed this
- * page (1e's six from the monitor, 1h's two from the Models place).
+ * page (1e's six from the monitor, 1h's two from the Models place), and the
+ * rows later items drew here (GUI M22's two; the Apple apps' APP-7a's six,
+ * the app's connection to a paired server, at the end of Settings and system).
  */
 
 /** The map's parts, its `SESSIONS` … `SETTINGS AND SYSTEM` labels, in the board's order. */
@@ -209,6 +211,12 @@ export const contractRows: readonly ContractRow[] = [
   { part: 'SETTINGS AND SYSTEM', shows: 'Forget all session summaries', how: '`chats recall` says what it holds; `chats recall --forget --yes`, after the person’s word, removes every summary and keeps every transcript', status: 'ready' },
   { part: 'SETTINGS AND SYSTEM', shows: 'Xcode: what check says of it, its tools for Apogee’s agents, and the fields Xcode’s Add an Agent takes', how: '`check --output-format json`’s `Xcode` section, every row; `mcp presets --output-format json`’s `xcode` row, its `note`; `config get mcp_servers.xcode` for whether it is registered, never `mcp list`, which connects; `mcp create xcode --from xcode` and `config delete-mcp-server xcode`, each read back; `acp registration --output-format json`’s fields, each with Copy. Nothing written into Xcode', status: 'ready' },
   { part: 'SETTINGS AND SYSTEM', shows: 'Appearance', how: 'the app’s own theme files', status: 'app' },
+  { part: 'SETTINGS AND SYSTEM', shows: 'Pairing with the person’s own server, by its code or its QR code (APP-7a)', how: '`POST /v1/pair` with `{"proof", "name", "kind"}`, the proof `HMAC-SHA256` of the pin under the SHA-256 of the code’s normal form or the QR code’s `secret`; `200` `device.pairing`, its `token` straight to the Keychain and never shown; `401` said as the code refused, `409` in the server’s words', status: 'ready' },
+  { part: 'SETTINGS AND SYSTEM', shows: 'The server’s name and the pin’s first groups, to compare before pairing', how: 'the TLS hello: the certificate’s name and its pin, `sha256//` and the SHA-256 of its public key, the pin `apogee serve: TLS pin sha256//…` prints at start; every later connection held to that pin', status: 'ready' },
+  { part: 'SETTINGS AND SYSTEM', shows: 'A paired server’s version and channel: Test, and the wrong channel refused', how: '`POST /v1/harness/run` with `{"argv": ["version"]}`, its `stdout` the text `apogee version` prints, its `channel:` line checked against the app’s own; a read is the same route with `--output-format json` in its argv', status: 'ready' },
+  { part: 'SETTINGS AND SYSTEM', shows: 'A session on a server, a drop reattached and never a fallback to this Mac', how: '`GET /v1/harness/machine`, a WebSocket of the machine mode’s own lines: `net_connect` first (`"session":"new"` or a live id, `after` the last `seq` held), `net_end` to close; a drop leaves the session running on the server', status: 'ready' },
+  { part: 'SETTINGS AND SYSTEM', shows: 'A long command on a server, followed live', how: '`POST /v1/harness/jobs` (`202`, `job_id`), then `GET /v1/harness/jobs/{id}/events`, Server-Sent Events from `?after=N`, ended by the door’s `net_exit`; `DELETE /v1/harness/jobs/{id}` its interrupt', status: 'ready' },
+  { part: 'SETTINGS AND SYSTEM', shows: 'Video, compositions, Voice and Add key while a server is in use', how: 'said in words, never run here instead: “On this Mac only for now”, and a key added at the server itself (`apogee auth add` there; `PUT /v1/admin/auth` is loopback only)', status: 'app' },
   { part: 'SETTINGS AND SYSTEM', shows: 'CPU, memory, GPU, disk', how: '`system --output-format json`, every 2 s while the monitor is open', status: 'ready' },
   { part: 'SETTINGS AND SYSTEM', shows: 'Memory held by each child', how: 'the app reads its own children’s memory', status: 'app' },
   { part: 'SETTINGS AND SYSTEM', shows: 'How busy the GPU is, and its history', how: '`system`’s `gpu` says its `name` and `model_budget_bytes`, never how busy it is', status: 'gap', gap: 'G25' },

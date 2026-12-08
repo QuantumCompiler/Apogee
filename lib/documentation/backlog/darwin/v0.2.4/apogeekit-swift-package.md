@@ -4,12 +4,12 @@
 |---|---|
 | **Type** | ✨ Feature |
 | **Project** | Apple apps |
-| **Status** | 🔒 Blocked |
+| **Status** | 🟢 Ready |
 | **Fix version** | v0.2.4 |
 | **Component** | ApogeeKit: the lower layers (Infrastructure, Data, Business) as a root `Package.swift`, and the layering check |
 | **Labels** | `swift-package` `app-integration` `layering` `architecture` |
 | **Epic** | Track 7 · apps as clients (7d–7e) |
-| **Blocked by** | [7a](app-connection-local-or-server.md) |
+| **Blocked by** | — |
 | **Blocks** | [7e](maintaining-apogeekit.md), [CLI 60d](../../cli/v0.2.4/building-an-app-on-apogee.md) |
 | **Reporter** | The user's goal and the apps-as-clients spike (2026-11-14) |
 | **Created** | 2026-11-14 |
@@ -18,7 +18,7 @@
 
 ## Summary
 
-There is no package another app can depend on: the Mac app's client core exists only as Xcode framework targets, and the layering check forbids a Swift package outright. This item carves the Mac app's lower layers and [7a](app-connection-local-or-server.md)'s connection into **ApogeeKit**, a SwiftPM package other apps embed, moves the Mac app onto it as its one copy, teaches the layering check to read both maps, and adds a sample command-line client that builds outside the app.
+There is no package another app can depend on: the Mac app's client core exists only as Xcode framework targets, and the layering check forbids a Swift package outright. This item carves the Mac app's lower layers and [7a](../../../assistant/darwin/MILESTONES.md#2026-12-07--app-connection-local-or-server-backlog-item-7a-the-app-reaches-its-cli-over-its-pipes-or-your-own-server)'s connection into **ApogeeKit**, a SwiftPM package other apps embed, moves the Mac app onto it as its one copy, teaches the layering check to read both maps, and adds a sample command-line client that builds outside the app.
 
 ## Description
 
@@ -36,7 +36,7 @@ Taylor'd Portfolio's engine already drives a CLI from its Infrastructure layer: 
 
 It delivers:
 
-- **ApogeeKit**, a SwiftPM package of the lower layers and [7a](app-connection-local-or-server.md)'s connection, building and testing on its own with `swift build` and `swift test`;
+- **ApogeeKit**, a SwiftPM package of the lower layers and [7a](../../../assistant/darwin/MILESTONES.md#2026-12-07--app-connection-local-or-server-backlog-item-7a-the-app-reaches-its-cli-over-its-pipes-or-your-own-server)'s connection, building and testing on its own with `swift build` and `swift test`;
 - **the Mac app on it**: the moved modules' framework targets and test bundles leave `Apogee.xcodeproj`, and the app links the package's products, so there is one copy of every file;
 - **the layering check and the module map reading both**, holding the package's modules to the same four-layer law;
 - **a sample client**, a small command-line Swift program in its own package that depends on ApogeeKit and proves it builds outside the app;
@@ -140,7 +140,7 @@ It imports only the kit's modules and Foundation. [60d](../../cli/v0.2.4/buildin
 
 **Reference.**
 
-- [7a](app-connection-local-or-server.md), this item's gate: the connection modules the package carries, and the Keychain store an embedder's credential uses.
+- [7a](../../../assistant/darwin/MILESTONES.md#2026-12-07--app-connection-local-or-server-backlog-item-7a-the-app-reaches-its-cli-over-its-pipes-or-your-own-server), this item's gate: the connection modules the package carries, and the Keychain store an embedder's credential uses.
 - The CLI's app-facing items, whose typed calls this package carries:
   - [59f](../../../assistant/cli/MILESTONES.md#2026-11-30--paired-apps-with-scopes-backlog-item-59f-an-app-pairs-like-a-device-and-is-held-to-the-scope-the-person-approves), paired apps and their scopes;
   - [59g](../../../assistant/cli/MILESTONES.md#2026-11-30--capability-discovery-backlog-item-59g-an-app-asks-once-what-its-scope-lets-it-use), capability discovery;
@@ -235,7 +235,7 @@ No `[user]` call blocks this item.
 
 ## Links
 
-- **Blocked by:** [7a](app-connection-local-or-server.md) · **Blocks:** [7e](maintaining-apogeekit.md), [CLI 60d](../../cli/v0.2.4/building-an-app-on-apogee.md)
+- **Blocked by:** — (7a shipped 2026-12-07, [Milestone I](../../../assistant/darwin/MILESTONES.md#2026-12-07--app-connection-local-or-server-backlog-item-7a-the-app-reaches-its-cli-over-its-pipes-or-your-own-server)) · **Blocks:** [7e](maintaining-apogeekit.md), [CLI 60d](../../cli/v0.2.4/building-an-app-on-apogee.md)
 - **Relates to:** GUI [7b](../macos/v0.2.4/mac-offers-its-files-and-shell.md), [7c](every-place-against-a-server.md), [8a](../v0.2.5/app-builds-for-ios-and-ipados.md); CLI [59a](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices), [59b](../../../assistant/cli/MILESTONES.md#2026-11-29--machine-mode-over-the-network-backlog-item-59b-one-protocol-two-transports), [59d](../../../assistant/cli/MILESTONES.md#2026-11-30--reads-and-commands-over-the-network-backlog-item-59d-a-paired-device-runs-the-servers-own-commands), [59f](../../../assistant/cli/MILESTONES.md#2026-11-30--paired-apps-with-scopes-backlog-item-59f-an-app-pairs-like-a-device-and-is-held-to-the-scope-the-person-approves), [59g](../../../assistant/cli/MILESTONES.md#2026-11-30--capability-discovery-backlog-item-59g-an-app-asks-once-what-its-scope-lets-it-use), [59h](../../../assistant/cli/MILESTONES.md#2026-11-30--structured-output-on-every-door-backlog-item-59h-every-door-holds-an-answer-to-a-schema-and-refuses-one-it-cannot), [60c](../../../assistant/cli/MILESTONES.md#2026-12-05--app-tools-on-every-door-backlog-item-60c-an-apps-own-tools-on-every-door), [60e](../../cli/v0.2.4/maintaining-the-app-integration.md); [machine-mode.md](../../../reference/cli/machine-mode.md); [SPEC.md](../../../assistant/cli/SPEC.md) → Core surfaces, item 4; maintenance [M21](../../../assistant/darwin/MILESTONES.md#2026-11-26--listed-name-reaches-the-verb-maintenance-item-m21-a-listed-name-reaches-the-verb-as-listed) (`Argv`'s line builder in BusinessReads: best landed before the carve)
 - **Follows from:** the apps-as-clients spike (2026-11-14)
 - **Revises:** the user's 2026-10-20 call "An Xcode project, not a Swift package" ([MILESTONES.md](../../../assistant/darwin/MILESTONES.md):43), for the lower layers only

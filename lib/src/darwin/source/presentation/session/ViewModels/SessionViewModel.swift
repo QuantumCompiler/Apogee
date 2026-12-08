@@ -432,6 +432,12 @@ public final class SessionViewModel {
             connection = .missing(
                 hint: channel.installHint,
                 places: skipped.map { "\($0.candidate.url.path): \($0.reason)" })
+        case .unreachable(let server, let reason):
+            // A paired server in use did not answer (GUI 7a): said, with how
+            // to get on -- never a fall back to this Mac.
+            connection = .missing(
+                hint: "\(server) is unreachable. The app never falls back to this Mac: Try again, or choose This Mac from the connection in the toolbar.",
+                places: [reason])
         case .found(let found, _):
             connection = .connected(binary: found.url.path, version: found.version)
             var launch = self.launch

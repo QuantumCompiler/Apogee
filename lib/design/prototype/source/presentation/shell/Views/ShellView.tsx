@@ -1,10 +1,13 @@
 import { useEffect } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { useObserved } from '../../styles/Observation/useObserved'
+import { thisMac } from '../ViewModels/ConnectionIndicator'
+import type { ConnectionIndicator } from '../ViewModels/ConnectionIndicator'
 import type { Destination, Overlay } from '../ViewModels/Destination'
 import { chordOf } from '../ViewModels/KeyMap'
 import type { ShellViewModel } from '../ViewModels/ShellViewModel'
 import type { SystemStrip } from '../ViewModels/SystemStrip'
+import { ConnectionBar, OnThisMacOnly, UnreachableBanner } from './Connection'
 import { MenuScrim, ToastHost } from './Hosts'
 import { Sidebar } from './Sidebar'
 
@@ -30,6 +33,8 @@ export interface ShellViewProps {
   readonly running?: Readonly<Partial<Record<Destination, number>>>
   /** Drawn in one of the gallery's frames (design 1q) rather than as the page's window. */
   readonly frame?: ShellFrame | undefined
+  /** The app's connection (APP-7a): the toolbar, its banner, and a place that is this Mac's own; drawn only once a server is paired. */
+  readonly connection?: ConnectionIndicator | undefined
 }
 
 /**
@@ -61,9 +66,10 @@ export function windowHeight(frame: ShellFrame | undefined): number | '100vh' {
  * gallery's frames (1q) it is the frame's size, and takes no key unless the
  * frame is live.
  */
-export function ShellView({ model, screen, overlay, settings, sheet, confirm, sessions, newSessions, strip, running, frame }: ShellViewProps) {
+export function ShellView({ model, screen, overlay, settings, sheet, confirm, sessions, newSessions, strip, running, frame, connection }: ShellViewProps) {
   useObserved(model)
   useObserved(model.theme)
+  useObserved(connection ?? model)
 
   const width = frame?.width
   const keys = frame?.keys ?? true
@@ -89,6 +95,8 @@ export function ShellView({ model, screen, overlay, settings, sheet, confirm, se
   }, [model, width, keys])
 
   const layout = model.layout
+  // A place whose work is this Mac's own draws "On this Mac only for now" while a server is in use (APP-7a; 7c retires it).
+  const localOnly = connection?.localOnly(model.route)
   const style = {
     ...model.theme.style,
     height: windowHeight(frame),
@@ -108,7 +116,9 @@ export function ShellView({ model, screen, overlay, settings, sheet, confirm, se
       {model.sidebarHidden ? null : <Sidebar model={model} strip={strip} sessions={sessions} newSessions={newSessions} running={running} />}
       {/* The place in a plain box, as the old prototype draws it (design 1s): no main landmark, so a place's own header is the page's banner. */}
       <div data-place={model.route} style={{ flex: '1 1 0', minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', position: 'relative' }}>
-        {screen(model.route)}
+        {connection ? <ConnectionBar model={connection} menuOpen={model.menu === 'connection'} toggleMenu={() => (model.menu === 'connection' ? model.closeMenus() : model.openMenu('connection'))} /> : null}
+        {connection ? <UnreachableBanner model={connection} /> : null}
+        {localOnly ? <OnThisMacOnly face={localOnly} useThisMac={() => connection?.choose?.(thisMac)} /> : screen(model.route)}
       </div>
       {model.menuOpen ? <MenuScrim onClose={() => model.closeMenus()} /> : null}
       {model.overlay ? overlay(model.overlay) : null}

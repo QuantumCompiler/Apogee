@@ -404,6 +404,7 @@ public final class ConsoleViewModel {
         switch exit.reason {
         case .exited: exit.status == 0 ? "Done." : "Exited with status \(exit.status)."
         case .signalled: "Ended by signal \(exit.status)."
+        case .disconnected: "Lost the connection to the server."
         }
     }
 

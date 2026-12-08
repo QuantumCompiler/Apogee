@@ -4,12 +4,12 @@
 |---|---|
 | **Type** | ✨ Feature |
 | **Project** | Apple apps |
-| **Status** | 🔒 Blocked |
+| **Status** | 🟢 Ready |
 | **Fix version** | v0.2.5 |
 | **Component** | The Xcode project and every module's platform split: the Mac's code in platform files, the layering check, the schemes, the suite and the iOS app's composition |
 | **Labels** | `ios` `ipados` `platform-files` `layering` |
 | **Epic** | Track 8 · the iPad and getting the app onto iPhone and iPad |
-| **Blocked by** | [7a](../v0.2.4/app-connection-local-or-server.md) |
+| **Blocked by** | — |
 | **Blocks** | [8b](../ipados/v0.2.5/ipad-app.md), [8c](iphone-and-ipad-distribution.md) |
 | **Reporter** | The Apple-platforms spike and brainstorm (2026-11-07), on the user's vision |
 | **Created** | 2026-11-07 |
@@ -146,7 +146,7 @@ Paths under `lib/src/darwin/`.
 - the four layer cards (`source/<layer>/CLAUDE.md`).
 
 **Reference.**
-- [7a](../v0.2.4/app-connection-local-or-server.md), this item's gate. Its `RemoteSpawner`/`RoutingSpawner` is the only transport the iOS build has. Its constraint "No UI framework is used below Presentation, which 8a relies on" is the one this item extends to the Mac's non-UI APIs.
+- [7a](../../../assistant/darwin/MILESTONES.md#2026-12-07--app-connection-local-or-server-backlog-item-7a-the-app-reaches-its-cli-over-its-pipes-or-your-own-server), this item's gate. Its `RemoteSpawner`/`RoutingSpawner` is the only transport the iOS build has. Its constraint "No UI framework is used below Presentation, which 8a relies on" is the one this item extends to the Mac's non-UI APIs.
 - [8b](../ipados/v0.2.5/ipad-app.md), the iPad's layouts, Settings, pairing and keys, built on this. [8c](iphone-and-ipad-distribution.md), the `build.sh` targets, CI's iOS steps and the path onto a device, built on this.
 - [7b](../macos/v0.2.4/mac-offers-its-files-and-shell.md), the Mac's device tools, whose host and sheets are Mac files here. Its default "iPhone and iPad offer no device tools" is the one this item builds.
 - [9a](../ios/v0.2.5/iphone-app.md), the iPhone's compact shell. [7c](../v0.2.4/every-place-against-a-server.md), what each place does against a server, including the iOS form of Show in Finder and the save panels.
@@ -214,7 +214,7 @@ No `[user]` call blocks this item.
 
 ## Links
 
-- **Blocked by:** [7a](../v0.2.4/app-connection-local-or-server.md) · **Blocks:** [8b](../ipados/v0.2.5/ipad-app.md), [8c](iphone-and-ipad-distribution.md)
+- **Blocked by:** — (7a shipped 2026-12-07, [Milestone I](../../../assistant/darwin/MILESTONES.md#2026-12-07--app-connection-local-or-server-backlog-item-7a-the-app-reaches-its-cli-over-its-pipes-or-your-own-server)) · **Blocks:** [8b](../ipados/v0.2.5/ipad-app.md), [8c](iphone-and-ipad-distribution.md)
 - **Relates to:** [7b](../macos/v0.2.4/mac-offers-its-files-and-shell.md) (the Mac's device tools), [7c](../v0.2.4/every-place-against-a-server.md) (every place against a server), [9a](../ios/v0.2.5/iphone-app.md) (the iPhone's compact shell), 9b (the foldable), M18 [Milestone A](../../../assistant/darwin/MILESTONES.md#2026-11-21--app-dev-channel-maintenance-item-m18-a-development-build-of-the-app-runs-on-the-dev-channel) (the dev identity), CLI 59a (pairing), 11a and [Milestone H](../../../assistant/darwin/MILESTONES.md#milestone-h--the-apps-logo) (the icon check), [ADR 0004](../../../adrs/darwin/module-schemes-and-previews.md) (per-module schemes), GUI SPEC → [Core surfaces](../../../assistant/gui/SPEC.md#core-surfaces)
 - **Follows from:** the Apple-platforms spike and brainstorm, 2026-11-07
 - **Follow-on:** a new GUI ADR 0005, `apple-platforms.md`, written in the same change

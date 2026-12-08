@@ -49,6 +49,12 @@ public struct SettingsView: View {
                     }
                     switch model.pane {
                     case .general: GeneralPane(model: model)
+                    case .connections:
+                        if let connections = model.connections {
+                            ConnectionsPane(model: connections)
+                        } else {
+                            Text("Connections are not available here.").font(.apogeeSmall).foregroundStyle(Palette.textTertiary)
+                        }
                     case .appearance: AppearancePane(theme: model.theme)
                     case .backends: BackendsPane(model: model)
                     case .media: MediaPane(model: model)
@@ -214,11 +220,18 @@ struct BackendsPane: View {
                         .font(.apogeeMeta)
                         .foregroundStyle(model.keyed.contains(provider) ? Palette.api : Palette.textTertiary)
                     Spacer()
-                    Button(model.keyed.contains(provider) ? "Replace key…" : "Add key…") { keyFor = provider }
-                    if model.keyed.contains(provider) {
-                        Button("Remove") { Task { await model.removeKey(for: provider) } }
+                    if model.serverInUse == nil {
+                        Button(model.keyed.contains(provider) ? "Replace key…" : "Add key…") { keyFor = provider }
+                        if model.keyed.contains(provider) {
+                            Button("Remove") { Task { await model.removeKey(for: provider) } }
+                        }
                     }
                 }
+            }
+            if model.serverInUse != nil {
+                Text("On this Mac only for now: add a key at the server itself (apogee auth add there).")
+                    .font(.apogeeMeta)
+                    .foregroundStyle(Palette.warning)
             }
             Text("A key goes to apogee on its standard input and is kept by apogee alone; the app holds no copy.")
                 .font(.apogeeMeta)

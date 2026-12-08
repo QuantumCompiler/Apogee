@@ -89,6 +89,16 @@ function settingsPreset(sub: string, world: SettingsWorld = 'default', start = 1
 }
 
 /**
+ * A preset of the Apple apps' APP-7a over the Streaming session at `chat`'s
+ * frame (`chatPreset`'s rules, under its own route): the app on a paired
+ * server in use, or on one lost. The connection itself is set up by the app
+ * root from the route (`connectionsPresetOf`), over the stand-in server.
+ */
+function chatOnServerPreset(route: string): (options: PresetOptions) => Preset {
+  return (options) => ({ ...chatPreset(options), route })
+}
+
+/**
  * A Training preset (design 1j): the place over its world, the Streaming
  * session at its starting frame behind it (as the Models and Settings
  * presets keep it, composed here since `training` may not import
@@ -302,7 +312,10 @@ function modelling(build: (options: PresetOptions) => Preset): (options: PresetO
  * order; 1o's three Knowledge and three Code graph presets in the old order,
  * `knowledge:mixed` and `graph:refused` among them, each place's followed by
  * GUI M22's runs that left a note; 1p's Suites preset and
- * its eight Tasks and New task presets in the old order; each feature item
+ * its eight Tasks and New task presets in the old order; the Apple apps'
+ * APP-7a's ten -- the session on a server and lost, after the session's,
+ * Settings › Connections and the pair sheet's seven, after Settings', and
+ * Video on a server, after Video's; each feature item
  * adds its own here. Every one
  * carries the Sessions place's reads, since the list shows on every screen
  * (`execute`'s own), and the console's answers, since it opens over every one.
@@ -322,6 +335,8 @@ export const presets: Readonly<Record<string, (options: PresetOptions) => Preset
   'chat:notsent': listing(chatNotSentPreset),
   'chat:ended': listing(chatEndedPreset),
   'chat:compacting': listing(chatCompactingPreset),
+  'chat:on-server': listing(chatOnServerPreset('chat:on-server')),
+  'chat:server-unreachable': listing(chatOnServerPreset('chat:server-unreachable')),
   execute: modelling(executePreset),
   console: listing(consolePreset),
   models: listing(modelsPreset('models', 'store')),
@@ -346,6 +361,13 @@ export const presets: Readonly<Record<string, (options: PresetOptions) => Preset
   'settings:web': listing(settingsPreset('web')),
   'settings:memory': listing(settingsPreset('memory')),
   'settings:keyboard': listing(settingsPreset('keyboard')),
+  'settings:connections': listing(settingsPreset('connections')),
+  'settings:connections-empty': listing(settingsPreset('connections-empty')),
+  'settings:pair-code': listing(settingsPreset('pair-code')),
+  'settings:pair-qr': listing(settingsPreset('pair-qr')),
+  'settings:pair-confirm': listing(settingsPreset('pair-confirm')),
+  'settings:pair-wrong-channel': listing(settingsPreset('pair-wrong-channel')),
+  'settings:pair-own-mac': listing(settingsPreset('pair-own-mac')),
   training: listing(trainingPreset('', 'recorded', 4)),
   'training:datasets': listing(trainingPreset('datasets', 'recorded')),
   'training:pipelines': listing(trainingPreset('pipelines', 'pipelines', 24)),
@@ -360,6 +382,7 @@ export const presets: Readonly<Record<string, (options: PresetOptions) => Preset
   'video:run': listing(videoPreset('video:run', 43)),
   'video:install': listing(videoPreset('video:install', 4)),
   consent: listing(videoPreset('consent', 4)),
+  'video:on-server': listing(videoPreset('video:on-server')),
   compose: listing(composePreset('compose')),
   'compose:edit': listing(composePreset('compose:edit', 5, true)),
   'compose:new': listing(composePreset('compose:new', 12)),

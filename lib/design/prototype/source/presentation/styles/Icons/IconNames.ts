@@ -68,6 +68,11 @@ export const iconNames = [
   'installing',
   'installed',
   'installStopped',
+  // The app's connection (the Apple apps' APP-7a): This Mac, a server, a server lost, and a place that is this Mac's own.
+  'laptop',
+  'server',
+  'warning',
+  'desktop',
 ] as const
 
 export type IconName = (typeof iconNames)[number]

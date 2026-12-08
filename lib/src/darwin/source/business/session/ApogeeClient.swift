@@ -29,6 +29,10 @@ public struct ApogeeClient: Sendable {
     /// Where each session's child is listed while it runs; none for a client
     /// no monitor reads.
     private let children: ChildRegistry?
+    /// Where the binary is looked for (GUI 7a): handed this Mac's own
+    /// search, it answers with it, or with the paired server in use -- never
+    /// this Mac's binary in the server's place. `nil` is this Mac's alone.
+    private let locate: (@Sendable (_ local: @Sendable () async -> DiscoveryOutcome) async -> DiscoveryOutcome)?
 
     /// The app's client: real processes, the app's own preferences, the
     /// user's home directory, each session listed in the app's registry.
@@ -79,20 +83,38 @@ public struct ApogeeClient: Sendable {
         identity: ClientIdentity, spawner: any ChildSpawner, preferences: Preferences, home: URL,
         children: ChildRegistry?, channel: InstallChannel
     ) {
+        self.init(
+            identity: identity, spawner: spawner, preferences: preferences, home: home, children: children,
+            channel: channel, locate: nil)
+    }
+
+    /// A client over `spawner` on `channel` whose binary is found by
+    /// `locate` (GUI 7a): the app's, over its connection -- This Mac's own
+    /// search, or the server in use.
+    public init(
+        identity: ClientIdentity, spawner: any ChildSpawner, preferences: Preferences, home: URL,
+        children: ChildRegistry?, channel: InstallChannel,
+        locate: (@Sendable (_ local: @Sendable () async -> DiscoveryOutcome) async -> DiscoveryOutcome)?
+    ) {
         self.identity = identity
         self.spawner = spawner
         self.preferences = preferences
         self.home = home
         self.children = children
         self.channel = channel
+        self.locate = locate
     }
 
     /// The binary to drive: the user's override first, then the client's
     /// channel's places -- or the typed condition that none answered, with
     /// that channel's install line.
     public func locateBinary() async -> DiscoveryOutcome {
-        await BinaryDiscovery(spawner: spawner, home: home).locate(
-            override: preferences.binaryOverride, channel: channel)
+        let local: @Sendable () async -> DiscoveryOutcome = { [spawner, home, preferences, channel] in
+            await BinaryDiscovery(spawner: spawner, home: home).locate(
+                override: preferences.binaryOverride, channel: channel)
+        }
+        guard let locate else { return await local() }
+        return await locate(local)
     }
 
     /// A chat session on `binary`, working in `folder` -- the user's home

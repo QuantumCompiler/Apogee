@@ -50,8 +50,22 @@ public struct ShellView<Screen: View, Sessions: View, OverlayContent: View>: Vie
                     }
                     .zIndex(1)
             }
-            screen(model.route)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            VStack(spacing: 0) {
+                if let connection = model.connection, connection.kind == .unreachable {
+                    UnreachableBanner(model: model, name: connection.name, fixed: connection.fixed)
+                }
+                if let text = model.connection?.localOnly(model.route) {
+                    LocalOnlyView(text: text, fixed: model.connection?.fixed ?? false) { model.chooseConnection(nil) }
+                } else {
+                    screen(model.route)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .toolbar {
+            if let connection = model.connection {
+                ToolbarItem(placement: .primaryAction) { ConnectionMenu(model: model, connection: connection) }
+            }
         }
         .background(Palette.window)
         .onGeometryChange(for: Double.self) { Double($0.size.width) } action: { model.windowResized(width: $0) }
@@ -68,6 +82,94 @@ public struct ShellView<Screen: View, Sessions: View, OverlayContent: View>: Vie
                     }
             }
         }
+    }
+}
+
+/// The toolbar's connection indicator (GUI 7a), and its menu: This Mac and
+/// each server to use, a window of its own per server, and Settings ›
+/// Connections.
+struct ConnectionMenu: View {
+    let model: ShellViewModel
+    let connection: ConnectionState
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        Menu {
+            if !connection.fixed {
+                ForEach(connection.choices) { choice in
+                    Toggle(choice.name, isOn: Binding(get: { choice.inUse }, set: { if $0 { model.chooseConnection(choice.serverID) } }))
+                }
+                Divider()
+            }
+            ForEach(connection.servers) { server in
+                if let id = server.serverID {
+                    Button("New Window on \(server.name)") { openWindow(id: ConnectionState.serverWindow, value: id) }
+                }
+            }
+            Button("Connections…") {
+                model.showConnections()
+                openSettings()
+            }
+        } label: {
+            Label(connection.label, systemImage: connection.symbol)
+                .labelStyle(.titleAndIcon)
+                .foregroundStyle(connection.kind == .unreachable ? Palette.warning : Palette.textPrimary)
+        }
+        .help(connection.fixed ? "This window works over \(connection.name)" : "The connection this window works over")
+    }
+}
+
+/// A server in use that cannot be reached: said across the place, never a
+/// fallback to this Mac.
+struct UnreachableBanner: View {
+    let model: ShellViewModel
+    let name: String
+    let fixed: Bool
+
+    var body: some View {
+        HStack(alignment: .top, spacing: Spacing.m) {
+            Image(systemName: "exclamationmark.triangle").foregroundStyle(Palette.warning)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(name) is unreachable").font(.apogeeBody.weight(.semibold))
+                Text("The app never falls back to this Mac. A session in flight runs on at the server; Try again reattaches it.")
+                    .font(.apogeeSmall)
+                    .foregroundStyle(Palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            Button("Try again") { Task { await model.reconnect() } }
+            if !fixed {
+                Button("Use this Mac") { model.chooseConnection(nil) }
+            }
+        }
+        .padding(Spacing.m)
+        .background(Palette.card)
+        .overlay(alignment: .bottom) { Divider() }
+    }
+}
+
+/// A place whose work is this Mac's own files, while a server is in use.
+struct LocalOnlyView: View {
+    let text: String
+    let fixed: Bool
+    let useThisMac: () -> Void
+
+    var body: some View {
+        VStack(spacing: Spacing.m) {
+            Image(systemName: "desktopcomputer").font(.system(size: 32)).foregroundStyle(Palette.textTertiary)
+            Text("On this Mac only for now").font(.apogeeHeading)
+            Text(text)
+                .font(.apogeeSmall)
+                .foregroundStyle(Palette.textSecondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 420)
+            if !fixed {
+                Button("Use This Mac", action: useThisMac)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Palette.window)
     }
 }
 
@@ -175,5 +277,40 @@ public struct PlaceholderView: View {
 #Preview("A place not built yet") {
     PlaceholderView(symbol: Destination.models.symbol, placeholder: ShellPreview.placeholder)
         .frame(width: 800, height: 500)
+}
+
+#Preview("The window on a server") {
+    ShellView(model: ShellPreview.shell(at: .models, connection: ShellPreview.onServer)) {
+        Text("The saved sessions").font(.apogeeSmall).padding(Spacing.m)
+    } screen: { destination in
+        PlaceholderScreen(destination)
+    } overlay: { _ in
+        EmptyView()
+    }
+    .frame(width: 1200, height: 720)
+}
+
+#Preview("The window: the server unreachable") {
+    ShellView(model: ShellPreview.shell(at: .models, connection: ShellPreview.unreachable)) {
+        Text("The saved sessions").font(.apogeeSmall).padding(Spacing.m)
+    } screen: { destination in
+        PlaceholderScreen(destination)
+    } overlay: { _ in
+        EmptyView()
+    }
+    .frame(width: 1200, height: 720)
+}
+
+#Preview("The indicator's menu") {
+    ConnectionMenu(model: ShellPreview.shell(), connection: ShellPreview.onServer).padding(Spacing.xl)
+}
+
+#Preview("The unreachable banner") {
+    UnreachableBanner(model: ShellPreview.shell(), name: "studio.local", fixed: false).frame(width: 900)
+}
+
+#Preview("Video on a server: on this Mac only for now") {
+    LocalOnlyView(text: ShellPreview.onServer.localOnly(.video) ?? "", fixed: false) {}
+        .frame(width: 900, height: 500)
 }
 #endif

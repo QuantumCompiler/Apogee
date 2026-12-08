@@ -1,9 +1,13 @@
+import BusinessConnections
 import BusinessJobs
 import BusinessReads
 import BusinessSession
+import DataConnections
 import DataDiscovery
 import DataPreferences
 import Foundation
+import InfrastructureConnection
+import InfrastructureKeychain
 import InfrastructureProcess
 import Observation
 import PresentationCompose
@@ -36,9 +40,23 @@ final class AppViewModel {
     /// `ApogeeChannel`, read here once and handed down -- nothing below the
     /// composition root reads a build setting (ADR 0001).
     let channel: InstallChannel
-    /// The window's name: "Apogee Dev" on the dev channel, so a development
+    /// The build's name: "Apogee Dev" on the dev channel, so a development
     /// build is never taken for the installed app.
-    let title: String
+    let name: String
+    /// The window's name: the build's, and the server's while one is in use
+    /// (GUI 7a) -- "Apogee — studio.local".
+    var title: String { serverName.map { "\(name) — \($0)" } ?? name }
+    /// The paired servers, the one in use, and the way to each (GUI 7a).
+    let connections: Connections
+    /// A server's own window's connection, fixed (New Window); `nil` in the
+    /// main window, which follows the one in use.
+    let fixed: ActiveConnection?
+    /// The server this window works over, by name; `nil` on This Mac.
+    private(set) var serverName: String?
+    /// Whether the server in use did not answer the last time it was asked.
+    private(set) var unreachable = false
+    /// Settings › Connections.
+    let connectionsSettings: ConnectionsSettings
     let versionLine: String
     /// Where every session is opened: the client on the build's channel,
     /// unless a test hands in its own.
@@ -81,7 +99,8 @@ final class AppViewModel {
     init(
         info: [String: Any]?, preferences: Preferences, starter: (any ChatStarting)? = nil,
         runner: (any CommandRunning)? = nil, jobs: (any JobStarting)? = nil, children: ChildRegistry = .app,
-        home: URL = FileManager.default.homeDirectoryForCurrentUser
+        home: URL = FileManager.default.homeDirectoryForCurrentUser, connections: Connections? = nil,
+        fixed: ActiveConnection? = nil
     ) {
         let version = (info?["CFBundleShortVersionString"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         // Only scripts/build.sh stamps the version; a build from Xcode leaves
@@ -89,15 +108,35 @@ final class AppViewModel {
         versionLine = version.map { "Version \($0)" } ?? "Development build"
         let channel = InstallChannel(bundleValue: info?["ApogeeChannel"])
         self.channel = channel
-        title = channel == .dev ? "Apogee Dev" : "Apogee"
+        name = channel == .dev ? "Apogee Dev" : "Apogee"
+        // The app's connections (GUI 7a): each server's token and pin in the
+        // Keychain under the bundle's own service -- a dev build's apart from
+        // the installed app's -- and no transport made until a server is
+        // reached.
+        let connections =
+            connections
+            ?? Connections(
+                channel: channel, store: ConnectionsStore(preferences: preferences),
+                credentials: KeychainStore(service: ((info?["CFBundleIdentifier"] as? String) ?? "com.quantumcompiler.apogee") + ".servers"),
+                transport: { URLSessionTransport() })
+        self.connections = connections
+        self.fixed = fixed
+        // Every child any place starts goes through the router: a file to
+        // this Mac's process, a server's handle over its connection.
+        let router = connections.router(local: ProcessSpawner())
+        let connection: @Sendable () -> ActiveConnection = { fixed ?? connections.active }
         let starter =
             starter
             ?? ApogeeClient(
-                identity: ClientIdentity(version: version ?? "development"), children: children, channel: channel)
+                identity: ClientIdentity(version: version ?? "development"), spawner: router, preferences: preferences,
+                home: home, children: children, channel: channel,
+                locate: { local in await connections.locate(connection(), local: local) })
         self.starter = starter
+        let reads: any CommandRunning = runner ?? ReadRunner(spawner: router)
+        let runner: (any CommandRunning)? = reads
         // One starter for every place, so every run any of them starts is
         // listed with the session's child, in one registry.
-        let jobs = jobs ?? JobStarter(registry: children)
+        let jobs = jobs ?? JobStarter(spawner: router, folder: nil, registry: children)
         let shell = ShellViewModel(preferences: preferences)
         let sessions = SessionLibraryViewModel(
             starter: starter, runner: runner ?? ReadRunner(), preferences: preferences, jobs: jobs)
@@ -144,7 +183,7 @@ final class AppViewModel {
         let monitor = MonitorViewModel(runner: runner ?? ReadRunner())
         // The registry, never a screen's own list: whatever any place runs
         // is seen, the session's child first when it started first.
-        monitor.liveChildren = { children.children.map { ($0.label, $0.processIdentifier) } }
+        monitor.liveChildren = { children.children.compactMap { child in child.processIdentifier.map { (child.label, $0) } } }
         let suites = SuitesViewModel(runner: runner ?? ReadRunner())
         suites.say = { [weak shell] text in shell?.say(text) }
         let graph = GraphViewModel(runner: runner ?? ReadRunner(), starter: jobs)
@@ -201,6 +240,8 @@ final class AppViewModel {
         voice.usingEnvironment = usingEnvironment
         let settings = SettingsViewModel(runner: runner ?? ReadRunner(), starter: jobs, preferences: preferences)
         settings.say = { [weak shell] text in shell?.say(text) }
+        let connectionsSettings = ConnectionsSettings(connections: connections)
+        settings.attach(connectionsSettings)
         settings.installElsewhere = installElsewhere
         settings.hasTrack52 = { [weak sessions] in sessions?.hasTrack52 ?? false }
         // Whether what recall holds is asked as its listing (the CLI's M31):
@@ -293,6 +334,7 @@ final class AppViewModel {
         self.compose = compose
         self.voice = voice
         self.settings = settings
+        self.connectionsSettings = connectionsSettings
         self.children = children
         self.placeChanges = placeChanges
         termination = Termination(
@@ -303,6 +345,65 @@ final class AppViewModel {
         // A binary the library adopts after launch -- Try again's -- is
         // handed to every place as the launch hands one (GUI 6b).
         sessions.binaryAdopted = { [weak self] _ in await self?.connectPlaces() }
+        // The connection, used from Settings or the indicator: the session
+        // ended, the binary found again over it, every place handed it.
+        connectionsSettings.use = { [weak self] _ in Task { await self?.restart() } }
+        shell.chooseConnection = { [weak self] id in self?.choose(id) }
+        shell.reconnect = { [weak self] in await self?.restart() }
+        shell.showConnections = { [weak settings] in settings?.pane = .connections }
+        describeConnection()
+    }
+
+    // MARK: - The connection (GUI 7a)
+
+    /// The connection this window works over.
+    var connection: ActiveConnection { fixed ?? connections.active }
+
+    /// Uses server `id`, or This Mac (`nil`), app-wide: the main window
+    /// only -- a server's own window keeps its server.
+    func choose(_ id: String?) {
+        guard fixed == nil else { return }
+        let chosen: ActiveConnection = id.map { .server(id: $0) } ?? .thisMac
+        guard chosen != connections.active else { return }
+        connections.choose(chosen)
+        connectionsSettings.reload()
+        unreachable = false
+        describeConnection()
+        shell.say(id.flatMap { connections.server($0)?.name }.map { "Using \($0)" } ?? "Using This Mac")
+        Task { await restart() }
+    }
+
+    /// The session ended and started again over the connection in use, and
+    /// every place handed the binary found there -- or nothing, said, when
+    /// the server is unreachable: never this Mac's binary in its place.
+    func restart() async {
+        unreachable = false
+        describeConnection()
+        await sessions.start(inView: shell.route == .sessions)
+        await connectPlaces()
+    }
+
+    /// The window's title, the indicator and its menu, from the connection
+    /// and what the last search found over it.
+    func describeConnection() {
+        let connection = connection
+        let server = connection.serverID.flatMap { connections.server($0) }
+        serverName = connection.serverID.map { _ in server?.name ?? "a server no longer paired" }
+        if case .server = connection, sessions.binaryURL == nil, sessions.listing == .missing {
+            unreachable = true
+        }
+        let servers = connections.servers
+        guard !servers.isEmpty || serverName != nil else {
+            shell.connection = nil
+            return
+        }
+        let choices =
+            [ConnectionState.Choice(serverID: nil, name: "This Mac", inUse: connection == .thisMac)]
+            + servers.map { ConnectionState.Choice(serverID: $0.id, name: $0.name, inUse: connection == .server(id: $0.id)) }
+        let kind: ConnectionState.Kind = serverName == nil ? .thisMac : unreachable ? .unreachable : .server
+        shell.connection = ConnectionState(
+            name: serverName ?? "This Mac", kind: kind, choices: fixed == nil ? choices : choices.filter { $0.inUse },
+            fixed: fixed != nil)
     }
 
     /// The run in `registry` that installs into Apogee's Python environment,
@@ -349,11 +450,22 @@ final class AppViewModel {
         self.init(info: bundle.infoDictionary, preferences: .standard())
     }
 
+    /// A paired server's own window (GUI 7a): its connection fixed to
+    /// `server`, the main composition's connections and registry shared, and
+    /// its window state -- the place shown, the sidebar -- in memory: the
+    /// main window's preferences stay the main window's.
+    convenience init(server: String, beside main: AppViewModel, bundle: Bundle) {
+        self.init(
+            info: bundle.infoDictionary, preferences: Preferences(store: MemoryStore()), children: main.children,
+            connections: main.connections, fixed: .server(id: server))
+    }
+
     /// The app started: the library finds the binary and asks what it can do
     /// -- `__machine-schema`, before any session starts, whatever place is in
     /// view (GUI 4k) -- then reads and opens what is in view, and every place
     /// is handed the binary.
     func start() async {
+        describeConnection()
         await sessions.start(inView: shell.route == .sessions)
         await connectPlaces()
     }
@@ -382,5 +494,7 @@ final class AppViewModel {
         await voice.connect(binary: sessions.binaryURL)
         await settings.connect(
             binary: sessions.binaryURL, version: sessions.binaryVersion, skippedOverride: sessions.skippedOverride)
+        connectionsSettings.reload()
+        describeConnection()
     }
 }

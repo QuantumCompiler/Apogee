@@ -227,7 +227,7 @@ final class FoundationChild: RunningChild, @unchecked Sendable {
 
     var stderrTail: BoundedTail { state.withLock { $0.tail } }
 
-    var processIdentifier: Int32 { process.processIdentifier }
+    var processIdentifier: Int32? { process.processIdentifier }
 
     func write(_ data: Data) throws {
         guard !state.withLock({ $0.inputClosed }) else { throw ChildError.inputClosed }

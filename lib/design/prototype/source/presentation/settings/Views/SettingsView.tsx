@@ -4,6 +4,7 @@ import type { SettingsViewModel } from '../ViewModels/SettingsViewModel'
 import { AppearancePane } from './AppearancePane'
 import { PermissionsPane, WebPane } from './AccessPanes'
 import { BackendsPane } from './BackendsPane'
+import { ConnectionsPane } from './ConnectionsPane'
 import { GeneralPane, KeyboardPane, MediaPane, MemoryPane, RolesPane } from './GeneralPanes'
 import { XcodePane } from './XcodePane'
 
@@ -61,6 +62,7 @@ export function SettingsView({ model, close, roles }: { readonly model: Settings
           <div style={{ flex: '1 1 0', minHeight: 0, overflowY: 'auto', padding: '8px 28px 32px' }}>
             {face.failure !== '' ? <p style={{ margin: '12px 0 0', fontSize: 'var(--t-small)', color: 'var(--status-error)', overflowWrap: 'anywhere' }}>{face.failure}</p> : null}
             {face.pane === 'general' ? <GeneralPane model={model} /> : null}
+            {face.pane === 'connections' ? <ConnectionsPane model={model.connections} /> : null}
             {face.pane === 'appearance' ? <AppearancePane model={model.theme} /> : null}
             {face.pane === 'roles' ? <RolesPane model={model} roles={roles} /> : null}
             {face.pane === 'media' ? <MediaPane model={model} /> : null}

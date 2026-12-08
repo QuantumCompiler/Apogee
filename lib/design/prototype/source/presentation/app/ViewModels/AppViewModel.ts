@@ -28,6 +28,7 @@ import { ConvertForm, QuantizeForm } from '../../models/ViewModels/StoreForms'
 import { MonitorViewModel } from '../../monitor/ViewModels/MonitorViewModel'
 import { reviewForm, sweepsFolder } from '../../review/Previews/ReviewWorlds'
 import { ReviewViewModel } from '../../review/ViewModels/ReviewViewModel'
+import { connectionsIn, connectionsPresetOf, presetWorld, setUpConnections } from '../../settings/Previews/ConnectionsWorlds'
 import { settingsPreferences } from '../../settings/Previews/SettingsWorlds'
 import { SettingsViewModel } from '../../settings/ViewModels/SettingsViewModel'
 import type { SettingsConfirm, SettingsPane } from '../../settings/ViewModels/SettingsViewModel'
@@ -46,6 +47,7 @@ import type { AttachChoice, FolderListing, SessionLeave } from '../../session/Vi
 import { SessionLibraryViewModel } from '../../sessions/ViewModels/SessionLibraryViewModel'
 import type { ExecuteForm } from '../../sessions/ViewModels/ExecuteForm'
 import type { Destination } from '../../shell/ViewModels/Destination'
+import { ConnectionIndicator } from '../../shell/ViewModels/ConnectionIndicator'
 import { ShellViewModel } from '../../shell/ViewModels/ShellViewModel'
 import type { SystemStrip } from '../../shell/ViewModels/SystemStrip'
 import { ThemeService } from '../../styles/Appearance/ThemeService'
@@ -138,6 +140,13 @@ export class AppViewModel extends Observable {
   readonly training: TrainingViewModel
   /** The Settings window (1i), over the same theme service the window applies. */
   readonly settings: SettingsViewModel
+  /**
+   * The window's connection (the Apple apps' APP-7a, drawn here first): the
+   * one value Settings › Connections hands the window -- the toolbar's
+   * indicator and title, the unreachable banner, a place that is this Mac's
+   * own -- drawn only once a server is paired.
+   */
+  readonly connection = new ConnectionIndicator()
   /** The Video place's clips (1k): the library over the folders the CLI writes into, a run and the install, each a job on the shared list. */
   readonly video: VideoViewModel
   /** The compositions (1l): Video's second tab, the projects beside their videos in the same folders, each render a job on the shared list. */
@@ -206,7 +215,9 @@ export class AppViewModel extends Observable {
     this.consoleChild = new StandInChild({ rules: AppViewModel.consoleRules(preset), apogee: preset.apogee }, modes)
     this.console = new ConsoleViewModel(new ReadRunner(this.consoleChild), new JobStarter(this.consoleChild, this.clock, this.registry))
     this.media = new MediaPreferences(settingsPreferences.voice, settingsPreferences.captions)
-    this.settings = new SettingsViewModel(this.reads, this.jobs, this.theme, () => this.boundKeys, settingsPreferences, this.media)
+    // Connections over the stand-in server (APP-7a): a release one, or the preset's own -- a dev one for the wrong channel, one gone for the unreachable state.
+    const connectionsPreset = connectionsPresetOf(preset.route)
+    this.settings = new SettingsViewModel(this.reads, this.jobs, this.theme, () => this.boundKeys, settingsPreferences, this.media, connectionsIn(connectionsPreset === undefined ? 'release' : presetWorld(connectionsPreset)))
     this.training = new TrainingViewModel(this.reads, this.jobs)
     // The folders the CLI writes into are the stand-in's (1k), which its jobs write as they run (1l): Video and Compose read the same.
     this.video = new VideoViewModel(this.reads, this.jobs, this.child.folders, this.clock)
@@ -414,6 +425,23 @@ export class AppViewModel extends Observable {
       const args = MediaLibrary.installCommand(remedy)
       if (args) this.video.ask({ arguments: args, said })
     }
+    // The connection's doors (APP-7a): the indicator's menu and the banner act on Settings › Connections, which hands the window its one value back.
+    const connections = this.settings.connections
+    this.connection.choose = (server) => {
+      this.shell.closeMenus()
+      connections.use(server)
+    }
+    this.connection.newWindow = (server) => {
+      this.shell.closeMenus()
+      connections.newWindow(server)
+    }
+    this.connection.openConnections = () => {
+      this.shell.closeMenus()
+      this.openSettings('connections')
+    }
+    this.connection.tryAgain = () => void connections.tryAgain()
+    connections.subscribe(() => this.showConnection())
+    this.showConnection()
     this.shell.routeChanged = (destination) => {
       this.library.showing(destination === 'sessions')
       this.places[destination]?.appeared?.()
@@ -705,6 +733,9 @@ export class AppViewModel extends Observable {
     this.settings.connect(binary, settingsPreferences.passedOver)
     await this.library.start()
     await this.applyStart(this.preset.route)
+    // A connection preset (APP-7a): Settings › Connections set up by the person's own acts, over the stand-in server.
+    const connectionsPreset = connectionsPresetOf(this.preset.route)
+    if (connectionsPreset !== undefined) await setUpConnections(this.settings.connections, connectionsPreset)
     this.watch()
   }
 
@@ -865,6 +896,11 @@ export class AppViewModel extends Observable {
         session().writeAhead(scenarioTurns.kv)
         session().apply({ temperature: 0.4 })
         session().compact()
+        return
+      // APP-7a: the Streaming session over a paired server in use, and lost; the connection is set up once the start is.
+      case 'on-server':
+      case 'server-unreachable':
+        await this.openStreaming()
         return
       case 'compacting': {
         // GUI 6b: two saved chats compacting as jobs, retry's first, kv's row menu open; the open session Streaming at its starting frame.
@@ -1296,7 +1332,7 @@ export class AppViewModel extends Observable {
    */
   private async openSettingsPreset(sub: string): Promise<void> {
     await this.openStreaming()
-    const pane: SettingsPane = sub === 'fixing' || sub === 'fixfailed' ? 'backends' : sub === 'nosearch' ? 'web' : (sub as SettingsPane)
+    const pane: SettingsPane = sub === 'fixing' || sub === 'fixfailed' ? 'backends' : sub === 'nosearch' ? 'web' : sub.startsWith('connections') || sub.startsWith('pair-') ? 'connections' : (sub as SettingsPane)
     this.openSettings(pane)
     await this.settingsReading
     if (sub === 'fixing' || sub === 'fixfailed') this.settings.fix(['check', '--fix'])
@@ -1328,10 +1364,17 @@ export class AppViewModel extends Observable {
 
   /** The open session's header menus raise the shell's scrim while one is open, as 1u's did. */
   private watchedSession: SessionViewModel | undefined = undefined
+  /** The window handed Settings › Connections' one value, and the open session where it runs (APP-7a). */
+  private showConnection(): void {
+    this.connection.show(this.settings.connections.state())
+    this.session.knowServer(this.connection.runsOn)
+  }
+
   private watchSession(): void {
     const session = this.session
     if (session === this.watchedSession) return
     this.watchedSession = session
+    session.knowServer(this.connection.runsOn)
     session.subscribe(() => {
       if (session !== this.session) return
       if (session.menu !== undefined && this.shell.menu !== 'session') this.shell.openMenu('session')

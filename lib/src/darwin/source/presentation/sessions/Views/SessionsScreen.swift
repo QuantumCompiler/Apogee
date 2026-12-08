@@ -20,6 +20,13 @@ public struct SessionsScreen: View {
     public var body: some View {
         HStack(spacing: 0) {
             SessionWindow(model: library.current) {
+                // Where the session runs, when it is not this Mac (GUI 7a).
+                if let connection = shell.connection, connection.onServer {
+                    Label("on \(connection.name)", systemImage: connection.symbol)
+                        .font(.apogeeMeta)
+                        .foregroundStyle(connection.kind == .unreachable ? Palette.warning : Palette.textTertiary)
+                        .help("This session runs on \(connection.name)")
+                }
                 Button {
                     library.inspectorOpen.toggle()
                 } label: {

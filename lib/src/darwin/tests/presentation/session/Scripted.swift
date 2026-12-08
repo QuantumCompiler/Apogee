@@ -401,7 +401,7 @@ final class ReplayChild: RunningChild, @unchecked Sendable {
     }
 
     var stderrTail: BoundedTail { BoundedTail() }
-    var processIdentifier: Int32 { 0 }
+    var processIdentifier: Int32? { 0 }
 
     func write(_ data: Data) throws {
         let closed = state.withLock { state -> Bool in

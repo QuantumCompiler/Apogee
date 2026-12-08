@@ -24,6 +24,15 @@ public final class ShellViewModel {
     /// Told each time the place shown changes: how a screen learns it came
     /// into view or left it.
     public var routeChanged: (@MainActor (Destination) -> Void)?
+    /// The window's connection (GUI 7a): `nil` while no server is paired,
+    /// so the indicator shows only once one is.
+    public var connection: ConnectionState?
+    /// Uses a connection app-wide: a server by its id, or This Mac (`nil`).
+    public var chooseConnection: @MainActor (String?) -> Void = { _ in }
+    /// Reaches the server in use again: Try again on the unreachable banner.
+    public var reconnect: @MainActor () async -> Void = {}
+    /// Turns Settings to Connections, before the view opens the window.
+    public var showConnections: @MainActor () -> Void = {}
 
     private let preferences: Preferences
     private var nextToast = 0

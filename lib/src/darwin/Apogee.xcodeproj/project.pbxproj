@@ -298,6 +298,47 @@
 		FF434DB270893D1E6B3665A8 /* BusinessReads.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4E1D41E0FC717FE88B6A4A12 /* BusinessReads.framework */; };
 		FFB14BF13A6931CF3D1D48CB /* DataPreferences.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9AAF1BEBA81AEA84C1E437D7 /* DataPreferences.framework */; };
 		FFC44ADD3A534ED9D81CA6D1 /* PresentationShell.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 55F28AED55DAC47FFD5B3879 /* PresentationShell.framework */; };
+		8F8D48B8D3AE0973CB331093 /* InfrastructureKeychain.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 91418AF1A5FF4F97727FC74E /* InfrastructureKeychain.framework */; };
+		93D8E0F6614458FA18285CB2 /* InfrastructureProcess.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9C52D031291F6BA58AC5185B /* InfrastructureProcess.framework */; };
+		8C1957F7625BE625F0795B4D /* InfrastructureConnection.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BFC0A1B13E8DD6DEEDAF27B1 /* InfrastructureConnection.framework */; };
+		5437319652549BA47A239CAD /* InfrastructureProcess.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9C52D031291F6BA58AC5185B /* InfrastructureProcess.framework */; };
+		DEA995EF80D14376ACBB2AA9 /* DataPreferences.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9AAF1BEBA81AEA84C1E437D7 /* DataPreferences.framework */; };
+		A4DF2FC5FB3A39280A7F6A19 /* DataConnections.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B2703CBBDA94696FB7513CFA /* DataConnections.framework */; };
+		B4A603C8078767822D217FD8 /* DataPreferences.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9AAF1BEBA81AEA84C1E437D7 /* DataPreferences.framework */; };
+		735D0354309D032FEF7DBA36 /* InfrastructureProcess.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9C52D031291F6BA58AC5185B /* InfrastructureProcess.framework */; };
+		65E0BDC613CD80855001887A /* InfrastructureConnection.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BFC0A1B13E8DD6DEEDAF27B1 /* InfrastructureConnection.framework */; };
+		41B7228AEEA09931EC0D62B1 /* InfrastructureKeychain.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 91418AF1A5FF4F97727FC74E /* InfrastructureKeychain.framework */; };
+		E7AF2D9004F33FA47A3200E7 /* DataConnections.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B2703CBBDA94696FB7513CFA /* DataConnections.framework */; };
+		AF88BE32505186CF13C0FC05 /* DataDiscovery.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 73C632E8F0C9A83C4012869A /* DataDiscovery.framework */; };
+		E66AB7EE1D34A7F575C85B9F /* DataPreferences.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9AAF1BEBA81AEA84C1E437D7 /* DataPreferences.framework */; };
+		94C6EE21A86AF5A479D6EEF3 /* BusinessConnections.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3A53837FA6740C6354180C52 /* BusinessConnections.framework */; };
+		762815F6266DFE45E8868F7B /* InfrastructureProcess.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9C52D031291F6BA58AC5185B /* InfrastructureProcess.framework */; };
+		9A9401D1AF8A7179D3F9C0ED /* InfrastructureConnection.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BFC0A1B13E8DD6DEEDAF27B1 /* InfrastructureConnection.framework */; };
+		47D47FDD7F42A53E5B9FD570 /* InfrastructureKeychain.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 91418AF1A5FF4F97727FC74E /* InfrastructureKeychain.framework */; };
+		360FBF41052D018F5C42DC05 /* DataConnections.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B2703CBBDA94696FB7513CFA /* DataConnections.framework */; };
+		BBBC5518364B454AA1E654EE /* DataDiscovery.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 73C632E8F0C9A83C4012869A /* DataDiscovery.framework */; };
+		2CFBE93B5D1602E61A275FE6 /* DataPreferences.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9AAF1BEBA81AEA84C1E437D7 /* DataPreferences.framework */; };
+		0848F51B9ACEFD4AF83621ED /* InfrastructureKeychain.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 91418AF1A5FF4F97727FC74E /* InfrastructureKeychain.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		125A589A8FD7300E68CFAF12 /* InfrastructureConnection.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = BFC0A1B13E8DD6DEEDAF27B1 /* InfrastructureConnection.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		99E13FEB155FEB3740A1D163 /* DataConnections.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = B2703CBBDA94696FB7513CFA /* DataConnections.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		65281B9CB69E81FAA69A24F6 /* BusinessConnections.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 3A53837FA6740C6354180C52 /* BusinessConnections.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		7FA53B9E9B2BE4A6444897D5 /* DataProtocol.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = DFA5A0ABACC1F719CFE66357 /* DataProtocol.framework */; };
+		3F87CA41AE66D81FC8E9B9E9 /* BusinessConnections.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3A53837FA6740C6354180C52 /* BusinessConnections.framework */; };
+		03341C02DF6BF592ECBB41E6 /* BusinessConnections.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3A53837FA6740C6354180C52 /* BusinessConnections.framework */; };
+		30D2A750F524064FD7473B8E /* DataConnections.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B2703CBBDA94696FB7513CFA /* DataConnections.framework */; };
+		E392BD5C1E8E91785A26EAB8 /* DataConnections.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B2703CBBDA94696FB7513CFA /* DataConnections.framework */; };
+		1EE855F48EB04736FDE45688 /* InfrastructureConnection.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BFC0A1B13E8DD6DEEDAF27B1 /* InfrastructureConnection.framework */; };
+		0EC35E3B9AB0E5FA246423CE /* InfrastructureConnection.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BFC0A1B13E8DD6DEEDAF27B1 /* InfrastructureConnection.framework */; };
+		5B65C2AA211626B6599A059F /* InfrastructureKeychain.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 91418AF1A5FF4F97727FC74E /* InfrastructureKeychain.framework */; };
+		859C6FD77DF477DD2CB77694 /* InfrastructureKeychain.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 91418AF1A5FF4F97727FC74E /* InfrastructureKeychain.framework */; };
+		26C158D809950C2900CD3481 /* BusinessConnections.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3A53837FA6740C6354180C52 /* BusinessConnections.framework */; };
+		BB2937FB36E8D25BC1A96C5C /* DataConnections.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B2703CBBDA94696FB7513CFA /* DataConnections.framework */; };
+		37D2B89F1C811C92923CC701 /* InfrastructureConnection.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BFC0A1B13E8DD6DEEDAF27B1 /* InfrastructureConnection.framework */; };
+		6709CF3C28116B862BA88FDD /* InfrastructureKeychain.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 91418AF1A5FF4F97727FC74E /* InfrastructureKeychain.framework */; };
+		DB9936A6A42BB841DE7198DF /* BusinessConnections.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3A53837FA6740C6354180C52 /* BusinessConnections.framework */; };
+		A66C01D8B4999AC8A8EB8896 /* DataConnections.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B2703CBBDA94696FB7513CFA /* DataConnections.framework */; };
+		2F281713F1DAA024D905B1C7 /* InfrastructureConnection.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BFC0A1B13E8DD6DEEDAF27B1 /* InfrastructureConnection.framework */; };
+		FC9DB93BA807DE57681F9BF2 /* InfrastructureKeychain.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 91418AF1A5FF4F97727FC74E /* InfrastructureKeychain.framework */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -2331,6 +2372,265 @@
 			remoteGlobalIDString = 3EC184C8551A9247D5719BE4;
 			remoteInfo = BusinessReads;
 		};
+		ABABBD3A676BBBC1E868CCA4 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B8E37D9AC2AE1F0EA40881F0;
+			remoteInfo = InfrastructureKeychain;
+		};
+		D8EA8D826A32522DBE51DB2B /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = DA4D843C049585B484E90C38;
+			remoteInfo = InfrastructureProcess;
+		};
+		87E492BB99C7FD8A165DE385 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1412BEFBDBD1F61B40BA422E;
+			remoteInfo = InfrastructureConnection;
+		};
+		B4F6F92959D81F91E5B6A941 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = DA4D843C049585B484E90C38;
+			remoteInfo = InfrastructureProcess;
+		};
+		F3AF5633C33742E0C40E49CF /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 42B5FEADB144072E4AA5B7DB;
+			remoteInfo = DataPreferences;
+		};
+		6810F2DC6E254DDA3076E60C /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E2F7CF90BFEA73F20113BB66;
+			remoteInfo = DataConnections;
+		};
+		C10F155108C5C50FE4356CC4 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 42B5FEADB144072E4AA5B7DB;
+			remoteInfo = DataPreferences;
+		};
+		1007C7487D82667821D59D7C /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = DA4D843C049585B484E90C38;
+			remoteInfo = InfrastructureProcess;
+		};
+		2F1F55DED8BEC8901AE76564 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1412BEFBDBD1F61B40BA422E;
+			remoteInfo = InfrastructureConnection;
+		};
+		631E67121EDDDA0C45D81FCE /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B8E37D9AC2AE1F0EA40881F0;
+			remoteInfo = InfrastructureKeychain;
+		};
+		CB6B4664C1D8E90B3DE1DA2A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E2F7CF90BFEA73F20113BB66;
+			remoteInfo = DataConnections;
+		};
+		EBDF47EEBC07B401B47CA07E /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1AB331A7B5D7306B66E496BE;
+			remoteInfo = DataDiscovery;
+		};
+		83C9D0B8122FE3D862E6E51E /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 42B5FEADB144072E4AA5B7DB;
+			remoteInfo = DataPreferences;
+		};
+		266ED2528E630E4455CF99EE /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 3C6C99F397028D0FF7ABBD01;
+			remoteInfo = BusinessConnections;
+		};
+		9C5B8B86D2A41902553C72E5 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = DA4D843C049585B484E90C38;
+			remoteInfo = InfrastructureProcess;
+		};
+		74E8D59E812DE32742A3AF9A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1412BEFBDBD1F61B40BA422E;
+			remoteInfo = InfrastructureConnection;
+		};
+		EB3990A2904E38DFB60F8A3F /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B8E37D9AC2AE1F0EA40881F0;
+			remoteInfo = InfrastructureKeychain;
+		};
+		C64B3B74C3C67723B28E1F43 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E2F7CF90BFEA73F20113BB66;
+			remoteInfo = DataConnections;
+		};
+		E18409EAA5F8A50BA80C28B1 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1AB331A7B5D7306B66E496BE;
+			remoteInfo = DataDiscovery;
+		};
+		C01B5242FCCD01694A6DCF04 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 42B5FEADB144072E4AA5B7DB;
+			remoteInfo = DataPreferences;
+		};
+		CE8EB06F8EB4407E260AA70D /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 566EF84A99783309FC98BF91;
+			remoteInfo = DataProtocol;
+		};
+		0611E280B753FA7A30BF36B4 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 3C6C99F397028D0FF7ABBD01;
+			remoteInfo = BusinessConnections;
+		};
+		3228FABBA12FE05E23846FBC /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 3C6C99F397028D0FF7ABBD01;
+			remoteInfo = BusinessConnections;
+		};
+		6E66C4FC2446E486E56DC6CC /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E2F7CF90BFEA73F20113BB66;
+			remoteInfo = DataConnections;
+		};
+		D9854AD6F342EA6C02541B41 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E2F7CF90BFEA73F20113BB66;
+			remoteInfo = DataConnections;
+		};
+		0586CB198D6B152B7024981A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1412BEFBDBD1F61B40BA422E;
+			remoteInfo = InfrastructureConnection;
+		};
+		523181EA7799C8488E18EE23 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1412BEFBDBD1F61B40BA422E;
+			remoteInfo = InfrastructureConnection;
+		};
+		F2BA1AC1CE056422A22E021E /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B8E37D9AC2AE1F0EA40881F0;
+			remoteInfo = InfrastructureKeychain;
+		};
+		F1332D1479382ED5778EF96B /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B8E37D9AC2AE1F0EA40881F0;
+			remoteInfo = InfrastructureKeychain;
+		};
+		694E8C4B07CFD07786424D59 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 3C6C99F397028D0FF7ABBD01;
+			remoteInfo = BusinessConnections;
+		};
+		619BC94EA6E37163CB9EB049 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E2F7CF90BFEA73F20113BB66;
+			remoteInfo = DataConnections;
+		};
+		60AECFEC77EDA5CA2B066800 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1412BEFBDBD1F61B40BA422E;
+			remoteInfo = InfrastructureConnection;
+		};
+		C975F9D1843A9F2F9D5EDD66 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B8E37D9AC2AE1F0EA40881F0;
+			remoteInfo = InfrastructureKeychain;
+		};
+		4CDCC9ACEB62C958863CAA1A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 3C6C99F397028D0FF7ABBD01;
+			remoteInfo = BusinessConnections;
+		};
+		B7250F2732C36BFDB03C0CE0 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E2F7CF90BFEA73F20113BB66;
+			remoteInfo = DataConnections;
+		};
+		0E061D0C9AE6DD16609071D3 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1412BEFBDBD1F61B40BA422E;
+			remoteInfo = InfrastructureConnection;
+		};
+		21578CA1FE27572FCB03844F /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B8E37D9AC2AE1F0EA40881F0;
+			remoteInfo = InfrastructureKeychain;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -2367,6 +2667,10 @@
 				65DF3B108B60D564BD6E1F5B /* PresentationTraining.framework in Embed Frameworks */,
 				12B015BD0FABCD03295DA0E0 /* PresentationLibrary.framework in Embed Frameworks */,
 				D96CAD6DD89C78B7213AFA33 /* PresentationReview.framework in Embed Frameworks */,
+				0848F51B9ACEFD4AF83621ED /* InfrastructureKeychain.framework in Embed Frameworks */,
+				125A589A8FD7300E68CFAF12 /* InfrastructureConnection.framework in Embed Frameworks */,
+				99E13FEB155FEB3740A1D163 /* DataConnections.framework in Embed Frameworks */,
+				65281B9CB69E81FAA69A24F6 /* BusinessConnections.framework in Embed Frameworks */,
 			);
 			name = "Embed Frameworks";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -2430,6 +2734,14 @@
 		F55B441C7BD80F81685A63DE /* PresentationMonitor.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = PresentationMonitor.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		FAC0E53A358EBFEF072530C0 /* Apogee.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Apogee.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		FFDC60FDAB9B02C72A7590D1 /* PresentationComposeTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PresentationComposeTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		91418AF1A5FF4F97727FC74E /* InfrastructureKeychain.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = InfrastructureKeychain.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		40634406A286D1FC4F7E00ED /* InfrastructureKeychainTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = InfrastructureKeychainTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		BFC0A1B13E8DD6DEEDAF27B1 /* InfrastructureConnection.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = InfrastructureConnection.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		F10CD0A4D6F6096F9C9B4616 /* InfrastructureConnectionTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = InfrastructureConnectionTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		B2703CBBDA94696FB7513CFA /* DataConnections.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = DataConnections.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		197E89A4DD1DB9E0518B51F7 /* DataConnectionsTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DataConnectionsTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		3A53837FA6740C6354180C52 /* BusinessConnections.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = BusinessConnections.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		D7C8B21F4A8D931A1B4D74F6 /* BusinessConnectionsTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BusinessConnectionsTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -2713,6 +3025,46 @@
 			path = settings;
 			sourceTree = "<group>";
 		};
+		EBBA770B99014F05AFD66792 /* keychain */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = keychain;
+			sourceTree = "<group>";
+		};
+		5EBACE798D809071D4758B41 /* keychain */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = keychain;
+			sourceTree = "<group>";
+		};
+		36CA8DB2AABC31F7FAA2727C /* connection */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = connection;
+			sourceTree = "<group>";
+		};
+		E45CFDE758057326E94F80FD /* connection */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = connection;
+			sourceTree = "<group>";
+		};
+		DA05040CB66AB8D139FFCE54 /* connections */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = connections;
+			sourceTree = "<group>";
+		};
+		A8BA8410C99E24CE2A35E9D0 /* connections */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = connections;
+			sourceTree = "<group>";
+		};
+		F005A18A1AB000E379B20135 /* connections */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = connections;
+			sourceTree = "<group>";
+		};
+		430127E300977D95CC83F110 /* connections */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = connections;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -2778,6 +3130,10 @@
 				50B9A4FC1DDECD58A5E00795 /* PresentationReview.framework in Frameworks */,
 				673986B5036AB939737F8D2F /* InfrastructureProcess.framework in Frameworks */,
 				B1ADF6055D9B15FD416D3268 /* DataDiscovery.framework in Frameworks */,
+				26C158D809950C2900CD3481 /* BusinessConnections.framework in Frameworks */,
+				BB2937FB36E8D25BC1A96C5C /* DataConnections.framework in Frameworks */,
+				37D2B89F1C811C92923CC701 /* InfrastructureConnection.framework in Frameworks */,
+				6709CF3C28116B862BA88FDD /* InfrastructureKeychain.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -3276,6 +3632,10 @@
 				43F661A53ADB5F538D5B1FF4 /* BusinessReads.framework in Frameworks */,
 				C10BFA47ABA8CEAE1FB7B8E6 /* DataProtocol.framework in Frameworks */,
 				019D9AF6BFD078396AB4DC74 /* InfrastructureProcess.framework in Frameworks */,
+				DB9936A6A42BB841DE7198DF /* BusinessConnections.framework in Frameworks */,
+				A66C01D8B4999AC8A8EB8896 /* DataConnections.framework in Frameworks */,
+				2F281713F1DAA024D905B1C7 /* InfrastructureConnection.framework in Frameworks */,
+				FC9DB93BA807DE57681F9BF2 /* InfrastructureKeychain.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -3289,6 +3649,10 @@
 				630B5A3F0537796FAC2800AD /* DataPreferences.framework in Frameworks */,
 				B2B7CC48ECA91ED53A8E53AA /* DataProtocol.framework in Frameworks */,
 				776B426F00C076008FF6B0E7 /* InfrastructureProcess.framework in Frameworks */,
+				03341C02DF6BF592ECBB41E6 /* BusinessConnections.framework in Frameworks */,
+				E392BD5C1E8E91785A26EAB8 /* DataConnections.framework in Frameworks */,
+				0EC35E3B9AB0E5FA246423CE /* InfrastructureConnection.framework in Frameworks */,
+				859C6FD77DF477DD2CB77694 /* InfrastructureKeychain.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -3361,6 +3725,10 @@
 				A960166C2EFBFA9FC6E8E094 /* DataPreferences.framework in Frameworks */,
 				1372E0CF17823519F39C80C2 /* DataProtocol.framework in Frameworks */,
 				94A70C6F1CA35A374AB21C30 /* InfrastructureProcess.framework in Frameworks */,
+				3F87CA41AE66D81FC8E9B9E9 /* BusinessConnections.framework in Frameworks */,
+				30D2A750F524064FD7473B8E /* DataConnections.framework in Frameworks */,
+				1EE855F48EB04736FDE45688 /* InfrastructureConnection.framework in Frameworks */,
+				5B65C2AA211626B6599A059F /* InfrastructureKeychain.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -3369,6 +3737,83 @@
 			buildActionMask = 2147483647;
 			files = (
 				445FF840AF5AAD7E800C6B4A /* PresentationStyles.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5B245FF1CBAA96F6EA9FDE2C /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4914F9090D8D0EE37152BEAE /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				8F8D48B8D3AE0973CB331093 /* InfrastructureKeychain.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E7D9E63F8AE05E7C784BDBE9 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				93D8E0F6614458FA18285CB2 /* InfrastructureProcess.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		2D3F33C88AC011C058AF8515 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				8C1957F7625BE625F0795B4D /* InfrastructureConnection.framework in Frameworks */,
+				5437319652549BA47A239CAD /* InfrastructureProcess.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		583FC678B58EA97AB0409690 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				DEA995EF80D14376ACBB2AA9 /* DataPreferences.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		EFD68FDF535E1E461CC653AC /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A4DF2FC5FB3A39280A7F6A19 /* DataConnections.framework in Frameworks */,
+				B4A603C8078767822D217FD8 /* DataPreferences.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E413796FF093D2FD0785E863 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				735D0354309D032FEF7DBA36 /* InfrastructureProcess.framework in Frameworks */,
+				65E0BDC613CD80855001887A /* InfrastructureConnection.framework in Frameworks */,
+				41B7228AEEA09931EC0D62B1 /* InfrastructureKeychain.framework in Frameworks */,
+				E7AF2D9004F33FA47A3200E7 /* DataConnections.framework in Frameworks */,
+				AF88BE32505186CF13C0FC05 /* DataDiscovery.framework in Frameworks */,
+				E66AB7EE1D34A7F575C85B9F /* DataPreferences.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		32D1A6611EA5A0885FB932AA /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				94C6EE21A86AF5A479D6EEF3 /* BusinessConnections.framework in Frameworks */,
+				762815F6266DFE45E8868F7B /* InfrastructureProcess.framework in Frameworks */,
+				9A9401D1AF8A7179D3F9C0ED /* InfrastructureConnection.framework in Frameworks */,
+				47D47FDD7F42A53E5B9FD570 /* InfrastructureKeychain.framework in Frameworks */,
+				360FBF41052D018F5C42DC05 /* DataConnections.framework in Frameworks */,
+				BBBC5518364B454AA1E654EE /* DataDiscovery.framework in Frameworks */,
+				2CFBE93B5D1602E61A275FE6 /* DataPreferences.framework in Frameworks */,
+				7FA53B9E9B2BE4A6444897D5 /* DataProtocol.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -3390,6 +3835,7 @@
 				E1AB9D914F6CD61F23B4E516 /* reads */,
 				419549B0555AE642F24C29C8 /* jobs */,
 				83DCC8F67C5D9B9315C608BD /* media */,
+				430127E300977D95CC83F110 /* connections */,
 			);
 			path = business;
 			sourceTree = "<group>";
@@ -3401,6 +3847,7 @@
 				6E54601246F44C3D2C2F92C7 /* reads */,
 				C82C91FDCF61974FE05FBC0C /* jobs */,
 				E8A08168E2EF641CB7407CBA /* media */,
+				F005A18A1AB000E379B20135 /* connections */,
 			);
 			path = business;
 			sourceTree = "<group>";
@@ -3499,6 +3946,14 @@
 				447B341C14172591B4E4C03F /* PresentationLibraryTests.xctest */,
 				1D500DD2BD5629ED1D3D60D5 /* PresentationReview.framework */,
 				3E0FCDDAF079AAF4A50052E8 /* PresentationReviewTests.xctest */,
+				91418AF1A5FF4F97727FC74E /* InfrastructureKeychain.framework */,
+				40634406A286D1FC4F7E00ED /* InfrastructureKeychainTests.xctest */,
+				BFC0A1B13E8DD6DEEDAF27B1 /* InfrastructureConnection.framework */,
+				F10CD0A4D6F6096F9C9B4616 /* InfrastructureConnectionTests.xctest */,
+				B2703CBBDA94696FB7513CFA /* DataConnections.framework */,
+				197E89A4DD1DB9E0518B51F7 /* DataConnectionsTests.xctest */,
+				3A53837FA6740C6354180C52 /* BusinessConnections.framework */,
+				D7C8B21F4A8D931A1B4D74F6 /* BusinessConnectionsTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -3509,6 +3964,7 @@
 				E8F8E562D983CA1843C4FBA7 /* protocol */,
 				57BEA20AF77D365CDCA8459D /* preferences */,
 				7AE5500E0F24959710127726 /* discovery */,
+				A8BA8410C99E24CE2A35E9D0 /* connections */,
 			);
 			path = data;
 			sourceTree = "<group>";
@@ -3545,6 +4001,7 @@
 				3EF98A9F3674E9068B657063 /* protocol */,
 				566BBF80C8FE16D850996C38 /* preferences */,
 				0A12F780B3DE7260E7F565A0 /* discovery */,
+				DA05040CB66AB8D139FFCE54 /* connections */,
 			);
 			path = data;
 			sourceTree = "<group>";
@@ -3565,6 +4022,8 @@
 			isa = PBXGroup;
 			children = (
 				2A4DE84ED722CB72F0A874A1 /* process */,
+				5EBACE798D809071D4758B41 /* keychain */,
+				E45CFDE758057326E94F80FD /* connection */,
 			);
 			path = infrastructure;
 			sourceTree = "<group>";
@@ -3573,6 +4032,8 @@
 			isa = PBXGroup;
 			children = (
 				A7C7F255717301504EDC9773 /* process */,
+				EBBA770B99014F05AFD66792 /* keychain */,
+				36CA8DB2AABC31F7FAA2727C /* connection */,
 			);
 			path = infrastructure;
 			sourceTree = "<group>";
@@ -4261,6 +4722,10 @@
 				3A599BAA6BDF3BFE83A8A9F5 /* PBXTargetDependency */,
 				B2900EF65AC6960B671EC160 /* PBXTargetDependency */,
 				D5C787F5FBA85A3C74464C26 /* PBXTargetDependency */,
+				5C8869D325C6B6352DE4513F /* PBXTargetDependency */,
+				F49DCD7B3AD0E2823D3597F7 /* PBXTargetDependency */,
+				8EA34821973FCE2F457D5A79 /* PBXTargetDependency */,
+				EB3881BF3835EE9D2AA426CF /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				65D03DF33FA157023D5F9CBB /* app */,
@@ -4466,6 +4931,10 @@
 				482EB8E0315F53FCC45F0641 /* PBXTargetDependency */,
 				4628E9ECB032AB6202D52992 /* PBXTargetDependency */,
 				DCA20168E5FFC8D6E77B7447 /* PBXTargetDependency */,
+				836CB503627E77CB1D2035A2 /* PBXTargetDependency */,
+				8421FAD51578BB5F1653D847 /* PBXTargetDependency */,
+				507E19C67C517BCEFB8D9520 /* PBXTargetDependency */,
+				0CEB64E70ED63B8AE3D45F61 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				BDEA87836A45381328177836 /* app */,
@@ -4495,6 +4964,10 @@
 				12DA080B35EDD445569ABB76 /* PBXTargetDependency */,
 				246676E3F5958A16FD5ACFC0 /* PBXTargetDependency */,
 				4D6608B77E04450AB2F26090 /* PBXTargetDependency */,
+				566EFB5374B005AB7D944796 /* PBXTargetDependency */,
+				0F9C1BCA4D3ED59D6D34C601 /* PBXTargetDependency */,
+				15E6BC210C41D846D38A89AC /* PBXTargetDependency */,
+				34414E5E6140B7CDF1F97B2E /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				FC50ED350787C4EEB61131EE /* settings */,
@@ -4573,6 +5046,10 @@
 				D1F4689106D6130EDDE2EF0D /* PBXTargetDependency */,
 				92FFC6E6B36B670C54F6E3DF /* PBXTargetDependency */,
 				35FF72A3926B6E020FF90E0E /* PBXTargetDependency */,
+				A91067B5DBF27A4574A06EA6 /* PBXTargetDependency */,
+				CBFBB8D9D4318E86C4806C53 /* PBXTargetDependency */,
+				5B3A27171E19CB1187679C9B /* PBXTargetDependency */,
+				F4E6E0214A1C6E77BC89C384 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				32253E737135D28CEAD6977F /* settings */,
@@ -5115,6 +5592,203 @@
 			productReference = 3E0FCDDAF079AAF4A50052E8 /* PresentationReviewTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		B8E37D9AC2AE1F0EA40881F0 /* InfrastructureKeychain */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A84A49B0B72F1125988C03A9 /* Build configuration list for PBXNativeTarget "InfrastructureKeychain" */;
+			buildPhases = (
+				F33E3803676F4FAFDA2FC176 /* Sources */,
+				5B245FF1CBAA96F6EA9FDE2C /* Frameworks */,
+				184FA695366077CB4B150985 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				EBBA770B99014F05AFD66792 /* keychain */,
+			);
+			name = InfrastructureKeychain;
+			packageProductDependencies = (
+			);
+			productName = InfrastructureKeychain;
+			productReference = 91418AF1A5FF4F97727FC74E /* InfrastructureKeychain.framework */;
+			productType = "com.apple.product-type.framework";
+		};
+		B07240E7B91DB69BC48320C9 /* InfrastructureKeychainTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 3EE920D468CCE1BB991654B6 /* Build configuration list for PBXNativeTarget "InfrastructureKeychainTests" */;
+			buildPhases = (
+				2E505DD677F3A6EC9B0D6DE1 /* Sources */,
+				4914F9090D8D0EE37152BEAE /* Frameworks */,
+				49A3B8D5AD2888661E04F4E1 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				5E8DF3CF130F6B09AA6B1FB4 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				5EBACE798D809071D4758B41 /* keychain */,
+			);
+			name = InfrastructureKeychainTests;
+			packageProductDependencies = (
+			);
+			productName = InfrastructureKeychainTests;
+			productReference = 40634406A286D1FC4F7E00ED /* InfrastructureKeychainTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		1412BEFBDBD1F61B40BA422E /* InfrastructureConnection */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C9F901613E4DA9C305ABFCD6 /* Build configuration list for PBXNativeTarget "InfrastructureConnection" */;
+			buildPhases = (
+				D418D9DE4F229F168857999C /* Sources */,
+				E7D9E63F8AE05E7C784BDBE9 /* Frameworks */,
+				7D6305A5192D8D687C4B7B38 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				D008A251623B684DBD151653 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				36CA8DB2AABC31F7FAA2727C /* connection */,
+			);
+			name = InfrastructureConnection;
+			packageProductDependencies = (
+			);
+			productName = InfrastructureConnection;
+			productReference = BFC0A1B13E8DD6DEEDAF27B1 /* InfrastructureConnection.framework */;
+			productType = "com.apple.product-type.framework";
+		};
+		79B3D36E1D01A25E66FD2521 /* InfrastructureConnectionTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = BE1EB3054A445CA95195A1FB /* Build configuration list for PBXNativeTarget "InfrastructureConnectionTests" */;
+			buildPhases = (
+				A376DD1310D075A3D4798433 /* Sources */,
+				2D3F33C88AC011C058AF8515 /* Frameworks */,
+				CF48BA4BF438341F010B0453 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				B0C5938FD4B1F5A037EF215B /* PBXTargetDependency */,
+				4D660CF70BC85B03AFE38986 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				E45CFDE758057326E94F80FD /* connection */,
+			);
+			name = InfrastructureConnectionTests;
+			packageProductDependencies = (
+			);
+			productName = InfrastructureConnectionTests;
+			productReference = F10CD0A4D6F6096F9C9B4616 /* InfrastructureConnectionTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		E2F7CF90BFEA73F20113BB66 /* DataConnections */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 92FA5B659C487E5EB2C66CF0 /* Build configuration list for PBXNativeTarget "DataConnections" */;
+			buildPhases = (
+				9B5482316DA39FE3BC7345CE /* Sources */,
+				583FC678B58EA97AB0409690 /* Frameworks */,
+				E23F80630688D0AD68F6671B /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				7D8BE2F4C393D13F1F89CB7E /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				DA05040CB66AB8D139FFCE54 /* connections */,
+			);
+			name = DataConnections;
+			packageProductDependencies = (
+			);
+			productName = DataConnections;
+			productReference = B2703CBBDA94696FB7513CFA /* DataConnections.framework */;
+			productType = "com.apple.product-type.framework";
+		};
+		3D8759BEA76AE7E79FDDBB9F /* DataConnectionsTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B3F07C1C9C7CC7F747C16EE4 /* Build configuration list for PBXNativeTarget "DataConnectionsTests" */;
+			buildPhases = (
+				3A417FAC041E527388CB449C /* Sources */,
+				EFD68FDF535E1E461CC653AC /* Frameworks */,
+				17721A59C74B4166344E7ADA /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				A7F16D3A2093FD5A3FB58930 /* PBXTargetDependency */,
+				59E4AD5BEDDAAA597F3DDAC3 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				A8BA8410C99E24CE2A35E9D0 /* connections */,
+			);
+			name = DataConnectionsTests;
+			packageProductDependencies = (
+			);
+			productName = DataConnectionsTests;
+			productReference = 197E89A4DD1DB9E0518B51F7 /* DataConnectionsTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		3C6C99F397028D0FF7ABBD01 /* BusinessConnections */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 177415140EA84AADDB686E90 /* Build configuration list for PBXNativeTarget "BusinessConnections" */;
+			buildPhases = (
+				F4DDA8FC7664A2A11E9411E2 /* Sources */,
+				E413796FF093D2FD0785E863 /* Frameworks */,
+				F62079243EDC2F57BCC3C9F8 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				5F4DD9CB4E83BFD9039326C4 /* PBXTargetDependency */,
+				3E466BAB6D552F693F7D0B62 /* PBXTargetDependency */,
+				5319D4219A8182D06FCB87FC /* PBXTargetDependency */,
+				EBAD7412FC8F4C9266651F08 /* PBXTargetDependency */,
+				F5B70AC1745E675845239F3D /* PBXTargetDependency */,
+				7D6452129C079116B75D6367 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				F005A18A1AB000E379B20135 /* connections */,
+			);
+			name = BusinessConnections;
+			packageProductDependencies = (
+			);
+			productName = BusinessConnections;
+			productReference = 3A53837FA6740C6354180C52 /* BusinessConnections.framework */;
+			productType = "com.apple.product-type.framework";
+		};
+		FBE8E220A65C6E828103A460 /* BusinessConnectionsTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 36FFCB525DC77185E33D9F8F /* Build configuration list for PBXNativeTarget "BusinessConnectionsTests" */;
+			buildPhases = (
+				CD570777B3CF03848DB1B136 /* Sources */,
+				32D1A6611EA5A0885FB932AA /* Frameworks */,
+				43A64275761A66802ADE8730 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				42C75A55AB7835137299FA61 /* PBXTargetDependency */,
+				D8F45B2360D14B2EC78F7864 /* PBXTargetDependency */,
+				C14F5F023412B119D5A7E2AA /* PBXTargetDependency */,
+				59811FE7558EC25227B64F49 /* PBXTargetDependency */,
+				C9DE10F0CAB9B50A1BB3FE94 /* PBXTargetDependency */,
+				F19506388B05E47DD2D5D04E /* PBXTargetDependency */,
+				C6E198C236A9B65BAD94B6B0 /* PBXTargetDependency */,
+				92346EEDA070847B1CDF0B03 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				430127E300977D95CC83F110 /* connections */,
+			);
+			name = BusinessConnectionsTests;
+			packageProductDependencies = (
+			);
+			productName = BusinessConnectionsTests;
+			productReference = D7C8B21F4A8D931A1B4D74F6 /* BusinessConnectionsTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -5195,6 +5869,14 @@
 				3C38565C2A664CBA86F396B4 /* PresentationLibraryTests */,
 				45EB10E6416EA47406450311 /* PresentationReview */,
 				FED3AFEE6D69A58745813913 /* PresentationReviewTests */,
+				B8E37D9AC2AE1F0EA40881F0 /* InfrastructureKeychain */,
+				B07240E7B91DB69BC48320C9 /* InfrastructureKeychainTests */,
+				1412BEFBDBD1F61B40BA422E /* InfrastructureConnection */,
+				79B3D36E1D01A25E66FD2521 /* InfrastructureConnectionTests */,
+				E2F7CF90BFEA73F20113BB66 /* DataConnections */,
+				3D8759BEA76AE7E79FDDBB9F /* DataConnectionsTests */,
+				3C6C99F397028D0FF7ABBD01 /* BusinessConnections */,
+				FBE8E220A65C6E828103A460 /* BusinessConnectionsTests */,
 			);
 		};
 /* End PBXProject section */
@@ -5592,6 +6274,62 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		184FA695366077CB4B150985 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		49A3B8D5AD2888661E04F4E1 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7D6305A5192D8D687C4B7B38 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		CF48BA4BF438341F010B0453 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E23F80630688D0AD68F6671B /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		17721A59C74B4166344E7ADA /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F62079243EDC2F57BCC3C9F8 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		43A64275761A66802ADE8730 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -5981,6 +6719,62 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		FFE1D6A14F4B46DD1BF27CE6 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F33E3803676F4FAFDA2FC176 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		2E505DD677F3A6EC9B0D6DE1 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D418D9DE4F229F168857999C /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A376DD1310D075A3D4798433 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9B5482316DA39FE3BC7345CE /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		3A417FAC041E527388CB449C /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F4DDA8FC7664A2A11E9411E2 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		CD570777B3CF03848DB1B136 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -7439,6 +8233,191 @@
 			isa = PBXTargetDependency;
 			target = 566EF84A99783309FC98BF91 /* DataProtocol */;
 			targetProxy = C2EA2F6D84F4D26CE5262858 /* PBXContainerItemProxy */;
+		};
+		5E8DF3CF130F6B09AA6B1FB4 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B8E37D9AC2AE1F0EA40881F0 /* InfrastructureKeychain */;
+			targetProxy = ABABBD3A676BBBC1E868CCA4 /* PBXContainerItemProxy */;
+		};
+		D008A251623B684DBD151653 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = DA4D843C049585B484E90C38 /* InfrastructureProcess */;
+			targetProxy = D8EA8D826A32522DBE51DB2B /* PBXContainerItemProxy */;
+		};
+		B0C5938FD4B1F5A037EF215B /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1412BEFBDBD1F61B40BA422E /* InfrastructureConnection */;
+			targetProxy = 87E492BB99C7FD8A165DE385 /* PBXContainerItemProxy */;
+		};
+		4D660CF70BC85B03AFE38986 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = DA4D843C049585B484E90C38 /* InfrastructureProcess */;
+			targetProxy = B4F6F92959D81F91E5B6A941 /* PBXContainerItemProxy */;
+		};
+		7D8BE2F4C393D13F1F89CB7E /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 42B5FEADB144072E4AA5B7DB /* DataPreferences */;
+			targetProxy = F3AF5633C33742E0C40E49CF /* PBXContainerItemProxy */;
+		};
+		A7F16D3A2093FD5A3FB58930 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E2F7CF90BFEA73F20113BB66 /* DataConnections */;
+			targetProxy = 6810F2DC6E254DDA3076E60C /* PBXContainerItemProxy */;
+		};
+		59E4AD5BEDDAAA597F3DDAC3 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 42B5FEADB144072E4AA5B7DB /* DataPreferences */;
+			targetProxy = C10F155108C5C50FE4356CC4 /* PBXContainerItemProxy */;
+		};
+		5F4DD9CB4E83BFD9039326C4 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = DA4D843C049585B484E90C38 /* InfrastructureProcess */;
+			targetProxy = 1007C7487D82667821D59D7C /* PBXContainerItemProxy */;
+		};
+		3E466BAB6D552F693F7D0B62 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1412BEFBDBD1F61B40BA422E /* InfrastructureConnection */;
+			targetProxy = 2F1F55DED8BEC8901AE76564 /* PBXContainerItemProxy */;
+		};
+		5319D4219A8182D06FCB87FC /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B8E37D9AC2AE1F0EA40881F0 /* InfrastructureKeychain */;
+			targetProxy = 631E67121EDDDA0C45D81FCE /* PBXContainerItemProxy */;
+		};
+		EBAD7412FC8F4C9266651F08 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E2F7CF90BFEA73F20113BB66 /* DataConnections */;
+			targetProxy = CB6B4664C1D8E90B3DE1DA2A /* PBXContainerItemProxy */;
+		};
+		F5B70AC1745E675845239F3D /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1AB331A7B5D7306B66E496BE /* DataDiscovery */;
+			targetProxy = EBDF47EEBC07B401B47CA07E /* PBXContainerItemProxy */;
+		};
+		7D6452129C079116B75D6367 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 42B5FEADB144072E4AA5B7DB /* DataPreferences */;
+			targetProxy = 83C9D0B8122FE3D862E6E51E /* PBXContainerItemProxy */;
+		};
+		42C75A55AB7835137299FA61 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 3C6C99F397028D0FF7ABBD01 /* BusinessConnections */;
+			targetProxy = 266ED2528E630E4455CF99EE /* PBXContainerItemProxy */;
+		};
+		D8F45B2360D14B2EC78F7864 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = DA4D843C049585B484E90C38 /* InfrastructureProcess */;
+			targetProxy = 9C5B8B86D2A41902553C72E5 /* PBXContainerItemProxy */;
+		};
+		C14F5F023412B119D5A7E2AA /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1412BEFBDBD1F61B40BA422E /* InfrastructureConnection */;
+			targetProxy = 74E8D59E812DE32742A3AF9A /* PBXContainerItemProxy */;
+		};
+		59811FE7558EC25227B64F49 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B8E37D9AC2AE1F0EA40881F0 /* InfrastructureKeychain */;
+			targetProxy = EB3990A2904E38DFB60F8A3F /* PBXContainerItemProxy */;
+		};
+		C9DE10F0CAB9B50A1BB3FE94 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E2F7CF90BFEA73F20113BB66 /* DataConnections */;
+			targetProxy = C64B3B74C3C67723B28E1F43 /* PBXContainerItemProxy */;
+		};
+		F19506388B05E47DD2D5D04E /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1AB331A7B5D7306B66E496BE /* DataDiscovery */;
+			targetProxy = E18409EAA5F8A50BA80C28B1 /* PBXContainerItemProxy */;
+		};
+		C6E198C236A9B65BAD94B6B0 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 42B5FEADB144072E4AA5B7DB /* DataPreferences */;
+			targetProxy = C01B5242FCCD01694A6DCF04 /* PBXContainerItemProxy */;
+		};
+		92346EEDA070847B1CDF0B03 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 566EF84A99783309FC98BF91 /* DataProtocol */;
+			targetProxy = CE8EB06F8EB4407E260AA70D /* PBXContainerItemProxy */;
+		};
+		566EFB5374B005AB7D944796 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 3C6C99F397028D0FF7ABBD01 /* BusinessConnections */;
+			targetProxy = 0611E280B753FA7A30BF36B4 /* PBXContainerItemProxy */;
+		};
+		A91067B5DBF27A4574A06EA6 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 3C6C99F397028D0FF7ABBD01 /* BusinessConnections */;
+			targetProxy = 3228FABBA12FE05E23846FBC /* PBXContainerItemProxy */;
+		};
+		0F9C1BCA4D3ED59D6D34C601 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E2F7CF90BFEA73F20113BB66 /* DataConnections */;
+			targetProxy = 6E66C4FC2446E486E56DC6CC /* PBXContainerItemProxy */;
+		};
+		CBFBB8D9D4318E86C4806C53 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E2F7CF90BFEA73F20113BB66 /* DataConnections */;
+			targetProxy = D9854AD6F342EA6C02541B41 /* PBXContainerItemProxy */;
+		};
+		15E6BC210C41D846D38A89AC /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1412BEFBDBD1F61B40BA422E /* InfrastructureConnection */;
+			targetProxy = 0586CB198D6B152B7024981A /* PBXContainerItemProxy */;
+		};
+		5B3A27171E19CB1187679C9B /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1412BEFBDBD1F61B40BA422E /* InfrastructureConnection */;
+			targetProxy = 523181EA7799C8488E18EE23 /* PBXContainerItemProxy */;
+		};
+		34414E5E6140B7CDF1F97B2E /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B8E37D9AC2AE1F0EA40881F0 /* InfrastructureKeychain */;
+			targetProxy = F2BA1AC1CE056422A22E021E /* PBXContainerItemProxy */;
+		};
+		F4E6E0214A1C6E77BC89C384 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B8E37D9AC2AE1F0EA40881F0 /* InfrastructureKeychain */;
+			targetProxy = F1332D1479382ED5778EF96B /* PBXContainerItemProxy */;
+		};
+		836CB503627E77CB1D2035A2 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 3C6C99F397028D0FF7ABBD01 /* BusinessConnections */;
+			targetProxy = 694E8C4B07CFD07786424D59 /* PBXContainerItemProxy */;
+		};
+		8421FAD51578BB5F1653D847 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E2F7CF90BFEA73F20113BB66 /* DataConnections */;
+			targetProxy = 619BC94EA6E37163CB9EB049 /* PBXContainerItemProxy */;
+		};
+		507E19C67C517BCEFB8D9520 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1412BEFBDBD1F61B40BA422E /* InfrastructureConnection */;
+			targetProxy = 60AECFEC77EDA5CA2B066800 /* PBXContainerItemProxy */;
+		};
+		0CEB64E70ED63B8AE3D45F61 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B8E37D9AC2AE1F0EA40881F0 /* InfrastructureKeychain */;
+			targetProxy = C975F9D1843A9F2F9D5EDD66 /* PBXContainerItemProxy */;
+		};
+		5C8869D325C6B6352DE4513F /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 3C6C99F397028D0FF7ABBD01 /* BusinessConnections */;
+			targetProxy = 4CDCC9ACEB62C958863CAA1A /* PBXContainerItemProxy */;
+		};
+		F49DCD7B3AD0E2823D3597F7 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E2F7CF90BFEA73F20113BB66 /* DataConnections */;
+			targetProxy = B7250F2732C36BFDB03C0CE0 /* PBXContainerItemProxy */;
+		};
+		8EA34821973FCE2F457D5A79 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1412BEFBDBD1F61B40BA422E /* InfrastructureConnection */;
+			targetProxy = 0E061D0C9AE6DD16609071D3 /* PBXContainerItemProxy */;
+		};
+		EB3881BF3835EE9D2AA426CF /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B8E37D9AC2AE1F0EA40881F0 /* InfrastructureKeychain */;
+			targetProxy = 21578CA1FE27572FCB03844F /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -9568,6 +10547,302 @@
 			};
 			name = Debug;
 		};
+		6E8E2CCE41DED35858F39278 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				DYLIB_COMPATIBILITY_VERSION = 1;
+				DYLIB_CURRENT_VERSION = 1;
+				DYLIB_INSTALL_NAME_BASE = "@rpath";
+				ENABLE_MODULE_VERIFIER = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.quantumcompiler.apogee.InfrastructureKeychain;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+			};
+			name = Debug;
+		};
+		EB8700F67E49FE63E786F90C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				DYLIB_COMPATIBILITY_VERSION = 1;
+				DYLIB_CURRENT_VERSION = 1;
+				DYLIB_INSTALL_NAME_BASE = "@rpath";
+				ENABLE_MODULE_VERIFIER = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.quantumcompiler.apogee.InfrastructureKeychain;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+			};
+			name = Release;
+		};
+		82E1D7BDDB92365C2384A512 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.quantumcompiler.apogee.InfrastructureKeychainTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+			};
+			name = Debug;
+		};
+		6FE3C451201E419056175B54 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.quantumcompiler.apogee.InfrastructureKeychainTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+			};
+			name = Release;
+		};
+		866BCB08E40D21CE107429ED /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				DYLIB_COMPATIBILITY_VERSION = 1;
+				DYLIB_CURRENT_VERSION = 1;
+				DYLIB_INSTALL_NAME_BASE = "@rpath";
+				ENABLE_MODULE_VERIFIER = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.quantumcompiler.apogee.InfrastructureConnection;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+			};
+			name = Debug;
+		};
+		0712024D39A9CFED545F6926 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				DYLIB_COMPATIBILITY_VERSION = 1;
+				DYLIB_CURRENT_VERSION = 1;
+				DYLIB_INSTALL_NAME_BASE = "@rpath";
+				ENABLE_MODULE_VERIFIER = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.quantumcompiler.apogee.InfrastructureConnection;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+			};
+			name = Release;
+		};
+		E8D8044DF55D9F05A8697098 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.quantumcompiler.apogee.InfrastructureConnectionTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+			};
+			name = Debug;
+		};
+		46E8186FD93D0CA50893A28B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.quantumcompiler.apogee.InfrastructureConnectionTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+			};
+			name = Release;
+		};
+		C35B9DE0E165BFCC6EFFFB54 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				DYLIB_COMPATIBILITY_VERSION = 1;
+				DYLIB_CURRENT_VERSION = 1;
+				DYLIB_INSTALL_NAME_BASE = "@rpath";
+				ENABLE_MODULE_VERIFIER = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.quantumcompiler.apogee.DataConnections;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+			};
+			name = Debug;
+		};
+		86EA4F6110748F2DD35FCCDD /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				DYLIB_COMPATIBILITY_VERSION = 1;
+				DYLIB_CURRENT_VERSION = 1;
+				DYLIB_INSTALL_NAME_BASE = "@rpath";
+				ENABLE_MODULE_VERIFIER = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.quantumcompiler.apogee.DataConnections;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+			};
+			name = Release;
+		};
+		C55882A58D0C4898E8E88F58 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.quantumcompiler.apogee.DataConnectionsTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+			};
+			name = Debug;
+		};
+		387F20BDAFEB1F7CEF673C91 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.quantumcompiler.apogee.DataConnectionsTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+			};
+			name = Release;
+		};
+		18B7F222D20DE1320A24C04D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				DYLIB_COMPATIBILITY_VERSION = 1;
+				DYLIB_CURRENT_VERSION = 1;
+				DYLIB_INSTALL_NAME_BASE = "@rpath";
+				ENABLE_MODULE_VERIFIER = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.quantumcompiler.apogee.BusinessConnections;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+			};
+			name = Debug;
+		};
+		05800DFE6ECA5A89262F9821 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				DYLIB_COMPATIBILITY_VERSION = 1;
+				DYLIB_CURRENT_VERSION = 1;
+				DYLIB_INSTALL_NAME_BASE = "@rpath";
+				ENABLE_MODULE_VERIFIER = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.quantumcompiler.apogee.BusinessConnections;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+			};
+			name = Release;
+		};
+		CBFB8583F42EB1F7FE2BB128 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.quantumcompiler.apogee.BusinessConnectionsTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+			};
+			name = Debug;
+		};
+		6050C8C7AB95BB2EDD212D99 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.quantumcompiler.apogee.BusinessConnectionsTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -10080,6 +11355,78 @@
 			buildConfigurations = (
 				7E0AA85D64BB9938D2CEB1CD /* Debug */,
 				5C108994A1F086C04508EFC3 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A84A49B0B72F1125988C03A9 /* Build configuration list for PBXNativeTarget "InfrastructureKeychain" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				6E8E2CCE41DED35858F39278 /* Debug */,
+				EB8700F67E49FE63E786F90C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		3EE920D468CCE1BB991654B6 /* Build configuration list for PBXNativeTarget "InfrastructureKeychainTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				82E1D7BDDB92365C2384A512 /* Debug */,
+				6FE3C451201E419056175B54 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C9F901613E4DA9C305ABFCD6 /* Build configuration list for PBXNativeTarget "InfrastructureConnection" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				866BCB08E40D21CE107429ED /* Debug */,
+				0712024D39A9CFED545F6926 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		BE1EB3054A445CA95195A1FB /* Build configuration list for PBXNativeTarget "InfrastructureConnectionTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E8D8044DF55D9F05A8697098 /* Debug */,
+				46E8186FD93D0CA50893A28B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		92FA5B659C487E5EB2C66CF0 /* Build configuration list for PBXNativeTarget "DataConnections" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C35B9DE0E165BFCC6EFFFB54 /* Debug */,
+				86EA4F6110748F2DD35FCCDD /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B3F07C1C9C7CC7F747C16EE4 /* Build configuration list for PBXNativeTarget "DataConnectionsTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C55882A58D0C4898E8E88F58 /* Debug */,
+				387F20BDAFEB1F7CEF673C91 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		177415140EA84AADDB686E90 /* Build configuration list for PBXNativeTarget "BusinessConnections" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				18B7F222D20DE1320A24C04D /* Debug */,
+				05800DFE6ECA5A89262F9821 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		36FFCB525DC77185E33D9F8F /* Build configuration list for PBXNativeTarget "BusinessConnectionsTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				CBFB8583F42EB1F7FE2BB128 /* Debug */,
+				6050C8C7AB95BB2EDD212D99 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

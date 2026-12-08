@@ -28,7 +28,8 @@ public final class ChildRegistry: Sendable {
         public let kind: Kind
         /// What it is, in a few words: `apogee video generate`, `Session: actor`.
         public let label: String
-        public let processIdentifier: Int32
+        /// `nil` for a run carried over a connection to a server (GUI 7a).
+        public let processIdentifier: Int32?
     }
 
     /// One child's place, held by its supervisor: renamed as it learns more,
@@ -80,7 +81,7 @@ public final class ChildRegistry: Sendable {
     /// Lists a child that has just started; `stop` is its supervisor's Stop,
     /// which a quit asks with its grace.
     public func register(
-        kind: Child.Kind, label: String, processIdentifier: Int32,
+        kind: Child.Kind, label: String, processIdentifier: Int32?,
         stop: @escaping @Sendable (Duration) async -> Void
     ) -> Registration {
         let id = state.withLock { state in

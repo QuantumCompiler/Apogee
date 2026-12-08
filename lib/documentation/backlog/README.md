@@ -8,9 +8,9 @@ The branch is `v0.2.4`; the last published release is [v0.2.3](https://github.co
 
 **Being built now:** nothing.
 
-**Still to build: 16 items.**
+**Still to build: 15 items.**
 - **The CLI:** 2. Track 60, one tool definition and device tools (60d–60e).
-- **The Apple apps:** 8. Track 7, the Mac as a client (7a–7e), and track 10, the server window and its People place (10a–10c, macOS).
+- **The Apple apps:** 7. Track 7, the Mac as a client (7b–7e), and track 10, the server window and its People place (10a–10c, macOS).
 - **The mod:** 5. Track 3, Apogee in the browser (3a–3e).
 - **The design:** 1. Track 2, the browser UI's screens (2a).
 
@@ -18,7 +18,7 @@ Outside the release, no maintenance item is waiting in any queue.
 
 **No decision of yours blocks an item.**
 
-**Can start today** (nothing gates them): the Apple apps' 7a and 10a; the mod's 3a; and the design's 2a.
+**Can start today** (nothing gates them): the Apple apps' 7b, 7c, 7d and 10a; the mod's 3a; and the design's 2a. The Apple apps' [7a](../assistant/darwin/MILESTONES.md#2026-12-07--app-connection-local-or-server-backlog-item-7a-the-app-reaches-its-cli-over-its-pipes-or-your-own-server), the app's connection, shipped 2026-12-07 and released their 7b, 7c, 7d and, in v0.2.5, 8a.
 
 ### The build order
 
@@ -26,22 +26,21 @@ Every item planned for this release, across every product, in the order the work
 
 | Step | Product | # | Item | Status | Waits on |
 |---|---|---|---|---|---|
-| 1 | Apple apps | 7a | [The app's connection: local or your server](darwin/v0.2.4/app-connection-local-or-server.md) | 🟢 | — |
+| 1 | Apple apps | 7b | [The Mac offers its own files and shell to a server session](darwin/macos/v0.2.4/mac-offers-its-files-and-shell.md) | 🟢 | — |
+| 1 | Apple apps | 7c | [Every place works against a server](darwin/v0.2.4/every-place-against-a-server.md) | 🟢 | — |
+| 1 | Apple apps | 7d | [ApogeeKit: the client core as a Swift package](darwin/v0.2.4/apogeekit-swift-package.md) | 🟢 | — |
 | 1 | Apple apps | 10a | [Design the server window](darwin/macos/v0.2.4/design-the-server-window.md) | 🟢 | — |
 | 1 | Mod | 3a | [The web server](mod/v0.2.4/web-server.md) | 🟢 | — |
 | 1 | Design | 2a | [The browser UI's screens](design/v0.2.4/browser-ui-screens.md) | 🟢 | — |
-| 2 | Apple apps | 7b | [The Mac offers its own files and shell to a server session](darwin/macos/v0.2.4/mac-offers-its-files-and-shell.md) | 🔒 | Apple apps 7a |
-| 2 | Apple apps | 7c | [Every place works against a server](darwin/v0.2.4/every-place-against-a-server.md) | 🔒 | Apple apps 7a |
-| 2 | Apple apps | 7d | [ApogeeKit: the client core as a Swift package](darwin/v0.2.4/apogeekit-swift-package.md) | 🔒 | Apple apps 7a |
+| 2 | CLI | 60d | [Building an app on Apogee: the guide and the compatibility promise](cli/v0.2.4/building-an-app-on-apogee.md) | 🔒 | Apple apps 7d |
+| 2 | Apple apps | 7e | [Maintaining ApogeeKit](darwin/v0.2.4/maintaining-apogeekit.md) | 🔒 | Apple apps 7d |
 | 2 | Apple apps | 10b | [The server window: administering this Mac's server](darwin/macos/v0.2.4/server-window.md) | 🔒 | Apple apps 10a |
 | 2 | Mod | 3b | [The browser UI at parity](mod/v0.2.4/web-ui-at-parity.md) | 🔒 | Mod 3a, Design 2a |
 | 2 | Mod | 3d | [The mod launches it](mod/v0.2.4/web-launched-from-the-mod.md) | 🔒 | Mod 3a |
-| 3 | CLI | 60d | [Building an app on Apogee: the guide and the compatibility promise](cli/v0.2.4/building-an-app-on-apogee.md) | 🔒 | Apple apps 7d |
-| 3 | Apple apps | 7e | [Maintaining ApogeeKit](darwin/v0.2.4/maintaining-apogeekit.md) | 🔒 | Apple apps 7d |
+| 3 | CLI | 60e | [Maintaining the app integration](cli/v0.2.4/maintaining-the-app-integration.md) | 🔒 | CLI 60d |
 | 3 | Apple apps | 10c | [People in the server window](darwin/macos/v0.2.4/people-screens.md) | 🔒 | Apple apps 10b |
 | 3 | Mod | 3c | [Actions and live training](mod/v0.2.4/web-actions-and-live-training.md) | 🔒 | Mod 3b |
 | 3 | Mod | 3e | [The richer views](mod/v0.2.4/web-richer-views.md) | 🔒 | Mod 3b |
-| 4 | CLI | 60e | [Maintaining the app integration](cli/v0.2.4/maintaining-the-app-integration.md) | 🔒 | CLI 60d |
 
 Maintenance items are outside this order: they belong to no release (see [Any time: maintenance](#any-time-maintenance)).
 
@@ -51,7 +50,7 @@ Maintenance items are outside this order: they belong to no release (see [Any ti
 
 ### The Apple apps ([queue](darwin/README.md#v024))
 
-**Track 7, the Mac as a client:** the app's connection, local or your server (7a); the Mac offering its own files and shell to a server session (7b); every place working against a server (7c); ApogeeKit, the client core as a Swift package (7d), and its upkeep (7e). **Track 10, the server window:** drawn first in the design app (10a), then built (10b) and given its People place (10c), on the Mac that serves.
+**Track 7, the Mac as a client:** the app's connection, local or your server, shipped as [7a](../assistant/darwin/MILESTONES.md#2026-12-07--app-connection-local-or-server-backlog-item-7a-the-app-reaches-its-cli-over-its-pipes-or-your-own-server) (2026-12-07); still to build, the Mac offering its own files and shell to a server session (7b); every place working against a server (7c); ApogeeKit, the client core as a Swift package (7d), and its upkeep (7e). **Track 10, the server window:** drawn first in the design app (10a), then built (10b) and given its People place (10c), on the Mac that serves.
 
 ### The mod ([queue](mod/README.md#v024))
 
@@ -65,7 +64,7 @@ Maintenance items are outside this order: they belong to no release (see [Any ti
 
 ### Ties to later releases
 
-One item of the Apple apps' v0.2.5 waits on this release: [their 8a](darwin/README.md#v025), the app's code building for iPhone and iPad, on their 7a.
+No item of a later release waits on this one now: the Apple apps' [8a](darwin/README.md#v025), the app's code building for iPhone and iPad, waited on their 7a, which shipped 2026-12-07.
 
 ## Any time: maintenance
 

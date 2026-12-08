@@ -52,12 +52,13 @@ function strings(value: unknown, skipped: readonly unknown[] = [], seen = new Se
 }
 
 describe('the Settings window: its panes (design 1i, the Mac’s SettingsViewModel, the old prototype’s ten)', () => {
-  test("the ten panes in the old order and words, the one shown current and titled; every one opens", async () => {
+  test("the ten panes in the old order and words, the one shown current and titled, with the Apple apps' APP-7a's Connections second; every one opens", async () => {
     const { model } = await settings()
     const old = oldSet('settings:general') as { panes: Array<{ label: string; current: boolean }>; title: string }
-    expect(model.face().panes.map((pane) => [pane.label, pane.current])).toEqual(old.panes.map((pane) => [pane.label, pane.current]))
+    expect(model.face().panes.filter((pane) => pane.id !== 'connections').map((pane) => [pane.label, pane.current])).toEqual(old.panes.map((pane) => [pane.label, pane.current]))
+    expect(model.face().panes[1]).toEqual({ id: 'connections', label: 'Connections', current: false })
     expect(model.face().title).toBe(old.title)
-    expect(settingsPanes.map(([id]) => id)).toEqual(['general', 'appearance', 'roles', 'media', 'backends', 'permissions', 'web', 'memory', 'keyboard', 'xcode'])
+    expect(settingsPanes.map(([id]) => id)).toEqual(['general', 'connections', 'appearance', 'roles', 'media', 'backends', 'permissions', 'web', 'memory', 'keyboard', 'xcode'])
     for (const [id, label] of settingsPanes) {
       model.pick(id)
       expect(model.face().pane).toBe(id)

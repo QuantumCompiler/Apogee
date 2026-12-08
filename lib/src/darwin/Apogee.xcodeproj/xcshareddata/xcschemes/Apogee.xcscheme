@@ -338,6 +338,50 @@
                ReferencedContainer = "container:Apogee.xcodeproj">
             </BuildableReference>
          </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "YES">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "B07240E7B91DB69BC48320C9"
+               BuildableName = "InfrastructureKeychainTests.xctest"
+               BlueprintName = "InfrastructureKeychainTests"
+               ReferencedContainer = "container:Apogee.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "YES">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "79B3D36E1D01A25E66FD2521"
+               BuildableName = "InfrastructureConnectionTests.xctest"
+               BlueprintName = "InfrastructureConnectionTests"
+               ReferencedContainer = "container:Apogee.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "YES">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "3D8759BEA76AE7E79FDDBB9F"
+               BuildableName = "DataConnectionsTests.xctest"
+               BlueprintName = "DataConnectionsTests"
+               ReferencedContainer = "container:Apogee.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "YES">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "FBE8E220A65C6E828103A460"
+               BuildableName = "BusinessConnectionsTests.xctest"
+               BlueprintName = "BusinessConnectionsTests"
+               ReferencedContainer = "container:Apogee.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
    </TestAction>
    <LaunchAction

@@ -1,0 +1,1 @@
+{"error":{"message":"this server has no TLS identity to bind a pairing to -- run 'apogee devices pair' on the server, which makes one","type":"invalid_request_error"}}

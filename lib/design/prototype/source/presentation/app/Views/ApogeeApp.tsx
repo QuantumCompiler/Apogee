@@ -20,6 +20,7 @@ import { TargetSheet } from '../../review/Views/TargetSheet'
 import { SuiteSheet } from '../../session/Views/SuiteSheet'
 import type { SettingsConfirm } from '../../settings/ViewModels/SettingsViewModel'
 import { RegisterProviderSheet } from '../../settings/Views/BackendsPane'
+import { PairSheet } from '../../settings/Views/ConnectionsPane'
 import { SettingsView } from '../../settings/Views/SettingsView'
 import type { LibraryConfirm } from '../../sessions/ViewModels/LibraryFaces'
 import { ExecuteDoorSheet } from '../../sessions/Views/ExecuteDoor'
@@ -62,7 +63,7 @@ import type { Specimen } from '../../styles/Specimens/Specimen'
 const libraryConfirms: readonly string[] = ['deleteChat', 'compactChat', 'forget'] satisfies readonly LibraryConfirm[]
 const modelsConfirms: readonly string[] = ['model', 'storeDelete', 'storeModelDelete', 'unregister', 'registerAll'] satisfies readonly ModelsConfirm[]
 const storeSheets: readonly string[] = ['storeConvert', 'storeQuantize', 'storeRegister', 'storeRename']
-const settingsConfirms: readonly string[] = ['settingsForget', 'xcodeRemove'] satisfies readonly SettingsConfirm[]
+const settingsConfirms: readonly string[] = ['settingsForget', 'xcodeRemove', 'connectionsForget'] satisfies readonly SettingsConfirm[]
 const definitionsConfirms: readonly string[] = ['editorClose', 'mcpRemove'] satisfies readonly DefinitionsConfirm[]
 const graphConfirms: readonly string[] = ['graphDelete', 'explainRefused'] satisfies readonly GraphConfirm[]
 
@@ -105,6 +106,7 @@ export function ApogeeApp({ model, frame }: { readonly model: AppViewModel; read
   useObserved(model.graph)
   useObserved(model.suites)
   useObserved(model.tasks)
+  useObserved(model.settings.connections)
   useEffect(() => {
     void model.start()
     return () => model.stop()
@@ -122,6 +124,7 @@ export function ApogeeApp({ model, frame }: { readonly model: AppViewModel; read
       frame={frame}
       strip={model.strip}
       running={model.placeRuns}
+      connection={model.connection}
       sessions={() => <SessionList model={library} />}
       newSessions={() => <NewSessionButtons model={library} />}
       screen={(destination) => {
@@ -317,6 +320,25 @@ export function ApogeeApp({ model, frame }: { readonly model: AppViewModel; read
               ]}
             >
               <InstallConsentSheet said={consent.said} body={consent.body} command={consent.command} />
+            </SheetHost>
+          )
+        }
+        // Settings › Connections' Pair… (APP-7a): the code or the QR code, then the server's name and pin to compare; Connect, then Pair.
+        if (kind === 'pair' && model.settings.connections.face().sheet.shown) {
+          const connections = model.settings.connections
+          const sheet = connections.face().sheet
+          return (
+            <SheetHost
+              title={sheet.title}
+              width={520}
+              right={[
+                { label: 'Cancel', run: () => connections.cancelPair() },
+                sheet.step === 'compare'
+                  ? { label: 'Pair', kind: 'btn-p', run: () => void connections.pair(), disabled: !sheet.canPair }
+                  : { label: 'Connect', kind: 'btn-p', run: () => void connections.connect(), disabled: !sheet.canConnect },
+              ]}
+            >
+              <PairSheet model={connections} />
             </SheetHost>
           )
         }

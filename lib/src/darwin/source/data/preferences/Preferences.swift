@@ -25,6 +25,8 @@ public final class Preferences: Sendable {
         static let voiceFolders = "voiceFolders"
         static let theme = "theme"
         static let textSize = "textSize"
+        static let pairedServers = "pairedServers"
+        static let activeConnection = "activeConnection"
     }
 
     public init(store: any KeyValueStore) {
@@ -112,6 +114,21 @@ public final class Preferences: Sendable {
     public var textSize: String? {
         get { store.string(forKey: Key.textSize).flatMap { $0.isEmpty ? nil : $0 } }
         set { store.set(newValue, forKey: Key.textSize) }
+    }
+
+    /// The servers this Mac paired with, as `DataConnections` writes them
+    /// (GUI 7a): names, addresses, ports, channels and dates -- never a token
+    /// or a pin, which the Keychain alone holds. `nil` before the first.
+    public var pairedServers: String? {
+        get { store.string(forKey: Key.pairedServers).flatMap { $0.isEmpty ? nil : $0 } }
+        set { store.set(newValue, forKey: Key.pairedServers) }
+    }
+
+    /// The connection the app uses, app-wide, as `DataConnections` names it
+    /// (GUI 7a); `nil` is This Mac.
+    public var activeConnection: String? {
+        get { store.string(forKey: Key.activeConnection).flatMap { $0.isEmpty ? nil : $0 } }
+        set { store.set(newValue, forKey: Key.activeConnection) }
     }
 
     /// Paths, kept one a line.

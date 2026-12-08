@@ -304,7 +304,10 @@ public final class SessionLibraryViewModel {
         listing = .reading
         let outcome = await starter.locateBinary()
         switch outcome {
-        case .notFound:
+        case .notFound, .unreachable:
+            // Nothing found now is nothing held: a binary found before -- on
+            // the connection used before (GUI 7a) -- is never run in its place.
+            found = nil
             listing = .missing
             await replace(with: .new, starter: starter)
             return

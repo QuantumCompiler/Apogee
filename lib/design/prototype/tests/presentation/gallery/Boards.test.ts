@@ -49,6 +49,8 @@ describe('the board table', () => {
     const boardless = boards.filter((entry) => entry.noOldBoard)
     expect(boardless.map((entry) => entry.start)).toEqual([
       'chat:compacting',
+      'chat:on-server',
+      'chat:server-unreachable',
       'models:notran',
       'training:unreadable',
       'training:passrunning',
@@ -61,6 +63,7 @@ describe('the board table', () => {
       'knowledge:ingested-with-a-note',
       'knowledge:captured-with-a-note',
       'graph:built-with-a-note',
+      'video:on-server',
       'settings:fixing',
       'settings:fixfailed',
       'settings:nosearch',
@@ -68,6 +71,13 @@ describe('the board table', () => {
       'settings:web',
       'settings:memory',
       'settings:keyboard',
+      'settings:connections',
+      'settings:connections-empty',
+      'settings:pair-code',
+      'settings:pair-qr',
+      'settings:pair-confirm',
+      'settings:pair-wrong-channel',
+      'settings:pair-own-mac',
     ])
     for (const entry of boardless) {
       expect(entry.title, entry.id).toMatch(/^[A-Z][a-z]+ · \S/)

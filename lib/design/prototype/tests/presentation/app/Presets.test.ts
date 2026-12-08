@@ -35,7 +35,10 @@ function whatTheViewsRead(app: AppViewModel) {
     running: app.placeRuns,
     variables: app.theme.variables,
     settings: app.settings.face(),
-    settingsConfirms: (['settingsForget', 'xcodeRemove'] as const).map((kind) => app.settings.confirmWords(kind) ?? 'none'),
+    settingsConfirms: (['settingsForget', 'xcodeRemove', 'connectionsForget'] as const).map((kind) => app.settings.confirmWords(kind) ?? 'none'),
+    // The app's connection (APP-7a): the toolbar, its menu, the banner, and the place shown if it is this Mac's own.
+    connection: app.connection.face(),
+    connectionLocalOnly: app.connection.localOnly(shell.route) ?? 'none',
     // The Training place (1j): every tab, its sheets and its two confirms' words.
     training: app.training.face(),
     // The Video place (1k): the clips, the run, the clip page, the form, the install card and the consent.
@@ -127,7 +130,7 @@ async function walk(app: AppViewModel, name: string, pressSuite = false): Promis
 }
 
 describe("the presets: the old prototype's 30-tick check's successor", () => {
-  test('the table holds the monitor, the session’s thirteen in the old data-props order -- 1u’s four plain ones and 1v’s nine scenarios and states -- 1g’s execute and console, 1h’s nine Models presets, 1i’s nine Settings presets in the old order and its four new ones, 1j’s nine Training presets in the old order and its new training:regimes, 1k’s four Video presets in the old order, 1l’s five Compose presets in the old order, 1m’s voice, 1n’s six Library and four Review presets in the old order, 1o’s three Knowledge and three Code graph presets in the old order, each place’s followed by GUI M22’s runs that left a note, and 1p’s Suites preset and eight Tasks and New task presets in the old order', () => {
+  test('the table holds the monitor, the session’s thirteen in the old data-props order -- 1u’s four plain ones and 1v’s nine scenarios and states -- 1g’s execute and console, 1h’s nine Models presets, 1i’s nine Settings presets in the old order and its four new ones, 1j’s nine Training presets in the old order and its new training:regimes, 1k’s four Video presets in the old order, 1l’s five Compose presets in the old order, 1m’s voice, 1n’s six Library and four Review presets in the old order, 1o’s three Knowledge and three Code graph presets in the old order, each place’s followed by GUI M22’s runs that left a note, and 1p’s Suites preset and eight Tasks and New task presets in the old order; and the Apple apps’ APP-7a’s ten, each at the end of its place’s', () => {
     expect(Object.keys(presets)).toEqual([
       'monitor',
       'chat',
@@ -143,6 +146,8 @@ describe("the presets: the old prototype's 30-tick check's successor", () => {
       'chat:notsent',
       'chat:ended',
       'chat:compacting',
+      'chat:on-server',
+      'chat:server-unreachable',
       'execute',
       'console',
       'models',
@@ -167,6 +172,13 @@ describe("the presets: the old prototype's 30-tick check's successor", () => {
       'settings:web',
       'settings:memory',
       'settings:keyboard',
+      'settings:connections',
+      'settings:connections-empty',
+      'settings:pair-code',
+      'settings:pair-qr',
+      'settings:pair-confirm',
+      'settings:pair-wrong-channel',
+      'settings:pair-own-mac',
       'training',
       'training:datasets',
       'training:pipelines',
@@ -181,6 +193,7 @@ describe("the presets: the old prototype's 30-tick check's successor", () => {
       'video:run',
       'video:install',
       'consent',
+      'video:on-server',
       'compose',
       'compose:edit',
       'compose:new',

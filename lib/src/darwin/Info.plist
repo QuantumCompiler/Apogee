@@ -4,5 +4,7 @@
 <dict>
 	<key>ApogeeChannel</key>
 	<string>$(APOGEE_CHANNEL)</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Apogee reaches the apogee serve you paired with on your network, to run your sessions there.</string>
 </dict>
 </plist>
