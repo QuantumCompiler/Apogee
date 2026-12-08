@@ -75,6 +75,9 @@ public final class ConnectionsSettings {
     /// Uses a connection app-wide: the composition ends the session, finds
     /// the binary again on it, and hands every place the new one.
     public var use: @MainActor (ActiveConnection) -> Void = { _ in }
+    /// Told after every reload: a pairing came or went (GUI 7b's This Mac
+    /// pane follows it).
+    public var reloaded: @MainActor () -> Void = {}
     /// Reads a QR code's text from an image: Vision's in the app, a test's own.
     public var readQR: @Sendable (URL) throws -> [String] = { try QRCodeReader.codes(in: $0) }
 
@@ -99,6 +102,7 @@ public final class ConnectionsSettings {
                     detail: "\(server.authority)\(channel) · paired \(formatter.string(from: server.pairedAt))",
                     inUse: active == .server(id: server.id))
             }
+        reloaded()
     }
 
     /// Whether only This Mac is listed.

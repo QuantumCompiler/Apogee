@@ -20,6 +20,17 @@ public enum DriverLine: Sendable, Equatable {
     case set(RunSettings)
     /// Compacts the conversation now (52d).
     case compact
+    /// The tools this device offers a served session (the CLI's 60b), under
+    /// the folder it names; an empty list withdraws them.
+    case tools(grant: String, tools: [JSONValue])
+    /// A line of a device call's progress (60b).
+    case toolProgress(callID: String, text: String)
+    /// A device call's answer (60b): what the model reads.
+    case toolResult(callID: String, content: String, isError: Bool)
+    /// A call handed to the device child (60b): run it under its own gate.
+    case toolRequest(callID: String, name: String, arguments: JSONValue)
+    /// The turn the call belongs to was cancelled: stop it (60b).
+    case toolCancel(callID: String)
 
     public var encoded: String {
         func object(_ fields: [(String, String)]) -> String {
@@ -47,6 +58,22 @@ public enum DriverLine: Sendable, Equatable {
             object([("type", q("set"))] + settings.fields)
         case .compact:
             object([("type", q("compact"))])
+        case .tools(let grant, let tools):
+            object([
+                ("type", q("tools")), ("grant", q(grant)),
+                ("tools", "[" + tools.map(\.serialized).joined(separator: ",") + "]"),
+            ])
+        case .toolProgress(let id, let text):
+            object([("type", q("tool_progress")), ("call_id", q(id)), ("text", q(text))])
+        case .toolResult(let id, let content, let isError):
+            object([
+                ("type", q("tool_result")), ("call_id", q(id)), ("content", q(content)),
+                ("is_error", isError ? "true" : "false"),
+            ])
+        case .toolRequest(let id, let name, let arguments):
+            object([("type", q("tool_request")), ("call_id", q(id)), ("name", q(name)), ("arguments", arguments.serialized)])
+        case .toolCancel(let id):
+            object([("type", q("tool_cancel")), ("call_id", q(id))])
         }
     }
 }

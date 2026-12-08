@@ -94,6 +94,7 @@ public enum ParityTable {
         CommandPlace("__complete", .plumbing, "the completion protocol the console's Tab asks"),
         CommandPlace("__mcp-tools", .plumbing, "the MCP stdio server a client spawns"),
         CommandPlace("__capabilities", .plumbing, "what a caller may use, as one document (the CLI's 59g) -- served to paired devices and apps, never a page"),
+        CommandPlace("__device-tools", .plumbing, "this Mac's files and shell offered to a session on a paired server (the CLI's 60b): run by the app as a pipe child for a granted folder, never a person's command or a page (GUI 7b)"),
         CommandPlace("__machine-schema", .plumbing, "the machine protocol's JSON Schema: read by the app at launch, and again when the binary changes, for what the binary can do -- never a page"),
     ]
 

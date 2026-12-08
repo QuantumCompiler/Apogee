@@ -8,16 +8,16 @@ The branch is `v0.2.4`; the last published release is [v0.2.3](https://github.co
 
 **Being built now:** nothing.
 
-**Still to build: 12 items.**
+**Still to build: 11 items.**
 - **The CLI:** 2. Track 60, one tool definition and device tools (60d–60e).
-- **The Apple apps:** 6. Track 7, the Mac as a client (7b–7e), and track 10, the server window and its People place (10b–10c, macOS).
+- **The Apple apps:** 5. Track 7, the Mac as a client (7c–7e), and track 10, the server window and its People place (10b–10c, macOS).
 - **The mod:** 4. Track 3, Apogee in the browser (3b–3e).
 
 Outside the release, no maintenance item is waiting in any queue.
 
 **No decision of yours blocks an item.**
 
-**Can start today** (nothing gates them): the Apple apps' 7b, 7c, 7d and 10b; and the mod's 3b and 3d. The design's [2a](../assistant/design/MILESTONES.md#2026-12-07--browser-ui-screens-backlog-item-2a-the-browser-uis-screens-drawn-before-the-mod-builds-them), the browser UI's screens, shipped 2026-12-07 and released the mod's 3b. The mod's [3a](../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone), its web server, shipped 2026-12-07 and released 3d. The Apple apps' [7a](../assistant/darwin/MILESTONES.md#2026-12-07--app-connection-local-or-server-backlog-item-7a-the-app-reaches-its-cli-over-its-pipes-or-your-own-server), the app's connection, shipped 2026-12-07 and released their 7b, 7c, 7d and, in v0.2.5, 8a. Their [10a](../assistant/darwin/MILESTONES.md#2026-12-07--design-the-server-window-backlog-item-10a-the-apogee-server-window-drawn-before-it-is-built), the server window drawn in the design app, shipped 2026-12-07 and released 10b.
+**Can start today** (nothing gates them): the Apple apps' 7c, 7d and 10b; and the mod's 3b and 3d. The Apple apps' [7b](../assistant/darwin/MILESTONES.md#2026-12-08--mac-offers-its-files-and-shell-backlog-item-7b-the-mac-offers-its-own-files-and-shell-to-a-server-session), the Mac offering its own files and shell to a server session, shipped 2026-12-08 and released nothing new. The design's [2a](../assistant/design/MILESTONES.md#2026-12-07--browser-ui-screens-backlog-item-2a-the-browser-uis-screens-drawn-before-the-mod-builds-them), the browser UI's screens, shipped 2026-12-07 and released the mod's 3b. The mod's [3a](../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone), its web server, shipped 2026-12-07 and released 3d. The Apple apps' [7a](../assistant/darwin/MILESTONES.md#2026-12-07--app-connection-local-or-server-backlog-item-7a-the-app-reaches-its-cli-over-its-pipes-or-your-own-server), the app's connection, shipped 2026-12-07 and released their 7b, 7c, 7d and, in v0.2.5, 8a. Their [10a](../assistant/darwin/MILESTONES.md#2026-12-07--design-the-server-window-backlog-item-10a-the-apogee-server-window-drawn-before-it-is-built), the server window drawn in the design app, shipped 2026-12-07 and released 10b.
 
 ### The build order
 
@@ -25,7 +25,6 @@ Every item planned for this release, across every product, in the order the work
 
 | Step | Product | # | Item | Status | Waits on |
 |---|---|---|---|---|---|
-| 1 | Apple apps | 7b | [The Mac offers its own files and shell to a server session](darwin/macos/v0.2.4/mac-offers-its-files-and-shell.md) | 🟢 | — |
 | 1 | Apple apps | 7c | [Every place works against a server](darwin/v0.2.4/every-place-against-a-server.md) | 🟢 | — |
 | 1 | Apple apps | 7d | [ApogeeKit: the client core as a Swift package](darwin/v0.2.4/apogeekit-swift-package.md) | 🟢 | — |
 | 1 | Apple apps | 10b | [The server window: administering this Mac's server](darwin/macos/v0.2.4/server-window.md) | 🟢 | — |
@@ -46,7 +45,7 @@ Maintenance items are outside this order: they belong to no release (see [Any ti
 
 ### The Apple apps ([queue](darwin/README.md#v024))
 
-**Track 7, the Mac as a client:** the app's connection, local or your server, shipped as [7a](../assistant/darwin/MILESTONES.md#2026-12-07--app-connection-local-or-server-backlog-item-7a-the-app-reaches-its-cli-over-its-pipes-or-your-own-server) (2026-12-07); still to build, the Mac offering its own files and shell to a server session (7b); every place working against a server (7c); ApogeeKit, the client core as a Swift package (7d), and its upkeep (7e). **Track 10, the server window:** drawn first in the design app as [10a](../assistant/darwin/MILESTONES.md#2026-12-07--design-the-server-window-backlog-item-10a-the-apogee-server-window-drawn-before-it-is-built) (2026-12-07); still to build, the window itself (10b) and its People place (10c), on the Mac that serves.
+**Track 7, the Mac as a client:** the app's connection, local or your server, shipped as [7a](../assistant/darwin/MILESTONES.md#2026-12-07--app-connection-local-or-server-backlog-item-7a-the-app-reaches-its-cli-over-its-pipes-or-your-own-server) (2026-12-07), and the Mac offering its own files and shell to a server session as [7b](../assistant/darwin/MILESTONES.md#2026-12-08--mac-offers-its-files-and-shell-backlog-item-7b-the-mac-offers-its-own-files-and-shell-to-a-server-session) (2026-12-08); still to build, every place working against a server (7c); ApogeeKit, the client core as a Swift package (7d), and its upkeep (7e). **Track 10, the server window:** drawn first in the design app as [10a](../assistant/darwin/MILESTONES.md#2026-12-07--design-the-server-window-backlog-item-10a-the-apogee-server-window-drawn-before-it-is-built) (2026-12-07); still to build, the window itself (10b) and its People place (10c), on the Mac that serves.
 
 ### The mod ([queue](mod/README.md#v024))
 

@@ -32,10 +32,17 @@ public protocol ChatSession: AnyObject, Sendable {
     func terminateNow() async
     /// Its child's process id, when it has one.
     var processIdentifier: Int32? { get }
+    /// Writes one of a device's own lines (the CLI's 60b: `tools`,
+    /// `tool_progress`, `tool_result`) to a served session, for the relay
+    /// that offers this Mac's files (GUI 7b). A session that carries none
+    /// throws.
+    func sendDevice(_ line: DriverLine) async throws
 }
 
 extension ChatSession {
     public var processIdentifier: Int32? { nil }
+
+    public func sendDevice(_ line: DriverLine) async throws { throw SessionError.notRunning }
 }
 
 extension MachineSession: ChatSession {}

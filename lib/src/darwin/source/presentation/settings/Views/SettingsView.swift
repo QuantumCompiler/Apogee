@@ -19,7 +19,7 @@ public struct SettingsView: View {
     public var body: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
-                ForEach(SettingsViewModel.Pane.allCases) { pane in
+                ForEach(model.panes) { pane in
                     Button {
                         model.pane = pane
                     } label: {
@@ -59,6 +59,12 @@ public struct SettingsView: View {
                     case .backends: BackendsPane(model: model)
                     case .media: MediaPane(model: model)
                     case .permissions: PermissionsPane(model: model)
+                    case .thisMac:
+                        if let thisMac = model.thisMac {
+                            ThisMacPane(model: thisMac)
+                        } else {
+                            Text("This Mac offers nothing here.").font(.apogeeSmall).foregroundStyle(Palette.textTertiary)
+                        }
                     case .xcode: XcodePane(xcode: model.xcode)
                     }
                 }

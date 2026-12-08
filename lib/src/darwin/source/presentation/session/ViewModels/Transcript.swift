@@ -407,7 +407,9 @@ public struct Transcript: Equatable {
         case .thinkingDelta(let text):
             updateActivity(turn) { $0.reasoning += text }
         case .toolStatus(let text):
-            updateActivity(turn) { $0.lines.append(text) }
+            // A call of this Mac's own tools, run here for the server (GUI 7b).
+            let line = DeviceMarks.marked(event, DeviceMarks.onThisMac) ? "\(text) — on this Mac" : text
+            updateActivity(turn) { $0.lines.append(line) }
             setStatus(.working(turn: turn ?? 0))
         case .toolCall:
             // A call's states (the CLI's 56a) are for a driver that draws a
@@ -425,6 +427,12 @@ public struct Transcript: Equatable {
         case .sources(let sources):
             append(.sources(sources), turn: turn)
         case .notice(let text):
+            // The device relay's own (GUI 7b): this Mac stopped offering its
+            // folder, so a card of this Mac's can be answered no more.
+            if DeviceMarks.marked(event, DeviceMarks.closesCards) {
+                closeStandingCards(onThisMacOnly: true)
+                if case .waiting(let waiting) = status, standingCard == nil { status = .working(turn: waiting) }
+            }
             if turn == nil, atLaunch {
                 // Said at launch: a relaunch saying again what the child
                 // before it said at its own is drawn once.
@@ -489,7 +497,10 @@ public struct Transcript: Equatable {
         case .question(let question):
             closeActivity()
             if question.isPermission {
-                append(.permission(PermissionCard(question: question, answer: nil)), turn: turn)
+                append(
+                    .permission(
+                        PermissionCard(question: question, answer: nil, onThisMac: DeviceMarks.marked(event, DeviceMarks.onThisMac))),
+                    turn: turn)
             } else {
                 append(.question(QuestionCard(question: question, answers: nil)), turn: turn)
             }
@@ -527,14 +538,14 @@ public struct Transcript: Equatable {
 
     /// Every card still standing is closed: its turn ended, or its child did,
     /// before it was answered.
-    private mutating func closeStandingCards() {
+    private mutating func closeStandingCards(onThisMacOnly: Bool = false) {
         for index in items.indices {
             switch items[index].content {
-            case .question(var card) where card.isStanding:
+            case .question(var card) where card.isStanding && !onThisMacOnly:
                 card.closed = true
                 items[index].content = .question(card)
                 revision += 1
-            case .permission(var card) where card.isStanding:
+            case .permission(var card) where card.isStanding && (!onThisMacOnly || card.onThisMac):
                 card.closed = true
                 items[index].content = .permission(card)
                 revision += 1
@@ -740,9 +751,20 @@ public struct PermissionCard: Equatable {
     /// Its turn ended, or its child did, before it was answered: it takes no
     /// answer now.
     public var closed = false
+    /// Raised on this Mac for a server's session (GUI 7b): this Mac's own
+    /// device child asks it, or the relay for a read, and it is answered
+    /// here -- drawn **On this Mac**, without `always`.
+    public var onThisMac = false
 
     /// Whether it waits on the person: not answered, not closed.
     public var isStanding: Bool { answer == nil && !closed }
+
+    /// The answers the card offers, in the order drawn: `always` never on
+    /// this Mac's card -- the grant is the standing consent, and the
+    /// device's config is not written.
+    public static func answers(_ card: PermissionCard) -> [String] {
+        card.onThisMac ? ["yes", "session", "no"] : ["yes", "session", "always", "no"]
+    }
 }
 
 public struct Ending: Equatable {

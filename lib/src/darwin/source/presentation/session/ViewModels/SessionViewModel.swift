@@ -27,6 +27,9 @@ public final class SessionViewModel {
 
     public private(set) var connection: Connection = .idle
     public private(set) var transcript = Transcript()
+    /// A served session's ask for the folder it opened in (GUI 7b): the
+    /// grant sheet, until the person answers it or the session ends.
+    public private(set) var grantRequest: GrantRequest?
     /// What the user is typing.
     public var draft = ""
     /// The conversation this is, by its id: the one it resumed, the one its
@@ -450,6 +453,13 @@ public final class SessionViewModel {
             var earlier = readsEarlier ? readEarlier(binary: found.url) : nil
             let session = starter.openChat(binary: found.url, launch: launch)
             self.session = session
+            if let asking = session as? any GrantAsking {
+                // A served session that may offer this Mac's folder (GUI 7b):
+                // its ask is the grant sheet.
+                Task { [weak self] in
+                    for await ask in asking.grantRequests { self?.grantRequest = ask }
+                }
+            }
             let (lines, outbox) = AsyncStream.makeStream(of: Outbound.self)
             self.outbox = outbox
             let unsent: @MainActor (String) -> Void = { [weak self] text in self?.transcript.notSent(text) }
@@ -497,6 +507,7 @@ public final class SessionViewModel {
             outbox.finish()
             self.outbox = nil
             self.session = nil
+            grantRequest = nil
             if let refusal, let before = switching { putSuiteBack(before, refusal: refusal) }
         }
     }
@@ -1196,6 +1207,18 @@ public final class SessionViewModel {
         for answer in answers {
             outbox.yield(.answer(answer))
         }
+    }
+
+    /// The person's answer to the grant sheet (GUI 7b): Allow keeps the
+    /// grant and offers the folder, Not now offers nothing. A folder that can
+    /// never be granted is never allowed, whatever was pressed. The sheet
+    /// hands the ask it showed (M20): an answer to an ask no longer standing
+    /// does nothing.
+    public func decideGrant(_ ask: GrantRequest, allow: Bool) async {
+        guard grantRequest == ask else { return }
+        grantRequest = nil
+        guard let asking = session as? any GrantAsking else { return }
+        _ = await asking.decideGrant(allow: allow && ask.refusal == nil)
     }
 
     /// Stops the turn in flight through the protocol: it ends in its own

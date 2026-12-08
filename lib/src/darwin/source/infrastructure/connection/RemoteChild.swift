@@ -146,6 +146,11 @@ public final class RemoteChild: RunningChild, @unchecked Sendable {
         var ending = false
         var leaving = false
         var sentSettings = false
+        /// The device's offer last written (the CLI's 60b `tools` line, GUI
+        /// 7b), without its id: declared again after a reattach, since the
+        /// server withdraws a device's tools when its connection drops. `nil`
+        /// once withdrawn.
+        var declaration: String?
         // A job's.
         var jobID: String?
         var relay = false
@@ -199,6 +204,9 @@ public final class RemoteChild: RunningChild, @unchecked Sendable {
                 guard !state.inputClosed, state.exit == nil else { return (true, []) }
                 var lines: [String] = []
                 for text in texts where !text.isEmpty {
+                    if let fields = Self.object(text), fields["type"] as? String == "tools" {
+                        state.declaration = ((fields["tools"] as? [Any])?.isEmpty ?? true) ? nil : text
+                    }
                     lines.append(Self.identified(text, id: "\(runID)-\(state.nextLine)"))
                     state.nextLine += 1
                 }
@@ -413,9 +421,17 @@ public final class RemoteChild: RunningChild, @unchecked Sendable {
         case "net_connected":
             let (resend, queued, set) = state.withLock { state -> ([String], [String], String?) in
                 state.connected = true
+                let reattached = state.session != nil
                 state.session = (object?["session"] as? String) ?? state.session
-                let resend = state.resend
+                var resend = state.resend
                 let queued = state.queued
+                if reattached, let declaration = state.declaration,
+                    !(resend + queued).contains(where: { Self.object($0)?["type"] as? String == "tools" })
+                {
+                    // The server withdrew this device's tools at the drop.
+                    resend.append(Self.identified(declaration, id: "\(runID)-\(state.nextLine)"))
+                    state.nextLine += 1
+                }
                 state.queued = []
                 state.resend = []
                 state.unsure = resend + queued

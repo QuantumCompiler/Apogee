@@ -1,0 +1,16 @@
+{"capabilities":{"accepts":["user","answer","attach","hello","cancel","detach","set","compact","tools","tool_progress","tool_result"],"ask":true,"client_tools":true,"device_tools":true,"events":["session","thinking","thinking_delta","memory","sources","tool_status","tool_call","notice","todo","answer_start","answer_delta","answer_end","result","question","error","task_queued","task_started","task_plan","task_round","task_grant","task_finished","job","stage","bytes","ready","step","frames","assembling","segment","scene","iteration","pass","document","tool_request","tool_cancel"],"schema":"2026-12-05","structured_output":true,"tools":true},"chat_id":"20261208-065644-c041","model":"actor","next_turn":1,"protocol_version":1,"type":"session"}
+{"text":"local offers 12 tools in project, named device__local__<tool>; its own permissions decide each call","turn":1,"type":"notice"}
+{"turn":1,"type":"thinking"}
+{"device":"local","id":"call-1","name":"device__local__read_file","state":"pending","target":"notes.md","turn":1,"type":"tool_call"}
+{"text":"[tool] device__local__read_file","turn":1,"type":"tool_status"}
+{"device":"local","id":"call-1","name":"device__local__read_file","state":"running","target":"notes.md","turn":1,"type":"tool_call"}
+{"arguments":{"path":"notes.md"},"call_id":"dt-1","device":"local","name":"read_file","turn":1,"type":"tool_request"}
+{"device":"local","id":"call-1","name":"device__local__read_file","state":"done","target":"notes.md","turn":1,"type":"tool_call"}
+{"turn":1,"type":"thinking"}
+{"turn":1,"type":"thinking"}
+{"turn":1,"type":"answer_start"}
+{"text":"The note","turn":1,"type":"answer_delta"}
+{"text":"s say: b","turn":1,"type":"answer_delta"}
+{"text":"uy milk.","turn":1,"type":"answer_delta"}
+{"turn":1,"type":"answer_end"}
+{"finish_reason":"stop","model":"actor","text":"The notes say: buy milk.","turn":1,"type":"result"}

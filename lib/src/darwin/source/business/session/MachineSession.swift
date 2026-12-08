@@ -184,6 +184,13 @@ public actor MachineSession {
         try write(.compact)
     }
 
+    /// Writes a device's own line (the CLI's 60b) -- the offer, a call's
+    /// progress or its result -- for the relay that offers this Mac's files
+    /// to a served session (GUI 7b).
+    public func sendDevice(_ line: DriverLine) throws {
+        try write(line)
+    }
+
     /// Stops the turn in flight the protocol's way: it still ends in its one
     /// `result`, `finish_reason: "cancelled"`, and the session goes on. With
     /// no turn in flight the child ignores it.

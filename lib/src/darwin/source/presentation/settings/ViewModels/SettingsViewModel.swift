@@ -24,6 +24,9 @@ public final class SettingsViewModel {
         case backends
         case media
         case permissions
+        /// The folders this Mac offers its paired servers (GUI 7b): listed
+        /// only while a server is paired or a grant is held.
+        case thisMac
         /// Apogee and Xcode (GUI 5a): `check`'s Xcode rows, Xcode's tools for
         /// Apogee's agents, and the fields Xcode's Add an Agent takes. Always
         /// listed, last: how a person finds the route.
@@ -39,6 +42,7 @@ public final class SettingsViewModel {
             case .backends: "Backends & keys"
             case .media: "Video & voice"
             case .permissions: "Permissions"
+            case .thisMac: "This Mac"
             case .xcode: "Xcode"
             }
         }
@@ -51,6 +55,7 @@ public final class SettingsViewModel {
             case .backends: "key"
             case .media: "film"
             case .permissions: "hand.raised"
+            case .thisMac: "laptopcomputer"
             case .xcode: "hammer"
             }
         }
@@ -224,6 +229,9 @@ public final class SettingsViewModel {
     /// Settings › Connections (GUI 7a), handed in by the composition; `nil`
     /// where nothing was (a preview of another pane).
     public private(set) var connections: ConnectionsSettings?
+    /// Settings › This Mac (GUI 7b), handed in by the composition; `nil`
+    /// where nothing was.
+    public private(set) var thisMac: ThisMacSettings?
     private let runner: any CommandRunning
     private let starter: any JobStarting
     private let preferences: Preferences
@@ -259,6 +267,20 @@ public final class SettingsViewModel {
     public func attach(_ connections: ConnectionsSettings) {
         self.connections = connections
         connections.say = { [weak self] in self?.tell($0) }
+        connections.reloaded = { [weak self] in self?.thisMac?.reload() }
+    }
+
+    /// Hands in the This Mac pane's view-model; its lines are this window's.
+    public func attach(_ thisMac: ThisMacSettings) {
+        self.thisMac = thisMac
+        thisMac.say = { [weak self] in self?.tell($0) }
+    }
+
+    /// The panes Settings lists: every one, but This Mac only while a server
+    /// is paired or a grant is held (GUI 7b) -- with no server configured,
+    /// Settings is as it was.
+    public var panes: [Pane] {
+        Pane.allCases.filter { $0 != .thisMac || thisMac?.listed == true }
     }
 
     /// The server in use, by name, while one is: the key rows say a key is
@@ -347,6 +369,7 @@ public final class SettingsViewModel {
 
     /// Every pane's reads, again.
     public func refresh() async {
+        thisMac?.reload()
         guard let binary = binaryURL else {
             failure = "Apogee isn't installed, so there are no settings to read."
             return

@@ -33,6 +33,11 @@ public struct SessionWindow<Accessory: View>: View {
         .sheet(item: Binding(get: { model.presenting == .suites ? Presenting.suites : nil }, set: { if $0 == nil { model.presenting = nil } })) { _ in
             SuiteSheet(model: model)
         }
+        // A served session's ask for the folder it opened in (GUI 7b): its
+        // buttons answer it; a sheet closed any other way is Not now.
+        .sheet(item: Binding(get: { model.grantRequest }, set: { if $0 == nil, let ask = model.grantRequest { Task { await model.decideGrant(ask, allow: false) } } })) { ask in
+            GrantSheet(model: model, ask: ask)
+        }
         .fileImporter(
             isPresented: Binding(get: { model.presenting == .files }, set: { if !$0 { model.presenting = nil } }),
             allowedContentTypes: [.item, .folder], allowsMultipleSelection: true

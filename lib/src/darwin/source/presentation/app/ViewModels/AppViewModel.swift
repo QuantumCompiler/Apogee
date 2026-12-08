@@ -1,4 +1,5 @@
 import BusinessConnections
+import BusinessDevice
 import BusinessJobs
 import BusinessReads
 import BusinessSession
@@ -61,6 +62,9 @@ final class AppViewModel {
     /// Where every session is opened: the client on the build's channel,
     /// unless a test hands in its own.
     let starter: any ChatStarting
+    /// The folders this Mac offers its paired servers (GUI 7b): one book for
+    /// every window, so a Revoke reaches every session holding the grant.
+    let grants: DeviceGrantBook
     let shell: ShellViewModel
     let sessions: SessionLibraryViewModel
     let models: ModelsViewModel
@@ -100,7 +104,7 @@ final class AppViewModel {
         info: [String: Any]?, preferences: Preferences, starter: (any ChatStarting)? = nil,
         runner: (any CommandRunning)? = nil, jobs: (any JobStarting)? = nil, children: ChildRegistry = .app,
         home: URL = FileManager.default.homeDirectoryForCurrentUser, connections: Connections? = nil,
-        fixed: ActiveConnection? = nil
+        fixed: ActiveConnection? = nil, grants: DeviceGrantBook? = nil
     ) {
         let version = (info?["CFBundleShortVersionString"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         // Only scripts/build.sh stamps the version; a build from Xcode leaves
@@ -125,12 +129,31 @@ final class AppViewModel {
         // this Mac's process, a server's handle over its connection.
         let router = connections.router(local: ProcessSpawner())
         let connection: @Sendable () -> ActiveConnection = { fixed ?? connections.active }
-        let starter =
+        let base =
             starter
             ?? ApogeeClient(
                 identity: ClientIdentity(version: version ?? "development"), spawner: router, preferences: preferences,
                 home: home, children: children, channel: channel,
                 locate: { local in await connections.locate(connection(), local: local) })
+        // A session on a paired server offers this Mac's files once the
+        // person grants its folder (GUI 7b), through this Mac's own apogee on
+        // the build's channel -- never the server's; a local session is
+        // handed on as it opened.
+        let grants = grants ?? DeviceGrantBook(preferences: preferences)
+        self.grants = grants
+        let starter = DeviceToolHost(
+            base: base, book: grants, spawner: ProcessSpawner(),
+            server: { binary in
+                ConnectionHandle.serverID(of: binary).flatMap { connections.server($0) }.map {
+                    DeviceServer(id: $0.id, name: $0.name, device: $0.device)
+                }
+            },
+            locateLocal: { [preferences, home, channel] in
+                await BinaryDiscovery(spawner: ProcessSpawner(), home: home).locate(
+                    override: preferences.binaryOverride, channel: channel)
+            },
+            home: home, apogeeHomes: [home.appending(path: ".apogee"), home.appending(path: ".apogee-dev")],
+            registry: children)
         self.starter = starter
         let reads: any CommandRunning = runner ?? ReadRunner(spawner: router)
         let runner: (any CommandRunning)? = reads
@@ -242,6 +265,10 @@ final class AppViewModel {
         settings.say = { [weak shell] text in shell?.say(text) }
         let connectionsSettings = ConnectionsSettings(connections: connections)
         settings.attach(connectionsSettings)
+        settings.attach(
+            ThisMacSettings(
+                grants: { grants.grants }, revoke: { grants.revoke($0) },
+                serverName: { connections.server($0)?.name }, paired: { !connections.servers.isEmpty }))
         settings.installElsewhere = installElsewhere
         settings.hasTrack52 = { [weak sessions] in sessions?.hasTrack52 ?? false }
         // Whether what recall holds is asked as its listing (the CLI's M31):
@@ -457,7 +484,7 @@ final class AppViewModel {
     convenience init(server: String, beside main: AppViewModel, bundle: Bundle) {
         self.init(
             info: bundle.infoDictionary, preferences: Preferences(store: MemoryStore()), children: main.children,
-            connections: main.connections, fixed: .server(id: server))
+            connections: main.connections, fixed: .server(id: server), grants: main.grants)
     }
 
     /// The app started: the library finds the binary and asks what it can do

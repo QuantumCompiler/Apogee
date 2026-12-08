@@ -82,7 +82,7 @@ public enum EventDecoder {
                 Question(
                     kind: string("kind"), tool: string("tool"), target: string("target"),
                     outbound: fields["outbound"]?.boolValue ?? false, detail: string("detail"),
-                    items: questions.map(questionItem)))
+                    items: questions.map(questionItem), callID: string("tool_call_id")))
         case "error":
             return string("message").map { .error(message: $0) }
         default:
@@ -95,7 +95,8 @@ public enum EventDecoder {
         func strings(_ key: String) -> [String] { value[key]?.arrayValue?.compactMap(\.stringValue) ?? [] }
         return Capabilities(
             events: strings("events"), accepts: strings("accepts"), tools: value["tools"]?.boolValue ?? false,
-            ask: value["ask"]?.boolValue ?? false, schema: value["schema"]?.stringValue ?? "")
+            ask: value["ask"]?.boolValue ?? false, schema: value["schema"]?.stringValue ?? "",
+            deviceTools: value["device_tools"]?.boolValue ?? false)
     }
 
     private static func questionItem(_ value: JSONValue) -> QuestionItem {

@@ -106,6 +106,45 @@ struct RemoteSessionTests {
         #expect(lines.map { object($0)["seq"] as? Int } == [1, 2, 3, 4])
     }
 
+    @Test("GUI 7b: a device's offer is declared again after a reattach -- the server withdrew it at the drop -- and a withdrawal is not")
+    func declaresAgainAfterReattach() async throws {
+        let first = ScriptedChannel { line, channel in
+            if type(line) == "net_connect" {
+                channel.say(#"{"type":"session","seq":1}"#, #"{"type":"net_connected","session":"s1","last_seq":1}"#)
+            }
+        }
+        let second = ScriptedChannel { line, channel in
+            if type(line) == "net_connect" {
+                channel.say(#"{"type":"net_connected","session":"s1","last_seq":2}"#)
+            }
+            if type(line) == "net_end" { channel.finish(.closed(reason: "the session ended")) }
+        }
+        let transport = ScriptedTransport(channels: [.success(first), .success(second)])
+        let child = try RemoteSpawner(endpoint: server, transport: transport, policy: quick).spawn(chat())
+        let reading = Task { await collect(child) }
+        #expect(await until { first.sent.count == 1 })
+        try await Task.sleep(for: .milliseconds(50))
+        try child.write(Data(#"{"type":"tools","grant":"project","tools":[{"name":"read_file"}]}"#.utf8 + [10]))
+        #expect(await until { first.sent.count == 2 })
+        let declaredID = object(first.sent[1])["line_id"] as? String
+        // An event read: the declaration is no longer unsure, so only the
+        // device's own memory of it brings it back.
+        first.say(#"{"type":"notice","text":"laptop offers 1 tool","seq":2}"#)
+        try await Task.sleep(for: .milliseconds(50))
+        first.finish(.dropped("the network went away"))
+        try #require(await until { second.sent.count >= 2 })
+        let again = object(second.sent[1])
+        #expect(again["type"] as? String == "tools")
+        #expect((again["tools"] as? [Any])?.count == 1)
+        #expect(again["line_id"] as? String != declaredID, "a new line, never taken for the one the server already read")
+        // A withdrawal is what the server holds already after a drop.
+        try child.write(Data(#"{"type":"tools","grant":"project","tools":[]}"#.utf8 + [10]))
+        #expect(await until { second.sent.count >= 3 })
+        child.closeInput()
+        #expect(await child.waitForExit() == ChildExit(reason: .exited, status: 0))
+        _ = await reading.value
+    }
+
     @Test("a connection that cannot be had back ends the run disconnected -- never a crash, never a success")
     func disconnected() async throws {
         let channel = ScriptedChannel { line, channel in

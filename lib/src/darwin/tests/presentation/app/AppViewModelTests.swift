@@ -1,6 +1,8 @@
+import BusinessDevice
 import BusinessSession
 import DataDiscovery
 import DataPreferences
+import PresentationSettings
 import PresentationShell
 import Testing
 
@@ -23,7 +25,7 @@ struct AppViewModelTests {
             preferences: Preferences(store: MemoryStore()))
         #expect(model.channel == .dev)
         #expect(model.title == "Apogee Dev")
-        let client = try #require(model.starter as? ApogeeClient)
+        let client = try #require((model.starter as? DeviceToolHost)?.base as? ApogeeClient)
         #expect(client.channel == .dev)
     }
 
@@ -33,9 +35,18 @@ struct AppViewModelTests {
             let model = AppViewModel(info: info, preferences: Preferences(store: MemoryStore()))
             #expect(model.channel == .release)
             #expect(model.title == "Apogee")
-            let client = try #require(model.starter as? ApogeeClient)
+            let client = try #require((model.starter as? DeviceToolHost)?.base as? ApogeeClient)
             #expect(client.channel == .release)
         }
+    }
+
+    @Test("with no server configured the app is as it was: no This Mac pane, and every session the library opens is handed on as its client opened it (GUI 7b)")
+    func noServerNoDeviceTools() throws {
+        let model = AppViewModel(info: nil, preferences: Preferences(store: MemoryStore()))
+        #expect(!model.settings.panes.contains(.thisMac))
+        #expect(model.grants.grants.isEmpty)
+        let host = try #require(model.starter as? DeviceToolHost, "sessions open through the device host")
+        #expect(host.base is ApogeeClient)
     }
 
     @Test("a build with no version stamped says it is a development build")

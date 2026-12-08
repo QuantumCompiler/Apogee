@@ -192,13 +192,18 @@ public struct Capabilities: Sendable, Equatable {
     public let ask: Bool
     /// The vocabulary's version, a date.
     public let schema: String
+    /// Whether a connected device may offer the session its own files and
+    /// shell (`device_tools`, the CLI's 60b): a served session's, never a
+    /// stdio one's, and `false` from a binary that never says.
+    public let deviceTools: Bool
 
-    public init(events: [String], accepts: [String], tools: Bool, ask: Bool, schema: String) {
+    public init(events: [String], accepts: [String], tools: Bool, ask: Bool, schema: String, deviceTools: Bool = false) {
         self.events = events
         self.accepts = accepts
         self.tools = tools
         self.ask = ask
         self.schema = schema
+        self.deviceTools = deviceTools
     }
 }
 
@@ -279,9 +284,13 @@ public struct Question: Sendable, Equatable {
     /// The whole of what would leave, for an outbound tool: show it.
     public let detail: String?
     public let items: [QuestionItem]
+    /// The call the gate asks about (`tool_call_id`): on a device child's
+    /// question (the CLI's 60b), the `call_id` of the request it answers.
+    public let callID: String?
 
     public init(
-        kind: String?, tool: String?, target: String?, outbound: Bool, detail: String?, items: [QuestionItem]
+        kind: String?, tool: String?, target: String?, outbound: Bool, detail: String?, items: [QuestionItem],
+        callID: String? = nil
     ) {
         self.kind = kind
         self.tool = tool
@@ -289,6 +298,7 @@ public struct Question: Sendable, Equatable {
         self.outbound = outbound
         self.detail = detail
         self.items = items
+        self.callID = callID
     }
 
     public var isPermission: Bool { kind == "permission" }

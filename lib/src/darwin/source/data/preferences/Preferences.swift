@@ -27,6 +27,7 @@ public final class Preferences: Sendable {
         static let textSize = "textSize"
         static let pairedServers = "pairedServers"
         static let activeConnection = "activeConnection"
+        static let deviceGrants = "deviceGrants"
     }
 
     public init(store: any KeyValueStore) {
@@ -131,6 +132,15 @@ public final class Preferences: Sendable {
         set { store.set(newValue, forKey: Key.activeConnection) }
     }
 
+    /// The folders this Mac lets a paired server's sessions work in (GUI
+    /// 7b), one a line -- the server's id, the date it was granted and the
+    /// folder's path, split by tabs -- in the order granted. A line it cannot
+    /// read is left out.
+    public var deviceGrants: [DeviceGrant] {
+        get { list(Key.deviceGrants).compactMap(DeviceGrant.init(line:)) }
+        set { setList(newValue.map(\.line), Key.deviceGrants) }
+    }
+
     /// Paths, kept one a line.
     func list(_ key: String) -> [String] {
         (store.string(forKey: key) ?? "").split(separator: "\n").map(String.init).filter { !$0.isEmpty }
@@ -176,4 +186,40 @@ public final class MemoryStore: KeyValueStore {
     public func string(forKey key: String) -> String? { values.withLock { $0[key] } }
 
     public func set(_ value: String?, forKey key: String) { values.withLock { $0[key] = value } }
+}
+
+/// One folder this Mac offers one paired server's sessions (GUI 7b): its
+/// files, and the shell and git run in it, through this Mac's own `apogee`.
+/// Kept as the folder's path: the app is not sandboxed, so no bookmark is
+/// needed to reach it again.
+public struct DeviceGrant: Sendable, Equatable, Identifiable {
+    /// The paired server's id (`PairedServer.id`).
+    public let server: String
+    /// The folder's path.
+    public let folder: String
+    public let granted: Date
+
+    public init(server: String, folder: String, granted: Date) {
+        self.server = server
+        self.folder = folder
+        self.granted = granted
+    }
+
+    /// A grant is one per server and folder.
+    public var id: String { Self.key(server: server, folder: folder) }
+
+    public static func key(server: String, folder: String) -> String { server + "\t" + folder }
+
+    /// As `Preferences` keeps it: server, date, folder, split by tabs.
+    var line: String { [server, Self.dates.string(from: granted), folder].joined(separator: "\t") }
+
+    init?(line: String) {
+        let parts = line.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 3, !parts[0].isEmpty, !parts[2].isEmpty, let date = Self.dates.date(from: parts[1]) else {
+            return nil
+        }
+        self.init(server: parts[0], folder: parts[2], granted: date)
+    }
+
+    nonisolated(unsafe) private static let dates = ISO8601DateFormatter()
 }
