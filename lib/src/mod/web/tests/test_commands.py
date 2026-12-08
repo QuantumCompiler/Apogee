@@ -31,6 +31,14 @@ class TheTable(unittest.TestCase):
     def test_the_table_is_the_tickets_rows_and_no_more(self):
         self.assertEqual(sorted(commands.READS), sorted(name for name, _, _ in READS))
         self.assertEqual(sorted(commands.ACTIONS), ['promote', 'rollback'])
+        self.assertEqual(sorted(commands.WATCHES), ['attach'])
+
+    def test_the_watch_row_follows_one_pipeline_by_its_id(self):
+        attach = commands.WATCHES['attach']
+        self.assertEqual(attach.argv({'id': 'pipe-20261208-123058'}),
+                         (['train', 'pipeline', 'attach', 'pipe-20261208-123058', '--output-format', 'stream-json'], None))
+        for bad in ['-x', '', 'a b', 'x' * 129]:
+            self.assertIsNone(attach.argv({'id': bad})[0], bad)
 
     def test_a_name_never_starts_with_a_dash_and_is_at_most_128_characters(self):
         for good in ['a', 'llamacpp', 'run_1.2:x@y/z-w', 'A' * 128, '0']:

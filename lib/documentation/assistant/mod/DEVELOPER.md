@@ -73,11 +73,15 @@ lib/src/mod/
                                       security headers, the API and the static page
     server/gate.py                    the CLI's request_refusal (mux.cpp), rule for rule
     server/commands.py                the command table, its patterns, the reads (run_read) and the jobs
-    server/events.py                  /events: the tabs, the keep-alive, publish
+    server/events.py                  /events: the tabs, the keep-alive, publish, the replay a late tab gets (3c)
+    server/stream.py                  the stream-json decoder and line splitter (3c)
+    server/training.py                Watch: the active run followed through train pipeline attach, or polled,
+                                      while a tab is connected; Kept, what a late tab is replayed (3c)
     static/                           the page (3b), plain ES modules, no build step (below): index.html,
                                       styles.css, icon.svg, app.js (the wiring), api.js (the one door),
                                       page.js (the loop), documents/ (the decoders), words/ (the words, pure),
-                                      draw/ (the DOM)
+                                      draw/ (the DOM); since 3c actions.js (Promote and Roll back), live.js
+                                      (the live view's state) and draw/dialog.js (the confirm dialog, the toast)
     tests/                            the unittest suite (npm run test:python) and fake_apogee.py; static/ (the
                                       page's modules under node) and fixtures/ (answers, each with its source);
                                       never zipped
@@ -255,7 +259,7 @@ Exit statuses: 0 done, 1 failed (its words on stderr), 2 usage, 3 Python older t
 
 **The lifetime.** One server per data folder (the mod's data folder is per plugin id, so a `--plugin-dir` load and an installed mod keep their own), reused by every session, outliving Claude Code. It stops itself when no `/events` stream has been open for `--idle-seconds`, counted from its start and again from a tab's close or a job's end, never while a job runs; on SIGTERM or SIGINT it ends, and either way removes its state file. The environment it was started with is passed to `apogee` unchanged.
 
-**The tests** (`web/tests/`, `npm run test:python`, about 20 s): `test_gate.py` (the Host and Origin matrices, the echo), `test_session.py` (the token, the cookie, the header, 405, the security headers, the static root), `test_commands.py` (each row's argv from the fake's log, the patterns, the bound), `test_actions.py` (plans, jobs, `/events`), `test_daemon.py` (`main.py` run as the mod runs it: the state file, the detach, reuse, the heartbeat, the idle stop, `stop`, `status`, exits 2 to 5, the log, the version gate), and since 3b `test_static.py` (the page as served: types, CSP, every imported module, nothing inline or from outside, each page read's argv). `fake_apogee.py` is copied into each test's temp folder as `apogee` and logs every argv; every socket is loopback and every wait has a deadline. Run the floor too where it is at hand: `/usr/bin/python3 -m unittest discover -s web/tests`.
+**The tests** (`web/tests/`, `npm run test:python`, about 20 s): `test_gate.py` (the Host and Origin matrices, the echo), `test_session.py` (the token, the cookie, the header, 405, the security headers, the static root), `test_commands.py` (each row's argv from the fake's log, the patterns, the bound), `test_actions.py` (plans, jobs, `/events`), `test_daemon.py` (`main.py` run as the mod runs it: the state file, the detach, reuse, the heartbeat, the idle stop, `stop`, `status`, exits 2 to 5, the log, the version gate), since 3b `test_static.py` (the page as served: types, CSP, every imported module, nothing inline or from outside, each page read's argv), and since 3c `test_stream.py` (the decoder, torn lines) and `test_training.py` (a run followed and polled, the replay to a late tab, the re-attach after a reload, a tab far behind). The fake answers a list of answers in turn and tails a file into an attach (`tail`, `tail_seconds`). `fake_apogee.py` is copied into each test's temp folder as `apogee` and logs every argv; every socket is loopback and every wait has a deadline. Run the floor too where it is at hand: `/usr/bin/python3 -m unittest discover -s web/tests`.
 
 ## The browser page (3b)
 
@@ -268,6 +272,14 @@ Exit statuses: 0 done, 1 failed (its words on stderr), 2 usage, 3 Python older t
 - **The words are design 2a's** (`lib/design/prototype/source/presentation/mod/Models/WebWords.ts`), the pane's where the design is silent; a word the design has that 3b does not show yet is in 3b's MILESTONES entry. **The look** is `styles.css`: the design's tokens (Graphite Light and Dark by `prefers-color-scheme`, High Contrast by `prefers-contrast: more`) and the system's fonts.
 - **The fixtures** are answers in `/api/read/<name>`'s shape, each with its `source`: recorded from the branch build in a throwaway home (`apogee config init`, `config add-backend clerk --type mock`, `config set-default clerk`; never `~/.apogee`), design 2a's populated ones named as theirs, and hand-made failures in the CLI's exact shape. Record again when the CLI changes a document the page reads.
 - **A look by hand**: start a server over the build-tree binary in a scratch home (`env -i HOME=<scratch> APOGEE_HOME=<scratch>/ah PATH=/usr/bin:/bin python3 -E -s web/server/main.py start --binary <build tree>/apogee --channel release --data <scratch>/data`), open `http://127.0.0.1:<port>/open?token=<token>` from `<data>/web.json`, and `main.py stop` it after.
+
+## Actions and live training (3c)
+
+[MILESTONES](MILESTONES.md#2026-12-08--web-actions-and-live-training-backlog-item-3c-promote-roll-back-and-live-training-in-the-browser). **Promote and Roll back**: the page plans (`POST /api/plan`, which runs nothing), shows design 2a's dialog with the exact command (`draw/dialog.js`; Cancel focused, Escape cancels, Tab held in it), runs the plan once on Run it (`POST /api/run/<id>`), polls `/api/jobs` each second until the job ends, then re-reads jobs, the ledger, models and training and says the outcome. For binaries at or above `commands.JSON_ACTIONS_SINCE` the rows add `--output-format json` and the outcome summarises the answer; an older one is said by its exit and words. One action runs at a time; `actions.js` holds the targets (Promote for a complete run whose gate did not fail, Roll back to the newest unpruned version below active) and the words.
+
+**Live training**: while a tab holds `/events`, `training.Watch` reads `train status` every 5 s; when `active_pipeline` names a run it runs `train pipeline attach <id> [--after N] --output-format stream-json` and publishes each decoded event as a `training` frame (`following`, `event`, `polled`, `ended`). A binary that refuses the words (106/109) or a run with no log is polled with `train pipeline status <id>`. With no tab, attach ends and the run and its last seq are kept, so a reload resumes after it; a late tab is replayed `Kept`'s frames before its hello. `live.js` folds the frames; `words/live.js` says them.
+
+**A look by hand** with a run: as 3b's, then `train pipeline run` a mock pipeline in the same scratch home (a second `env -i` shell) and watch the Training card; Promote and Roll back act on that scratch home's ledger only.
 
 ## The launcher and the glance (3d)
 

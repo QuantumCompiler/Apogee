@@ -93,10 +93,11 @@ class FakeBinary(object):
             return []
 
     def forget(self):
-        try:
-            os.remove(self.path + '.log')
-        except OSError:
-            pass
+        for suffix in ('.log', '.counts'):
+            try:
+                os.remove(self.path + suffix)
+            except OSError:
+                pass
 
 
 class Answer(object):
@@ -212,14 +213,14 @@ class InProcess(object):
     """The server run in this process, on a thread: `httpd.make_server` with a
     fake binary. `opened()` exchanges the token for the cookie."""
 
-    def __init__(self, test, config=None, **options):
+    def __init__(self, test, config=None, version_line='apogee 0.2.3 (fake, 2026-12-05)', **options):
         import httpd
         self.scratch = Scratch()
         test.addCleanup(self.scratch.remove)
         self.fake = FakeBinary(self.scratch.folder, config=config)
         os.makedirs(self.scratch.data)
         self.server = httpd.make_server(
-            binary=self.fake.path, channel='dev', version_line='apogee 0.2.3 (fake, 2026-12-05)',
+            binary=self.fake.path, channel='dev', version_line=version_line,
             data=self.scratch.data, static_root=STATIC, **options)
         self.port = self.server.server_address[1]
         self.app = self.server.app

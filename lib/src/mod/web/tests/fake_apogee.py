@@ -12,7 +12,13 @@ The configuration (`apogee.json`), every key optional:
 - `version`: the `version` report's lines (default: `apogee 0.2.3 (fake,
   2026-12-05)` and `channel: dev`).
 - `answers`: by the argv's words joined with spaces, or a prefix of them
-  (the longest wins), `{"stdout", "stderr", "exit", "sleep"}`.
+  (the longest wins), `{"stdout", "stderr", "exit", "sleep"}`. An answer
+  that is a list is a sequence: the key's first run answers its first item,
+  the next its second, and the last item answers every run after (3c).
+- An answer's `tail` (3c, a stand-in for `train pipeline attach`): the path
+  of a file the test appends lines to; each whole line is written to stdout
+  as it appears, until a `document` line was written or `tail_seconds` (10)
+  passed.
 """
 import json
 import os
@@ -64,6 +70,44 @@ def default_answer(words):
     return {'stdout': '', 'stderr': 'apogee: no such command (the fake)\n', 'exit': 2}
 
 
+def counted(key):
+    """How many runs of `key` came before this one (counted in `<binary>.counts`)."""
+    path = HERE + '.counts'
+    try:
+        with open(path) as file:
+            counts = json.load(file)
+    except (OSError, ValueError):
+        counts = {}
+    seen = counts.get(key, 0)
+    counts[key] = seen + 1
+    with open(path, 'w') as file:
+        json.dump(counts, file)
+    return seen
+
+
+def tail(path, seconds):
+    """`path`'s whole lines to stdout as they are written, until a document line."""
+    end = time.monotonic() + seconds
+    held = b''
+    offset = 0
+    while time.monotonic() < end:
+        try:
+            with open(path, 'rb') as file:
+                file.seek(offset)
+                data = file.read()
+        except OSError:
+            data = b''
+        offset += len(data)
+        held += data
+        *whole, held = held.split(b'\n')
+        for line in whole:
+            sys.stdout.buffer.write(line + b'\n')
+            sys.stdout.flush()
+            if b'"type":"document"' in line.replace(b' ', b''):
+                return
+        time.sleep(0.02)
+
+
 def main():
     words = sys.argv[1:]
     with open(LOG, 'a') as log:
@@ -79,9 +123,13 @@ def main():
         key = ' '.join(words[:size])
         if key in answers:
             answer = answers[key]
+            if isinstance(answer, list):
+                answer = answer[min(counted(key), len(answer) - 1)] if answer else {}
             break
     if answer is None:
         answer = default_answer(words)
+    if answer.get('tail'):
+        tail(answer['tail'], answer.get('tail_seconds', 10))
     if answer.get('sleep'):
         time.sleep(answer['sleep'])
     for line in answer.get('lines', []):

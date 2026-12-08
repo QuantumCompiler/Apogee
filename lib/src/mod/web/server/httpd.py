@@ -35,6 +35,7 @@ from urllib.parse import parse_qs
 import commands
 import gate
 import state as state_file
+import training
 from events import Broker
 from state import utc_now
 
@@ -69,7 +70,7 @@ class App(object):
     jobs and streams."""
 
     def __init__(self, binary, channel, version_line, data, static_root, idle_seconds, clock, read_timeout,
-                 keepalive_seconds, log):
+                 keepalive_seconds, log, watch_seconds=5.0):
         self.binary = binary
         self.channel = channel
         self.version_line = version_line
@@ -88,6 +89,8 @@ class App(object):
         self.heartbeat_at = self.started_at
         self.broker = Broker(keepalive_seconds)
         self.jobs = commands.Jobs(binary, self.broker.publish, log)
+        # The training watch (3c): runs only while a tab holds /events.
+        self.watch = training.Watch(binary, self.broker, log, interval=watch_seconds, read_timeout=read_timeout)
         self.plans = {}
         self.plans_lock = threading.Lock()
 
@@ -147,7 +150,8 @@ class Server(ThreadingHTTPServer):
         self.server_name, self.server_port = self.server_address[:2]
 
     def close(self):
-        """Every stream ended, the socket closed, the log let go."""
+        """The watch stopped, every stream ended, the socket closed, the log let go."""
+        self.app.watch.stop()
         self.app.broker.close()
         self.server_close()
         for handler in list(self.logger.handlers):
@@ -328,7 +332,7 @@ class Handler(BaseHTTPRequestHandler):
             given = None
         if not isinstance(given, dict):
             return self._json(400, {'error': '%s takes a JSON object of its parameters' % name})
-        argv, refusal = row.argv(given)
+        argv, refusal = commands.action_argv(row, given, self.app.version_line)
         if refusal is not None:
             return self._json(400, {'error': refusal})
         plan_id = self.app.plan(row, argv)
@@ -351,13 +355,15 @@ def _logger(data):
 
 
 def make_server(binary, channel, version_line, data, static_root, idle_seconds=1800, clock=time.monotonic,
-                read_timeout=commands.READ_SECONDS, keepalive_seconds=15.0):
-    """The server, bound to 127.0.0.1 on a port the OS picks, not yet serving."""
+                read_timeout=commands.READ_SECONDS, keepalive_seconds=15.0, watch_seconds=5.0):
+    """The server, bound to 127.0.0.1 on a port the OS picks, not yet serving
+    (its training watch started, idle until a tab connects)."""
     logger = _logger(data)
     app = App(binary, channel, version_line, data, static_root, idle_seconds, clock, read_timeout, keepalive_seconds,
-              logger.info)
+              logger.info, watch_seconds)
     server = Server(('127.0.0.1', 0), Handler)
     server.app = app
     server.logger = logger
     app.port = server.server_address[1]
+    app.watch.start()
     return server

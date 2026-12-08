@@ -88,6 +88,57 @@ class Plans(unittest.TestCase):
         self.assertEqual(self.running.fake.runs(), [['train', 'promote', 'r1', '--as', 'llamacpp']])
 
 
+class TheJsonFace(unittest.TestCase):
+    """CLI 65d: promote and rollback answer in JSON from apogee 0.2.4; the rows
+    take `--output-format json` for such a binary and the text form for an older one."""
+
+    def test_the_release_is_read_from_the_version_line(self):
+        self.assertEqual(commands.version_of('apogee 0.2.4 (303214fd, 2026-12-08, macos-arm64)'), (0, 2, 4))
+        self.assertEqual(commands.version_of('apogee 0.10.0'), (0, 10, 0))
+        for line in ['', 'apogee', 'apogee dev', 'something 0.2.4', None]:
+            self.assertIsNone(commands.version_of(line), line)
+
+    def test_a_binary_at_or_past_the_release_gets_the_flag_and_an_older_or_unknown_one_does_not(self):
+        promote = commands.ACTIONS['promote']
+        given = {'run': 'r1', 'backend': 'spikemodel'}
+        bare = ['train', 'promote', 'r1', '--as', 'spikemodel']
+        self.assertEqual(commands.JSON_ACTIONS_SINCE, (0, 2, 4))
+        self.assertEqual(commands.action_argv(promote, given, 'apogee 0.2.4 (x)'), (bare + ['--output-format', 'json'], None))
+        self.assertEqual(commands.action_argv(promote, given, 'apogee 0.3.0 (x)'), (bare + ['--output-format', 'json'], None))
+        self.assertEqual(commands.action_argv(promote, given, 'apogee 0.2.3 (x)'), (bare, None))
+        self.assertEqual(commands.action_argv(promote, given, 'apogee (x)'), (bare, None))
+        self.assertEqual(commands.action_argv(commands.ACTIONS['rollback'], {'backend': 'b'}, 'apogee 0.2.4'),
+                         (['train', 'rollback', 'b', '--output-format', 'json'], None))
+        argv, refusal = commands.action_argv(promote, {'run': '-x', 'backend': 'b'}, 'apogee 0.2.4')
+        self.assertIsNone(argv)
+        self.assertIn('run', refusal)
+
+    def test_the_dialogs_command_is_what_runs_exactly_once(self):
+        running = InProcess(self, version_line='apogee 0.2.4 (fake, 2026-12-08)')
+        cookie = running.opened()
+        planned = running.api('POST', '/api/plan/promote', body={'run': 'pipe-1-s1', 'backend': 'spikemodel'},
+                              cookie=cookie).json()
+        self.assertEqual(planned['command'],
+                         running.fake.path + ' train promote pipe-1-s1 --as spikemodel --output-format json')
+        self.assertEqual(running.fake.runs(), [])
+        job = running.api('POST', '/api/run/' + planned['plan'], cookie=cookie).json()['job']
+        eventually(lambda: [j for j in running.api('GET', '/api/jobs', cookie=cookie).json()['jobs']
+                            if j['id'] == job and j['state'] == 'ended'], what='the promote ending')
+        self.assertEqual(running.fake.runs(),
+                         [['train', 'promote', 'pipe-1-s1', '--as', 'spikemodel', '--output-format', 'json']])
+
+    def test_a_refusal_is_kept_as_written_with_its_exit(self):
+        said = "apogee train: v1 is the oldest version of 'spikemodel' -- nothing below it to roll back to\n"
+        running = InProcess(self, version_line='apogee 0.2.4 (fake, 2026-12-08)',
+                            config={'answers': {'train rollback': {'stderr': said, 'exit': 1}}})
+        cookie = running.opened()
+        planned = running.api('POST', '/api/plan/rollback', body={'backend': 'spikemodel'}, cookie=cookie).json()
+        job = running.api('POST', '/api/run/' + planned['plan'], cookie=cookie).json()['job']
+        ended = eventually(lambda: [j for j in running.api('GET', '/api/jobs', cookie=cookie).json()['jobs']
+                                    if j['id'] == job and j['state'] == 'ended'], what='the rollback ending')[0]
+        self.assertEqual((ended['exit_code'], ended['stdout'], ended['stderr']), (1, '', said.rstrip('\n')))
+
+
 class JobEvents(unittest.TestCase):
 
     def test_the_jobs_lines_and_end_are_published_on_events(self):

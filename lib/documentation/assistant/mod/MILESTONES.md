@@ -733,3 +733,44 @@ The recorded defaults, taken as stated (2026-11-28; the ticket's Decision log he
 **Not done.**
 - **Your live look** (the ticket's): `/apogee web` from the desktop app and from Claude Code on the dev channel, a second session reusing the server, the server outliving Claude, the glance on both surfaces, and the Markdown link's click.
 - **Removing the detailed pane and the `pane` option** is a later release's (the user's call 3).
+
+### 2026-12-08 — `web-actions-and-live-training` (backlog item 3c): Promote, Roll back and live training in the browser
+
+**Why.** After [3b](#2026-12-08--web-ui-at-parity-backlog-item-3b-the-browser-page-at-parity-with-the-pane) and [3d](#2026-12-08--web-launched-from-the-mod-backlog-item-3d-the-mod-launches-its-browser-ui) the page read everything the pane reads but changed nothing, and a run started elsewhere showed only as a row in `train status`. [3a](#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone)'s server already held the promote and rollback rows, the one-use plans and `/events`; [design 2a](../design/MILESTONES.md#2026-12-07--browser-ui-screens-backlog-item-2a-the-browser-uis-screens-drawn-before-the-mod-builds-them) drew the dialog (the exact command, Cancel focused) and the live view over CLI 65c's attach stream with a 5 s poll behind it. CLI [65c](../cli/MILESTONES.md#2026-12-05--pipeline-events-file-backlog-item-65c-a-pipeline-writes-its-events-beside-its-manifest) and [65d](../cli/MILESTONES.md#2026-12-05--promote-and-rollback-answer-in-json-backlog-item-65d-promote-and-rollback-answer-in-json) had both shipped, so this item builds on them.
+
+- [x] **The shared decoder** (`web/server/stream.py`): `decode(line)` keeps the known fields of `job`, `notice`, `stage`, `iteration`, `document`, `error` and `pipeline_attached` (and `seq`), and answers None for anything else; `Lines` splits a byte stream into whole lines and holds a torn last one.
+- [x] **Following a run** (`web/server/training.py`): `Watch` reads `train status` every 5 s while a tab is connected and nothing is followed. When `active_pipeline` names a run it starts `Attach`, `train pipeline attach <id> [--after N] --output-format stream-json`, and publishes each event on `/events` as `training` frames (`following`, `event`, `polled`, `ended`). A binary that refuses the words (exit 106/109, no lines) or a run with no log is polled with `train pipeline status <id>` instead, the `following` frame saying why. With no tab, attach is ended and the run and its last seq are kept; a tab back resumes with `--after`. `Kept` holds what a late tab is replayed.
+- [x] **The broker** (`web/server/events.py`): `publish(…, keep=)`, a `replay` a new tab is filled from before its hello, listeners told when tabs come and go, and a queue limit (10000) past which a tab is ended to reconnect.
+- [x] **The JSON face** (`web/server/commands.py`): `JSON_ACTIONS_SINCE = (0, 2, 4)`; `action_argv` adds `--output-format json` to promote and rollback for such binaries; the `attach` watch row.
+- [x] **The page** (`web/static/`): `actions.js` (the targets, Promote only for a complete run whose gate did not fail, Roll back to the newest unpruned version below active, the confirm and outcome words, one action at a time), `live.js` (the live state folded from frames), `words/live.js` (its words), `draw/dialog.js` (the modal: Cancel focused, Escape cancels, Tab trapped, Run it enabled once planned; the outcome toast), `api.js`'s `plan`, `run` and `events`, Promote… on Training's recent runs and Roll back… on each ledger row, the Jobs section's "Following <id>" row and design 2a's `noJobs` words restored. Sections redraw only when their face changes, so a click survives a live run.
+- [x] **The tests**: Python 100 (75 before): `test_stream.py` (9), `test_training.py` (following, polling, the kept events, a tab far behind), `test_actions.py`'s JSON face (4), the watch row in `test_commands.py`, and `test_static.py` (the new modules, `/events` only in `api.js`, the page's actions equal `commands.ACTIONS`, a plan runs nothing). Node 161 (135 before): `actions.test.mjs` (11), `live.test.mjs` (7), and new cases in `sections.test.mjs` and `page.test.mjs`. `fake_apogee.py` steps through list answers and tails a file into an attach. The fixtures `pipeline-attach.jsonl` (65 lines) and `actions-recorded.json` were recorded from the build-tree binary (`apogee 0.2.4 (303214fd, 2026-12-08, macos-arm64)`) over the mock trainer in a scratch home, paths rewritten to `/Users/you`.
+- [x] **Docs:** this entry; `CLAUDE.md`'s What this is and codebase map; `DEVELOPER.md`'s layout, web server and page sections; the mod SPEC's surface 6; `ROADMAP.md`; the queue (the ticket and its row deleted, the track preamble, 3e's links); the overview.
+
+**Decisions.** The ticket's three `[default]` open questions, taken as their answers (2026-12-08):
+- **The action rows take `--output-format json`** for binaries at or above `JSON_ACTIONS_SINCE`; an older one runs the text form and the outcome is its exit and words, the ledger re-read. The web server's rows only: the pane's `plan.ts` is unchanged.
+- **Only the shared decoder** for runs the server itself starts; starting runs stays a later item.
+- **No cancel from the page** for promote or rollback, as in the pane.
+
+**Build-time rulings** (2026-12-08, for your veto):
+- **The server follows through `train pipeline attach`, never by reading `events.jsonl` itself**, so the client reads no CLI file, as design 2a draws.
+- **What a late tab is replayed**: each stage's latest, the latest poll, the end, and the last 5000 other frames. A tab more than 10000 frames behind is ended and reconnects to them.
+- **The followed run survives a gap with no tab**, so a reload resumes with `--after` instead of the whole log.
+- **The dialog is a draw module** (`draw/dialog.js`), not the ticket's `static/dialog.js`; its logic is `actions.js`.
+- **Promote is not offered when the run's gate failed, and Roll back skips pruned versions** (design 2a's rules).
+- **One action at a time**: the button reads "Promoting is running…" or "Rolling back is running…", and a second ask says "One action at a time: X is running."
+- **The outcome summarises the JSON answer** (`spikemodel: v3, was v1`; a rollback adds "nothing was deleted") and adds "The ledger now says X's active version is vN." from the re-read ledger. A failure is said with the CLI's stderr as written.
+- **The page polls `/api/jobs` each second** while its own action runs, and re-reads jobs, ledger, models and training after it.
+- **The page opens `/events`**, which also counts as a tab for the idle stop. **The live view shows numbers** (stage states and the latest iteration line); the chart is [3e](../../backlog/mod/v0.2.4/web-richer-views.md)'s.
+
+**Trade-offs.**
+- **A first follow replays the run's whole log** (attach writes the logged lines first); a mock run floods the page with thousands of iterations a second, which the per-section redraw keeps clickable.
+- **The 5 s `train status` poll runs while any tab is connected** and nothing is followed: one read-only run each time.
+
+**Verified.** macOS 27, node 26, Python 3.14.5 and `/usr/bin/python3` 3.9.6; `claude` the desktop app's bundled 2.1.335 for `plugin validate` and `plugin test` alone.
+- **Test first.** The new and changed tests laid over HEAD's `web/` (`git archive` into the scratchpad): Python 3 failures and 7 errors of 83, node 11 of 61 failed.
+- **The gate:** `CLAUDE=<2.1.335> npm run check`, exit 0: `layering: 48 files and 268 imports`; node 161 of 161; Python 100 OK (also under `/usr/bin/python3`); `plugin validate --strict` and `validate:claude-code` passed; `plugin test` 294 pass, 0 fail. `npm run package`: 83 files (77 before); `validate:package` passed.
+- **The real binary:** the build-tree binary under `env -i` with a scratch HOME and APOGEE_HOME, the mock trainer, the server on loopback. A 2 × 40000-iteration pipeline read over `/events` gave `following` (stream), 80000 iterations, 9 stages, the document and `ended` complete; a tab joining a 400k run mid-way got its hello, the `following` frame, then events. In the built-in browser: the live card updated; the Promote dialog matched the design with Cancel focused; Escape ran nothing (`/api/jobs` empty); Run it promoted `spikemodel` to v3 in the scratch home, the toast saying "spikemodel: v3, was v1" and the ledger line; Roll back asked "Roll back spikemodel to v2?" and said "spikemodel: v2, was v3; nothing was deleted". No console errors. `pgrep` found no server or attach left.
+- **Not run:** a live Claude session, any GitHub workflow, Safari or Firefox, and a real trainer.
+
+**Not done.**
+- **Your live look** (the ticket's gate): the page from `/apogee web` against `apogee-dev` with a mock pipeline run, Promote and Roll back from it.

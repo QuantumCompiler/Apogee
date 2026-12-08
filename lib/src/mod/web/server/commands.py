@@ -84,6 +84,40 @@ ACTIONS = {row.name: row for row in [
     Row('rollback', 'action', lambda p: ['train', 'rollback', p['backend']], {'backend': is_name}),
 ]}
 
+#: The release whose promote and rollback answer in JSON (the CLI's 65d): a binary
+#: at it or past it runs the action rows with `--output-format json`; an older one
+#: (or one whose release its version line does not say) runs the text form, and
+#: the page reads the ledger again either way (3c). The 2b precedent:
+#: plan.ts's GRAPH_AND_KNOWLEDGE_READS_SINCE.
+JSON_ACTIONS_SINCE = (0, 2, 4)
+
+#: What the training watch runs (3c): the active pipeline's stream, replayed from
+#: its log and followed while it runs (the CLI's 65c). Read-only; never a job.
+WATCHES = {row.name: row for row in [
+    Row('attach', 'stream', lambda p: ['train', 'pipeline', 'attach', p['id'], '--output-format', 'stream-json'],
+        {'id': is_name}),
+]}
+
+_RELEASE = re.compile(r'apogee (\d+)\.(\d+)\.(\d+)(?:\s|$)')
+
+
+def version_of(line):
+    """The release `(major, minor, patch)` a `version` report's first line names, or None."""
+    found = _RELEASE.match(line) if isinstance(line, str) else None
+    return None if found is None else tuple(int(part) for part in found.groups())
+
+
+def action_argv(row, given, version_line):
+    """An action row's argv for `given`, with `--output-format json` for a binary
+    at JSON_ACTIONS_SINCE or past it; or `(None, refusal)`."""
+    argv, refusal = row.argv(given)
+    if argv is None:
+        return None, refusal
+    release = version_of(version_line)
+    if release is not None and release >= JSON_ACTIONS_SINCE:
+        argv = argv + ['--output-format', 'json']
+    return argv, None
+
 
 def _quoted(word):
     # plan.ts's `quoted`: a word quoted for a POSIX shell where it must be.

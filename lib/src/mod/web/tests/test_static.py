@@ -45,7 +45,8 @@ class ThePage(unittest.TestCase):
 
     def test_every_file_is_served_with_its_type_and_the_csp(self):
         files = static_files()
-        for wanted in ['/index.html', '/app.js', '/api.js', '/page.js', '/styles.css', '/icon.svg']:
+        for wanted in ['/index.html', '/app.js', '/api.js', '/page.js', '/styles.css', '/icon.svg', '/actions.js',
+                       '/live.js', '/words/live.js', '/draw/dialog.js']:
             self.assertIn(wanted, files)
         for path in ['/'] + files:
             answer = self.get(path)
@@ -98,7 +99,11 @@ class ThePage(unittest.TestCase):
                 if path != '/api.js':
                     self.assertNotRegex(text, r'\bfetch\(|XMLHttpRequest|EventSource|WebSocket', path)
         api = text_of('/api.js')
-        self.assertEqual(re.findall(r"fetch\(\s*[`']([^`']*)[`']", api), ['/api/read/${encodeURIComponent(name)}', '/api/jobs'])
+        self.assertEqual(re.findall(r"fetch\(\s*[`']([^`']*)[`']", api),
+                         ['/api/read/${encodeURIComponent(name)}', '/api/jobs', '/api/plan/${encodeURIComponent(action)}',
+                          '/api/run/${encodeURIComponent(planId)}'])
+        self.assertEqual(re.findall(r"new EventSource\(\s*'([^']*)'", api), ['/events'])
+        self.assertNotRegex(api, r'WebSocket|XMLHttpRequest')
 
     def test_the_svg_runs_nothing(self):
         self.assertNotRegex(text_of('/icon.svg'), r'<script|\son[a-z]+=|href=')
@@ -124,6 +129,15 @@ class TheReads(unittest.TestCase):
             answer = self.running.api('GET', '/api/read/' + name, cookie=self.cookie)
             self.assertEqual(answer.status, 200, name)
             self.assertEqual(self.running.fake.runs(), [commands.READS[name].argv({})[0]], name)
+
+    def test_the_actions_the_page_plans_are_the_tables_and_a_plan_runs_nothing(self):
+        planned = set(re.findall(r"this\.ask\('([a-z]+)'", text_of('/actions.js')))
+        self.assertEqual(planned, set(commands.ACTIONS))
+        self.running.fake.forget()
+        answer = self.running.api('POST', '/api/plan/rollback', body={'backend': 'tuned'}, cookie=self.cookie)
+        self.assertEqual(answer.status, 200)
+        self.assertEqual(answer.json()['command'], self.running.fake.path + ' train rollback tuned')
+        self.assertEqual(self.running.fake.runs(), [])
 
     def test_the_jobs_the_page_reads_are_the_servers_own_and_run_nothing(self):
         self.running.fake.forget()
