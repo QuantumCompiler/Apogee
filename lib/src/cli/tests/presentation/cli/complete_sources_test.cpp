@@ -2268,6 +2268,31 @@ TEST_CASE("the --mcp-serve flags declare their kinds, shown in --help",
     }
 }
 
+TEST_CASE("the people kinds offer what their verbs accept: the owner never to remove or access",
+          "[commands][completion][sources][people][63a][63c]") {
+    // The offer is a contract (ADR 0007): `people remove` and `people access`
+    // refuse the owner, so MEMBER offers the members alone; `usage --person`
+    // takes `anonymous`, the open plane's callers, so USAGE_PERSON offers it.
+    const Home home;
+    const std::filesystem::path config_path = home.home / "config" / "config.json";
+    c::CompletionContext context;
+    context.config = &home.config;
+    context.config_path = config_path;
+    const c::NameList nobody = c::list_names(c::kMemberValue, context);
+    CHECK(nobody.names.empty());
+    CHECK(nobody.none == "no members -- 'apogee people add NAME' adds one");
+
+    apogee::secrets::PeopleRegistry people{apogee::secrets::people_path(config_path)};
+    (void)people.add("Alice", "family", apogee::secrets::AppScope{}, true);
+    CHECK(c::list_names(c::kMemberValue, context).names == std::vector<std::string>{"Alice"});
+    CHECK(c::list_names(c::kPersonValue, context).names ==
+          std::vector<std::string>{"owner", "Alice"});
+    CHECK(c::list_names(c::kPersonOrAllValue, context).names ==
+          std::vector<std::string>{"all", "owner", "Alice"});
+    CHECK(c::list_names(c::kUsagePersonValue, context).names ==
+          std::vector<std::string>{"all", "owner", "anonymous", "Alice"});
+}
+
 TEST_CASE("people grants --forget offers a member's tools, and the owner's own in full",
           "[commands][completion][sources][people][63d]") {
     const Home home;

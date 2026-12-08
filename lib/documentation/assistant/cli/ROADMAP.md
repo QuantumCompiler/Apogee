@@ -399,7 +399,7 @@ The same spike's second half: an owner and members on one server, for a househol
 
 #### The browser UI's CLI siblings (track 65)
 
-From the mod's browser-UI spike, 2026-12-05: four gaps in the documents the mod's new browser UI reads. None gates the mod; the UI works around each until it ships.
+From the mod's browser-UI spike, 2026-12-05: four gaps in the documents the mod's new browser UI reads. None gated the mod, whose UI would have worked around each; all four shipped 2026-12-05, before the UI was built.
 
 - [x] **An empty store is a document** *(65a, shipped 2026-12-05 — [Milestone AV](MILESTONES.md#2026-12-05--empty-stores-are-documents-backlog-item-65a-an-empty-store-is-a-document))* — `knowledge list` and `train cycle status` answer a fresh install with an empty document, `mcp serve`, the shell and the routes alike; the cycle's document says `recorded`.
 - [x] **`models status` states its roles as data** *(65b, shipped 2026-12-05 — [Milestone AV](MILESTONES.md#2026-12-05--models-status-roles-as-data-backlog-item-65b-models-status-states-its-roles-as-data))* — `models status --output-format json` gains `roles` (each role's backend, its rung's word, configured, helper) and `suite` beside the unchanged `fields`; one builder with `GET /v1/admin/backends`' `roles`.
@@ -496,7 +496,7 @@ After v0.2.5 (the user's call): Apogee's own sessions, opt-in, train a local mod
 - [ ] **Apogee's own sessions as training data** *(61a — [backlog](../../backlog/cli/v0.2.6/sessions-as-training-data.md))* — each turn keeps a record (the tool definitions offered, each call's permission outcome and error), and `datasets export` turns named sessions or a collection into scrubbed step records and preference pairs, staged until `datasets review --accept`; the shared miner stops taking `/private` chats, so `datasets create --from sessions` and the cycle stop too.
 - [ ] **An Apogee-tuning regime and its eval** *(61b — [backlog](../../backlog/cli/v0.2.6/apogee-tuning-regime.md), gated on 61a)* — a local model tuned on the person's own sessions to work inside Apogee, measured by a deterministic protocol eval: calls the provider actually parsed, checked against the offered definitions, with denials respected and ask_user used. Only a candidate that beats its untuned base, without regressing the guard suites or the served version, is promoted.
 
-*Nothing is queued past v0.2.6 yet.*
+*v0.2.7, one executable, follows.*
 
 ### v0.2.7 — One executable (track 66)
 

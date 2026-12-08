@@ -17431,3 +17431,18 @@ The bare listing costs 11.2 ms on this checkout (3,001 files) and 34.4 ms on 100
 - **CI has not run**, so neither Linux nor Windows has built it; Windows was syntax-checked only.
 - **No live pass** of the Mac app against it: 10c, which reads it, is not built yet.
 - **The hand-built preview body** follows `person_json`'s keys; a key added there later fails `[63h]`'s key-for-key check rather than drifting silently.
+
+### 2026-12-08 — the completion audit at v0.2.4's docs pass: the people kinds offer what their verbs take
+
+**Why.** ADR 0007's audit of the branch's new verbs and flags (tracks 60, 62, 63 and 65), read against `complete_sources.cpp` and the verbs' own checks, found two offers that broke "the offer is a contract": `people remove <TAB>` and `people access <TAB>` offered `owner`, which both refuse ("the owner is never removed"; "the owner has no access to set"), and `usage --person <TAB>` did not offer `anonymous`, which it takes (63c's open-plane callers).
+
+**What was fixed** (`presentation/cli/command.h`, `complete_sources.cpp`, `people_cmd.cpp`, `usage_cmd.cpp`)
+
+- [x] **`MEMBER`**, a name kind of the members alone, never `owner` (`no members -- 'apogee people add NAME' adds one` when there are none): `people remove` and `people access` take it. `PERSON` stays `people rename`'s and `--for`'s, which take the owner.
+- [x] **`USAGE_PERSON`**: `all`, `owner`, `anonymous`, then each member -- `usage --person` takes it.
+- [x] **The test**: "the people kinds offer what their verbs accept" (`complete_sources_test`, `[people][63a][63c]`) holds the four people kinds' lists; "every name kind has a source" and "every argument completes to something" take the two new kinds.
+
+**Verified.** `[completion]` (5,940 assertions), `[people],[usage],[63c],[63a]` (1,848) and `[commands]` (22,770) passing from an empty cwd; clang-format (LLVM 22) clean. Not run: the whole gate, CI and MinGW.
+
+**Left for later** (judgement calls, not refusals): `audit list --actor` offers nothing though its kinds are fixed words; `serve activity NAME` does not offer the `admin` row; `knowledge share --into` offers every collection where only a shared one handed out to the caller is taken.
+

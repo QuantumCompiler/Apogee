@@ -81,7 +81,7 @@ void UsageCommand::bind(CLI::App& root, const RootContext& context) {
     auto format = std::make_shared<ReadFormat>(ReadFormat::Text);
     cmd->add_option("--person", query->person,
                     "Whose: all (the default), owner, anonymous or a member's name")
-        ->type_name(kPersonOrAllValue);
+        ->type_name(kUsagePersonValue);
     cmd->add_option("--period", query->period,
                     "The period holding now: day, week (from Monday) or month (the default)")
         ->check(CLI::IsMember({"day", "week", "month"}));

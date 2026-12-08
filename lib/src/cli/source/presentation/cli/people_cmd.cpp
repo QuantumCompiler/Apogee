@@ -516,7 +516,7 @@ void PeopleCommand::bind(CLI::App& root, const RootContext& context) {
         "Remove a member: their devices and apps are revoked, and everything kept of theirs "
         "deleted, with them");
     remove->add_option("name", remove_flags->name, "The member's name, as list shows it")
-        ->type_name(kPersonValue)
+        ->type_name(kMemberValue)
         ->required();
     remove->add_flag("-y,--yes", remove_flags->yes,
                      "Do not ask: their devices and apps ARE revoked, and their data deleted");
@@ -650,7 +650,7 @@ void PeopleCommand::bind(CLI::App& root, const RootContext& context) {
         "Show a member's access, or set it from a preset or widen or narrow it: "
         "applied at their next request");
     access->add_option("name", access_flags->name, "The member's name, as list shows it")
-        ->type_name(kPersonValue)
+        ->type_name(kMemberValue)
         ->required();
     access
         ->add_option("--preset", access_flags->preset,

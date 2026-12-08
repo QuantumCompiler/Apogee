@@ -47,6 +47,10 @@ paths_of() {
             # Line endings on checkout: the CLI's embedded assets are pinned
             # byte for byte to their files (it broke Windows once, 2026-09-20).
             echo ".gitattributes"
+            # Read by cli.apps_guide_conformance (60d): the app builders'
+            # guide, and the sample it holds its Swift example to byte for byte.
+            echo "lib/documentation/reference/cli/apps.md"
+            echo "lib/src/darwin/samples/apogee-kit-sample/"
             ;;
         gui-darwin)
             # The macOS application's own tree: its package, sources, tests
@@ -69,6 +73,12 @@ paths_of() {
             # index, where every gap is queued.
             echo "lib/src/cli/source/presentation/cli/tui_parity.cpp"
             echo "lib/documentation/backlog/darwin/README.md"
+            # Read by the layering suite (GUI 7e): the GUI's ADR series, whose
+            # indexes it checks, and ApogeeKit's changelog in the darwin
+            # MILESTONES, which the public-interface check holds it to.
+            echo "lib/documentation/adrs/gui/"
+            echo "lib/documentation/adrs/darwin/"
+            echo "lib/documentation/assistant/darwin/MILESTONES.md"
             # Its pipeline's own definition.
             echo ".github/workflows/darwin.yml"
             ;;

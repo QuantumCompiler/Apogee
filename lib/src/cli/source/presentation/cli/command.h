@@ -116,11 +116,17 @@ inline constexpr const char* kPairedDeviceValue = "PAIRED_DEVICE";
 /// A paired app, by name (59f) -- what `apps scope` and `apps revoke` take.
 inline constexpr const char* kAppValue = "APP";
 /// A person on this server, by name (63a): a member, or `owner` -- what
-/// `people rename|remove|access` and `--for` take.
+/// `people rename` and `--for` take.
 inline constexpr const char* kPersonValue = "PERSON";
+/// A member, by name, never `owner` -- what `people remove` and `people
+/// access` take, both refusing the owner (the offer is a contract).
+inline constexpr const char* kMemberValue = "MEMBER";
 /// A person, or `all` (63b) -- what the owner's `chats list --person` and
 /// `task list --person` take.
 inline constexpr const char* kPersonOrAllValue = "PERSON_OR_ALL";
+/// A person, `all`, or `anonymous`, the open plane's callers (63c) -- what
+/// `usage --person` takes.
+inline constexpr const char* kUsagePersonValue = "USAGE_PERSON";
 /// A pending pairing still waiting for its code, by id (62h) -- what
 /// `devices pending cancel` takes.
 inline constexpr const char* kPendingPairingValue = "PENDING_PAIRING";
@@ -239,7 +245,7 @@ inline constexpr const char* kProviderValue = "PROVIDER";
 
 /// Every name kind above, for the protocol to recognise and a test to hold
 /// each to a source.
-inline constexpr std::array<std::string_view, 67> kNameValues{kCollectionValue,
+inline constexpr std::array<std::string_view, 69> kNameValues{kCollectionValue,
                                                               kCollectionListValue,
                                                               kGraphValue,
                                                               kNamedGraphValue,
@@ -305,7 +311,9 @@ inline constexpr std::array<std::string_view, 67> kNameValues{kCollectionValue,
                                                               kPendingPairingValue,
                                                               kScopeItemValue,
                                                               kPersonValue,
-                                                              kPersonOrAllValue};
+                                                              kMemberValue,
+                                                              kPersonOrAllValue,
+                                                              kUsagePersonValue};
 
 /// `{a,b}`: a set of words, as a type name spells it.
 template <typename Words>

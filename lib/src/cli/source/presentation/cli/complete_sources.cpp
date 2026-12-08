@@ -73,6 +73,7 @@
 #include "training/regime_specs.h"
 #include "training/script_runner.h"
 #include "training/store.h"
+#include "usage/ledger.h"
 
 namespace apogee::commands {
 namespace {
@@ -895,13 +896,21 @@ NameList list_names(std::string_view kind, const CompletionContext& context) {
             }
         }
         list.none = "no pairing is waiting -- 'apogee devices pair' begins one";
-    } else if (kind == kPersonValue || kind == kPersonOrAllValue) {
+    } else if (kind == kPersonValue || kind == kMemberValue || kind == kPersonOrAllValue ||
+               kind == kUsagePersonValue) {
         // The people (63a): `owner`, then each member, as `people list`
-        // names them -- and, for the owner's metadata reads, `all` (63b).
-        if (kind == kPersonOrAllValue) {
+        // names them -- and, for the owner's metadata reads, `all` (63b);
+        // for `usage`, `anonymous` too (63c). A verb that refuses the owner
+        // (`people remove`, `people access`) is offered the members alone.
+        if (kind == kPersonOrAllValue || kind == kUsagePersonValue) {
             list.names.emplace_back("all");
         }
-        list.names.emplace_back(secrets::kOwnerWord);
+        if (kind != kMemberValue) {
+            list.names.emplace_back(secrets::kOwnerWord);
+        }
+        if (kind == kUsagePersonValue) {
+            list.names.emplace_back(usage::kAnonymousPerson);
+        }
         if (!context.config_path.empty()) {
             const secrets::PeopleRegistry people{secrets::people_path(context.config_path)};
             for (const secrets::Person& person : people.list()) {
@@ -909,6 +918,9 @@ NameList list_names(std::string_view kind, const CompletionContext& context) {
                     list.names.push_back(person.name);
                 }
             }
+        }
+        if (kind == kMemberValue) {
+            list.none = "no members -- 'apogee people add NAME' adds one";
         }
     } else if (kind == kScopeItemValue) {
         // Each part of a scope from live state (59f): the backends serve

@@ -718,8 +718,10 @@ stored scope without it, so it offers its own tools once the person runs
 `apps scope NAME --allow tools:client`), `command:WORDS` (a word prefix, `command:models list`) and
 `task:goal`, `task:recipe:NAME` or `task:agent:NAME`. Approval refuses a
 backend, agent or recipe the config lacks, a vendor-CLI backend, an unknown
-class or family, and the families never an app's -- `apps`, `devices`,
-`auth`, `config`, `reset`, `uninstall` and `serve` -- whatever its scope says.
+class or family, and the families never an app's -- `apps`, `audit`,
+`auth`, `config`, `devices` and `people` (who may do what, and its record:
+`audit` since 62g, `people` since 63a), `reset`, `uninstall`, `serve` and
+`train` -- whatever its scope says.
 A tool class is a **standing grant**: its tools run without asking unless the
 config's `permissions:` say `deny`, which wins; a class outside the scope is
 not offered at all, so an app never answers a permission card. `outbound`

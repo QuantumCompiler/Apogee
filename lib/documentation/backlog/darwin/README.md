@@ -141,7 +141,11 @@ Priority-ordered: the topmost item whose gate is satisfied is the next one to bu
 - **Track 6, the second bug sweep's GUI findings** (6a–6j), opened 2026-10-31 (the user's call: a second bug sweep over both applications), in [Milestone G](../../assistant/darwin/MILESTONES.md#milestone-g--the-second-sweeps-gui-findings).
 - **Track 11, the app's logo** (11a), opened 2026-11-14 (the user's call): the macOS app's icon generated from `lib/design/assets/Logo.png`, in [Milestone H](../../assistant/darwin/MILESTONES.md#milestone-h--the-apps-logo).
 
-Their story is [ROADMAP.md](../../assistant/darwin/ROADMAP.md), and each item's record is in [MILESTONES.md](../../assistant/darwin/MILESTONES.md). The earliest version table open is **v0.2.4**'s, the Mac as a client and the server window; the standing Maintenance table holds the GUI's upkeep.
+**Tracks 7 and 10 have shipped**, complete in v0.2.4, in development on its branch and released when it merges into `stable`:
+- **Track 7, the Mac as a client** (7a–7e), opened 2026-11-07 from the Apple-platforms plan (the CLI's [plan](../cli/README.md#v026)), with 7d and 7e from 2026-11-14's apps-as-clients spike: the app's connection, local or your server, the Mac's own files and shell offered to a server session, every place against a server, and ApogeeKit with its law ([ADR 0005](../../adrs/darwin/apogeekit.md)), in [Milestone I](../../assistant/darwin/MILESTONES.md#milestone-i--the-mac-as-a-client).
+- **Track 10, the server window** (10a–10e), opened 2026-11-14 from the admin-mode and people spike (the CLI's tracks 62 and 63): the Apogee Server window drawn first, then built with Server, Devices, Apps, Activity, Audit and People, in [Milestone J](../../assistant/darwin/MILESTONES.md#milestone-j--the-server-window).
+
+Their story is [ROADMAP.md](../../assistant/darwin/ROADMAP.md), and each item's record is in [MILESTONES.md](../../assistant/darwin/MILESTONES.md). The earliest version table open is **v0.2.5**'s, iPad, iPhone and the three Apple platforms whole; the standing Maintenance table holds the GUI's upkeep.
 
 ### Maintenance
 
@@ -150,48 +154,17 @@ Upkeep and fixes, claimable at any time by name: opened 2026-10-20 with its firs
 | # | Item | Version | File | Status |
 |---|---|---|---|---|
 
-### v0.2.4
+### v0.2.5
 
-**The Apple-platforms plan: tracks 7, 8 and 9**, opened 2026-11-07. The vision, the user's calls and the measurements are in the CLI's [track 59–61 preamble](../cli/README.md#v024); the GUI SPEC and the machine-mode-client rule were amended the same day. The app is close to portable. It has 184 Swift files: 7 import AppKit, none import UIKit, and one file, `ProcessSpawner.swift`, starts the CLI. That one seam can take a network transport beside the child process. The release order:
-- **v0.2.4, the Mac as a client** (7a–7c), on the CLI's v0.2.3 server: the connection, local or your server; the Mac offering its own files and shell; every place working against a server.
+The iPad and getting the app onto iPhone and iPad (track 8), then the iPhone, the foldable iPhone and the three Apple platforms whole (track 9): the plan's target, below.
+
+Track 9 joined this release on 2026-11-18, when v0.2.5 took in v0.3.0 and v0.2.4 took in v0.2.6 and v0.2.7 (the user's call); the items kept their ids.
+
+**The Apple-platforms plan: tracks 7, 8 and 9**, opened 2026-11-07. The vision, the user's calls and the measurements are in the CLI's [track 59–61 preamble](../cli/README.md#v026); the GUI SPEC and the machine-mode-client rule were amended the same day. The app is close to portable. It has 184 Swift files: 7 import AppKit, none import UIKit, and one file, `ProcessSpawner.swift`, starts the CLI. That one seam can take a network transport beside the child process. The release order:
+- **v0.2.4, the Mac as a client** (7a–7e), on the CLI's v0.2.3 server, complete in v0.2.4: [Milestone I](../../assistant/darwin/MILESTONES.md#milestone-i--the-mac-as-a-client).
 - **v0.2.5, iPad, iPhone, the foldable and the three platforms whole** (8a–8c, 9a–9c): the code built for iOS and iPadOS, the iPad app, and getting the app onto iPhone and iPad, then the iPhone, the foldable and the proof of the whole. **8c carries the [user] call** (the Apple Developer Program, or personal sideloading).
 
 The Mac stays complete with no server, and 9c checks it.
-
-**7a shipped 2026-12-07** ([Milestone I](../../assistant/darwin/MILESTONES.md#2026-12-07--app-connection-local-or-server-backlog-item-7a-the-app-reaches-its-cli-over-its-pipes-or-your-own-server)): the app reaches its CLI over its pipes or, once a server is paired in Settings › Connections, over an authenticated connection to the person's own `apogee serve`, the active connection shown in the toolbar, the title and the session header, with a window of its own per server; it released 7b, 7c, 7d and v0.2.5's 8a.
-
-**7b shipped 2026-12-08** ([Milestone I](../../assistant/darwin/MILESTONES.md#2026-12-08--mac-offers-its-files-and-shell-backlog-item-7b-the-mac-offers-its-own-files-and-shell-to-a-server-session)): a session on a paired server that announces device tools offers this Mac's files and shell in the folder it opened in, once the person grants that folder to that server; each call runs on this Mac's own apogee and is asked on the permission card marked On this Mac, and Settings › This Mac lists the grants with Revoke, at once.
-
-**7c shipped 2026-12-08** ([Milestone I](../../assistant/darwin/MILESTONES.md#2026-12-08--every-place-against-a-server-backlog-item-7c-every-place-works-against-a-server)): every place reads and acts over the connection in use, none this Mac's alone; an act a server cannot do -- Show in Finder, an added folder, editing a definition's file, adding a key, a task's folder on this Mac -- says why in one line, a sheet's path is typed for the server, an export the server printed is saved here, a served task is followed across a drop, a card answered on another device closes, and the parity table says each command's meaning on a server, held to the server's own command list; it released nothing new.
-
-**Apps as clients: 7d and 7e**, opened 2026-11-14 (the CLI's [apps-as-clients preamble](../cli/README.md#v024) carries the spike). **7d** carves the client core into ApogeeKit, a Swift package other apps embed and the Mac app depends on; **7e** writes the package's law (its ADR, the layering and public-interface checks, the contributor rules).
-
-**7d shipped 2026-12-08** ([Milestone I](../../assistant/darwin/MILESTONES.md#2026-12-08--apogeekit-swift-package-backlog-item-7d-the-client-core-as-a-swift-package)): the lower layers and 7a's connection are **ApogeeKit**, the Swift package at the repository root that the Mac app links as its one copy and other apps embed ([reference/darwin/apogeekit.md](../../reference/darwin/apogeekit.md)), with the typed calls for 59f, 59g, 59h and 60c and a sample client; the layering check reads both maps. 7e, its law, and CLI 60d, the integrators' guide, are unblocked.
-
-**7e shipped 2026-12-08** ([Milestone I](../../assistant/darwin/MILESTONES.md#2026-12-08--maintaining-apogeekit-backlog-item-7e-the-packages-law-written-and-held)): the package's law is [ADR 0005](../../adrs/darwin/apogeekit.md) -- ApogeeKit is the one client core, and its public interface only grows -- held by the layering check (a project module below Presentation that is not the Mac's own, a package module's UI import), a public-interface check comparing SwiftPM's symbol graphs with a committed baseline, and an ADR index check; the darwin CLAUDE.md states the rule and its checklist lines, DEVELOPER.md the recipe. v0.2.5's 8a now plans ADR 0006. It gated nothing; track 7 is complete.
-
-**Track 10, the server window**, opened 2026-11-14 from the admin-mode and people spike (the CLI's [track 62 preamble](../cli/README.md#v024) carries the walls and the user's calls; the GUI SPEC's Core surfaces 3 was amended the same day). On the Mac that serves, a separate **Apogee Server** window drives the local CLI over pipes, never the port: **10a** drew it in the design first (closing A9; shipped 2026-12-07, [Milestone J](../../assistant/darwin/MILESTONES.md#2026-12-07--design-the-server-window-backlog-item-10a-the-apogee-server-window-drawn-before-it-is-built)), and the build was split on 2026-12-08 (the user's call, "Split and build") into three: **10b** itself (the window, its way in, its keys and modules, and Server, with `serve` split into a screen and a refusal), workable now; **10d** (Devices and Apps, the pairing and scope sheets, `devices` and `apps` made screens of this window), gated on 10b; and **10e** (Activity and Audit), gated on 10b. The People place is **10c**, in the same release, on the CLI's track 63, gated on 10b and 10d.
-
-**10b shipped 2026-12-08** ([Milestone J](../../assistant/darwin/MILESTONES.md#2026-12-08--server-window-and-server-place-backlog-item-10b-the-apogee-server-window-its-way-in-and-server)): on the Mac that serves, the Apogee menu offers "Apogee Server…" on ⌥⌘S, opening a second window with its own sidebar, route and keys (Server on ⌘1, live only while it is key), driving this Mac's binary over pipes alone; Server shows the status, how clients connect -- each change `config set serve.<key>`, read back -- and the background service with Stop, Restart and Remove asked first; `serve` is split by verb in the parity table, refused bare as the CLI's exec line refuses it. On a Mac that does not serve, or against an older binary, nothing of it shows. 10d and 10e are unblocked; 10c waits on 10d.
-
-**10d shipped 2026-12-08** ([Milestone J](../../assistant/darwin/MILESTONES.md#2026-12-08--server-window-devices-and-apps-backlog-item-10d-devices-and-apps-in-the-apogee-server-window)): the window gains Devices (⌘2) and Apps (⌘3) -- the paired devices with their apps and the pairings waiting, the pairing sheet that alone shows the code, with a QR code the app draws and the pairing read every second until it is redeemed or ends, rename, revoke asked first, 62g's mark, each app's scope beside what it asks for with Grant and the scope editor; `devices` and `apps` are the window's screens in the parity table, their `pair` verbs still refused at the console. 10c is unblocked.
-
-**10e shipped 2026-12-08** ([Milestone J](../../assistant/darwin/MILESTONES.md#2026-12-08--server-window-activity-and-audit-backlog-item-10e-activity-and-audit-in-the-apogee-server-window)): the window gains Activity (⌘4) and Audit (⌘5) -- who is connected and what each credential is running and has used, read every two seconds while shown, metadata only with the honesty line, and the audit newest first, filtered by who and by kind through the CLI's own flags, read-only; Stop, Restart and Remove name who they drop; `serve activity` and `audit` are the window's screens in the parity table. It gated nothing.
-
-**10c regated 2026-12-08** (the user's call of 2026-12-07) on CLI 63h, `--dry-run` on `people add` and `people access`, so Add and the access editor show the CLI's own plain words before anything is written. **63h shipped 2026-12-08** ([the CLI's Milestone AY](../../assistant/cli/MILESTONES.md#2026-12-08--people-dry-run-backlog-item-63h-a-members-access-previewed-before-it-is-written)), so 10c is ready again.
-
-**10c shipped 2026-12-08** ([Milestone J](../../assistant/darwin/MILESTONES.md#2026-12-08--server-window-people-backlog-item-10c-people-in-the-apogee-server-window)): the window gains People (⌘6) -- the owner first, then each member with their preset, devices, apps and this period's use against their limit, billed marked, and a member's page: access part by part, edited and applied as one `people access` previewed by 63h's dry run, the standing answers, their devices and apps with an app's scope beyond their access struck through, the stored keys and the household key granted with a limit, use by backend, what is kept as counts, and the task limits; add previewed first, rename, and remove asked first naming what it revokes; metadata only, never a member's contents. `people` and `usage` are the window's screens in the parity table. It gated nothing; track 10 is complete, and v0.2.4's table is empty.
-
-**Merged 2026-11-18** (the user's call): v0.2.4 took in v0.2.6 and v0.2.7 (track 10, the server window and its People place), and v0.2.5 took in v0.3.0 (track 9). The items kept their ids; their documents moved into the `v0.2.4/` and `v0.2.5/` folders, and every reference moved with them. Nothing had shipped under any of those versions.
-
-| # | Item | Version | File | Status |
-|---|---|---|---|---|
-
-### v0.2.5
-
-The iPad and getting the app onto iPhone and iPad (track 8), then the iPhone, the foldable iPhone and the three Apple platforms whole (track 9): the plan's target ([preamble](#v024)).
-
-Track 9 joined this release on 2026-11-18, when v0.2.5 took in v0.3.0 (the user's call; [v0.2.4](#v024) records the merge).
 
 | # | Item | Version | File | Status |
 |---|---|---|---|---|

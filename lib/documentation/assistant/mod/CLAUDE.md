@@ -37,7 +37,7 @@ Enforced by: the CLI's conformance suites on the contract side; mod-side, the la
 
 ## Codebase Map
 
-The plugin at `lib/src/mod/` ([ADR 0001](../../adrs/mod/layer-enforcement.md): four layers, dependencies down, each package at `src/<layer>/<package>/`, its tests at `tests/<layer>/<package>/`). As built by 1a, 1b, 1c and 1d, with 2a's Claude Code plugin and 3a's web server beside them and 2b's graph and knowledge reads in the commands and the pane; the planned growth is in the last column.
+The plugin at `lib/src/mod/` ([ADR 0001](../../adrs/mod/layer-enforcement.md): four layers, dependencies down, each package at `src/<layer>/<package>/`, its tests at `tests/<layer>/<package>/`). As built by 1a, 1b, 1c and 1d, with 2a's Claude Code plugin and 3a–3e's browser UI (`web/`) beside them, 2b's graph and knowledge reads in the commands and the pane, and 3d's launcher in the layers; the planned growth is in the last column.
 
 | Path | Contents | Planned |
 |------|----------|---------|
