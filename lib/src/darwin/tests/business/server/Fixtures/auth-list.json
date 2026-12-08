@@ -1,0 +1,16 @@
+{
+  "backends": [
+    {
+      "name": "cloud",
+      "source": "store",
+      "type": "openai"
+    }
+  ],
+  "data": [
+    {
+      "provider": "openai",
+      "stored_at": "2026-12-08T12:01:07Z"
+    }
+  ],
+  "object": "list"
+}

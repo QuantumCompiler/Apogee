@@ -67,3 +67,13 @@ exit 106: name is required	apps scope --allow tools:read -- -x
 exit 1: apogee apps: no paired app named '-x' -- 'apogee apps list' shows them	apps scope --allow tools:read --output-format text -- -x
 exit 106: name is required	apps scope --deny tools:read -- -x
 exit 1: apogee apps: no paired app named '-x' -- 'apogee apps list' shows them	apps scope --deny tools:read --output-format text -- -x
+exit 106: name is required	people add --allow tools:read -- -x
+exit 0: -x may use tools that read files under their own files folder and reach the hosts in tools.allowed_hosts, without asking, the commands 'models list', 'models status', 'embed list', 'embed query', 'graph list', and 'graph query', and tasks of kind goal. They may not read collections. No local model is in reach: a member uses this server's local models only.	people add --allow tools:read --dry-run -- -x
+exit 106: name is required	people add --deny tools:read -- -x
+exit 0: -x may use tools that reach the hosts in tools.allowed_hosts, without asking, the commands 'models list', 'models status', 'embed list', 'embed query', 'graph list', and 'graph query', and tasks of kind goal. They may not read collections. No local model is in reach: a member uses this server's local models only.	people add --deny tools:read --dry-run -- -x
+exit 106: name is required	people access --allow tools:read -- -x
+exit 1: apogee people: no person named '-x'	people access --allow tools:read --output-format text -- -x
+exit 106: name is required	people access --deny tools:read -- -x
+exit 1: apogee people: no person named '-x'	people access --deny tools:read --output-format text -- -x
+exit 106: name is required	people access --cloud household -- -x
+exit 1: apogee people: no person named '-x'	people access --cloud household --output-format text -- -x

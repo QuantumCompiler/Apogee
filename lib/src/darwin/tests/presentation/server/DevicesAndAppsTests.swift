@@ -401,7 +401,7 @@ struct DevicesSecretsTests {
         model.apps.scope("Notes")
         await model.scopeEditor?.add(.tools, "read")
         #expect(runner.binaries.allSatisfy { $0 == localBinary })
-        #expect(runner.ran.allSatisfy { ["devices", "apps", "serve", "config", "__complete"].contains($0.first ?? "") })
+        #expect(runner.ran.allSatisfy { ["devices", "apps", "serve", "config", "people", "__complete"].contains($0.first ?? "") })
     }
 
     @Test("No code- or secret-shaped value in the fixtures or the previews but the one marked placeholder")

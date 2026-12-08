@@ -27,12 +27,15 @@ final class ScriptedRunner: CommandRunning, @unchecked Sendable {
         var waiting: [[String]: [CheckedContinuation<Void, Never>]] = [:]
         var ran: [[String]] = []
         var binaries: [URL] = []
+        var inputs: [[String]: Data] = [:]
     }
 
     private let state = Mutex(State())
 
     var ran: [[String]] { state.withLock { $0.ran } }
     var binaries: [URL] { state.withLock { $0.binaries } }
+    /// What each command was handed on its standard input (GUI 10c: a key).
+    var inputs: [[String]: Data] { state.withLock { $0.inputs } }
 
     /// How many times `arguments` ran.
     func count(_ arguments: [String]) -> Int { ran.filter { $0 == arguments }.count }
@@ -84,6 +87,11 @@ final class ScriptedRunner: CommandRunning, @unchecked Sendable {
             }
             if resumeNow { continuation.resume() }
         }
+    }
+
+    func command(binary: URL, _ arguments: [String], input: Data?) async -> CommandOutcome {
+        if let input { state.withLock { $0.inputs[arguments] = input } }
+        return await command(binary: binary, arguments)
     }
 
     func command(binary: URL, _ arguments: [String]) async -> CommandOutcome {

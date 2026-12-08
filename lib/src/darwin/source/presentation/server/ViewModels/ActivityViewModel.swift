@@ -55,6 +55,8 @@ public final class ActivityViewModel {
             return
         }
         list = await reader.activity()
+        // Which backends bill the household key (GUI 10c): 63c's usage, read once.
+        if window.people.usage == nil { await window.people.readUsage() }
     }
 
     /// The place's one line instead of its parts: the fallback, or the
@@ -78,7 +80,8 @@ public final class ActivityViewModel {
         guard let activity = list?.value, let window else { return [] }
         let now = window.now()
         let ordered = activity.rows.filter(\.connected) + activity.rows.filter { !$0.connected }
-        return ordered.map { Self.face($0, now: now) }
+        let billed = window.people.usage?.value?.meteredBackends ?? []
+        return ordered.map { Self.face($0, now: now, billed: billed) }
     }
 
     public var empty: String {
@@ -94,7 +97,9 @@ public final class ActivityViewModel {
         return activity.rows.filter { $0.connected && $0.kind != "admin" }.map(\.label)
     }
 
-    static func face(_ row: ActivityRow, now: Date) -> ActivityFace {
+    /// `billed`: the backends 63c's usage counts as metered -- each one's use
+    /// marked billed, on the household key (GUI 10c).
+    static func face(_ row: ActivityRow, now: Date, billed: Set<String> = []) -> ActivityFace {
         let kind: String =
             switch row.kind {
             case "device": "Device"
@@ -115,10 +120,11 @@ public final class ActivityViewModel {
             "\(row.requests.ok) answered · \(row.requests.refused) refused · \(row.requests.failed) failed · \(row.requests.cancelled) cancelled"
         let use = row.backends.map { backend in
             let requests = ServerTime.count(backend.requests, "request", "requests")
+            let mark = billed.contains(backend.name) ? " · billed" : ""
             if backend.reported == 0 && backend.estimated > 0 {
-                return "\(backend.name): \(requests), about \(tokens(backend.estimated)), estimated"
+                return "\(backend.name): \(requests), about \(tokens(backend.estimated)), estimated\(mark)"
             }
-            return "\(backend.name): \(requests), \(tokens(backend.reported))"
+            return "\(backend.name): \(requests), \(tokens(backend.reported))\(mark)"
         }
         return ActivityFace(
             id: row.key, name: row.label, kind: kind, state: state, connected: row.connected, running: sessions + calls,

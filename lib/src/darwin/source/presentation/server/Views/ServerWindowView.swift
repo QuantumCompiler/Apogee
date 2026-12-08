@@ -6,7 +6,8 @@ import SwiftUI
 /// The Apogee Server window (GUI 10b, drawn by 10a): its own sidebar of the
 /// places built, each on its ⌘ key, beside the place shown -- Server, and
 /// since 10d Devices and Apps, with the pairing, scope and rename sheets, and
-/// since 10e Activity and Audit; titled Apogee
+/// since 10e Activity and Audit, and since 10c People with its add,
+/// access and household-key sheets; titled Apogee
 /// Server, its subtitle the binary's version line. The window publishes its
 /// view-model as the focused scene's, so its keys are live only while it is
 /// the key window, and tells the view-model when it opens, closes, and can or
@@ -38,6 +39,7 @@ public struct ServerWindowView: View {
             case .apps: AppsView(model: model)
             case .activity: ActivityView(model: model)
             case .audit: AuditView(model: model)
+            case .people: PeopleView(model: model)
             }
         }
         .sheet(item: Binding(get: { model.sheet }, set: { if $0 == nil { Task { await model.dismissSheet() } } })) { sheet in
@@ -52,6 +54,18 @@ public struct ServerWindowView: View {
                 }
             case .rename(let subject):
                 RenameSheet(subject: subject, rename: { await model.rename(subject, to: $0) }, cancel: { model.sheet = nil })
+            case .addPerson:
+                if let add = model.addPerson {
+                    AddPersonSheet(model: add) { model.closePeopleSheet() }
+                }
+            case .access:
+                if let editor = model.accessEditor {
+                    AccessEditorSheet(model: editor) { model.closePeopleSheet() }
+                }
+            case .grant:
+                if let grant = model.keyGrant {
+                    KeyGrantSheet(model: grant) { model.closePeopleSheet() }
+                }
             }
         }
         .navigationTitle(model.title)
@@ -137,6 +151,11 @@ private struct WindowVisibility: NSViewRepresentable {
 
 #Preview("Apogee Server: Audit") {
     ServerWindowView(model: ServerPreview.window(.audit))
+        .frame(width: 1040, height: 700)
+}
+
+#Preview("Apogee Server: People") {
+    ServerWindowView(model: ServerPreview.window(.people))
         .frame(width: 1040, height: 700)
 }
 

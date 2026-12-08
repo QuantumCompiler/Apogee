@@ -189,5 +189,95 @@ record serve-status-stale.json serve status --output-format json
 record audit-list.json audit list --output-format json
 record audit-list-devices.json audit list --actor device --output-format json
 
+# People (10c), after everything above is recorded, so no earlier document
+# names a person: the owner alone; what `people` offers; then a metered mock
+# (`household`, scripted to report 400 tokens a call) and an `openai` entry
+# never called, a dummy key stored for it on standard input (never a real
+# one); a Family member previewed (63h's dry run) and added, a Limited guest,
+# a Family member edited, a plain Family member; the two refusals in the
+# CLI's words; an access change previewed; a phone and an app paired for
+# bob, then his access narrowed so the app's scope reaches beyond it; the
+# household key granted to bob with a token limit.
+"$binary" __complete people "" </dev/null | grep -v '^-' >"$out/complete-people.txt"
+record people-list-owner.json people list --output-format json
+printf '{"metered": true, "turns": [{"text": "PAID", "usage": {"prompt_tokens": 100, "completion_tokens": 300}}]}\n' >"$sandbox/apogee/household.json"
+"$binary" config add-backend household --type mock --model-path "$sandbox/apogee/household.json" </dev/null >/dev/null
+"$binary" config add-backend cloud --type openai --model gpt-4o </dev/null >/dev/null
+printf 'not-a-real-key\n' | "$binary" auth add openai --stdin >/dev/null
+record people-add-family-dry-run.json people add bob --dry-run --output-format json
+record people-add-family.json people add bob --output-format json
+"$binary" people add carol --preset limited --output-format json </dev/null >/dev/null
+"$binary" people add dave --deny tools:outbound --output-format json </dev/null >/dev/null
+"$binary" people add erin --output-format json </dev/null >/dev/null
+# A refusal: its stderr, the sandbox's paths a person's.
+refusal() {
+  local name="$1"
+  shift
+  if "$binary" "$@" </dev/null >/dev/null 2>"$sandbox/refusal.err"; then
+    echo "refresh-server-fixtures.sh: $* was not refused" >&2
+    exit 1
+  fi
+  sed -e "s#${sandbox}/apogee#/Users/someone/.apogee#g" -e "s#${sandbox}#/Users/someone#g" "$sandbox/refusal.err" >"$out/$name"
+}
+refusal people-access-refused-metered.err people access bob --allow backend:household
+refusal people-access-refused-family.err people access bob --allow command:config
+refusal people-access-refused-cost.err people access bob --cloud household --limit cost:5/month
+record people-access-dry-run.json people access dave --allow tools:edit --dry-run --output-format json
+bob_token="$("$binary" devices pair --print-token --name "Bob's phone" --for bob </dev/null 2>/dev/null)"
+"$binary" apps pair --print-token --name "Bob's Shortcuts" --on "Bob's phone" --allow tools:read </dev/null >/dev/null 2>&1
+"$binary" people access bob --deny tools:read </dev/null >/dev/null
+"$binary" people access bob --cloud household --limit tokens:1000/month </dev/null >/dev/null
+record apps-list-beyond.json apps list --output-format json
+record devices-list-people.json devices list --output-format json
+record auth-list.json auth list --output-format json
+record people-grants.json people grants bob --output-format json
+# A tool the config allows for everyone (63d says so beside a member's grant).
+"$binary" config set-permission edit_file allow </dev/null >/dev/null
+record config-get-permissions.json config get permissions --output-format json
+for key in owner_slots member_slots per_member queue_per_member; do
+  "$binary" config get "tasks.$key" </dev/null >"$out/config-get-tasks-$key.txt"
+done
+# An older apogee's refusal of the word: CLI11's, recorded for a word this
+# binary lacks and written for `people` (the one rewrite here).
+if "$binary" peoplex list --output-format json </dev/null >/dev/null 2>"$sandbox/older.err"; then
+  echo "refresh-server-fixtures.sh: an unknown word was not refused" >&2
+  exit 1
+fi
+head -2 "$sandbox/older.err" | sed -e 's/peoplex/people/g' >"$out/people-older.err"
+
+# Usage (63c): bob's phone calls the household backend twice over loopback
+# (800 of his 1,000 tokens) and the local one once, then once more (at his
+# limit), each read as the window reads it.
+(cd "$sandbox/work" && exec "$binary" serve --bind 127.0.0.1 --port 0 --all-backends </dev/null >"$sandbox/serve.out" 2>"$sandbox/serve.err") &
+server_pid=$!
+deadline=$((SECONDS + 20))
+until compgen -G "$sandbox/apogee/config/servers/*.json" >/dev/null; do
+  if ((SECONDS > deadline)); then
+    echo "refresh-server-fixtures.sh: the second server wrote no record: $(cat "$sandbox/serve.err")" >&2
+    exit 1
+  fi
+  sleep 0.2
+done
+sleep 0.5
+base="$(python3 -I -c 'import glob, json, sys; print(json.load(open(sorted(glob.glob(sys.argv[1] + "/apogee/config/servers/*.json"))[0]))["address"]["url"])' "$sandbox")"
+ask() {
+  curl -s -o /dev/null --max-time 20 -H 'Content-Type: application/json' -H "Authorization: Bearer ${bob_token}" \
+    -d "{\"model\":\"$1\",\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}]}" "$base/v1/chat/completions"
+}
+ask household
+ask household
+ask actor
+record usage-bob.json usage --person bob --period month --by backend --output-format json
+record usage-all.json usage --output-format json
+ask household
+record usage-bob-at-limit.json usage --person bob --period month --by backend --output-format json
+bob_token=""
+kill -9 "$server_pid"
+wait "$server_pid" 2>/dev/null || true
+server_pid=""
+"$binary" devices pair --print-token --name "Dave's iPad" --for dave </dev/null >/dev/null 2>&1
+record people-list.json people list --output-format json
+"$binary" people remove dave --yes </dev/null >"$out/people-remove.txt" 2>/dev/null
+
 [[ ! -e "$sandbox/home/Library/LaunchAgents" ]] || { echo "refresh-server-fixtures.sh: something wrote a LaunchAgent" >&2; exit 1; }
 echo "wrote $(ls "$out" | wc -l | tr -d ' ') fixtures from $("$binary" version </dev/null | head -1) to ${out#"${app_dir}/"}"

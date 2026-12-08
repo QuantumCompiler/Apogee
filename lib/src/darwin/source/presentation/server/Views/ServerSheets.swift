@@ -13,7 +13,7 @@ struct PairSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.l) {
             VStack(alignment: .leading, spacing: Spacing.xxs) {
-                Text("Pair a device").font(.apogeeHeading)
+                Text(model.title).font(.apogeeHeading)
                 Text("The code shows here, at this Mac, and nowhere else.").font(.apogeeSmall).foregroundStyle(Palette.textSecondary)
             }
             if let code = model.code {
@@ -125,6 +125,9 @@ struct ScopeSheet: View {
                     Button("Add") { add() }.disabled(entry.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
                 Text(model.ceiling).font(.apogeeSmall).foregroundStyle(Palette.textSecondary)
+                if !model.beyond.isEmpty {
+                    Text(model.beyond).font(.apogeeSmall).strikethrough().foregroundStyle(Palette.warning)
+                }
             }
             HStack {
                 Spacer()
@@ -156,11 +159,7 @@ struct RenameSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.m) {
             Text("Rename \(subject.name)").font(.apogeeHeading)
-            Text(
-                subject.kind == .device
-                    ? "From its next request; its token is unchanged and its apps name it anew."
-                    : "From its next request; its token and scope are unchanged."
-            )
+            Text(note)
             .font(.apogeeSmall).foregroundStyle(Palette.textSecondary)
             TextField("New name", text: $name).onSubmit { done() }
             HStack {
@@ -173,6 +172,14 @@ struct RenameSheet: View {
         .padding(Spacing.xl)
         .frame(width: 420)
         .onAppear { name = subject.name }
+    }
+
+    private var note: String {
+        switch subject.kind {
+        case .device: "From its next request; its token is unchanged and its apps name it anew."
+        case .app: "From its next request; its token and scope are unchanged."
+        case .person, .owner: "Every device and app stays theirs."
+        }
     }
 
     private func done() {
@@ -196,6 +203,10 @@ struct RenameSheet: View {
 
 #Preview("Scope: an app asking for more") {
     ScopeSheet(model: ServerPreview.scope(), close: {})
+}
+
+#Preview("Rename a member") {
+    RenameSheet(subject: RenameSubject(.person, "bob"), rename: { _ in }, cancel: {})
 }
 
 #Preview("Rename a device") {

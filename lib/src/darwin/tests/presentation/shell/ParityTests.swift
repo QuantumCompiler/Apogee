@@ -37,14 +37,17 @@ struct ParityTests {
         #expect(ParityTable.violations(words: []) == ["no command words -- the law would pass vacuously"])
     }
 
-    @Test("today's truth: thirty-one screens -- serve status, reload and service the Apogee Server window's (GUI 10b), devices and apps its places since GUI 10d, serve activity and audit since GUI 10e -- no gap, the console's four -- people since its 63a, usage since its 63c -- the carve-outs, acp among them (5a), the plumbing, __capabilities the fourth (59g), __device-tools the fifth (7b)")
+    @Test("today's truth: thirty-three screens -- serve status, reload and service the Apogee Server window's (GUI 10b), devices and apps its places since GUI 10d, serve activity and audit since GUI 10e, people and usage since GUI 10c -- no gap, the console's two, the carve-outs, acp among them (5a), the plumbing, __capabilities the fourth (59g), __device-tools the fifth (7b)")
     func census() {
         func count(_ match: (CommandPlace.Kind) -> Bool) -> Int { ParityTable.places.filter { match($0.kind) }.count }
-        #expect(count { if case .screen = $0 { true } else { false } } == 31)
+        #expect(count { if case .screen = $0 { true } else { false } } == 33)
         #expect(count { if case .queued = $0 { true } else { false } } == 0)
         #expect(ParityTable.place(of: "serve activity")?.kind == .screen(module: "PresentationServer"))
         #expect(ParityTable.place(of: "audit")?.kind == .screen(module: "PresentationServer"))
-        #expect(count { $0 == .console } == 4)
+        #expect(ParityTable.place(of: "people")?.kind == .screen(module: "PresentationServer"))
+        #expect(ParityTable.place(of: "usage")?.kind == .screen(module: "PresentationServer"))
+        #expect(ParityTable.place(of: "people")?.remote == .onServer && ParityTable.place(of: "usage")?.remote == .onServer)
+        #expect(count { $0 == .console } == 2)
         #expect(count { if case .carvedOut = $0 { true } else { false } } == 5)
         #expect(count { $0 == .plumbing } == 5)
     }

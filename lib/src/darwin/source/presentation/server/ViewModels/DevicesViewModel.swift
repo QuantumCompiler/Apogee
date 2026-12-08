@@ -172,6 +172,8 @@ public struct AppRow: Sendable, Equatable, Identifiable {
     public let may: String
     /// What it asks for beyond that, or empty.
     public let asks: String
+    /// What its scope holds beyond its person's access (63a), or empty: drawn struck through.
+    public let beyond: String
 
     public var id: String { name }
 }
@@ -191,7 +193,7 @@ extension AppScope.Part {
 
 extension AppScope {
     /// The scope in plain words: each part that holds anything, or `nothing`.
-    var words: String {
+    public var words: String {
         let parts = Part.allCases.filter { !self[$0].isEmpty }.map { "\($0.words.lowercased()): \(self[$0].joined(separator: ", "))" }
         return parts.isEmpty ? "nothing" : parts.joined(separator: " · ")
     }
@@ -233,7 +235,8 @@ public final class AppsViewModel {
         return list.apps.map { app in
             AppRow(
                 name: app.name, detail: "on \(app.device) · \(app.person) · last seen \(ServerTime.words(app.lastSeen, now: now))",
-                may: "May use \(app.scope.words)", asks: app.asksMore ? "Asks for: \(app.asksFor.words)" : "")
+                may: "May use \(app.scope.words)", asks: app.asksMore ? "Asks for: \(app.asksFor.words)" : "",
+                beyond: app.beyond.isEmpty ? "" : "Beyond \(app.person)’s access: \(app.beyond.words)")
         }
     }
 

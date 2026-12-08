@@ -20,12 +20,17 @@ public struct LocalBinary: Sendable, Equatable {
 
 /// A change the window asks before making: Stop, Restart and Remove drop
 /// whatever is connected; revoking drops a device (with its apps) or an app;
-/// the mark lets a device administer (GUI 10d).
+/// the mark lets a device administer (GUI 10d); removing a person revokes
+/// their devices and apps, taking the household key away and forgetting
+/// their standing answers narrow them (GUI 10c).
 public enum ServerConfirm: Sendable, Equatable, Hashable, Identifiable {
     case stop, restart, uninstall
     case revokeDevice(String)
     case revokeApp(String)
     case markAdmin(String)
+    case removePerson(String)
+    case revokeGrant(String)
+    case forgetGrants(String)
 
     public var id: String {
         switch self {
@@ -35,29 +40,40 @@ public enum ServerConfirm: Sendable, Equatable, Hashable, Identifiable {
         case .revokeDevice(let name): "revoke-device:" + name
         case .revokeApp(let name): "revoke-app:" + name
         case .markAdmin(let name): "mark:" + name
+        case .removePerson(let name): "remove-person:" + name
+        case .revokeGrant(let name): "revoke-grant:" + name
+        case .forgetGrants(let name): "forget-grants:" + name
         }
     }
 }
 
 /// A sheet the window opens over itself (GUI 10d): the pairing sheet, an
-/// app's scope, or a rename.
+/// app's scope, or a rename; since 10c a person added, a member's access
+/// edited, and the household key granted.
 public enum ServerSheet: Sendable, Equatable, Identifiable {
     case pair
     case scope(app: String)
     case rename(RenameSubject)
+    case addPerson
+    case access(person: String)
+    case grant(person: String)
 
     public var id: String {
         switch self {
         case .pair: "pair"
         case .scope(let app): "scope:" + app
         case .rename(let subject): "rename:" + subject.id
+        case .addPerson: "add-person"
+        case .access(let person): "access:" + person
+        case .grant(let person): "grant:" + person
         }
     }
 }
 
-/// What a rename renames: a paired device or a paired app, by its name.
+/// What a rename renames: a paired device or a paired app, by its name; a
+/// member, or the owner -- renamed as `owner` whatever they are called (GUI 10c).
 public struct RenameSubject: Sendable, Equatable, Identifiable {
-    public enum Kind: String, Sendable { case device, app }
+    public enum Kind: String, Sendable { case device, app, person, owner }
 
     public let kind: Kind
     public let name: String
@@ -118,6 +134,12 @@ public final class ServerWindowViewModel {
     /// Activity and Audit (GUI 10e).
     public let activity: ActivityViewModel
     public let audit: AuditViewModel
+    /// People (GUI 10c).
+    public let people: PeopleViewModel
+    /// The add sheet's, the access editor's and the grant sheet's view-models while each is open.
+    public private(set) var addPerson: AddPersonViewModel?
+    public private(set) var accessEditor: AccessEditorViewModel?
+    public private(set) var keyGrant: KeyGrantViewModel?
     /// The pairing sheet's view-model while the sheet is open, and only then:
     /// the one place a code lives.
     public private(set) var pairing: PairingViewModel?
@@ -162,6 +184,8 @@ public final class ServerWindowViewModel {
         apps = AppsViewModel()
         activity = ActivityViewModel()
         audit = AuditViewModel()
+        people = PeopleViewModel()
+        people.window = self
         devices.window = self
         apps.window = self
         activity.window = self
@@ -260,7 +284,7 @@ public final class ServerWindowViewModel {
             let reader = ServerReader(runner: runner, binary: binary.url)
             verbs = await reader.verbs(of: "serve")
             var families: [String: Set<String>] = [:]
-            for family in ["devices", "apps"] {
+            for family in ["devices", "apps", "people"] {
                 families[family] = await reader.verbs(of: family)
             }
             familyVerbs = families
@@ -269,7 +293,7 @@ public final class ServerWindowViewModel {
         await read()
     }
 
-    /// The place in view read: Server's, Devices', Apps', Activity's or Audit's.
+    /// The place in view read: Server's, Devices', Apps', Activity's, Audit's or People's.
     func read() async {
         switch route {
         case .server: await readServer()
@@ -277,6 +301,7 @@ public final class ServerWindowViewModel {
         case .apps: await apps.read()
         case .activity: await activity.read()
         case .audit: await audit.read()
+        case .people: await people.read()
         }
     }
 
@@ -361,6 +386,12 @@ public final class ServerWindowViewModel {
         case .revokeDevice(let name): await change(ServerVerbs.revokeDevice(name), readBack: devicesAndApps)
         case .revokeApp(let name): await change(ServerVerbs.revokeApp(name), readBack: devicesAndApps)
         case .markAdmin(let name): await change(ServerVerbs.mark(name, on: true), readBack: devicesAndApps)
+        case .removePerson(let name):
+            await change(PeopleVerbs.remove(name), readBack: { [weak self] in await self?.people.removed(name) })
+        case .revokeGrant(let name):
+            await change(PeopleVerbs.access(name, AccessChange(noCloud: true), dryRun: false), readBack: people.everything)
+        case .forgetGrants(let name):
+            await change(PeopleVerbs.forgetGrants(name), readBack: people.everything)
         }
     }
 
@@ -375,11 +406,12 @@ public final class ServerWindowViewModel {
 
     // MARK: - Sheets (GUI 10d)
 
-    /// The pairing sheet opened: a code minted, in its turn, read back every
-    /// second until it is redeemed, ended or expired.
-    public func openPairing() async {
+    /// The pairing sheet opened: a code minted, in its turn -- for `person`
+    /// where one is named (63a's `--for`, GUI 10c) -- read back every second
+    /// until it is redeemed, ended or expired.
+    public func openPairing(for person: String? = nil) async {
         guard pairing == nil else { return }
-        let sheet = PairingViewModel(window: self)
+        let sheet = PairingViewModel(window: self, person: person)
         pairing = sheet
         self.sheet = .pair
         await sheet.start()
@@ -393,12 +425,15 @@ public final class ServerWindowViewModel {
         if self.sheet == .pair { self.sheet = nil }
         await sheet.close()
         await devicesAndApps()
+        if route == .people { await people.everything() }
     }
 
     /// An app's scope beside what it asked for, open for editing.
     public func openScope(_ app: String) {
         scopeEditor = ScopeEditorViewModel(window: self, app: app)
         sheet = .scope(app: app)
+        // Its ceiling is its person's access (GUI 10c): the list read where People has not.
+        if people.list == nil, offers("people", "list") { Task { await people.readList() } }
     }
 
     public func closeScope() {
@@ -418,8 +453,51 @@ public final class ServerWindowViewModel {
         if sheet == .rename(subject) { sheet = nil }
         let new = new.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !new.isEmpty, new != subject.name else { return }
-        let line = subject.kind == .device ? ServerVerbs.renameDevice(subject.name, to: new) : ServerVerbs.renameApp(subject.name, to: new)
-        await change(line, readBack: devicesAndApps)
+        switch subject.kind {
+        case .device: await change(ServerVerbs.renameDevice(subject.name, to: new), readBack: devicesAndApps)
+        case .app: await change(ServerVerbs.renameApp(subject.name, to: new), readBack: devicesAndApps)
+        case .person, .owner:
+            let outcome = await change(
+                PeopleVerbs.rename(subject.kind == .owner ? "owner" : subject.name, to: new), readBack: people.everything)
+            if outcome?.succeeded == true, people.chosen == subject.name { people.chosen = new }
+        }
+    }
+
+    // MARK: - People's sheets (GUI 10c)
+
+    /// Add a person: the name and preset sheet, previewed before it writes.
+    public func openAddPerson() {
+        addPerson = AddPersonViewModel(window: self)
+        sheet = .addPerson
+    }
+
+    /// A member's access, edited part by part and applied as one `people access`.
+    public func openAccess(_ person: String) async {
+        let editor = AccessEditorViewModel(window: self, person: person)
+        accessEditor = editor
+        sheet = .access(person: person)
+        await editor.opened()
+    }
+
+    /// The household key granted to a member, with its limit.
+    public func openGrant(_ person: String) async {
+        let grant = KeyGrantViewModel(window: self, person: person)
+        keyGrant = grant
+        sheet = .grant(person: person)
+        await grant.opened()
+    }
+
+    /// People's sheets closed: each one's view-model dropped -- a key typed
+    /// in the grant sheet with it.
+    public func closePeopleSheet() {
+        addPerson = nil
+        accessEditor = nil
+        keyGrant?.forget()
+        keyGrant = nil
+        switch sheet {
+        case .addPerson, .access, .grant: sheet = nil
+        default: break
+        }
     }
 
     /// Any sheet dismissed by the window (Escape, or its close): each closes as its own button does.
@@ -427,6 +505,7 @@ public final class ServerWindowViewModel {
         switch sheet {
         case .pair: await closePairing()
         case .scope: closeScope()
+        case .addPerson, .access, .grant: closePeopleSheet()
         case .rename, nil: sheet = nil
         }
     }
@@ -442,12 +521,15 @@ public final class ServerWindowViewModel {
     /// One change, in its turn: run, everything read back, the offer read
     /// again, and its line said -- `words`' when it has one, else what the
     /// command printed last, else that it is done; a failure in the CLI's words.
+    /// Its outcome is handed back (GUI 10c), `nil` when no binary was found;
+    /// `input` goes to the command's standard input -- a key, held nowhere.
+    @discardableResult
     func change(
-        _ arguments: [String], words: (@MainActor (CommandOutcome) -> String?)? = nil,
+        _ arguments: [String], input: Data? = nil, words: (@MainActor (CommandOutcome) -> String?)? = nil,
         readBack: (@MainActor () async -> Void)? = nil
-    ) async {
+    ) async -> CommandOutcome? {
         await inTurn { [weak self] in
-            await self?.made(arguments, words: words, readBack: readBack)
+            await self?.made(arguments, input: input, words: words, readBack: readBack)
         }
     }
 
@@ -467,14 +549,17 @@ public final class ServerWindowViewModel {
     }
 
     private func made(
-        _ arguments: [String], words: (@MainActor (CommandOutcome) -> String?)?, readBack: (@MainActor () async -> Void)?
-    ) async {
+        _ arguments: [String], input: Data?, words: (@MainActor (CommandOutcome) -> String?)?,
+        readBack: (@MainActor () async -> Void)?
+    ) async -> CommandOutcome? {
         guard let binary = await found() else {
             said = Self.notFound
-            return
+            return nil
         }
         working = "apogee " + Argv.shown(arguments)
-        let outcome = await runner.command(binary: binary.url, arguments)
+        let outcome =
+            input == nil
+            ? await runner.command(binary: binary.url, arguments) : await runner.command(binary: binary.url, arguments, input: input)
         working = nil
         if let readBack { await readBack() } else { await read() }
         await refreshOffer()
@@ -487,6 +572,7 @@ public final class ServerWindowViewModel {
         } else {
             said = "apogee \(Argv.shown(arguments)): done."
         }
+        return outcome
     }
 
     /// What a `serve.*` change did, read back from the status after it.

@@ -9,7 +9,7 @@ import Foundation
 @MainActor
 enum ServerPreview {
     /// The worlds the previews draw.
-    enum World {
+    enum World: Equatable {
         /// Serving, as a background service launchd keeps.
         case running
         /// Stopped, its record left by a server that did not stop cleanly.
@@ -50,6 +50,23 @@ enum ServerPreview {
         case auditEmpty
         /// An `apogee` from before `audit`.
         case auditOlder
+        /// People (10c): the owner alone.
+        case peopleOwner
+        /// A household: the owner, bob (Family, edited, the household key),
+        /// carol (Limited), dave (Family, edited) and erin (Family).
+        case people
+        /// A small team: the owner and eight members on Full.
+        case peopleTeam
+        /// An `apogee` from before `people`.
+        case peopleOlder
+        /// `people list` failed.
+        case peopleFailed
+        /// A member's page, by name, in the household.
+        case member(String)
+        /// bob's page, his household key at its limit.
+        case memberAtLimit
+        /// bob's page against an apogee without grants and task limits.
+        case memberOlderParts
 
         /// The place the world opens on.
         var place: String {
@@ -58,6 +75,7 @@ enum ServerPreview {
             case .apps, .appsWaiting, .appsEmpty, .appsOlder: "apps"
             case .activity, .activityRecorded, .activityIdle, .activityNoServer, .activityOlder: "activity"
             case .audit, .auditDevices, .auditEmpty, .auditOlder: "audit"
+            case .peopleOwner, .people, .peopleTeam, .peopleOlder, .peopleFailed, .member, .memberAtLimit, .memberOlderParts: "people"
             default: "server"
             }
         }
@@ -147,6 +165,17 @@ enum ServerPreview {
         case .audit, .auditDevices: activityRunner()
         case .auditEmpty: activityRunner(audit: auditEmpty)
         case .auditOlder: activityRunner(refused: [ServerVerbs.audit(): (109, auditRefusal)])
+        case .peopleOwner: peopleRunner(list: peopleOwnerList, usage: usageOwner)
+        case .people, .member: peopleRunner(list: peopleList, usage: usageAll)
+        case .peopleTeam: peopleRunner(list: peopleTeamList, usage: usageOwner)
+        case .memberAtLimit: peopleRunner(list: peopleList, usage: usageAll, bob: usageBobAtLimit)
+        case .memberOlderParts:
+            peopleRunner(
+                list: peopleList, usage: usageAll, tasks: false,
+                completions: ["serve": "activity\nreload\nservice\nstatus\n", "people": "add\nlist\nrename\nremove\naccess\n"])
+        case .peopleOlder: activityRunner(refused: [PeopleVerbs.list: (109, peopleOlderRefusal)])
+        case .peopleFailed:
+            activityRunner(refused: [PeopleVerbs.list: (1, "apogee people: people.json is not one this apogee reads -- it holds no members until it is mended")])
         case .devicesOlder, .appsOlder:
             PreviewRunner(
                 reads: reads(status: running, service: serviceRunning, settings: defaults),
@@ -164,6 +193,80 @@ enum ServerPreview {
             reads: reads(status: running, service: serviceRunning, settings: defaults).merging(
                 [ServerVerbs.devices: devices, ServerVerbs.apps: apps, ServerVerbs.pair: pairOffer, ServerVerbs.pending: pending],
                 uniquingKeysWith: { $1 }))
+    }
+
+    /// People's world (10c): the list and the month's use, a member's page's
+    /// reads -- their devices and apps, the stored keys, bob's standing
+    /// answers, the permissions, the task limits -- and the add sheet's dry run.
+    static func peopleRunner(
+        list: String, usage: String, bob: String = usageBob, tasks: Bool = true,
+        completions: [String: String]? = nil
+    ) -> PreviewRunner {
+        var documents = reads(status: running, service: serviceRunning, settings: defaults)
+        documents[PeopleVerbs.list] = list
+        documents[PeopleVerbs.usage] = usage
+        documents[PeopleVerbs.usage("bob", period: .month)] = bob
+        documents[PeopleVerbs.usage("carol", period: .month)] = usageCarol
+        documents[PeopleVerbs.usage("erin", period: .month)] = usageErin
+        documents[PeopleVerbs.usage("dave", period: .month)] = usageErin
+        documents[ServerVerbs.devices] = devicesPeople
+        documents[ServerVerbs.apps] = appsBeyond
+        documents[PeopleVerbs.keys] = authList
+        documents[PeopleVerbs.personGrants("bob")] = grantsBob
+        for name in ["carol", "dave", "erin"] { documents[PeopleVerbs.personGrants(name)] = grantsNone }
+        documents[PeopleVerbs.permissions] = permissions
+        documents[PeopleVerbs.add("bob", preset: "family", dryRun: true)] = addFamilyDryRun
+        documents[PeopleVerbs.access("dave", AccessChange(allow: ["tools:edit"]), dryRun: true)] = accessDryRun
+        documents[ServerVerbs.activity] = activityIdle
+        var commands: [[String]: String] = [:]
+        if tasks {
+            for (key, value) in [(TaskLimitKey.ownerSlots, "1"), (.memberSlots, "2"), (.perMember, "1"), (.queuePerMember, "10")] {
+                commands[PeopleVerbs.taskLimit(key)] = value + "\n"
+            }
+        }
+        let refused: [[String]: (Int32, String)] = [
+            PeopleVerbs.access("bob", AccessChange(allow: ["backend:household"]), dryRun: true): (1, refusedMetered)
+        ]
+        if let completions {
+            return PreviewRunner(reads: documents, refused: refused, completions: completions, commands: commands)
+        }
+        return PreviewRunner(reads: documents, refused: refused, commands: commands)
+    }
+
+    /// The add sheet, bob on Family said before it is written.
+    static func addPerson() -> AddPersonViewModel {
+        let model = window(.people)
+        model.openAddPerson()
+        let sheet = model.addPerson!
+        sheet.name = "bob"
+        Task { await sheet.previewAdd() }
+        return sheet
+    }
+
+    /// The access editor: bob given a metered backend -- refused in the
+    /// CLI's words -- or dave given editing, said before it applies.
+    static func access(refused: Bool) -> AccessEditorViewModel {
+        let model = window(.people)
+        let editor = AccessEditorViewModel(window: model, person: refused ? "bob" : "dave")
+        keep.append(model)
+        Task {
+            await model.people.readList()
+            if refused { editor.add(.backends, "household") } else { editor.toggle(.tools, "edit") }
+            await editor.previewChange()
+        }
+        return editor
+    }
+
+    /// The household key's sheet for bob, his grant and limit as listed.
+    static func grant() -> KeyGrantViewModel {
+        let model = window(.people)
+        let sheet = KeyGrantViewModel(window: model, person: "bob")
+        keep.append(model)
+        Task {
+            await model.people.read()
+            await sheet.opened()
+        }
+        return sheet
     }
 
     /// The pairing sheet in `state`, over the recorded offer -- its code and
@@ -206,6 +309,11 @@ enum ServerPreview {
             await model.refreshOffer()
             await model.opened()
             if world == .auditDevices { await model.audit.choose(who: .device) }
+            switch world {
+            case .member(let name): await model.people.open(name)
+            case .memberAtLimit, .memberOlderParts: await model.people.open("bob")
+            default: break
+            }
             if world == .gone {
                 runner.reads.withLock { $0 = reads(status: none, service: serviceAbsent, settings: defaults) }
                 await model.refreshOffer()

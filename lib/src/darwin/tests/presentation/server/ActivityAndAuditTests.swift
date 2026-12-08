@@ -213,15 +213,16 @@ struct AuditTests {
         model.go(.audit)
         #expect(await eventually { runner.ran.contains(ServerVerbs.audit()) })
         #expect(runner.binaries.allSatisfy { $0 == localBinary })
-        #expect(runner.ran.allSatisfy { $0.first.map { ["serve", "config", "devices", "apps", "audit", "__complete"].contains($0) } ?? false })
+        #expect(runner.ran.allSatisfy { $0.first.map { ["serve", "config", "devices", "apps", "audit", "people", "usage", "__complete"].contains($0) } ?? false })
     }
 
     @Test("Its keys: ⌘4 Activity, ⌘5 Audit; a remembered place opens it")
     func keys() {
-        #expect(ServerKeyMap.places.map(\.symbols) == ["⌘1", "⌘2", "⌘3", "⌘4", "⌘5"])
-        #expect(ServerKeyMap.places.map(\.label) == ["Server", "Devices", "Apps", "Activity", "Audit"])
+        #expect(ServerKeyMap.places.map(\.symbols) == ["⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "⌘6"])
+        #expect(ServerKeyMap.places.map(\.label) == ["Server", "Devices", "Apps", "Activity", "Audit", "People"])
         #expect(ServerPlace.remembered("activity") == .activity)
         #expect(ServerPlace.remembered("audit") == .audit)
-        #expect(ServerPlace.remembered("people") == .server, "a place not built yet opens Server")
+        #expect(ServerPlace.remembered("people") == .people)
+        #expect(ServerPlace.remembered("settings") == .server, "a place not built opens Server")
     }
 }

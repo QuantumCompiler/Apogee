@@ -1,0 +1,46 @@
+{
+  "access": {
+    "backends": [
+      "actor"
+    ],
+    "collections": [],
+    "commands": [
+      "models list",
+      "models status",
+      "embed list",
+      "embed query",
+      "graph list",
+      "graph query"
+    ],
+    "tasks": [
+      "goal"
+    ],
+    "tools": [
+      "read",
+      "edit"
+    ]
+  },
+  "added_at": "2026-12-08T12:01:07Z",
+  "apps": [],
+  "changed": true,
+  "cloud": [],
+  "devices": [],
+  "dry_run": true,
+  "edited": true,
+  "files_root": "/Users/someone/.apogee/people/p_5b566773c514e587/files",
+  "id": "p_5b566773c514e587",
+  "keeps": true,
+  "kept": {
+    "collections": 0,
+    "collections_bytes": 0,
+    "notes": 0
+  },
+  "limit": null,
+  "name": "dave",
+  "notes_root": "/Users/someone/.apogee/people/p_5b566773c514e587/notes",
+  "object": "person",
+  "owner": false,
+  "preset": "family",
+  "shell_from_write": false,
+  "words": "dave may use backend 'actor' for completions, tools that read files under /Users/someone/.apogee/people/p_5b566773c514e587/files and edit files and notes under /Users/someone/.apogee/people/p_5b566773c514e587/files, without asking, the commands 'models list', 'models status', 'embed list', 'embed query', 'graph list', and 'graph query', and tasks of kind goal. They may not read collections.\ndave has no cloud grant: no metered backend is theirs. Their files are under /Users/someone/.apogee/people/p_5b566773c514e587/files; their notes under /Users/someone/.apogee/people/p_5b566773c514e587/notes."
+}

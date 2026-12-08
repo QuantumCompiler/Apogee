@@ -48,6 +48,9 @@ private struct AppRowView: View {
                 if !row.asks.isEmpty {
                     Text(row.asks).font(.apogeeSmall).foregroundStyle(Palette.warning)
                 }
+                if !row.beyond.isEmpty {
+                    Text(row.beyond).font(.apogeeSmall).strikethrough().foregroundStyle(Palette.warning)
+                }
             }
             Spacer(minLength: 0)
             Button("Scope…") { apps.scope(row.name) }.controlSize(.small)

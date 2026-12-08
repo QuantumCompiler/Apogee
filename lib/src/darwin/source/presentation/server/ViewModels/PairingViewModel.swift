@@ -37,10 +37,16 @@ public final class PairingViewModel {
     private var ticket: PairingTicket?
     private weak var window: ServerWindowViewModel?
     private var polling: Task<Void, Never>?
+    /// The member the device pairs for (63a's `--for`, GUI 10c); `nil` for the owner's.
+    public let person: String?
 
-    init(window: ServerWindowViewModel) {
+    init(window: ServerWindowViewModel, person: String? = nil) {
         self.window = window
+        self.person = person
     }
+
+    /// The sheet's title: whose device it pairs.
+    public var title: String { person.map { "Pair a device for \($0)" } ?? "Pair a device" }
 
     public static let olderLine = "This apogee doesn’t pair devices yet: devices pair arrives with apogee 0.2.3."
     public static let waitingWords =
@@ -95,7 +101,8 @@ public final class PairingViewModel {
             return
         }
         let reader = ServerReader(runner: window.runner, binary: binary.url)
-        let read = await window.inTurn { await reader.pair() }
+        let person = person
+        let read = await window.inTurn { await reader.pair(for: person) }
         guard step == .asking else {
             // Closed while the code was minted: nobody saw it, so it is withdrawn at once.
             if case .read(let minted) = read, !minted.pendingID.isEmpty, window.offers("devices", "pending") {
@@ -204,12 +211,21 @@ public final class ScopeEditorViewModel {
         return AppScope.Part.allCases.map { PartRow(part: $0, allowed: paired.scope[$0], asks: paired.asksFor[$0]) }
     }
 
-    /// The ceiling, in 10a's words: the owner's app has none but what is approved.
+    /// The ceiling, in 10a's words: the owner's app has none but what is
+    /// approved; a member's is their access, as People last read it (GUI 10c).
     public var ceiling: String {
         guard let paired else { return "" }
-        return paired.person == "Owner"
-            ? "The owner’s app: nothing caps it but what you approve."
-            : "It can never pass \(paired.person)’s access."
+        guard paired.person != "Owner" else { return "The owner’s app: nothing caps it but what you approve." }
+        guard let access = window?.people.list?.value?.person(paired.person)?.access else {
+            return "It can never pass \(paired.person)’s access."
+        }
+        return "It can never pass \(paired.person)’s access: \(access.words)."
+    }
+
+    /// What its scope holds beyond its person's access (63a), struck through; empty when nothing.
+    public var beyond: String {
+        guard let paired, !paired.beyond.isEmpty else { return "" }
+        return "Beyond \(paired.person)’s access: \(paired.beyond.words)"
     }
 
     /// Whether it asks for anything it does not have: Grant is offered.

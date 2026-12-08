@@ -40,3 +40,53 @@ struct ServerNamesTests {
         #expect(refused.isEmpty, "the parser refuses:\n\(refused.joined(separator: "\n"))")
     }
 }
+
+/// People's names reach their verbs as words too (GUI 10c): a member may be
+/// named `-x`, `-h` or `--graph` -- 63a writes such a name itself -- and the
+/// owner may be renamed to one. Every line People builds with a name puts
+/// it after `--`; `usage --person` and `devices pair --for` take it as their
+/// option's value, which the CLI reads whatever it begins with.
+@Suite("People's names")
+struct PeopleNamesTests {
+    static func lines(_ name: String) -> [[String]] {
+        [
+            PeopleVerbs.personGrants(name), PeopleVerbs.forgetGrants(name),
+            PeopleVerbs.add(name, preset: "family", dryRun: true), PeopleVerbs.add(name, preset: nil, dryRun: false),
+            PeopleVerbs.access(name, AccessChange(allow: ["tools:read"]), dryRun: true),
+            PeopleVerbs.access(name, AccessChange(deny: ["tools:read"]), dryRun: false),
+            PeopleVerbs.rename(name, to: "Renamed"), PeopleVerbs.rename("owner", to: name),
+            PeopleVerbs.remove(name),
+        ]
+    }
+
+    static func valued(_ name: String) -> [[String]] {
+        [PeopleVerbs.usage(name, period: .month), PeopleVerbs.pair(for: name)]
+    }
+
+    /// Each line as the binary runs it: a read with the `--output-format
+    /// json` the read runner adds before its `--`.
+    static func run(_ name: String) -> [[String]] {
+        let reads = [
+            PeopleVerbs.personGrants(name), PeopleVerbs.add(name, preset: "family", dryRun: true),
+            PeopleVerbs.access(name, AccessChange(allow: ["tools:read"]), dryRun: true),
+        ] + valued(name)
+        return (lines(name) + valued(name)).map { reads.contains($0) ? Argv.adding(["--output-format", "json"], to: $0) : $0 }
+    }
+
+    @Test("every name stands after --, never where the parser reads an option")
+    func afterTheSeparator() {
+        for name in NameVerdicts.names {
+            for line in Self.lines(name) {
+                let separator = line.firstIndex(of: "--") ?? line.endIndex
+                #expect(separator < line.endIndex && !line[..<separator].contains(name), "\(line)")
+            }
+        }
+    }
+
+    @Test("every line People builds with -x, -h or --graph reaches the verb: each recorded from the built CLI, none the parser's refusal")
+    func sweep() {
+        let (missing, refused) = NameVerdicts.judged(NameVerdicts.names.flatMap(Self.run))
+        #expect(missing.isEmpty, "never recorded -- add these rows to tests/presentation/shell/Fixtures/argv-name-verdicts.txt and run scripts/refresh-argv-name-verdicts.sh <the built apogee>:\n\(missing.joined(separator: "\n"))")
+        #expect(refused.isEmpty, "the parser refuses:\n\(refused.joined(separator: "\n"))")
+    }
+}

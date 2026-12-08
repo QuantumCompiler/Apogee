@@ -187,6 +187,10 @@ public struct PairedApp: Sendable, Equatable, Identifiable {
     public let requested: AppScope?
     /// The part of `requested` not already in `scope`.
     public let asksFor: AppScope
+    /// What its scope holds that its person's access no longer allows (the
+    /// CLI's 63a `beyond`): kept, and refused at the door. Empty from a
+    /// binary before 63a.
+    public let beyond: AppScope
 
     public var id: String { name }
 
@@ -199,6 +203,7 @@ public struct PairedApp: Sendable, Equatable, Identifiable {
         scope = AppScope(value: value["scope"])
         requested = value["requested"].flatMap { $0.objectValue == nil ? nil : AppScope(value: $0) }
         asksFor = AppScope(value: value["asks_for"])
+        beyond = AppScope(value: value["beyond"])
     }
 
     /// Whether it asks for anything it has not been given.

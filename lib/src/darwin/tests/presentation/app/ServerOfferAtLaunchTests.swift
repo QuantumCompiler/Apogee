@@ -151,7 +151,7 @@ struct ServerOfferAtLaunchTests {
         let app = AppViewModel(
             info: nil, preferences: Preferences(store: store), starter: FoundStarter(), runner: LoggedRunner("harness", RunLog()),
             children: ChildRegistry(), serverRunner: LoggedRunner("server", RunLog()))
-        #expect(app.server.route == .server, "a place not built yet opens Server")
+        #expect(app.server.route == .people, "its own place, People (GUI 10c), remembered")
         #expect(app.shell.route == .models)
     }
 }

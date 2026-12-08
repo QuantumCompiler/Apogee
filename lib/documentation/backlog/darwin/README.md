@@ -180,11 +180,12 @@ The Mac stays complete with no server, and 9c checks it.
 
 **10c regated 2026-12-08** (the user's call of 2026-12-07) on CLI 63h, `--dry-run` on `people add` and `people access`, so Add and the access editor show the CLI's own plain words before anything is written. **63h shipped 2026-12-08** ([the CLI's Milestone AY](../../assistant/cli/MILESTONES.md#2026-12-08--people-dry-run-backlog-item-63h-a-members-access-previewed-before-it-is-written)), so 10c is ready again.
 
+**10c shipped 2026-12-08** ([Milestone J](../../assistant/darwin/MILESTONES.md#2026-12-08--server-window-people-backlog-item-10c-people-in-the-apogee-server-window)): the window gains People (⌘6) -- the owner first, then each member with their preset, devices, apps and this period's use against their limit, billed marked, and a member's page: access part by part, edited and applied as one `people access` previewed by 63h's dry run, the standing answers, their devices and apps with an app's scope beyond their access struck through, the stored keys and the household key granted with a limit, use by backend, what is kept as counts, and the task limits; add previewed first, rename, and remove asked first naming what it revokes; metadata only, never a member's contents. `people` and `usage` are the window's screens in the parity table. It gated nothing; track 10 is complete, and v0.2.4's table is empty.
+
 **Merged 2026-11-18** (the user's call): v0.2.4 took in v0.2.6 and v0.2.7 (track 10, the server window and its People place), and v0.2.5 took in v0.3.0 (track 9). The items kept their ids; their documents moved into the `v0.2.4/` and `v0.2.5/` folders, and every reference moved with them. Nothing had shipped under any of those versions.
 
 | # | Item | Version | File | Status |
 |---|---|---|---|---|
-| 10c | People in the server window — the owner and members in the Apogee Server window on the Mac that serves: each member's preset and access, their devices and apps, usage against their limit, and the household cloud key granted with its limit; adding, renaming and removing people through the local CLI over pipes, built as 10a draws it, previews over recorded documents, metadata only and never a member's chat contents | v0.2.4 | [`people-screens.md`](macos/v0.2.4/people-screens.md) | 🟢 |
 
 ### v0.2.5
 

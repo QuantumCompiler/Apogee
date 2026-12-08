@@ -273,6 +273,16 @@ extension ServerWindowViewModel {
                 body:
                     "From that device someone could change the config, pair and revoke devices, and manage people, as you can at this Mac. Off by default; turn it off again here.",
                 confirm: "Allow", destructive: false)
+        case .removePerson(let name): people.removeWords(name)
+        case .revokeGrant(let name):
+            ConfirmWords(
+                title: "Take the household key from \(name)?",
+                body: "It applies now: \(name) uses this server’s local models only, and a call on a cloud backend is refused.",
+                confirm: "Take it away", destructive: true)
+        case .forgetGrants(let name):
+            ConfirmWords(
+                title: "Forget \(name)’s standing answers?",
+                body: "Each tool and website they answered always for is asked again.", confirm: "Forget", destructive: true)
         }
     }
 

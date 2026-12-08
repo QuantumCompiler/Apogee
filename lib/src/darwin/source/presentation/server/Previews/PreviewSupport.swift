@@ -22,13 +22,18 @@ final class PreviewRunner: CommandRunning, Sendable {
         reads: [[String]: String] = [:], refused: [[String]: (Int32, String)] = [:],
         completions: [String: String] = [
             "serve": "activity\nreload\nservice\nstatus\n", "devices": "pair\nlist\npending\nrename\nadmin\nrevoke\n",
-            "apps": "pair\nlist\nscope\nrename\nrevoke\n",
-        ]
+            "apps": "pair\nlist\nscope\nrename\nrevoke\n", "people": "add\nlist\nrename\nremove\ngrants\naccess\n",
+        ],
+        commands: [[String]: String] = [:]
     ) {
         self.reads = Mutex(reads)
         self.refused = refused
         self.completions = completions
+        self.commands = commands
     }
+
+    /// What each text command prints (GUI 10c: `config get tasks.*`), by its arguments.
+    let commands: [[String]: String]
 
     func read(binary: URL, _ arguments: [String]) async -> ReadOutcome {
         if let (exit, stderr) = refused[arguments] {
@@ -47,7 +52,7 @@ final class PreviewRunner: CommandRunning, Sendable {
     let completions: [String: String]
 
     func command(binary: URL, _ arguments: [String]) async -> CommandOutcome {
-        guard arguments.first == "__complete", arguments.count > 1 else { return .done(stdout: "") }
+        guard arguments.first == "__complete", arguments.count > 1 else { return .done(stdout: commands[arguments] ?? "") }
         return .done(stdout: completions[arguments[1]] ?? "")
     }
 }
