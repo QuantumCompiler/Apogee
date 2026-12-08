@@ -30,6 +30,10 @@ There is no umbrella module: your imports name the layers you reach. The package
 
 A git dependency clones the whole repository (about 96 MB of history); SwiftPM finds a manifest only at a repository's root, which is why the manifest sits there.
 
+## What stays stable
+
+*Since GUI 7e (2026-12-08), [ADR 0005](../../adrs/darwin/apogeekit.md).* The package's public interface grows only by addition. A public type, member or conformance is never removed, renamed or given another declaration in place: a removal or rename is deprecated (`@available(*, deprecated, …)`, naming the replacement) at least one release before it goes, and said in [ApogeeKit's changelog](../../assistant/darwin/MILESTONES.md#apogeekits-changelog). Apogee's own suite holds this: it compares the package's symbol graphs with a committed baseline of every public symbol, so a change that would break your code fails before it merges. What a binary speaks is still decided by the schema date ([`ApogeeKit.schema`](#apogeekitschema)); a breaking change is a `protocol_version` 2 and a major release, never a quiet one. The interface is the macOS build's; on iOS the `+macOS` symbols (starting a process) are absent.
+
 ## Platforms
 
 macOS 27 and iOS 27, Swift 6 language mode, tools version 6.2. Starting a process is macOS-only: `ProcessSpawner`, the login shell's `PATH`, a process's memory and the convenience initializers built on them are `+macOS` files, compiled out on iOS, where a session reaches a paired server over the connection instead. The package declares no dependencies, plugins, binary targets, `unsafeFlags` or `linkerSettings`.

@@ -1,8 +1,9 @@
 import Foundation
 
-/// ADR 0001, ADR 0002 and ADR 0004, mechanically: the module map and the
-/// sources held to the four layers, the downward law, Presentation's MVVM
-/// shape, and its modules' schemes and previews.
+/// ADR 0001, ADR 0002, ADR 0004 and ADR 0005's package rules, mechanically:
+/// the module map and the sources held to the four layers, the downward law,
+/// Presentation's MVVM shape, its modules' schemes and previews, and the one
+/// client core.
 ///
 /// The map is `Apogee.xcodeproj`. A module is a framework target building one
 /// folder, `source/<layer>/<package>/`, and named `<Layer><Package>` -- where
@@ -30,7 +31,9 @@ import Foundation
 ///   umbrella; no folder is built by both maps; no package source names a
 ///   listening call (`listen(`, `accept(`, `bind(`, `NWListener`); and the
 ///   sample (`samples/apogee-kit-sample/`) imports only the kit's modules,
-///   Foundation and Testing;
+///   Foundation and Testing; and (GUI 7e, ADR 0005) the project builds no
+///   module below Presentation but the Mac's own (`macOwnModules`), and a
+///   package module's UI import is said as the package's;
 /// - a source file imports another module of the project only when its target
 ///   declares the dependency;
 /// - a UI framework is imported only in Presentation (the entry point counts),
@@ -96,6 +99,13 @@ struct LayeringCheck {
     static let packageLayers = ["infrastructure", "data", "business"]
     static let appOnlyModules: Set<String> = ["DataPreferences"]
 
+    /// The modules below Presentation the project keeps beside ApogeeKit: the
+    /// Mac's own (ADR 0005) -- its settings, its files and shell offered to a
+    /// server session (GUI 7b), and the server window's reads (GUI 10b). Any
+    /// other module below Presentation is a target of the package, so the
+    /// client core has one copy.
+    static let macOwnModules: Set<String> = ["DataPreferences", "BusinessDevice", "BusinessServer"]
+
     /// What no package source may name: an embedding app never listens
     /// (the CLI's never-listens; serving is the server's).
     static let listeningCalls = [#"\blisten\s*\("#, #"\baccept\s*\("#, #"\bbind\s*\("#, #"\bNWListener\b"#]
@@ -129,6 +139,7 @@ struct LayeringCheck {
 
         found += outside(byName: byName)
         found += oneCopy(kit)
+        found += coreInTheKit(modules)
         for module in modules {
             found += edges(of: module, byName: byName)
             found += imports(
@@ -375,6 +386,19 @@ struct LayeringCheck {
         return found
     }
 
+    /// With ApogeeKit referenced, the project builds no module below
+    /// Presentation but the Mac's own (GUI 7e, ADR 0005): a change below
+    /// Presentation lands in the package, never in a second copy beside it.
+    private func coreInTheKit(_ modules: [Module]) -> [String] {
+        guard map.package != nil else { return [] }
+        let own = Self.macOwnModules.sorted().joined(separator: ", ")
+        return modules.filter {
+            !$0.inPackage && Self.packageLayers.contains($0.layer) && !Self.macOwnModules.contains($0.target.name)
+        }.map {
+            "\($0.target.name) is a framework of the project at \($0.path): a module below Presentation is a target of \(Self.packageName), the one client core -- the project keeps only the Mac's own (\(own); ADR 0005)"
+        }
+    }
+
     /// No package source names a listening call: the package makes outbound
     /// connections only, so an app embedding it never listens.
     private func neverListens(_ modules: [Module]) -> [String] {
@@ -501,7 +525,10 @@ struct LayeringCheck {
                     found.append("\(file) imports \(imported), which \(target.name) does not declare as a dependency")
                 }
                 if Self.uiFrameworks.contains(imported) {
-                    if layer != "presentation" {
+                    if byName[target.name]?.inPackage == true {
+                        found.append(
+                            "\(file) imports \(imported): \(Self.packageName)'s \(target.name) imports no UI framework, so an app embedding it takes none (ADR 0005)")
+                    } else if layer != "presentation" {
                         found.append(
                             "\(file) imports \(imported): UI frameworks stay in Presentation, and \(target.name) is \(layer)")
                     } else if inViewModels {

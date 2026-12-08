@@ -874,7 +874,38 @@ struct LayeringPackageTests {
         var planted = Planted.kit()
         planted.files["source/data/protocol/MachineProtocol.swift"] = "import SwiftUI\n"
         #expect(planted.violations() == [
-            "source/data/protocol/MachineProtocol.swift imports SwiftUI: UI frameworks stay in Presentation, and DataProtocol is data"
+            "source/data/protocol/MachineProtocol.swift imports SwiftUI: ApogeeKit's DataProtocol imports no UI framework, so an app embedding it takes none (ADR 0005)"
+        ])
+    }
+
+    @Test("7e: a module below Presentation that the project builds beside ApogeeKit fails, unless it is the Mac's own -- the client core has one copy")
+    func lowerModulesLiveInTheKit() {
+        var mine = Planted.kit()
+        mine.targets.append(Planted.framework("BusinessServer", "source/business/server", []))
+        mine.targets.append(Planted.test("BusinessServerTests", "tests/business/server"))
+        mine.schemeTestables? += ["BusinessServerTests"]
+        mine.files["source/business/server/ServerVerbs.swift"] = "import Foundation\n"
+        mine.files["source/business/CLAUDE.md"] = "**Modules:** `session`, `server`.\n"
+        mine.change("Apogee") { $0.embedded.append("BusinessServer") }
+        mine.change("PresentationApp") {
+            $0.dependencies.append(.init(name: "BusinessServer", isProduct: false))
+            $0.linked.append("BusinessServer")
+        }
+        #expect(mine.violations() == [], "the server window's own business module is the Mac's own")
+
+        var copy = mine
+        copy.targets.append(Planted.framework("BusinessHelpers", "source/business/helpers", []))
+        copy.targets.append(Planted.test("BusinessHelpersTests", "tests/business/helpers"))
+        copy.schemeTestables? += ["BusinessHelpersTests"]
+        copy.files["source/business/helpers/Helpers.swift"] = "import Foundation\n"
+        copy.files["source/business/CLAUDE.md"] = "**Modules:** `session`, `server`, `helpers`.\n"
+        copy.change("Apogee") { $0.embedded.append("BusinessHelpers") }
+        copy.change("PresentationApp") {
+            $0.dependencies.append(.init(name: "BusinessHelpers", isProduct: false))
+            $0.linked.append("BusinessHelpers")
+        }
+        #expect(copy.violations() == [
+            "BusinessHelpers is a framework of the project at source/business/helpers: a module below Presentation is a target of ApogeeKit, the one client core -- the project keeps only the Mac's own (BusinessDevice, BusinessServer, DataPreferences; ADR 0005)"
         ])
     }
 

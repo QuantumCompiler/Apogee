@@ -4046,6 +4046,38 @@ Decisions taken (2026-12-08), each for veto:
 - **The app was not launched** (no Xcode Run, no `build.sh open`). The optional live pass -- ApogeeKit added by git URL to a scratch app driving `apogee-dev` -- is the user's.
 - **Not run:** `build.sh test` whole (it runs `RealBinaryTests`) and CI's rows, which wait for a push.
 
+### 2026-12-08 — `maintaining-apogeekit` (backlog item 7e): the package's law, written and held
+
+**Why.** [7d](#2026-12-08--apogeekit-swift-package-backlog-item-7d-the-client-core-as-a-swift-package) made the client core **ApogeeKit**, but nothing stopped it drifting: a public type renamed in a refactor of the app breaks every embedder while the app stays green, a UI import or a view-model helper can creep into it, and a convenience written in the app grows a second client core. The user's call, 2026-11-14: *"Make sure there is a task to update adrs / claude documentation about how to maintain this integration."* This is the package's half; the CLI's 60e is the harness's.
+
+- [x] **[ADR 0005](../../adrs/darwin/apogeekit.md)**, "ApogeeKit is the one client core, and its public interface only grows" (`adrs/darwin/apogeekit.md`, in darwin's index; the GUI index's shared-series line names it): what the package holds and never holds, the Mac's own modules (`DataPreferences`, `BusinessDevice`, `BusinessServer`), the app depending on it, the additive interface with deprecation a release before removal, versioned with the protocol's schema date, and the per-change duties. It took 0005, the next free number; v0.2.5's 8a now plans ADR 0006 (its ticket and the ROADMAP line renumbered, a Decision-log row on it).
+- [x] **The layering check's package rules** (`LayeringCheck.swift`): with ApogeeKit referenced, a project framework below Presentation that is not one of `macOwnModules` fails by name and folder ("a module below Presentation is a target of ApogeeKit, the one client core"); a UI framework imported by a package module fails in the package's words, naming the file and the framework. 7d's rules -- placement, names, no dependency or plugin, one copy by folder and name, the per-module products, no listening call -- stand; `LayeringOnThisProjectTests` already required the project to reference the package by its local path.
+- [x] **The public-interface check** (`PublicInterface.swift`, `PublicInterfaceTests`): `xcrun swift package dump-symbol-graph --skip-synthesized-members` at the root into `lib/src/darwin/build/apogeekit-interface/` (kept; about 12 s cold, seconds after), each public or open symbol a line -- module, kind, path, declaration without attributes, precise identifier -- with each public type's conformances but the compiler's inferred markers. Compared with the committed baseline `tests/architecture/layering/Fixtures/apogeekit-interface.txt` (2,725 symbols): a symbol gone fails, naming it and its file or module folder, unless marked `deprecated <release>` before `lib/release/VERSION` (then its line must go); a new symbol fails until the baseline has it; an unmarked deprecation, a stale mark, or a deprecation [ApogeeKit's changelog](#apogeekits-changelog) does not name, fails. Pinned on planted miniatures and on the real dump with `ReadRunner` renamed.
+- [x] **The refresh** (`scripts/refresh-apogeekit-interface.sh`): compiles `PublicInterface.swift` beside `scripts/apogeekit-interface.swift` (one implementation for the check and the refresh), dumps, keeps each deprecation's first release, writes the baseline and prints each line added and dropped. Two cold runs wrote byte-identical baselines.
+- [x] **The ADR index check** (`AdrIndexCheck.swift`, `AdrIndexTests`): `adrs/gui/` and `adrs/darwin/` (with its platform folders) each record listed in its folder's index under its number, every listed record present, each with its title, status line and four sections, no number used twice across the series.
+- [x] **The docs**: the darwin `CLAUDE.md` (the section [ApogeeKit](CLAUDE.md#apogeekit), three checklist lines in Implementing a Feature, the map's ADR and tests rows), `DEVELOPER.md` (the tree, the kit's tests alone without the installed binary, ApogeeKit's law and the recipe [Adding to ApogeeKit's public interface](DEVELOPER.md#adding-to-apogeekits-public-interface), renames in two releases), [reference/darwin/apogeekit.md](../../reference/darwin/apogeekit.md) (What stays stable), the three lower layer cards, the ROADMAP, the indexes and the overview, CLI 60e's sibling links; and [ApogeeKit's changelog](#apogeekits-changelog), opened below.
+
+Decisions taken (2026-12-08), each for veto:
+- **The item's `[default]`s, taken as their answers.** The check compares against a committed baseline in the darwin suite; deprecation ships at least one release before a removal, said in the package's changelog section here.
+- **A symbol-graph dump, not `swift-api-digester`** *(flagged)*: the default named api-digester first. SwiftPM's own `dump-symbol-graph` needs no hand-assembled module search paths, gives each symbol's precise identifier, declaration, file and deprecation as JSON, and runs the same in the test and the refresh. The default's fallback, taken first.
+- **What makes a symbol the same** is its module, precise identifier and declaration with attributes left out: a property's identifier does not encode its type, so the declaration must count; attributes (`@MainActor`, `@discardableResult`) and the inferred marker conformances (`Copyable`, `Escapable`, `SendableMetatype`, `BitwiseCopyable`) are what a toolchain is likeliest to print differently.
+- **The file is named, never compared**: a moved declaration is not a change to the interface.
+- **The baseline is the macOS build's**; iOS's is that minus the `+macOS` files.
+- **The Mac's own modules are a named list** in the check (`macOwnModules`), and adding one revises ADR 0005.
+- **`lib/scripts/changed.sh` was not changed**: the check reads `lib/release/VERSION` (declared) and, for deprecations and the ADR indexes, docs outside `lib/src/darwin` (not declared), so a docs-only change to an ADR index is checked on the next darwin change, not its own PR.
+- **The deprecation's changelog is enforced**: a marked symbol must be named in this file's changelog section as `` `Module.Path` ``.
+- **Tests were seen red where the code existed**: the two layering tests and the on-this-package interface test failed before their code and baseline; the new check types were written beside their tests.
+
+**Verified.**
+- **The gate** (`xcodebuild … -scheme Apogee -configuration Debug test -skip-testing:BusinessSessionTests/RealBinaryTests`): **1,306 of 1,306** (18 new: 9 public-interface check, 2 on this package, 6 ADR index, 1 layering) by the result bundle's `totalTestCount`, and the kit's (`-scheme ApogeeKit-Package`, the same skip): **418 of 418** -- together **1,724**, none skipped.
+- **`build.sh build`**: the Release `Apogee.app` 0.2.4 built, signed ad hoc and verified, its icon checked.
+- The ArchitectureLayeringTests bundle alone: 121 of 121, the dump run from inside `xcodebuild test`.
+
+**Not verified.**
+- **The real-binary pass was skipped** (`RealBinaryTests` drives the installed binary, which this run may not run); **the app was not launched** (nothing here draws).
+- **CI's toolchain**: the baseline was written with Swift 6.4.2 (Xcode 27.2). If the `xcode-27` image's Swift prints a declaration differently, the check fails there until the baseline is refreshed on that toolchain; attributes and inferred markers were left out to make that unlikely.
+- **No deprecation has been through a release**: the two-release path is proven on planted baselines only.
+
 ## Milestone J — The server window
 
 **Goal.** Track 10 (opened 2026-11-14 from the admin-mode and people spike): on the Mac that serves, a separate **Apogee Server** window drives the local CLI over pipes, never the port, and administers the person's own server -- its status and service, the devices and apps paired to it, what they are doing, what changed, and the people who use it. It is drawn first in the design app (10a), then built (10b) and given its People place (10c).
@@ -4173,3 +4205,9 @@ Decisions taken (2026-12-08), each for veto:
 - **The real-binary pass was skipped** (`RealBinaryTests` drives the installed binary, which this run may not run).
 - **The app was not launched**: Activity, Audit, their filters and the confirms' count were not seen drawn, and the previews were not rendered.
 - **A busy server** (a queued request, a live session, a revoked device, several servers on one install) is a hand-made document, not a recording.
+
+## ApogeeKit's changelog
+
+What changed in ApogeeKit's public interface, release by release ([ADR 0005](../../adrs/darwin/apogeekit.md)): every deprecation the release it ships, named as `` `Module.Path` `` (the public-interface check fails a deprecated symbol not named here), and every removal the release it lands. Additions are the baseline's diff (`lib/src/darwin/tests/architecture/layering/Fixtures/apogeekit-interface.txt`) and are not listed.
+
+- **0.2.4** (7d, 7e): the package's first release, 2,725 public symbols, `ApogeeKit.schema` 2026-12-05. Nothing deprecated, nothing removed.

@@ -108,7 +108,7 @@ This item writes the integration's law the same way, with its enforcement named.
 
 **Reference.**
 - In-house: [ADR 0010](../../../adrs/cli/the-shell-is-a-mode.md) and `cli/tui_parity.cpp` (a classification table with a test against the registered commands, the precedent this census follows); [ADR 0002](../../../adrs/cli/mode-parity.md) (one implementation, every surface); [ADR 0006](../../../adrs/cli/backwards-compatibility.md) (additive growth).
-- The siblings this item maintains: 59f, 59g, 59h, 60c, 60d and darwin 7d. Its darwin sibling is [7e](../../darwin/v0.2.4/maintaining-apogeekit.md), the same duty for the package's side.
+- The siblings this item maintains: 59f, 59g, 59h, 60c, 60d and darwin 7d. Its darwin sibling is [7e](../../../assistant/darwin/MILESTONES.md#2026-12-08--maintaining-apogeekit-backlog-item-7e-the-packages-law-written-and-held) (shipped 2026-12-08, [ADR 0005](../../../adrs/darwin/apogeekit.md)), the same duty for the package's side.
 
 ## Testing
 
@@ -143,6 +143,6 @@ This item writes the integration's law the same way, with its enforcement named.
 ## Links
 
 - **Blocked by:** [60d](../../../assistant/cli/MILESTONES.md#2026-12-08--building-an-app-on-apogee-backlog-item-60d-the-guide-for-app-builders-and-the-compatibility-promise) (and through it on darwin [7d](../../../assistant/darwin/MILESTONES.md#2026-12-08--apogeekit-swift-package-backlog-item-7d-the-client-core-as-a-swift-package); [60c](../../../assistant/cli/MILESTONES.md#2026-12-05--app-tools-on-every-door-backlog-item-60c-an-apps-own-tools-on-every-door) shipped 2026-12-05) · **Blocks:** —
-- **Sibling:** darwin [7e](../../darwin/v0.2.4/maintaining-apogeekit.md), the same duty for the package's side.
+- **Sibling:** darwin [7e](../../../assistant/darwin/MILESTONES.md#2026-12-08--maintaining-apogeekit-backlog-item-7e-the-packages-law-written-and-held) (shipped 2026-12-08), the same duty for the package's side.
 - **Relates to:** [59f](../../../assistant/cli/MILESTONES.md#2026-11-30--paired-apps-with-scopes-backlog-item-59f-an-app-pairs-like-a-device-and-is-held-to-the-scope-the-person-approves), [59g](../../../assistant/cli/MILESTONES.md#2026-11-30--capability-discovery-backlog-item-59g-an-app-asks-once-what-its-scope-lets-it-use), [59h](../../../assistant/cli/MILESTONES.md#2026-11-30--structured-output-on-every-door-backlog-item-59h-every-door-holds-an-answer-to-a-schema-and-refuses-one-it-cannot), [60c](../../../assistant/cli/MILESTONES.md#2026-12-05--app-tools-on-every-door-backlog-item-60c-an-apps-own-tools-on-every-door), darwin [7d](../../../assistant/darwin/MILESTONES.md#2026-12-08--apogeekit-swift-package-backlog-item-7d-the-client-core-as-a-swift-package), [60d](../../../assistant/cli/MILESTONES.md#2026-12-08--building-an-app-on-apogee-backlog-item-60d-the-guide-for-app-builders-and-the-compatibility-promise); [ADR 0002](../../../adrs/cli/mode-parity.md), [ADR 0006](../../../adrs/cli/backwards-compatibility.md), ADR 0007, [ADR 0010](../../../adrs/cli/the-shell-is-a-mode.md), [the GUI's ADR 0003](../../../adrs/gui/parity.md), [the ADR index](../../../adrs/cli/README.md).
 - **Scheduling:** earmarked for v0.2.4 (track 60).
