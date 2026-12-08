@@ -241,6 +241,19 @@ public enum MediaLibrary {
         return folder.appendingPathComponent("\(name).\(ext)")
     }
 
+    /// The output a run on a server writes (GUI 7c): a bare name -- the
+    /// stem and the moment it was asked, `a-heron-20261208-143005.mp4` --
+    /// which the server reads in its own working folder. Nothing of this
+    /// Mac's disk is asked: the server refuses a name already taken, in its
+    /// words ("never over an existing file").
+    public static func serverName(base: String, ext: String, at date: Date) -> String {
+        let clean = base.replacingOccurrences(of: "/", with: "-").trimmingCharacters(in: .whitespaces)
+        let format = Date.VerbatimFormatStyle(
+            format: "\(year: .defaultDigits)\(month: .twoDigits)\(day: .twoDigits)-\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased))\(minute: .twoDigits)\(second: .twoDigits)",
+            timeZone: .current, calendar: Calendar(identifier: .gregorian))
+        return "\(clean.isEmpty ? "untitled" : clean)-\(date.formatted(format)).\(ext)"
+    }
+
     /// A file-name stem from a prompt's first words: `a lighthouse at dusk` is
     /// `a-lighthouse-at-dusk`.
     public static func stem(_ prompt: String, words: Int = 5) -> String {

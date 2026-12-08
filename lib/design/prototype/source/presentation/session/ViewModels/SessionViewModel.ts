@@ -624,8 +624,13 @@ export class SessionViewModel extends Observable {
     const kind = name === undefined ? undefined : this.modelKinds[name]
     const row = this.modelRows.find((entry) => entry.backend === name)
     switch (kind) {
-      case 'local':
-        return { name: label, kind, tag: 'local · this Mac', where: `${label} answers on this Mac. Nothing leaves it.` }
+      case 'local': {
+        // On a server the local model is the server's (APP-7c): the chip names it, never this Mac.
+        const server = this.runsOn.replace(/^on /, '')
+        return server === ''
+          ? { name: label, kind, tag: 'local · this Mac', where: `${label} answers on this Mac. Nothing leaves it.` }
+          : { name: label, kind, tag: `local · ${server}`, where: `${label} answers on ${server}, your own server. Nothing leaves it.` }
+      }
       case 'api':
         return { name: label, kind, tag: 'API · billed per use', where: `${label} answers through the ${row?.backendType ?? 'provider'} API, billed per use.` }
       case 'subscription':

@@ -103,6 +103,10 @@ public final class CollectionsViewModel {
     private var binary: URL?
     private var job: (any JobRunning)?
 
+    /// Where the place's reads and runs go (GUI 7c): on a server, the ingest
+    /// sheet's path is one there, typed.
+    public var reach: Reach { Reach(binary: binary) }
+
     public init(runner: any CommandRunning, starter: any JobStarting) {
         self.runner = runner
         self.starter = starter

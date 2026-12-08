@@ -35,10 +35,15 @@ public final class TasksViewModel {
         public fileprivate(set) var state = TaskRunState()
         fileprivate var job: (any JobRunning)?
 
+        /// The task a follow attaches to (`task attach`, GUI 7c): a task on
+        /// the server the app followed again after its connection returned.
+        public let attaches: String?
+
         init(id: Int, arguments: [String]) {
             self.id = id
             self.arguments = arguments
             resumes = TasksViewModel.resumedTask(in: arguments)
+            attaches = arguments.starts(with: ["task", "attach"]) ? Argv.positionals(of: arguments).first : nil
         }
 
         public var isRunning: Bool { job != nil }
@@ -48,7 +53,7 @@ public final class TasksViewModel {
         /// so a resume still starting up, or one the CLI refused before it
         /// started, is that task's run. `nil` for a new run until its stream
         /// names its task, and for one refused before it had one.
-        public var target: String? { state.taskID ?? resumes }
+        public var target: String? { state.taskID ?? resumes ?? attaches }
     }
 
     /// One gated call on a task's page, as `task status` prints it under
@@ -111,6 +116,18 @@ public final class TasksViewModel {
     private var binary: URL?
     private var nextRun = 0
 
+    /// Where the place's reads and runs go (GUI 7c): this Mac, or the server.
+    public var reach: Reach { Reach(binary: binary) }
+
+    /// The new task's folder on a server (GUI 7c): a path there, typed --
+    /// empty for the server's first workspace. A folder on this Mac is not
+    /// offered to a server's task (`folderNote`).
+    public var serverFolder = ""
+
+    /// What the sheet says of a folder on a server: why a folder on this
+    /// Mac is not offered, and the two ways it can be done. `nil` here.
+    public var folderNote: NotOnServer? { reach.onServer ? NotOnServer(reason: NotOnServer.taskFolderOnMac) : nil }
+
     public init(runner: any CommandRunning, starter: any JobStarting, now: @escaping () -> Date = Date.init) {
         self.runner = runner
         self.starter = starter
@@ -137,9 +154,17 @@ public final class TasksViewModel {
     /// `task list` -- with `--all` once Show all was asked -- and the
     /// selected task's `task status`.
     public func refresh() async {
+        await read(followingAgain: true)
+    }
+
+    /// The list read; on a server, a fresh list's running tasks followed
+    /// again -- never after a follow's own end, so a connection still down
+    /// is not asked again and again (GUI 7c).
+    private func read(followingAgain: Bool) async {
         guard let binary else { return }
         if listing != .read { listing = .reading }
         let outcome = await runner.read(binary: binary, Argv.line(["task", "list"], options: showingAll ? [.flag("--all")] : []))
+        let fresh = outcome.document != nil
         if let document = outcome.document {
             tasks = TaskSummary.list(from: document)
             listTotal = document.total
@@ -148,6 +173,7 @@ public final class TasksViewModel {
             listing = .failed(outcome.failure ?? "the list could not be read")
         }
         if let selected { await readStatus(selected) }
+        if followingAgain && fresh { followRunning() }
     }
 
     /// Show all: every task the ledger holds, `task list --all`, from now on.
@@ -418,12 +444,38 @@ public final class TasksViewModel {
         form.rounds = recipe.rounds ?? 8
     }
 
-    /// Starts the sheet's task: `task run …`, followed live.
+    /// Starts the sheet's task: `task run …`, followed live -- in the folder
+    /// the sheet names, on this Mac; on a server, in the path typed there,
+    /// or the server's first workspace (GUI 7c).
     public func start() {
         guard let arguments = form.arguments else { return }
         sheetOpen = false
-        follow(arguments, folder: form.folder)
+        if reach.onServer {
+            let typed = serverFolder.trimmingCharacters(in: .whitespacesAndNewlines)
+            follow(arguments, folder: typed.isEmpty ? nil : URL(fileURLWithPath: typed, isDirectory: true))
+        } else {
+            follow(arguments, folder: form.folder)
+        }
         form = NewTaskForm()
+        serverFolder = ""
+    }
+
+    /// On a server, every task the list says runs and no run of the app's
+    /// follows is followed again (GUI 7c, the CLI's 59e): a task outlives
+    /// its connection, so one started here before a drop -- or on another
+    /// device -- is picked up from its log once the server answers again.
+    /// Never on this Mac, whose runs are the app's own children.
+    private func followRunning() {
+        guard reach.onServer else { return }
+        for task in tasks where task.isRunning && live(task.id) == nil {
+            follow(Self.attachArguments(task.id), folder: nil)
+        }
+    }
+
+    /// `task attach --output-format stream-json -- <id>`: a served task's
+    /// log from its start, then live (the CLI's 59e).
+    public nonisolated static func attachArguments(_ id: String) -> [String] {
+        Argv.adding(["--output-format", "stream-json"], to: Argv.line(["task", "attach"], names: [id]))
     }
 
     /// `task resume -- <id>`, followed live, in the folder the task was started
@@ -486,7 +538,7 @@ public final class TasksViewModel {
                 }
             }
             run.job = nil
-            await refresh()
+            await read(followingAgain: false)
             // Refused before it started: machine mode writes the refusal to
             // stderr alone, so the run has no task and its row would vanish
             // with nothing said. Its words go to the alert, as halt's and

@@ -345,7 +345,7 @@ struct StoreDetails: View {
             Button("Check the files") { store.check(set) }
                 .help("apogee " + Argv.shown(DownloadsViewModel.repairArguments(set.handle)))
         case .showInFinder:
-            if let path = store.path {
+            if let path = store.path, !store.reach.onServer {
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
             }
         case .delete:

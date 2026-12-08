@@ -99,7 +99,7 @@ public struct GraphScreen: View {
             }
         }
         .sheet(isPresented: $building) {
-            NewGraphSheet { name, folder in model.build(name: name, folder: folder) }
+            NewGraphSheet(onServer: model.reach.onServer) { name, source in model.build(name: name, source: source) }
         }
         .sheet(isPresented: Binding(get: { model.dedupe != nil }, set: { if !$0 { model.dismissDedupe() } })) {
             DedupeSheet(model: model)
@@ -464,9 +464,11 @@ struct ReportView: View {
 
 /// A new code graph: a name and a folder of code.
 struct NewGraphSheet: View {
-    let build: (String, URL) -> Void
+    /// On a server the folder is a path there, typed (GUI 7c).
+    var onServer = false
+    let build: (String, String) -> Void
     @State private var name = ""
-    @State private var folder: URL?
+    @State private var folder: String?
     @State private var choosing = false
     @Environment(\.dismiss) private var dismiss
 
@@ -477,13 +479,17 @@ struct NewGraphSheet: View {
                 .font(.apogeeSmall)
                 .foregroundStyle(Palette.textSecondary)
             TextField("Name", text: $name).textFieldStyle(.roundedBorder)
-            HStack {
-                Text(folder?.path ?? "No folder chosen").lineLimit(1).truncationMode(.middle).foregroundStyle(Palette.textSecondary)
-                Spacer()
-                Button("Choose…") { choosing = true }
+            if onServer {
+                ServerPathField("The folder of code on the server", path: Binding(get: { folder ?? "" }, set: { folder = $0.isEmpty ? nil : $0 }))
+            } else {
+                HStack {
+                    Text(folder ?? "No folder chosen").lineLimit(1).truncationMode(.middle).foregroundStyle(Palette.textSecondary)
+                    Spacer()
+                    Button("Choose…") { choosing = true }
+                }
             }
             if let folder, !name.trimmingCharacters(in: .whitespaces).isEmpty {
-                Text("apogee " + Argv.shown(GraphViewModel.buildArguments(name: name.trimmingCharacters(in: .whitespaces), folder: folder)))
+                Text("apogee " + Argv.shown(GraphViewModel.buildArguments(name: name.trimmingCharacters(in: .whitespaces), source: folder)))
                     .font(.apogeeCode).foregroundStyle(Palette.textTertiary)
             }
             HStack {
@@ -501,7 +507,7 @@ struct NewGraphSheet: View {
         .frame(width: 520)
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.folder]) { result in
             if case .success(let url) = result {
-                folder = url
+                folder = url.path
                 if name.isEmpty { name = url.lastPathComponent }
             }
         }
@@ -692,5 +698,9 @@ struct NewGraphSheet: View {
 
 #Preview("New code graph: nothing chosen yet") {
     NewGraphSheet { _, _ in }
+}
+
+#Preview("New graph on a server: the folder a path there") {
+    NewGraphSheet(onServer: true) { _, _ in }
 }
 #endif

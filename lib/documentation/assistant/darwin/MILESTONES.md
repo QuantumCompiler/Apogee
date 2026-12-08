@@ -3965,6 +3965,50 @@ Decisions taken (2026-12-08), each for veto:
 - **The app was not launched** (no Xcode Run, no `build.sh open`): the previews and the view-model suites are the proof. The live pass -- an Apogee Dev app against an `apogee-dev serve` on another machine editing a granted project on the Mac after a yes on the card (the optional acceptance criterion) -- waits for the user.
 - **Not run:** CI's rows, which wait for a push.
 
+### 2026-12-08 — `every-place-against-a-server` (backlog item 7c): every place works against a server
+
+**Why.** Measured 2026-11-07 (the item's evidence): every place was tied to the local binary and this Mac's disk -- 13 open panels handing the CLI a path on this Mac, 5 Show in Finder buttons, 3 save panels writing through the CLI's `-o`, the Library's editor reading the person's files off this disk, the monitor's memory read by process id -- and the parity table classified each command once, for a local binary. 7a (2026-12-07) made the binary handed to every place the connection and marked Video, Voice and the keys "On this Mac only for now"; this item makes every place work over it.
+
+- [x] **Where a place runs** (`BusinessReads`): `Reach` (`thisMac` or `server`, from the binary handed in: a non-file URL is a server) and `NotOnServer`, the one line for an act a server cannot do -- its reason and, where that is the reason, the server's version. Every place asks `Reach`, never the transport. The binary stays the hand-off (`connect(binary:)`), so on This Mac every place runs the argv it ran before, byte for byte.
+- [x] **The one note and the server's paths** (`PresentationStyles`): `NotOnServerNote`, `ServerPathField` (a path on the server, typed) and `PathChoice` (a sheet's optional path: chosen here, typed for a server), each with previews.
+- [x] **The parity table's remote column** (`PresentationShell`): every row a `RemoteMeaning` -- `onServer`, `onServerAndHere(here:)` (graph, video, voice, version) or `notRemote(reason:)` (tui, complete, serve, acp, reset, uninstall, update and three plumbing verbs). The console refuses those on a server, the carve-outs naming the server, and `auth add`, said "Not run on the server: …". The column is held to the server's own word: `Fixtures/server-commands.json`, 203 leaves and their doors from `GET /v1/harness/commands`, recorded by the new `scripts/capture-server-fixture.sh` (a build-tree binary's loopback server in a sandbox, one device paired, the list read with its token). The law fails an empty list, a family the server lists with no row, and a row said to run there whose every leaf the server refuses. ADR 0003 gains the column.
+- [x] **The local-only gate is gone**: `ConnectionState.thisMacOnly` and the shell's `LocalOnlyView`; every place is mounted over a server.
+- [x] **Video, Compose and Voice**: on a server the list says the server doesn't list its media yet (with its version); generate, compose and say run there as jobs, writing `MediaLibrary.serverName` -- `<stem>-yyyyMMdd-HHmmss.<ext>` in the server's own folder -- said "Made/Composed/Spoke X on the server"; seed image, assets and music are typed paths; Add a folder and Show in Finder are not offered; Compose's disk poll is skipped.
+- [x] **Tasks**: a task starts in a folder on the server, typed, a folder on this Mac said not offered with its two ways (a server session opened in it, or the task on This Mac). `RemoteChild` follows a served task (59e's `harness.task` answer) with `net_attach` on the machine connection from its last `seq`, again after a drop (bounded as a session's), its stream's end the run's exit 0, a follow it cannot get back `disconnected` with the task running on; Stop and quit leave the follow (`net_leave`). A running task is followed again on a fresh read. A door's run and job now carry the folder they run in (`cwd`).
+- [x] **Graph and Knowledge**: an export (`-o -`), the graph's report (no `--out`) and the knowledge export (no `-o`) are printed by the server and saved on this device where the person picked; a file this device cannot write is said in its words. A new graph's folder and an ingest's path are typed for the server.
+- [x] **Library, Training, Models**: a definition's file is not edited on a server, said, its lists and plays still run there; Prepare's file and an adapter are typed paths; Show in Finder (Models, the store, a dead pass's lock) is not offered.
+- [x] **Settings**: Backends & keys, Video & voice and Permissions name the server they read and write; a key is added at the server itself (never sent from here), a stored one cleared there (`auth clear`, the server's administer door); the binary and Xcode's pane are This Mac's, said.
+- [x] **The monitor**: on a server the system read is the server's, said, and a child with no process id is listed with "runs on the server", no memory.
+- [x] **The session**: a card keeps its question's `seq`; `net_answered` closes the standing card whose question had `question_seq` and says "Answered on <device>, by <person>." once; a card answered here draws nothing more. **Sessions** offers no vendor CLI's entry to chat on a server. **Suites**' estimate never prices a server's adapters off this disk: such a member is unknown.
+- [x] **The design's chip**: the prototype's session model tag says `local · <server>` on a server (the Swift app has no such chip: its header says "on <server>" since 7a); `main.html` rebuilt.
+- [x] **The docs**: the four layer cards, the codebase map and the state of play in the GUI `CLAUDE.md`, `DEVELOPER.md`'s module rows and the new script, ADR 0003, ROADMAP, the indexes and the overview.
+
+Decisions taken (2026-12-08), each for veto:
+- **The item's `[default]`s, taken as stated**, with the deviations below: the remote column; the media places saying the server lists no media yet and still running there; save panels saving here; paths on a server typed; the Library's editor not offered; Settings split by owner; the monitor the server's; a connection change re-reading as 7a's restart does; a vendor CLI never a chat choice on a server; the not-on-server state naming the server's version.
+- **`tui` and `complete` are `notRemote`** *(flagged)*: the default made them `onServer`; the server's own list refuses both from a device, so the law would fail them. **`devices`, `apps`, `people`, `audit`, `usage` are `onServer`**, their refusals the server's word; `__capabilities` and `__device-tools` `notRemote`.
+- **The binary stays the hand-off** *(flagged)*: the item planned `connect(_ connection:)`; 7a had already made the binary URL the connection, so places ask `Reach` and no place's signature changed.
+- **No CLI sibling was queued** *(flagged)* for the media records' read or a definition's text read and write; 59d carries neither. The places say so; queuing them is the user's call.
+- **No playback or Save to this device for a server's media** *(flagged)*: with no list, there is no record to play; the connection carries no file fetch.
+- **Path completion through the server's `__complete` is not offered** in the typed path fields *(flagged)*.
+- **A run on a server writes a bare dated name** in the server's own folder; **a door's run and job carry `cwd`** (7a ignored the working directory; the server resolves it under its workspaces).
+- **`auth clear` runs on a server** (Remove shown), refused there in the server's words where the device may not administer it; never while a server is in use but not yet handed in.
+- **Xcode's pane is This Mac's** on a server (Xcode's agents spawn this Mac's apogee).
+- **The server's running jobs are not listed** in the monitor: only this device's own children (59d lists no jobs to a device).
+- **An older server's state is said where a place reads one** (the media note carries the version); no general schema check at connect was added.
+- **The fixture is one document**, `{"data": [...]}` a row a line, since the design's decode guard reads every recorded `.json`.
+- **Tests were written alongside the code**, not every one seen red first: the lower layers' and the new places' suites failed to compile before their code; two ran red on found bugs (a renamed path that called itself, a toast raced by a status).
+
+**Verified.**
+- **The gate** (`xcodebuild … -configuration Debug test -skip-testing:BusinessSessionTests/RealBinaryTests`): **1,548 of 1,548** by the result bundle's `totalTestCount`, none skipped; 49 of them 7c's (the column 6, the reach 3, the media name 1, the task follow 4, the console 2, each place's on-server suite 32, the vendor filter 1), one 7a case removed with the gate. The layering check is green. `scripts/build.sh build` built and verified the Release app.
+- **The design gate**: `npm run typecheck`, `test` (2,204), `layering`, `build`, `stale` green.
+- **The fixture** recorded twice from `lib/src/cli/build/macos-arm64/source/apogee` (0.2.4) under `env -i` in a scratch home on the mock backend, byte-identical.
+- **No server paired:** every existing suite passes unedited but for the removed this-Mac-only marking (two expectations) and the monitor's optional pid.
+
+**Not verified.**
+- **The real-binary pass was skipped**: `RealBinaryTests` drives the installed `~/.local/bin/apogee`, which this run may not run.
+- **The app was not launched** (no Xcode Run, no `build.sh open`): previews and the view-model suites are the proof. The live pass against an `apogee-dev serve` on another machine -- each place over it, a task followed across a drop, a card answered on another device -- waits for the user.
+- **Not run:** CI's rows, which wait for a push.
+
 ## Milestone J — The server window
 
 **Goal.** Track 10 (opened 2026-11-14 from the admin-mode and people spike): on the Mac that serves, a separate **Apogee Server** window drives the local CLI over pipes, never the port, and administers the person's own server -- its status and service, the devices and apps paired to it, what they are doing, what changed, and the people who use it. It is drawn first in the design app (10a), then built (10b) and given its People place (10c).

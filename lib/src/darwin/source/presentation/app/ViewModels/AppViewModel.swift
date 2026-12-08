@@ -206,7 +206,9 @@ final class AppViewModel {
         let monitor = MonitorViewModel(runner: runner ?? ReadRunner())
         // The registry, never a screen's own list: whatever any place runs
         // is seen, the session's child first when it started first.
-        monitor.liveChildren = { children.children.compactMap { child in child.processIdentifier.map { (child.label, $0) } } }
+        // A child on a server has no pid here: listed, its memory the
+        // server's to say (GUI 7c).
+        monitor.liveChildren = { children.children.map { ($0.label, $0.processIdentifier) } }
         let suites = SuitesViewModel(runner: runner ?? ReadRunner())
         suites.say = { [weak shell] text in shell?.say(text) }
         let graph = GraphViewModel(runner: runner ?? ReadRunner(), starter: jobs)
@@ -255,6 +257,12 @@ final class AppViewModel {
         // for (6c).
         let installElsewhere: @MainActor () -> String? = { AppViewModel.installing(in: children) }
         let usingEnvironment: @MainActor () -> String? = { AppViewModel.usingEnvironment(in: children) }
+        // On a server, the media places name its version beside what it
+        // does not list yet (GUI 7c): the one the search over it found.
+        let serverVersion: @MainActor () -> String? = { [weak sessions] in sessions?.binaryVersion }
+        video.serverVersion = serverVersion
+        compose.serverVersion = serverVersion
+        voice.serverVersion = serverVersion
         video.installElsewhere = installElsewhere
         compose.installElsewhere = installElsewhere
         voice.installElsewhere = installElsewhere

@@ -108,7 +108,9 @@ struct ClipsView: View {
                             }
                             .buttonStyle(.plain)
                         }
-                        if model.clips.isEmpty && model.run == nil && model.installing == nil {
+                        if let note = model.serverNote {
+                            NotOnServerNote(note.text)
+                        } else if model.clips.isEmpty && model.run == nil && model.installing == nil {
                             Text("No clips yet. A clip is made from a prompt or a seed image, with its record beside it in ~/Movies/Apogee.")
                                 .font(.apogeeSmall)
                                 .foregroundStyle(Palette.textTertiary)
@@ -124,6 +126,7 @@ struct ClipsView: View {
                     .padding(Spacing.s)
                 }
                 Divider()
+                if !model.reach.onServer {
                 HStack {
                     Text("\(model.folders.count) folder\(model.folders.count == 1 ? "" : "s")")
                         .font(.apogeeMeta)
@@ -133,6 +136,7 @@ struct ClipsView: View {
                     Button("Add a folder…") { addingFolder = true }.font(.apogeeSmall)
                 }
                 .padding(Spacing.s)
+                }
             }
             .frame(width: 264)
             .background(Palette.sidebar)
@@ -222,7 +226,9 @@ struct ClipPage: View {
                             model.sheetOpen = true
                         }
                     }
-                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: clip.output)]) }
+                    if !model.reach.onServer {
+                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: clip.output)]) }
+                    }
                 }
                 .disabled(model.isRunning)
                 Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Spacing.m, verticalSpacing: Spacing.xs) {
@@ -285,14 +291,9 @@ struct ClipSheet: View {
             Form {
                 TextField(promptLabel, text: $model.form.prompt, axis: .vertical).lineLimit(2...5)
                 if case .new = model.form.start {
-                    LabeledContent("Seed image") {
-                        HStack {
-                            Text(model.form.image ?? "none").lineLimit(1).truncationMode(.middle)
-                            Button(model.form.image == nil ? "Choose…" : "Clear") {
-                                if model.form.image == nil { choosingImage = true } else { model.form.image = nil }
-                            }
-                        }
-                    }
+                    // On a server, a path there, typed (GUI 7c).
+                    PathChoice(
+                        "Seed image", path: $model.form.image, onServer: model.reach.onServer) { choosingImage = true }
                     if model.models.isEmpty {
                         TextField("Pipeline", text: $model.form.model, prompt: Text("the default video pipeline"))
                     } else {
@@ -329,7 +330,7 @@ struct ClipSheet: View {
                     .foregroundStyle(Palette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text("Written to \(model.plannedOutput.path) -- never over a file that is there.")
+            Text(model.reach.onServer ? "Written on the server as \(model.plannedOutputPath) -- never over a file that is there." : "Written to \(model.plannedOutput.path) -- never over a file that is there.")
                 .font(.apogeeSmall)
                 .foregroundStyle(Palette.textSecondary)
             if let arguments = model.plannedArguments {
@@ -382,6 +383,22 @@ struct ClipSheet: View {
         Text("The compositions").font(.apogeeSmall).padding(Spacing.m)
     }
     .frame(width: 1100, height: 600)
+}
+
+#Preview("On a server: the media not listed, generate still there") {
+    VideoScreen(model: VideoPreview.onServer("screen-server")) {
+        Text("The compositions").font(.apogeeSmall).padding(Spacing.m)
+    }
+    .frame(width: 1100, height: 600)
+}
+
+#Preview("New clip on a server: its seed image a path there") {
+    let model = VideoPreview.onServer("sheet-server")
+    ClipSheet(model: model)
+        .task {
+            model.newClip()
+            model.form.prompt = "A lighthouse at dusk"
+        }
 }
 
 #Preview("Generating: step 3 of 50") {

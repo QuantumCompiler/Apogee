@@ -64,17 +64,4 @@ public struct ConnectionState: Equatable, Sendable {
 
     /// Whether the window works over a server, reached or not.
     public var onServer: Bool { kind != .thisMac }
-
-    /// The places whose work is this Mac's own files -- Video (with
-    /// Compose) and Voice: while a server is in use they say so, until 7c
-    /// carries them.
-    public static let thisMacOnly: Set<Destination> = [.video, .voice]
-
-    /// What `destination` shows in place of its screen while a server is in
-    /// use, or `nil` when it shows its screen.
-    public func localOnly(_ destination: Destination) -> String? {
-        guard onServer, Self.thisMacOnly.contains(destination) else { return nil }
-        let place = destination == .video ? "Video and Compose work" : "\(destination.title) works"
-        return "\(place) with files on this Mac. While \(name) is in use, use it from This Mac (the indicator, or Settings › Connections)."
-    }
 }

@@ -54,11 +54,9 @@ public struct ShellView<Screen: View, Sessions: View, OverlayContent: View>: Vie
                 if let connection = model.connection, connection.kind == .unreachable {
                     UnreachableBanner(model: model, name: connection.name, fixed: connection.fixed)
                 }
-                if let text = model.connection?.localOnly(model.route) {
-                    LocalOnlyView(text: text, fixed: model.connection?.fixed ?? false) { model.chooseConnection(nil) }
-                } else {
-                    screen(model.route)
-                }
+                // Every place shows its screen on either connection (GUI 7c):
+                // what a server cannot do, the place says itself.
+                screen(model.route)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -146,30 +144,6 @@ struct UnreachableBanner: View {
         .padding(Spacing.m)
         .background(Palette.card)
         .overlay(alignment: .bottom) { Divider() }
-    }
-}
-
-/// A place whose work is this Mac's own files, while a server is in use.
-struct LocalOnlyView: View {
-    let text: String
-    let fixed: Bool
-    let useThisMac: () -> Void
-
-    var body: some View {
-        VStack(spacing: Spacing.m) {
-            Image(systemName: "desktopcomputer").font(.system(size: 32)).foregroundStyle(Palette.textTertiary)
-            Text("On this Mac only for now").font(.apogeeHeading)
-            Text(text)
-                .font(.apogeeSmall)
-                .foregroundStyle(Palette.textSecondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 420)
-            if !fixed {
-                Button("Use This Mac", action: useThisMac)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Palette.window)
     }
 }
 
@@ -307,10 +281,5 @@ public struct PlaceholderView: View {
 
 #Preview("The unreachable banner") {
     UnreachableBanner(model: ShellPreview.shell(), name: "studio.local", fixed: false).frame(width: 900)
-}
-
-#Preview("Video on a server: on this Mac only for now") {
-    LocalOnlyView(text: ShellPreview.onServer.localOnly(.video) ?? "", fixed: false) {}
-        .frame(width: 900, height: 500)
 }
 #endif

@@ -342,8 +342,9 @@ public final class ConsoleViewModel {
         suggestions = []
         history.append(line)
         append(.command, "apogee " + line.replacingOccurrences(of: #"^apogee[ \t\n\r]+"#, with: "", options: .regularExpression))
-        if let refusal = ParityTable.refusal(of: Self.commandPath(arguments)) {
-            append(.problem, "Not run here: \(refusal.reason).")
+        // On a server, the remote column's refusals (GUI 7c); here, the table's.
+        if let refusal = ParityTable.refusal(of: Self.commandPath(arguments), onServer: Reach(binary: binary).onServer) {
+            append(.problem, "Not run \(Reach(binary: binary).onServer ? "on the server" : "here"): \(refusal.reason).")
             return
         }
         guard let binary else {

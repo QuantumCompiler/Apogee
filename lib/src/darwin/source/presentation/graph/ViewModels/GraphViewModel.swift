@@ -129,6 +129,15 @@ public final class GraphViewModel {
     /// (`__machine-schema`, the session library's): from the CLI's M31 the
     /// dedupe's dry run is asked as its document first (GUI M15).
     public var vocabulary: @MainActor () -> String? = { nil }
+    /// Writes what a server printed into the file the person picked on this
+    /// device (GUI 7c): an export or a report from a server is saved here,
+    /// since its own `-o` would write on the server.
+    public var write: @MainActor (String, URL) throws -> Void = { text, file in
+        try text.write(to: file, atomically: true, encoding: .utf8)
+    }
+
+    /// Where the place's reads and runs go (GUI 7c).
+    public var reach: Reach { Reach(binary: binary) }
 
     private let runner: any CommandRunning
     private let starter: any JobStarting
@@ -314,16 +323,27 @@ public final class GraphViewModel {
     /// `--source` is repeatable and would take a `--` after it as its own
     /// end (`Argv.endOfOptionsEaters`, GUI M21). A typed name, trimmed.
     public func build(name: String, folder: URL) {
+        build(name: name, source: folder.path)
+    }
+
+    /// The same, from a folder's path as typed -- on a server, a path there
+    /// (GUI 7c), since this Mac's open panel never names the server's files.
+    public func build(name: String, source: String) {
         let name = name.trimmingCharacters(in: .whitespaces)
-        guard !name.isEmpty else { return }
+        let source = source.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty, !source.isEmpty else { return }
         graph = name
-        run(Self.buildArguments(name: name, folder: folder), saying: "What the build said")
+        run(Self.buildArguments(name: name, source: source), saying: "What the build said")
     }
 
     /// `graph build --source <folder> --graph <name>`: New graph's line, and
     /// what its sheet shows as typed (GUI M21).
     public static func buildArguments(name: String, folder: URL) -> [String] {
-        Argv.line(["graph", "build"], options: [.value("--source", folder.path), .value("--graph", name)])
+        buildArguments(name: name, source: folder.path)
+    }
+
+    public static func buildArguments(name: String, source: String) -> [String] {
+        Argv.line(["graph", "build"], options: [.value("--source", source), .value("--graph", name)])
     }
 
     /// Runs `arguments` supervised, then reads again. What a run that
@@ -363,16 +383,33 @@ public final class GraphViewModel {
     /// `graph export <format> --graph <graph> -o <file>`: the file the person
     /// picked in a save panel -- the CLI writes it, never to a default
     /// place -- its own sentence said. The format is the verb's subcommand.
+    ///
+    /// On a server the CLI writes to stdout (`-o -`) and the file is saved
+    /// on this device (GUI 7c): the server's `-o` would write there.
     public func export(_ format: ExportFormat, to file: URL) async {
         guard let graph else { return }
+        if reach.onServer {
+            await fetch(
+                Argv.line(format.command, options: [.value("--graph", graph), .value("-o", "-")]), doing: "Exporting", into: file,
+                saying: "Exported graph \"\(graph)\" from the server to \(file.path)")
+            return
+        }
         await change(
             Argv.line(format.command, options: [.value("--graph", graph), .value("-o", file.path)]), doing: "Exporting")
     }
 
     /// `graph report --graph <graph> --out <file>`: the Markdown summary the
     /// CLI assembles from the store, written where the person picked.
+    /// On a server the report is printed (no `--out`) and saved on this
+    /// device (GUI 7c).
     public func saveReport(to file: URL) async {
         guard let graph else { return }
+        if reach.onServer {
+            await fetch(
+                Argv.line(["graph", "report"], options: [.value("--graph", graph)]), doing: "Saving the report", into: file,
+                saying: "Wrote the report on graph \"\(graph)\" from the server to \(file.path)")
+            return
+        }
         await change(Argv.line(["graph", "report"], options: [.value("--graph", graph), .value("--out", file.path)]), doing: "Saving the report")
     }
 
@@ -482,6 +519,28 @@ public final class GraphViewModel {
             say?(stdout.split(whereSeparator: \.isNewline).first.map(String.init) ?? "Done")
         }
         if let dropped { say?(dropped) }
+    }
+
+    /// A command whose stdout is the document, saved on this device -- an
+    /// export or a report from a server (GUI 7c). A refusal is said in the
+    /// CLI's words; a file this device could not write, in its own.
+    private func fetch(_ arguments: [String], doing: String, into file: URL, saying: String) async {
+        guard let binary, working == nil else { return }
+        working = doing
+        let outcome = await runner.command(binary: binary, arguments)
+        working = nil
+        if let failure = outcome.failure {
+            dismissProblem()
+            problem = failure
+        } else if case .done(let stdout) = outcome {
+            dismissProblem()
+            do {
+                try write(stdout, file)
+                say?(saying)
+            } catch {
+                problem = "Could not save \(file.path) on this Mac: \(error.localizedDescription)"
+            }
+        }
     }
 
     /// The alert gone -- its OK, or another line taking its place. A clicked

@@ -126,6 +126,20 @@ public final class ComposeViewModel {
 
     private var retryAfterInstall: Retry?
 
+    /// The server's `apogee` version, for the media note (GUI 7c).
+    public var serverVersion: @MainActor () -> String? = { nil }
+    /// The clock a server's output name is stamped by.
+    public var now: @MainActor () -> Date = { Date() }
+
+    /// Where the place's runs go (GUI 7c): this Mac, or the server.
+    public var reach: Reach { Reach(binary: binary) }
+
+    /// What the compositions say on a server (GUI 7c): the server lists no
+    /// projects yet -- compose still runs there. `nil` on this Mac.
+    public var serverNote: NotOnServer? {
+        reach.onServer ? NotOnServer(reason: NotOnServer.mediaList, version: serverVersion()) : nil
+    }
+
     public init(starter: any JobStarting, pollInterval: Duration = .seconds(1), previewLimit: Duration = .seconds(300)) {
         self.starter = starter
         self.pollInterval = pollInterval
@@ -143,6 +157,13 @@ public final class ComposeViewModel {
 
     /// The projects, read again from the folders, and those passed over.
     public func refresh() {
+        // A server's projects are the server's: nothing of this Mac's
+        // folders stands for them (GUI 7c).
+        guard !reach.onServer else {
+            projects = []
+            skipped = []
+            return
+        }
         let scan = MediaLibrary.projects(in: folders())
         projects = scan.records
         skipped = scan.skipped
@@ -205,19 +226,28 @@ public final class ComposeViewModel {
     /// folder -- free of an `.srt` too while it has captions, which the
     /// composer keeps beside the video and never writes over (the CLI's 55c).
     public var plannedOutput: URL? {
-        guard let folder = outputFolder else { return nil }
-        let base: String
+        guard !reach.onServer, let folder = outputFolder else { return nil }
+        return MediaLibrary.freePath(in: folder, base: plannedBase, ext: "mp4", besides: form.captions ? ["srt"] : [])
+    }
+
+    private var plannedBase: String {
         switch sheet {
         case .edit(let project):
-            base = (project.name as NSString).deletingPathExtension + "-edit"
+            (project.name as NSString).deletingPathExtension + "-edit"
         default:
-            base = MediaLibrary.stem(form.brief).isEmpty ? "composition" : MediaLibrary.stem(form.brief)
+            MediaLibrary.stem(form.brief).isEmpty ? "composition" : MediaLibrary.stem(form.brief)
         }
-        return MediaLibrary.freePath(in: folder, base: base, ext: "mp4", besides: form.captions ? ["srt"] : [])
+    }
+
+    /// The output the sheet's command names: a free name in the first
+    /// folder here, a bare name the server reads in its own folder there
+    /// (GUI 7c).
+    public var plannedOutputPath: String? {
+        reach.onServer ? MediaLibrary.serverName(base: plannedBase, ext: "mp4", at: now()) : plannedOutput?.path
     }
 
     public var plannedArguments: [String]? {
-        plannedOutput.flatMap { formed.arguments(output: $0.path) }
+        plannedOutputPath.flatMap { formed.arguments(output: $0) }
     }
 
     /// The form as it runs: the voice model picked, where one is named.
@@ -237,7 +267,7 @@ public final class ComposeViewModel {
             return "This apogee's check doesn't say whether its ffmpeg burns captions in: the composition's page says once it renders."
         }
         if captions.burns { return "Captions will be burned into the frames: this ffmpeg has libass." }
-        let srt = plannedOutput.map { $0.deletingPathExtension().appendingPathExtension("srt").lastPathComponent } ?? "an .srt"
+        let srt = plannedOutputPath.map { (($0 as NSString).lastPathComponent as NSString).deletingPathExtension + ".srt" } ?? "an .srt"
         return "Captions will be kept beside the video as \(srt), not burned in: \(captions.reason)."
     }
 
@@ -262,9 +292,9 @@ public final class ComposeViewModel {
     /// Stop -- or, where the build plans alone (52c), planned first and shown,
     /// then rendered by the same command.
     public func compose(planFirst: Bool = false) {
-        guard let arguments = plannedArguments, let output = plannedOutput?.path else { return }
+        guard let arguments = plannedArguments, let output = plannedOutputPath else { return }
         guard !waitsForTheInstall() else { return }
-        if let folder = outputFolder { try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        if !reach.onServer, let folder = outputFolder { try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
         sheet = nil
         previewedRenders[output] = nil
         start(planFirst && plansAlone() ? Argv.adding(["--dry-run"], to: arguments) : arguments, output: output, resumable: arguments)
@@ -315,7 +345,7 @@ public final class ComposeViewModel {
             case .done:
                 // A dry run plans on paper: its project is planned, never
                 // composed, and Render it on its page renders the plan.
-                say?(planning ? "Planned \(name): nothing is rendered yet -- Render it, on its page, renders the plan" : "Composed \(name)")
+                say?(planning ? "Planned \(name): nothing is rendered yet -- Render it, on its page, renders the plan" : "Composed \(name)" + (reach.onServer ? " on the server" : ""))
             case .stopped:
                 say?(planning ? "Stopped: nothing was planned" : "Stopped: the finished scenes are kept")
             case .failed(let message):
@@ -324,7 +354,10 @@ public final class ComposeViewModel {
                 break
             }
         }
-        // The project document is the progress: read it as the composer saves it.
+        // The project document is the progress: read it as the composer
+        // saves it -- on this Mac; a server's is the server's, its run's
+        // events the progress (GUI 7c).
+        guard !reach.onServer else { return }
         Task {
             while self.running == output {
                 if let project = ProjectRecord.beside(output) {
@@ -460,7 +493,7 @@ public final class ComposeViewModel {
     /// is stopped and said. A plan that lands once its edit's sheet has
     /// closed is dropped unsaid; one for words changed meanwhile, said.
     public func previewEdit() async {
-        let output = plannedOutput?.path ?? ""
+        let output = plannedOutputPath ?? ""
         guard let binary, !isRunning, let arguments = form.arguments(output: output, dryRun: true) else { return }
         // What Render would run for this form: the preview is its plan, and
         // stands only while the form still makes it.
@@ -539,7 +572,7 @@ public final class ComposeViewModel {
     /// Whether the drawn preview is the plan of the command Render would run
     /// now: the same instruction, the same re-rolls, the same output.
     private var previewStands: Bool {
-        guard let previewedArguments, let output = plannedOutput?.path else { return false }
+        guard let previewedArguments, let output = plannedOutputPath else { return false }
         return form.arguments(output: output) == previewedArguments
     }
 
@@ -580,7 +613,7 @@ public final class ComposeViewModel {
     /// beside its preview. A render with an instruction plans the edit again;
     /// the preview drawn beside it is kept for the page, in memory alone.
     public func renderEdit() {
-        guard !isRunning, let output = plannedOutput?.path, let arguments = form.arguments(output: output) else { return }
+        guard !isRunning, let output = plannedOutputPath, let arguments = form.arguments(output: output) else { return }
         previewedRenders[output] = plansAgain && previewStands ? preview : nil
         sheet = nil
         preview = nil

@@ -5,7 +5,9 @@ import Observation
 
 /// The system monitor: `system --output-format json` every two seconds while
 /// it is open -- and only then -- and the memory each of the app's own
-/// children holds, read from the system by their process ids.
+/// children holds, read from the system by their process ids. Against a
+/// server (GUI 7c) the system is the server's, said so, and a child running
+/// there is listed with no memory: this Mac has no process of it to read.
 ///
 /// SwiftUI-free (ADR 0002).
 @MainActor
@@ -14,10 +16,20 @@ public final class MonitorViewModel {
     /// One of the app's children: what it is, and what it holds.
     public struct Child: Equatable, Identifiable, Sendable {
         public let label: String
-        public let pid: Int32
+        /// This Mac's process id; nil for a child running on a server.
+        public let pid: Int32?
         public let bytes: Int?
+        /// Its place among the children with no pid, to tell them apart.
+        let key: Int
 
-        public var id: Int32 { pid }
+        public init(label: String, pid: Int32?, bytes: Int?, key: Int = 0) {
+            self.label = label
+            self.pid = pid
+            self.bytes = bytes
+            self.key = key
+        }
+
+        public var id: String { pid.map { "pid \($0)" } ?? "server \(key)" }
     }
 
     public private(set) var reading: SystemReading?
@@ -27,7 +39,7 @@ public final class MonitorViewModel {
     public private(set) var isOpen = false
 
     /// The app's live children, by what they are: the composition's.
-    public var liveChildren: @MainActor () -> [(label: String, pid: Int32)] = { [] }
+    public var liveChildren: @MainActor () -> [(label: String, pid: Int32?)] = { [] }
     /// The resident bytes of a pid: the system's count, in the app.
     public var residentBytes: @Sendable (Int32) -> Int? = { ProcessMemory.resident(pid: $0) }
 
@@ -44,6 +56,12 @@ public final class MonitorViewModel {
     public func connect(binary: URL?) {
         self.binary = binary
     }
+
+    /// Where the system read comes from (GUI 7c).
+    public var reach: Reach { Reach(binary: binary) }
+
+    /// The header's word on whose machine is read.
+    public var machine: String { reach.onServer ? "the server's machine" : "this Mac" }
 
     /// The monitor opened: read now, and every interval until it closes.
     public func opened() {
@@ -78,7 +96,9 @@ public final class MonitorViewModel {
         } else {
             failure = outcome.failure
         }
-        children = liveChildren().map { Child(label: $0.label, pid: $0.pid, bytes: residentBytes($0.pid)) }
+        children = liveChildren().enumerated().map { index, child in
+            Child(label: child.label, pid: child.pid, bytes: child.pid.flatMap(residentBytes), key: child.pid == nil ? index : 0)
+        }
     }
 
     /// Percent of `part` in `whole`, 0-100, when both are known.

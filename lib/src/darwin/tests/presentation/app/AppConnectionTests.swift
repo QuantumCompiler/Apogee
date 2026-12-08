@@ -99,7 +99,6 @@ struct AppConnectionTests {
         #expect(state.kind == .unreachable)
         #expect(state.label == "studio.local — unreachable")
         #expect(transport.count > 0, "the server was asked")
-        #expect(model.shell.connection?.localOnly(.video) != nil)
     }
 
     @Test("This Mac chosen from the indicator: the connection switched and said")

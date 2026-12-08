@@ -42,8 +42,17 @@ struct AdaptersSheet: View {
                         .font(.apogeeSmall)
                         .foregroundStyle(Palette.textTertiary)
                 }
-                Button(form.isMLX ? "Add a directory…" : "Add a file…") { choosing = true }
-                    .disabled(form.isMLX && !form.entries.isEmpty)
+                if model.reach.onServer {
+                    // The server's files, never this Mac's open panel (GUI 7c).
+                    Button(form.isMLX ? "Add a directory on the server" : "Add a file on the server") { model.editingAdapters?.add("") }
+                        .disabled(form.isMLX && !form.entries.isEmpty)
+                    Text("Each path is one on the server, as it would be typed at its own prompt.")
+                        .font(.apogeeMeta)
+                        .foregroundStyle(Palette.textTertiary)
+                } else {
+                    Button(form.isMLX ? "Add a directory…" : "Add a file…") { choosing = true }
+                        .disabled(form.isMLX && !form.entries.isEmpty)
+                }
                 Text(form.shown)
                     .font(.apogeeCode)
                     .foregroundStyle(Palette.textTertiary)

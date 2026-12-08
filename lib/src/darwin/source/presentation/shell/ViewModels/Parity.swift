@@ -22,11 +22,44 @@ public struct CommandPlace: Sendable, Equatable {
     public let kind: Kind
     /// What the place covers, in a line.
     public let note: String
+    /// What the command means while the app works against a server (GUI 7c).
+    public let remote: RemoteMeaning
 
-    public init(_ command: String, _ kind: Kind, _ note: String) {
+    public init(_ command: String, _ kind: Kind, _ note: String, remote: RemoteMeaning) {
         self.command = command
         self.kind = kind
         self.note = note
+        self.remote = remote
+    }
+}
+
+/// A command's meaning on a server (GUI 7c, ADR 0003's remote column): what
+/// its place does while the app works against the person's own server.
+public enum RemoteMeaning: Sendable, Equatable {
+    /// It runs on the server, against the server's data.
+    case onServer
+    /// It runs on the server, and the named part happens on this device: an
+    /// export saved here, the app's own version beside the server's.
+    case onServerAndHere(here: String)
+    /// Not offered on a server: the console refuses it with this reason,
+    /// and its place says it.
+    case notRemote(reason: String)
+}
+
+/// One row of the server's own command list (`GET /v1/harness/commands`,
+/// the CLI's 59d and 62g), as `scripts/capture-server-fixture.sh` records
+/// it: a leaf's words and its door.
+public struct ServerCommandRow: Sendable, Equatable, Decodable {
+    public let words: String
+    /// `command`, `job`, `session`, `task`, `administer` or `refused`.
+    public let door: String
+    /// A flag form that raises its command to administering (`check --fix`).
+    public let flag: String?
+
+    public init(words: String, door: String, flag: String? = nil) {
+        self.words = words
+        self.door = door
+        self.flag = flag
     }
 }
 
@@ -51,51 +84,51 @@ public struct Refusal: Sendable, Equatable {
 public enum ParityTable {
     public static let places: [CommandPlace] = [
         // --- screens: drawn in the app today ------------------------------------
-        CommandPlace("chat", .screen(module: "PresentationSession"), "the session window: a conversation driven over machine mode, under a suite or none -- --suite at launch, and /suite or Suites' Switch the session to it relaunching it with --resume and --suite, as machine mode carries no suite"),
-        CommandPlace("chats", .screen(module: "PresentationSessions"), "Sessions: the saved conversations, renamed, deleted, resumed, their details (`chats info`), compacted when asked (`chats compact`), and what recall holds with Forget beside it (`chats recall`) -- and `chats show`, a resumed one's earlier turns drawn in the session window (PresentationSession)"),
-        CommandPlace("execute", .screen(module: "PresentationSessions"), "Sessions' execute door: a suite or bare, a project folder, orchestrate; /play in the session"),
-        CommandPlace("models", .screen(module: "PresentationModels"), "Models: the library, a model's details, the roles, downloads; and Suites' fit, each suite's footprint as models status --suite states it (PresentationSuites)"),
-        CommandPlace("config", .screen(module: "PresentationSettings"), "Settings' panes -- a vendor backend's server_tools consent shown beside it, read by config get; and Settings › Xcode, whether the xcode preset's server is in the config read by config get and removed by config delete-mcp-server -- Suites (PresentationSuites), a backend's adapters listed with their pins and edited by config set-backend --adapters (PresentationModels), and an MCP server removed by config delete-mcp-server (PresentationLibrary)"),
-        CommandPlace("version", .screen(module: "PresentationSettings"), "Settings › General, and the window's subtitle"),
-        CommandPlace("tui", .screen(module: "PresentationShell"), "the window itself: the app is the full-screen shell's counterpart"),
-        CommandPlace("system", .screen(module: "PresentationMonitor"), "the system monitor overlay"),
-        CommandPlace("check", .screen(module: "PresentationSettings"), "Settings › Backends & keys: health, with each failing row's remedy; and Settings › Xcode: every row of its Xcode section, ok rows included"),
-        CommandPlace("providers", .screen(module: "PresentationSettings"), "Settings › Backends & keys: the providers on this machine, one scanned provider registered from its row as the TUI's r writes it (config add-backend, asked first)"),
-        CommandPlace("graph", .screen(module: "PresentationGraph"), "Code graph, and a collection's prose graph: its communities, report and decisions; exported to a file the person picks (graph export html|graphml|mermaid), its report saved the same way (graph report --out), deduped dry run first (graph dedupe) and deleted (graph delete), each asked"),
-        CommandPlace("task", .screen(module: "PresentationTasks"), "Tasks, recipes in the new-task sheet"),
-        CommandPlace("auth", .screen(module: "PresentationSettings"), "Settings › Backends & keys: keys added on stdin, kept nowhere"),
-        CommandPlace("video", .screen(module: "PresentationVideo"), "Video: clips, and compositions (PresentationCompose)"),
-        CommandPlace("voice", .screen(module: "PresentationVoice"), "Voice: speeches, say, playback by the timings"),
-        CommandPlace("bootstrap", .screen(module: "PresentationSettings"), "Settings › Backends & keys: install runtimes and register providers"),
-        CommandPlace("knowledge", .screen(module: "PresentationKnowledge"), "Knowledge › Records: list, ask, capture, link, move, delete, export, and a record's raw conversation as knowledge info --raw prints it"),
-        CommandPlace("embed", .screen(module: "PresentationKnowledge"), "Knowledge › Collections: list, health, search, ingest, delete"),
-        CommandPlace("train", .screen(module: "PresentationTraining"), "Training › Runs, Pipelines, Cycle and Regimes: runs launched, gated, promoted -- merged, or the adapter alone (--adapter, gated on a quantized base by --suite and --judge) -- and rolled back; the named pipelines listed with their stage plans (train pipeline list|show), run, resumed and watched stage by stage (train pipeline run|resume|status); the cycle's state, one pass run, halted and resumed (train cycle run|status|halt|resume) -- its schedule the person's own, launchd or cron"),
-        CommandPlace("datasets", .screen(module: "PresentationTraining"), "Training › Datasets: create, pull from Hugging Face, synthesize, prepare, delete; the kits"),
-        CommandPlace("agents", .screen(module: "PresentationLibrary"), "Library › Agents: list, create, delete, the person's own files edited in place"),
-        CommandPlace("mcp", .screen(module: "PresentationLibrary"), "Library › MCP servers: connect state, presets registered, enable, disable, a tool tried, a server removed (config delete-mcp-server, asked first); and Settings › Xcode (PresentationSettings): the xcode preset from mcp presets, registered by mcp create --from xcode -- never mcp list or mcp test, which connect and would raise Xcode's approval"),
-        CommandPlace("symphonies", .screen(module: "PresentationLibrary"), "Library › Symphonies: the catalog, a play supervised, own spec files edited and checked"),
-        CommandPlace("review", .screen(module: "PresentationReview"), "Review, ⇧⌘R: a merge request dry run first, posted on consent; targets and sweeps; the skills"),
+        CommandPlace("chat", .screen(module: "PresentationSession"), "the session window: a conversation driven over machine mode, under a suite or none -- --suite at launch, and /suite or Suites' Switch the session to it relaunching it with --resume and --suite, as machine mode carries no suite", remote: .onServer),
+        CommandPlace("chats", .screen(module: "PresentationSessions"), "Sessions: the saved conversations, renamed, deleted, resumed, their details (`chats info`), compacted when asked (`chats compact`), and what recall holds with Forget beside it (`chats recall`) -- and `chats show`, a resumed one's earlier turns drawn in the session window (PresentationSession)", remote: .onServer),
+        CommandPlace("execute", .screen(module: "PresentationSessions"), "Sessions' execute door: a suite or bare, a project folder, orchestrate; /play in the session", remote: .onServer),
+        CommandPlace("models", .screen(module: "PresentationModels"), "Models: the library, a model's details, the roles, downloads; and Suites' fit, each suite's footprint as models status --suite states it (PresentationSuites)", remote: .onServer),
+        CommandPlace("config", .screen(module: "PresentationSettings"), "Settings' panes -- a vendor backend's server_tools consent shown beside it, read by config get; and Settings › Xcode, whether the xcode preset's server is in the config read by config get and removed by config delete-mcp-server -- Suites (PresentationSuites), a backend's adapters listed with their pins and edited by config set-backend --adapters (PresentationModels), and an MCP server removed by config delete-mcp-server (PresentationLibrary)", remote: .onServer),
+        CommandPlace("version", .screen(module: "PresentationSettings"), "Settings › General, and the window's subtitle", remote: .onServerAndHere(here: "the app's own version, and this Mac's binary's where one is installed, beside the server's")),
+        CommandPlace("tui", .screen(module: "PresentationShell"), "the window itself: the app is the full-screen shell's counterpart", remote: .notRemote(reason: "the terminal's full-screen shell runs at the server's own prompt, which the server refuses to a device -- this window is its counterpart on either connection")),
+        CommandPlace("system", .screen(module: "PresentationMonitor"), "the system monitor overlay", remote: .onServer),
+        CommandPlace("check", .screen(module: "PresentationSettings"), "Settings › Backends & keys: health, with each failing row's remedy; and Settings › Xcode: every row of its Xcode section, ok rows included", remote: .onServer),
+        CommandPlace("providers", .screen(module: "PresentationSettings"), "Settings › Backends & keys: the providers on this machine, one scanned provider registered from its row as the TUI's r writes it (config add-backend, asked first)", remote: .onServer),
+        CommandPlace("graph", .screen(module: "PresentationGraph"), "Code graph, and a collection's prose graph: its communities, report and decisions; exported to a file the person picks (graph export html|graphml|mermaid), its report saved the same way (graph report --out), deduped dry run first (graph dedupe) and deleted (graph delete), each asked", remote: .onServerAndHere(here: "an export and the report saved on this device, from the document the server returns")),
+        CommandPlace("task", .screen(module: "PresentationTasks"), "Tasks, recipes in the new-task sheet", remote: .onServer),
+        CommandPlace("auth", .screen(module: "PresentationSettings"), "Settings › Backends & keys: keys added on stdin, kept nowhere", remote: .onServer),
+        CommandPlace("video", .screen(module: "PresentationVideo"), "Video: clips, and compositions (PresentationCompose)", remote: .onServerAndHere(here: "a clip generated or composed on the server; its files stay there until the server lists its media")),
+        CommandPlace("voice", .screen(module: "PresentationVoice"), "Voice: speeches, say, playback by the timings", remote: .onServerAndHere(here: "a speech said on the server; its file stays there until the server lists its media")),
+        CommandPlace("bootstrap", .screen(module: "PresentationSettings"), "Settings › Backends & keys: install runtimes and register providers", remote: .onServer),
+        CommandPlace("knowledge", .screen(module: "PresentationKnowledge"), "Knowledge › Records: list, ask, capture, link, move, delete, export, and a record's raw conversation as knowledge info --raw prints it", remote: .onServer),
+        CommandPlace("embed", .screen(module: "PresentationKnowledge"), "Knowledge › Collections: list, health, search, ingest, delete", remote: .onServer),
+        CommandPlace("train", .screen(module: "PresentationTraining"), "Training › Runs, Pipelines, Cycle and Regimes: runs launched, gated, promoted -- merged, or the adapter alone (--adapter, gated on a quantized base by --suite and --judge) -- and rolled back; the named pipelines listed with their stage plans (train pipeline list|show), run, resumed and watched stage by stage (train pipeline run|resume|status); the cycle's state, one pass run, halted and resumed (train cycle run|status|halt|resume) -- its schedule the person's own, launchd or cron", remote: .onServer),
+        CommandPlace("datasets", .screen(module: "PresentationTraining"), "Training › Datasets: create, pull from Hugging Face, synthesize, prepare, delete; the kits", remote: .onServer),
+        CommandPlace("agents", .screen(module: "PresentationLibrary"), "Library › Agents: list, create, delete, the person's own files edited in place", remote: .onServer),
+        CommandPlace("mcp", .screen(module: "PresentationLibrary"), "Library › MCP servers: connect state, presets registered, enable, disable, a tool tried, a server removed (config delete-mcp-server, asked first); and Settings › Xcode (PresentationSettings): the xcode preset from mcp presets, registered by mcp create --from xcode -- never mcp list or mcp test, which connect and would raise Xcode's approval", remote: .onServer),
+        CommandPlace("symphonies", .screen(module: "PresentationLibrary"), "Library › Symphonies: the catalog, a play supervised, own spec files edited and checked", remote: .onServer),
+        CommandPlace("review", .screen(module: "PresentationReview"), "Review, ⇧⌘R: a merge request dry run first, posted on consent; targets and sweeps; the skills", remote: .onServer),
         // --- gaps: each named by its queued item (none since 2g) ------------------
         // --- the console's: run there as typed ----------------------------------
-        CommandPlace("analyze", .console, "a one-shot agent workflow over an input"),
-        CommandPlace("complete", .console, "a one-shot completion for scripts; a session is the conversation's place"),
-        CommandPlace("devices", .console, "the devices paired to this Mac's server (the CLI's 59a): list, revoke, admin on|off, the mark that lets a device administer through the door (the CLI's 62g), and pending, its cancel and rename (the CLI's 62h); pair is refused -- its code is a live credential, said once at a prompt"),
-        CommandPlace("apps", .console, "the apps paired to this Mac's server, each with its scope (the CLI's 59f): list, scope, rename (the CLI's 62h) and revoke; pair is refused -- its code or token is a live credential, said once at a prompt"),
-        CommandPlace("people", .console, "the people this Mac's server serves and their access (the CLI's 63a): list, add, rename, remove and access, run as typed -- adding a person mints nothing; binding one is devices pair --for or apps pair --for, refused here as pair is. The People place is darwin 10c"),
-        CommandPlace("audit", .console, "who changed, approved or used what on this install and its server (the CLI's 62f): audit list, read-only -- names and outcomes, never contents"),
-        CommandPlace("usage", .console, "what each person this Mac's server serves used (the CLI's 63c): requests, calls, tokens and estimated cost against each member's limit, read-only -- names and counts, never contents. The People place is darwin 10c"),
+        CommandPlace("analyze", .console, "a one-shot agent workflow over an input", remote: .onServer),
+        CommandPlace("complete", .console, "a one-shot completion for scripts; a session is the conversation's place", remote: .notRemote(reason: "a one-shot completion is a session on a server -- ask it in a session")),
+        CommandPlace("devices", .console, "the devices paired to this Mac's server (the CLI's 59a): list, revoke, admin on|off, the mark that lets a device administer through the door (the CLI's 62g), and pending, its cancel and rename (the CLI's 62h); pair is refused -- its code is a live credential, said once at a prompt", remote: .onServer),
+        CommandPlace("apps", .console, "the apps paired to this Mac's server, each with its scope (the CLI's 59f): list, scope, rename (the CLI's 62h) and revoke; pair is refused -- its code or token is a live credential, said once at a prompt", remote: .onServer),
+        CommandPlace("people", .console, "the people this Mac's server serves and their access (the CLI's 63a): list, add, rename, remove and access, run as typed -- adding a person mints nothing; binding one is devices pair --for or apps pair --for, refused here as pair is. The People place is darwin 10c", remote: .onServer),
+        CommandPlace("audit", .console, "who changed, approved or used what on this install and its server (the CLI's 62f): audit list, read-only -- names and outcomes, never contents", remote: .onServer),
+        CommandPlace("usage", .console, "what each person this Mac's server serves used (the CLI's 63c): requests, calls, tokens and estimated cost against each member's limit, read-only -- names and counts, never contents. The People place is darwin 10c", remote: .onServer),
         // --- carved out: no place, refused with the reason ----------------------
-        CommandPlace("serve", .carvedOut(reason: "a daemon the app would orphan when it quits -- run it at a prompt, or under a service manager"), "a server deployment's daemon"),
-        CommandPlace("acp", .carvedOut(reason: "speaks the Agent Client Protocol to the agent host that starts it over its own stdio, such as Xcode, and the app never starts it -- the fields Xcode's Add an Agent takes are in Settings › Xcode, and print at a prompt (apogee acp registration)"), "the agent an ACP host such as Xcode runs over its own stdio (GUI 5a): its registration, acp registration, read for Settings › Xcode (PresentationSettings) and refused here with it"),
-        CommandPlace("reset", .carvedOut(reason: "deletes the data directory the running app stands on -- run it at a prompt, with the app closed"), "resets the data directory to a fresh install"),
-        CommandPlace("uninstall", .carvedOut(reason: "removes Apogee and the data directory the app drives -- the app never uninstalls the binary it runs; run it at a prompt, with the app closed"), "removes Apogee and its data directory"),
-        CommandPlace("update", .carvedOut(reason: "replaces the binary the app runs and repairs the install it stands on -- the app never updates the binary it runs; run it at a prompt, with the app closed"), "brings the installed binary to the latest release (the CLI's 64a)"),
+        CommandPlace("serve", .carvedOut(reason: "a daemon the app would orphan when it quits -- run it at a prompt, or under a service manager"), "a server deployment's daemon", remote: .notRemote(reason: "it is the server -- a device talks to it, never starts another; run it at the server's own prompt")),
+        CommandPlace("acp", .carvedOut(reason: "speaks the Agent Client Protocol to the agent host that starts it over its own stdio, such as Xcode, and the app never starts it -- the fields Xcode's Add an Agent takes are in Settings › Xcode, and print at a prompt (apogee acp registration)"), "the agent an ACP host such as Xcode runs over its own stdio (GUI 5a): its registration, acp registration, read for Settings › Xcode (PresentationSettings) and refused here with it", remote: .notRemote(reason: "an agent host on this Mac, such as Xcode, spawns it over its own stdio -- never over a connection")),
+        CommandPlace("reset", .carvedOut(reason: "deletes the data directory the running app stands on -- run it at a prompt, with the app closed"), "resets the data directory to a fresh install", remote: .notRemote(reason: "deletes the data directory the server stands on -- run it at the server's own prompt, with the server stopped")),
+        CommandPlace("uninstall", .carvedOut(reason: "removes Apogee and the data directory the app drives -- the app never uninstalls the binary it runs; run it at a prompt, with the app closed"), "removes Apogee and its data directory", remote: .notRemote(reason: "removes Apogee and the data directory the server stands on -- run it at the server's own prompt, with the server stopped")),
+        CommandPlace("update", .carvedOut(reason: "replaces the binary the app runs and repairs the install it stands on -- the app never updates the binary it runs; run it at a prompt, with the app closed"), "brings the installed binary to the latest release (the CLI's 64a)", remote: .notRemote(reason: "replaces the binary the server is -- run it at the server's own prompt, with the server stopped")),
         // --- plumbing: protocols, not pages -------------------------------------
-        CommandPlace("__complete", .plumbing, "the completion protocol the console's Tab asks"),
-        CommandPlace("__mcp-tools", .plumbing, "the MCP stdio server a client spawns"),
-        CommandPlace("__capabilities", .plumbing, "what a caller may use, as one document (the CLI's 59g) -- served to paired devices and apps, never a page"),
-        CommandPlace("__device-tools", .plumbing, "this Mac's files and shell offered to a session on a paired server (the CLI's 60b): run by the app as a pipe child for a granted folder, never a person's command or a page (GUI 7b)"),
-        CommandPlace("__machine-schema", .plumbing, "the machine protocol's JSON Schema: read by the app at launch, and again when the binary changes, for what the binary can do -- never a page"),
+        CommandPlace("__complete", .plumbing, "the completion protocol the console's Tab asks", remote: .onServer),
+        CommandPlace("__mcp-tools", .plumbing, "the MCP stdio server a client spawns", remote: .notRemote(reason: "an MCP stdio server a client spawns on its own machine")),
+        CommandPlace("__capabilities", .plumbing, "what a caller may use, as one document (the CLI's 59g) -- served to paired devices and apps, never a page", remote: .notRemote(reason: "the server answers it as its own route, /v1/harness/capabilities, never as a command")),
+        CommandPlace("__device-tools", .plumbing, "this Mac's files and shell offered to a session on a paired server (the CLI's 60b): run by the app as a pipe child for a granted folder, never a person's command or a page (GUI 7b)", remote: .notRemote(reason: "this Mac's own files and shell, run here as a pipe child for a server session (GUI 7b)")),
+        CommandPlace("__machine-schema", .plumbing, "the machine protocol's JSON Schema: read by the app at launch, and again when the binary changes, for what the binary can do -- never a page", remote: .onServer),
     ]
 
     /// Every command the console refuses, by its words -- the set the CLI's
@@ -121,6 +154,64 @@ public enum ParityTable {
     ] + places.compactMap { place -> Refusal? in
         // The carve-outs: each refused by its row's reason.
         if case .carvedOut(let reason) = place.kind { Refusal(place.command, reason) } else { nil }
+    }
+
+    /// The verbs refused on a server whose command runs there otherwise (GUI
+    /// 7c): adding a key, which the server takes from its own prompt alone.
+    public static let remoteVerbRefusals: [Refusal] = [
+        Refusal("auth add", "a key is added at the server itself -- run apogee auth add at its own prompt"),
+    ]
+
+    /// Every command the console refuses while it works against a server
+    /// (GUI 7c): the commands not offered there, by the remote column's
+    /// reasons -- the carve-outs among them, their reasons naming the server
+    /// -- and the verbs refused there; then the doors, the `$EDITOR` verbs
+    /// and the pairing codes, as on this Mac.
+    public static let remoteRefusals: [Refusal] =
+        places.compactMap { place -> Refusal? in
+            guard !place.command.hasPrefix("__"), case .notRemote(let reason) = place.remote else { return nil }
+            return Refusal(place.command, reason)
+        } + remoteVerbRefusals
+        + refusals.filter { refusal in
+            guard let first = refusal.words.first, case .carvedOut = place(of: first)?.kind else { return true }
+            return false
+        }
+
+    /// The refusal for a command path on the connection in use: the remote
+    /// column's on a server, the table's on this Mac.
+    public static func refusal(of path: some Collection<String>, onServer: Bool) -> Refusal? {
+        guard onServer else { return refusal(of: path) }
+        return remoteRefusals.first { path.starts(with: $0.words) }
+    }
+
+    /// What breaks the remote column's law over the server's own command
+    /// list (GUI 7c): a family the server lists with no place here, and a
+    /// command said to run on a server whose every verb the server refuses.
+    /// An empty list would pass vacuously.
+    public static func remoteViolations(server rows: [ServerCommandRow]) -> [String] {
+        guard !rows.isEmpty else { return ["no server commands -- the law would pass vacuously"] }
+        var families: [String: [ServerCommandRow]] = [:]
+        var order: [String] = []
+        for row in rows where row.flag == nil {
+            let family = String(row.words.split(separator: " ").first ?? "")
+            if families[family] == nil { order.append(family) }
+            families[family, default: []].append(row)
+        }
+        var found: [String] = []
+        for family in order {
+            guard let place = place(of: family) else {
+                // The CLI's hidden helpers it never lists to a person.
+                if !family.hasPrefix("__") {
+                    found.append("the server runs '\(family)', which has no place in the app -- classify it (ADR 0003)")
+                }
+                continue
+            }
+            if case .notRemote = place.remote { continue }
+            if families[family, default: []].allSatisfy({ $0.door == "refused" }) {
+                found.append("'\(family)' is said to run on a server, but the server refuses every verb of it")
+            }
+        }
+        return found
     }
 
     /// The place of a command word, if it has one.

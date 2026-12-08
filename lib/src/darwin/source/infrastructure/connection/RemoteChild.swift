@@ -31,9 +31,15 @@ enum RemotePlan: Equatable {
     case run(argv: [String])
     /// A long command: `POST /v1/harness/jobs`, then its events.
     case job(argv: [String])
+    /// `task attach` (GUI 7c, the CLI's 59e): a served task followed over
+    /// the machine connection with `net_attach`, from `after`.
+    case attach(taskID: String, after: Int)
 
     /// The flags a session's launch carries that `net_connect` takes.
     static func plan(arguments: [String], framesErrors: Bool) throws(RemotePlanRefusal) -> RemotePlan {
+        if arguments.starts(with: ["task", "attach"]), let attach = attachPlan(Array(arguments.dropFirst(2))) {
+            return attach
+        }
         guard let verb = arguments.first, ["chat", "execute"].contains(verb), arguments.contains("--input-format") else {
             return framesErrors ? .job(argv: arguments) : .run(argv: arguments)
         }
@@ -71,6 +77,33 @@ enum RemotePlan: Equatable {
             connect["model"] = .string(model)
         }
         return .session(connect: connect, settings: settings)
+    }
+}
+
+extension RemotePlan {
+    /// `task attach [--after N] [--output-format stream-json] [--] <id>`'s
+    /// words after the verb, as a follow; `nil` without a task named, which
+    /// the command door then answers in its own words.
+    static func attachPlan(_ words: [String]) -> RemotePlan? {
+        var after = 0
+        var id: String?
+        var index = 0
+        var options = true
+        while index < words.count {
+            let word = words[index]
+            if options && word == "--" {
+                options = false
+            } else if options && (word == "--after" || word == "--output-format") {
+                index += 1
+                if word == "--after", index < words.count { after = Int(words[index]) ?? 0 }
+            } else if options && word.hasPrefix("--after=") {
+                after = Int(word.dropFirst("--after=".count)) ?? 0
+            } else if !options || !word.hasPrefix("-") {
+                id = word
+            }
+            index += 1
+        }
+        return id.map { .attach(taskID: $0, after: after) }
     }
 }
 
@@ -123,6 +156,9 @@ public final class RemoteChild: RunningChild, @unchecked Sendable {
     private let transport: any ConnectionTransport
     private let policy: ReconnectPolicy
     private let plan: RemotePlan
+    /// The folder a command or job runs in on the server (GUI 7c): the
+    /// command door's `cwd`, read there under a `--workspace`.
+    private let cwd: String?
     private let runID = UUID().uuidString.prefix(8).lowercased()
 
     private struct State {
@@ -153,6 +189,9 @@ public final class RemoteChild: RunningChild, @unchecked Sendable {
         var declaration: String?
         // A job's.
         var jobID: String?
+        // A served task's follow (GUI 7c): its id, the last log `seq` held.
+        var taskID: String?
+        var taskSeq: Int?
         var relay = false
         var cancelSent = false
     }
@@ -163,8 +202,12 @@ public final class RemoteChild: RunningChild, @unchecked Sendable {
 
     public var processIdentifier: Int32? { nil }
 
-    init(plan: RemotePlan, endpoint: ServerEndpoint, transport: any ConnectionTransport, policy: ReconnectPolicy, framesErrors: Bool) {
+    init(
+        plan: RemotePlan, endpoint: ServerEndpoint, transport: any ConnectionTransport, policy: ReconnectPolicy, framesErrors: Bool,
+        cwd: String? = nil
+    ) {
         self.plan = plan
+        self.cwd = cwd
         self.endpoint = endpoint
         self.transport = transport
         self.policy = policy
@@ -219,7 +262,7 @@ public final class RemoteChild: RunningChild, @unchecked Sendable {
             }
             if closed { throw ChildError.inputClosed }
             send(ready)
-        case .run, .job:
+        case .run, .job, .attach:
             try state.withLock { state in
                 guard !state.inputClosed else { throw ChildError.inputClosed }
                 state.input.append(data)
@@ -244,10 +287,18 @@ public final class RemoteChild: RunningChild, @unchecked Sendable {
             start { await self.runCommand(argv) }
         case .job(let argv):
             start { await self.runJob(argv) }
+        case .attach(let id, let after):
+            start { await self.followTask(id, after: after) }
         }
     }
 
     public func interrupt() {
+        // A served task is the server's: Stop ends the follow, never the
+        // task, which its halt and cancel verbs reach (GUI 7c).
+        if following {
+            leaveFollow()
+            return
+        }
         switch plan {
         case .session:
             let line = state.withLock { state -> String? in
@@ -261,14 +312,21 @@ public final class RemoteChild: RunningChild, @unchecked Sendable {
             if state.withLock({ $0.jobID != nil }) { cancelJob() } else { stopRun() }
         case .job:
             cancelJob()
+        case .attach:
+            leaveFollow()
         }
     }
 
     public func terminate() {
+        if following {
+            leaveFollow()
+            return
+        }
         switch plan {
         case .session: leave()
         case .run: if state.withLock({ $0.jobID != nil }) { cancelJob() } else { stopRun() }
         case .job: cancelJob()
+        case .attach: leaveFollow()
         }
     }
 
@@ -474,6 +532,7 @@ public final class RemoteChild: RunningChild, @unchecked Sendable {
 
     private func runCommand(_ argv: [String]) async {
         var body: [String: Any] = ["argv": argv]
+        if let cwd { body["cwd"] = cwd }
         let input = state.withLock { $0.input }
         if !input.isEmpty { body["stdin"] = String(decoding: input, as: UTF8.self) }
         let answer: HTTPAnswer
@@ -489,6 +548,10 @@ public final class RemoteChild: RunningChild, @unchecked Sendable {
         guard !ended else { return }
         if answer.status == 409, answer.errorType == "runs_as_job" {
             await runJob(argv)
+            return
+        }
+        if let task = Self.servedTask(answer) {
+            await followTask(task, after: 0)
             return
         }
         guard answer.status == 200, let object = try? JSONSerialization.jsonObject(with: answer.body) as? [String: Any] else {
@@ -521,12 +584,19 @@ public final class RemoteChild: RunningChild, @unchecked Sendable {
 
     private func runJob(_ argv: [String]) async {
         let answer: HTTPAnswer
+        var body: [String: Any] = ["argv": argv]
+        if let cwd { body["cwd"] = cwd }
         do {
             answer = try await transport.request(
-                HTTPExchange(method: "POST", path: "/v1/harness/jobs", body: Self.json(["argv": argv])), to: endpoint)
+                HTTPExchange(method: "POST", path: "/v1/harness/jobs", body: Self.json(body)), to: endpoint)
         } catch {
             said("could not reach \(endpoint.authority): \(Self.words(error))")
             end(ChildExit(reason: .disconnected, status: 0))
+            return
+        }
+        // `task run` and `task resume`: the server's own task (59e), followed.
+        if let task = Self.servedTask(answer) {
+            await followTask(task, after: 0)
             return
         }
         guard (200..<300).contains(answer.status),
@@ -616,6 +686,118 @@ public final class RemoteChild: RunningChild, @unchecked Sendable {
         }
     }
 
+    // MARK: - A served task (GUI 7c)
+
+    /// Whether the run follows a served task now.
+    private var following: Bool { state.withLock { $0.taskID != nil } }
+
+    /// The task a start answered with (`harness.task`, the CLI's 59e).
+    static func servedTask(_ answer: HTTPAnswer) -> String? {
+        guard (200..<300).contains(answer.status),
+            let object = try? JSONSerialization.jsonObject(with: answer.body) as? [String: Any],
+            object["object"] as? String == "harness.task"
+        else { return nil }
+        return object["task_id"] as? String
+    }
+
+    /// Follows task `id` over the machine connection with `net_attach`,
+    /// from `after`, and again from the last `seq` held after a drop --
+    /// bounded as a session's reconnects are. The task outlives the follow:
+    /// a connection that cannot be had back ends the run `disconnected`,
+    /// the task running on at the server.
+    private func followTask(_ id: String, after: Int) async {
+        state.withLock { state in
+            state.taskID = id
+            if state.taskSeq == nil, after > 0 { state.taskSeq = after }
+        }
+        var failures = 0
+        var lastReason = ""
+        while !ended {
+            if failures > 0 {
+                guard failures <= policy.attempts else { break }
+                try? await Task.sleep(for: policy.delay * (1 << min(failures - 1, 5)))
+            }
+            if state.withLock({ $0.leaving }) { break }
+            let open: any MessageChannel
+            do {
+                open = try await transport.open("/v1/harness/machine", to: endpoint)
+            } catch let error as ConnectionError {
+                lastReason = error.description
+                if case .wrongPin = error { break }
+                if case .notAdmitted = error { break }
+                failures += 1
+                continue
+            } catch {
+                lastReason = error.localizedDescription
+                failures += 1
+                continue
+            }
+            channel.withLock { $0 = open }
+            let held = state.withLock { $0.taskSeq ?? 0 }
+            try? await open.send(Self.serialized(["type": "net_attach", "task_id": id, "after": held]))
+            var readAny = false
+            for await text in open.messages {
+                readAny = true
+                followed(text)
+                if ended { break }
+            }
+            channel.withLock { $0 = nil }
+            if ended { return }
+            if state.withLock({ $0.leaving }) { break }
+            switch await open.end() {
+            case .closed(let reason) where reason.contains("stream ended"):
+                end(ChildExit(reason: .exited, status: 0))
+                return
+            case .closed(let reason):
+                lastReason = reason.isEmpty ? "the server closed the connection" : reason
+            case .dropped(let reason):
+                lastReason = reason
+            }
+            failures = readAny ? 1 : failures + 1
+        }
+        guard !ended else { return }
+        if state.withLock({ $0.leaving }) {
+            end(ChildExit(reason: .signalled, status: SIGTERM))
+            return
+        }
+        said("lost the connection to \(endpoint.authority): \(lastReason) -- the task runs on at the server")
+        end(ChildExit(reason: .disconnected, status: 0))
+    }
+
+    /// One line of a followed task: a refusal ends the follow in the
+    /// server's words; a line already held is dropped.
+    private func followed(_ text: String) {
+        let object = Self.object(text)
+        if object?["type"] as? String == "net_refused" {
+            said((object?["reason"] as? String) ?? "the server refused to follow the task")
+            end(ChildExit(reason: .exited, status: 1))
+            return
+        }
+        if let seq = object?["seq"] as? Int {
+            let fresh = state.withLock { state -> Bool in
+                if let held = state.taskSeq, seq <= held { return false }
+                state.taskSeq = seq
+                return true
+            }
+            guard fresh else { return }
+        }
+        linesContinuation.yield(text)
+    }
+
+    /// Stop on a follow: `net_leave`, which stops the follow and touches
+    /// nothing of the task.
+    private func leaveFollow() {
+        state.withLock { $0.leaving = true }
+        guard let open = channel.withLock({ $0 }) else {
+            if !state.withLock({ $0.started }) || !following { end(ChildExit(reason: .signalled, status: SIGTERM)) }
+            return
+        }
+        Task {
+            try? await open.send(#"{"type":"net_leave"}"#)
+            open.close()
+        }
+    }
+
     private func cancelJob() {
         let id = state.withLock { state -> String? in
             state.stopped = true
@@ -664,8 +846,11 @@ public final class RemoteChild: RunningChild, @unchecked Sendable {
 /// spawned, carried over the connection instead. It ignores the executable
 /// -- the server runs its own binary -- and refuses what a server cannot
 /// take: variables set on this Mac's side, and a launch flag a network
-/// session does not carry. The working folder is the server's: a run works in
-/// the first folder `serve --workspace` names, never a path of this Mac's.
+/// session does not carry. The working folder is the server's: a session
+/// works in the first folder `serve --workspace` names, never a path of this
+/// Mac's; a command or job given a folder runs there as the door's `cwd`
+/// (GUI 7c) -- a path on the server, which only the Tasks place hands, and
+/// the server refuses one outside its workspaces in its own words.
 public struct RemoteSpawner: ChildSpawner {
     public let endpoint: ServerEndpoint
     private let transport: any ConnectionTransport
@@ -690,6 +875,8 @@ public struct RemoteSpawner: ChildSpawner {
             throw ChildError.couldNotStart(
                 executable: endpoint.authority, reason: "\(error.flag) is not carried to a server yet -- use it on This Mac")
         }
-        return RemoteChild(plan: plan, endpoint: endpoint, transport: transport, policy: policy, framesErrors: command.framesErrors)
+        return RemoteChild(
+            plan: plan, endpoint: endpoint, transport: transport, policy: policy, framesErrors: command.framesErrors,
+            cwd: command.workingDirectory?.path)
     }
 }

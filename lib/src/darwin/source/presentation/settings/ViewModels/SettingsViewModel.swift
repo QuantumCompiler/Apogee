@@ -287,6 +287,27 @@ public final class SettingsViewModel {
     /// this Mac's alone for now (7c carries them).
     public var serverInUse: String? { connections?.serverInUse }
 
+    /// Where the panes over the CLI read and write (GUI 7c): the binary
+    /// handed in is the connection, a server's handle while one is in use.
+    public var reach: Reach { Reach(binary: binaryURL) }
+
+    /// The line under a pane's title naming whose settings it shows, for the
+    /// panes over `config`, `check`, `providers`, `auth` and `bootstrap`
+    /// while a server is in use; nil for the app's own panes and on This Mac.
+    public func owner(of pane: Pane) -> String? {
+        guard reach.onServer, [.backends, .media, .permissions].contains(pane) else { return nil }
+        return "The server's settings" + (serverInUse.map { " -- \($0)" } ?? "") + ": read from it, and every change made there."
+    }
+
+    /// Why a pane, or a row in one, is not offered on a server (GUI 7c).
+    /// Whether Remove reaches the keys the panes show: never this Mac's
+    /// binary while a server is in use but not yet handed in.
+    public var removesKeys: Bool { serverInUse == nil || reach.onServer }
+
+    public var keyNote: NotOnServer? { reach.onServer ? NotOnServer(reason: NotOnServer.addKey) : nil }
+    public var binaryNote: NotOnServer? { reach.onServer ? NotOnServer(reason: NotOnServer.binaryOverride) : nil }
+    public var xcodeNote: NotOnServer? { reach.onServer ? NotOnServer(reason: NotOnServer.xcode) : nil }
+
     /// The binary this launch found, and -- when discovery passed the
     /// person's override over for it -- that override's path and why (4c).
     public func connect(binary: URL?, version: String?, skippedOverride: (path: String, reason: String)? = nil) async {
@@ -551,9 +572,9 @@ public final class SettingsViewModel {
     /// standard input and nowhere else. The key is a parameter, used once and
     /// dropped: nothing here keeps it.
     public func addKey(_ key: String, for provider: String) async {
-        // A key is this Mac's alone for now: never sent to a server (7a; 7c
-        // carries keys).
-        guard let binary = binaryURL, Self.keyProviders.contains(provider), serverInUse == nil else { return }
+        // A key is never sent to a server: it is added at the server itself
+        // (GUI 7c, `NotOnServer.addKey`).
+        guard let binary = binaryURL, Self.keyProviders.contains(provider), keyNote == nil, serverInUse == nil else { return }
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         await change(
@@ -567,9 +588,11 @@ public final class SettingsViewModel {
         Argv.line(["auth", "add"], options: [.flag("--stdin")], names: [provider])
     }
 
-    /// Removes a stored key: `auth clear -- <provider>`.
+    /// Removes a stored key: `auth clear -- <provider>` -- on a server, the
+    /// server's key, through its command door (GUI 7c), refused there in its
+    /// words where the device may not administer it.
     public func removeKey(for provider: String) async {
-        guard let binary = binaryURL, serverInUse == nil else { return }
+        guard let binary = binaryURL, removesKeys else { return }
         await change(binary, Argv.line(["auth", "clear"], names: [provider]), done: "\(provider) key removed")
     }
 

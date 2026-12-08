@@ -22,20 +22,6 @@ struct ConnectionStateTests {
         #expect(server.servers.map(\.name) == ["studio.local"])
     }
 
-    @Test("Video and Voice say they are this Mac's own while a server is in use; every other place shows its screen")
-    func localOnly() {
-        let mac = ConnectionState(name: "This Mac", kind: .thisMac, choices: choices)
-        let server = ConnectionState(name: "studio.local", kind: .server, choices: choices)
-        let lost = ConnectionState(name: "studio.local", kind: .unreachable, choices: choices)
-        for destination in Destination.allCases {
-            #expect(mac.localOnly(destination) == nil)
-            #expect((server.localOnly(destination) != nil) == [.video, .voice].contains(destination))
-            #expect((lost.localOnly(destination) != nil) == [.video, .voice].contains(destination))
-        }
-        #expect(server.localOnly(.voice)?.hasPrefix("Voice works with files on this Mac. While studio.local is in use") == true)
-        #expect(server.localOnly(.video)?.hasPrefix("Video and Compose work with files on this Mac.") == true)
-    }
-
     @Test("the shell holds no connection until the composition sets one")
     @MainActor
     func noneUntilPaired() {

@@ -49,7 +49,9 @@ public struct ComposeView: View {
                             }
                             .buttonStyle(.plain)
                         }
-                        if model.projects.isEmpty {
+                        if let note = model.serverNote {
+                            NotOnServerNote(note.text)
+                        } else if model.projects.isEmpty {
                             Text("No compositions yet. A brief becomes a narrated, captioned video, its project kept beside it.")
                                 .font(.apogeeSmall)
                                 .foregroundStyle(Palette.textTertiary)
@@ -182,7 +184,9 @@ struct ProjectPage: View {
                     }
                     if project.status == "done" && !model.isRunning {
                         Button("Edit by instruction…") { model.edit(project) }
-                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: project.output)]) }
+                        if !model.reach.onServer {
+                            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: project.output)]) }
+                        }
                     }
                 }
                 Text("\(ComposeWords.status(project.status)) · \(project.made) of \(project.scenes.count) scenes made"
@@ -323,22 +327,9 @@ struct ComposeSheet: View {
                 Text("New composition").font(.apogeeHeading)
                 Form {
                     TextField("The brief: what the video is about", text: $model.form.brief, axis: .vertical).lineLimit(3...6)
-                    LabeledContent("Your stills and clips") {
-                        HStack {
-                            Text(model.form.assets ?? "none").lineLimit(1).truncationMode(.middle)
-                            Button(model.form.assets == nil ? "Choose…" : "Clear") {
-                                if model.form.assets == nil { choosingAssets = true } else { model.form.assets = nil }
-                            }
-                        }
-                    }
-                    LabeledContent("Music") {
-                        HStack {
-                            Text(model.form.music ?? "none").lineLimit(1).truncationMode(.middle)
-                            Button(model.form.music == nil ? "Choose…" : "Clear") {
-                                if model.form.music == nil { choosingMusic = true } else { model.form.music = nil }
-                            }
-                        }
-                    }
+                    // On a server, paths there, typed (GUI 7c).
+                    PathChoice("Your stills and clips", path: $model.form.assets, onServer: model.reach.onServer) { choosingAssets = true }
+                    PathChoice("Music", path: $model.form.music, onServer: model.reach.onServer) { choosingMusic = true }
                     Toggle("Captions, timed from the voice", isOn: $model.form.captions)
                     if model.namesVoiceModel {
                         // Two or more voice models: the CLI asks which rather
@@ -424,6 +415,14 @@ struct ComposeSheet: View {
 
 #Preview("No compositions yet") {
     ComposeView(model: ComposePreview.compositions(ComposePreview.folder("view-empty")))
+        .frame(width: 1000, height: 560)
+}
+
+#Preview("On a server: the compositions not listed, compose still there") {
+    let model = ComposeViewModel(starter: PreviewJobs())
+    model.serverVersion = { "0.2.4" }
+    model.connect(binary: URL(string: "apogee-server://studio")!)
+    return ComposeView(model: model)
         .frame(width: 1000, height: 560)
 }
 

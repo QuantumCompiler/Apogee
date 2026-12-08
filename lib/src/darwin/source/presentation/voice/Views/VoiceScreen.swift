@@ -61,7 +61,9 @@ public struct VoiceScreen: View {
                                 }
                                 .buttonStyle(.plain)
                             }
-                            if model.speeches.isEmpty && model.run == nil && model.installing == nil {
+                            if let note = model.serverNote {
+                                NotOnServerNote(note.text)
+                            } else if model.speeches.isEmpty && model.run == nil && model.installing == nil {
                                 Text("No speeches yet. Text is spoken into a WAV, its record beside it in ~/Music/Apogee.")
                                     .font(.apogeeSmall)
                                     .foregroundStyle(Palette.textTertiary)
@@ -79,7 +81,10 @@ public struct VoiceScreen: View {
                     Divider()
                     HStack {
                         Spacer()
-                        Button("Add a folder…") { addingFolder = true }.font(.apogeeSmall)
+                        // An added folder is this Mac's (GUI 7c).
+                        if !model.reach.onServer {
+                            Button("Add a folder…") { addingFolder = true }.font(.apogeeSmall)
+                        }
                     }
                     .padding(Spacing.s)
                 }
@@ -192,7 +197,9 @@ struct SpeechPage: View {
                         .help(String(format: "from %.1f s", sentence.offset))
                     }
                 }
-                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: speech.output)]) }
+                if !model.reach.onServer {
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: speech.output)]) }
+                }
             }
             .padding(Spacing.xl)
             .frame(maxWidth: Layout.mediaContentMax, alignment: .leading)
@@ -277,7 +284,7 @@ struct SaySheet: View {
                     .foregroundStyle(Palette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text("Written to \(model.plannedOutput.path) -- never over a file that is there.")
+            Text(model.reach.onServer ? "Written on the server as \(model.plannedOutputPath) -- never over a file that is there." : "Written to \(model.plannedOutput.path) -- never over a file that is there.")
                 .font(.apogeeSmall)
                 .foregroundStyle(Palette.textSecondary)
             if let arguments = model.plannedArguments {
@@ -302,6 +309,16 @@ struct SaySheet: View {
     VoiceScreen(model: model)
         .frame(width: 1100, height: 600)
         .task { await VoicePreview.playing(model, at: 1.2) }
+}
+
+#Preview("On a server: the speeches not listed, say still there") {
+    let model = VoicePreview.speeches("screen-server", spoken: false)
+    VoiceScreen(model: model)
+        .frame(width: 1100, height: 600)
+        .task {
+            model.serverVersion = { "0.2.4" }
+            await model.connect(binary: URL(string: "apogee-server://studio")!)
+        }
 }
 
 #Preview("No speeches yet") {

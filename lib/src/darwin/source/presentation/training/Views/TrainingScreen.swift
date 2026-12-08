@@ -11,6 +11,8 @@ import UniformTypeIdentifiers
 public struct TrainingScreen: View {
     @Bindable private var model: TrainingViewModel
     @State private var preparing = false
+    /// On a server, Prepare's file is a path there, typed (GUI 7c).
+    @State private var preparingOnServer = false
 
     public init(model: TrainingViewModel) {
         self.model = model
@@ -49,7 +51,7 @@ public struct TrainingScreen: View {
                         .disabled(model.isRunning || model.missingText != nil)
                         .help("apogee datasets pull owner/name: a Hugging Face dataset's data files, for Prepare")
                     Button("Synthesize…") { model.newSynthesis() }.disabled(model.isRunning || model.missingText != nil)
-                    Button("Prepare a file…") { preparing = true }.disabled(model.isRunning || model.missingText != nil)
+                    Button("Prepare a file…") { if model.reach.onServer { preparingOnServer = true } else { preparing = true } }.disabled(model.isRunning || model.missingText != nil)
                 }
             }
             Divider()
@@ -116,6 +118,9 @@ public struct TrainingScreen: View {
         }
         .fileImporter(isPresented: $preparing, allowedContentTypes: [.item]) { result in
             if case .success(let url) = result { model.prepare(url.path) }
+        }
+        .sheet(isPresented: $preparingOnServer) {
+            PrepareOnServerSheet(model: model) { preparingOnServer = false }
         }
         .alert("That didn't work", isPresented: Binding(get: { model.failure != nil }, set: { if !$0 { model.dismissFailure() } })) {
             if model.refusedPromotion != nil {
@@ -620,6 +625,27 @@ struct CreateSheet: View {
     }
 }
 
+/// Prepare against a server (GUI 7c): the file a path on the server, typed,
+/// since this Mac's open panel never names the server's files.
+struct PrepareOnServerSheet: View {
+    let model: TrainingViewModel
+    let close: () -> Void
+    @State private var path = ""
+
+    var body: some View {
+        let typed = path.trimmingCharacters(in: .whitespaces)
+        SheetFrame(
+            title: "Prepare a file on the server", arguments: typed.isEmpty ? nil : TrainingViewModel.prepareArguments(typed), action: "Prepare",
+            act: {
+                model.prepare(typed)
+                close()
+            }, cancel: close
+        ) {
+            ServerPathField("The file on the server", path: $path)
+        }
+    }
+}
+
 /// A sheet's frame: its title, its fields, the command as typed, and its two
 /// buttons.
 struct SheetFrame<Fields: View>: View {
@@ -1047,5 +1073,8 @@ struct SheetFrame<Fields: View>: View {
     SheetFrame(title: "New dataset", arguments: nil, action: "Create", act: {}, cancel: {}) {
         TextField("Dataset name", text: .constant("")).textFieldStyle(.roundedBorder)
     }
+}
+#Preview("Prepare on a server: the file a path there") {
+    PrepareOnServerSheet(model: TrainingPreview.training()) {}
 }
 #endif

@@ -40,10 +40,12 @@ struct CycleView: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .textSelection(.enabled)
-                        Button("Show in Finder") {
-                            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: lock)])
+                        if !model.reach.onServer {
+                            Button("Show in Finder") {
+                                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: lock)])
+                            }
+                            .help("Shows cycle.lock in the Finder, for you to remove")
                         }
-                        .help("Shows cycle.lock in the Finder, for you to remove")
                     }
                 }
                 if model.live == nil, let kept = model.keptHalt {

@@ -422,6 +422,10 @@ public final class TrainingViewModel {
     private let runner: any CommandRunning
     private let starter: any JobStarting
     private var binary: URL?
+
+    /// Where the place's reads and runs go (GUI 7c): on a server its paths
+    /// are the server's, never shown in this Mac's Finder.
+    public var reach: Reach { Reach(binary: binary) }
     private var job: (any JobRunning)?
     /// The notice a pass run here ended with when a halt taken while it ran
     /// was kept.

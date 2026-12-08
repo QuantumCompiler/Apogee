@@ -57,4 +57,15 @@ struct RowsThatChatTests {
         #expect(row("chat").chats && row("vision").chats && row(nil).chats)
         #expect(["embedding", "drafter", "video", "voice", "music"].allSatisfy { !row($0).chats })
     }
+
+    @Test("on a server a vendor CLI's entry is never a chat choice: the server refuses it by name (GUI 7c); this Mac's choices are as they were")
+    func vendorCLIsNotServed() {
+        let roster = ModelRow.list(from: ModelsTests.store("models-list-server-tools"))
+        let here = ModelRow.chatBackends(roster, onServer: false)
+        let there = ModelRow.chatBackends(roster, onServer: true)
+        #expect(here == ModelRow.chatBackends(roster))
+        #expect(here.contains("claude") && !there.contains("claude"), "the claude-cli entry")
+        #expect(there.contains("claude-api"), "an API entry is served")
+        #expect(roster.filter { there.contains($0.backend) }.allSatisfy { !$0.isVendorCLI })
+    }
 }

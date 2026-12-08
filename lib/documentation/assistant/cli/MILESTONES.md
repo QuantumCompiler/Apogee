@@ -7664,7 +7664,7 @@ The full suite through `lib/scripts/cicd.sh --test` (llama.cpp on) passed: 3,202
 - **Asides left as the ticket left them:**
   - chat's in-session capture never says `result.decision.note`, a knowledge twin dropping a note;
   - there is no HTTP ingest route, so no twin of `embed ingest --graph`;
-  - the Mac app does not yet read these `warnings` as a remote graph job's notes ([APP-7c](../../backlog/darwin/v0.2.4/every-place-against-a-server.md));
+  - the Mac app does not yet read these `warnings` as a remote graph job's notes ([APP-7c](../darwin/MILESTONES.md#2026-12-08--every-place-against-a-server-backlog-item-7c-every-place-works-against-a-server));
   - the graph verbs have no structured face (CLI-59d).
 
 ## Milestone Z — The training track

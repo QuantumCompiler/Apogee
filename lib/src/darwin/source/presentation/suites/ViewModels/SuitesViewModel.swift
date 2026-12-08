@@ -177,6 +177,10 @@ public final class SuitesViewModel {
         else { return memory }
         let adapters = BackendAdapter.list(listed)
         guard !adapters.isEmpty else { return memory }
+        // A server's adapters are its files, never read off this Mac's disk
+        // (GUI 7c): unknown, so the estimate says so -- the CLI's own
+        // footprint, where the server prices the suite, stands as ever.
+        guard !Reach(binary: binary).onServer else { return .unknown }
         guard let bytes = Self.bytes(of: adapters.map(\.path)) else { return .unknown }
         return .known(weights: weights, cache: cache + bytes)
     }

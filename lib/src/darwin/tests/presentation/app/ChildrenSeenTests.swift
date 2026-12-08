@@ -163,8 +163,8 @@ struct ChildrenSeenTests {
         #expect(registry.children(.session).map(\.label) == ["Session: starting"], "the fake never says its model")
         let seen = app.monitor.liveChildren()
         #expect(seen.map(\.label) == registry.children.map(\.label), "the monitor reads the registry")
-        #expect(seen.map(\.pid) == registry.children.compactMap(\.processIdentifier))
-        #expect(seen.allSatisfy { kill($0.pid, 0) == 0 }, "each a live child")
+        #expect(seen.compactMap(\.pid) == registry.children.compactMap(\.processIdentifier))
+        #expect(seen.compactMap(\.pid).allSatisfy { kill($0, 0) == 0 }, "each a live child")
         #expect(seen.first?.label == "Session: starting", "the session started first")
 
         // Each run's Stop -- here the registry's, as quit asks it -- ends
