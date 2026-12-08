@@ -83,6 +83,8 @@ test('pane is the pane, and nothing after it', () => {
     'promote <run> --as <backend>',
     'rollback <backend>',
     'pane',
+    'web',
+    'web stop',
   ])
 })
 

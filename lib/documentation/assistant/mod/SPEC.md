@@ -16,9 +16,10 @@ Apogee's capabilities reach people through its own front ends (CLI, TUI, the mac
 
 1. **Model-callable tools** — Apogee's MCP-served tools (reads today; `complete` per the opt-in) registered into the session.
 2. **`/apogee` slash commands** — check, models, train status, graphs, knowledge (a question's records), promote, rollback: each the real command, its result shown.
-3. **The pane** — backends, loaded models, training progress, the version ledger, and the knowledge (the graphs and the newest records); promote/rollback with confirmation.
+3. **The pane** — since 3d a glance of the browser UI by default: whether Apogee's page runs and since when, its tabs and jobs, the binary and channel it drives, with Open, Copy link and Stop (Start when none runs). Behind the `pane` option (`detailed`, kept for v0.2.4, removed in a later release), and on Windows, the detailed pane as it was: backends, loaded models, training progress, the version ledger, and the knowledge (the graphs and the newest records); promote/rollback with confirmation.
 4. **The status line** — the active backend/version/state at a glance.
 5. **In Claude Code, a plugin of static files** (2a, the user's "both hosts" call) — Apogee's MCP server registered with the coding-host profile and a skill saying when to reach for it, installed from this repository's marketplace; it shares no code with the TypeScript plugin above.
+6. **The browser UI** (track 3) — Apogee's page in the person's browser, served by the mod's own stdlib Python server (`web/`, 3a) on `127.0.0.1`, at parity with the pane (3b). `/apogee web` launches it (3d): a Python 3.9 or later found by a small ladder (the `python` option, Homebrew's, the system's), the server started for the session's binary or the running one reused, the page opened with the platform's opener (macOS and Linux); `/apogee web stop` ends it. The server outlives Claude, one per data folder, stopping after 30 minutes with no tab; the TypeScript starts it and reads its state file, never speaks to it.
 
 ## Non-goals
 
@@ -38,4 +39,4 @@ Apogee's capabilities reach people through its own front ends (CLI, TUI, the mac
 - `/apogee check` shows the doctor's rows (1b).
 - The pane survives a training run without blocking a turn (1c).
 
-Written 2026-11-22, at v0.2.1's pre-merge docs pass, in the words the shape was recorded in, since 1a–1d have shipped; the live look at each, on Claude Code 2.1.326 or newer, is still to come (ROADMAP 1a–1c). Core surface 5 was added 2026-11-28, when 2a shipped; its first live install is still to come too. Surfaces 2 and 3 grew the same day, when 2b shipped: the graphs and knowledge words, and the pane's Knowledge section; their live look is still to come.
+Written 2026-11-22, at v0.2.1's pre-merge docs pass, in the words the shape was recorded in, since 1a–1d have shipped; the live look at each, on Claude Code 2.1.326 or newer, is still to come (ROADMAP 1a–1c). Core surface 5 was added 2026-11-28, when 2a shipped; its first live install is still to come too. Surfaces 2 and 3 grew the same day, when 2b shipped: the graphs and knowledge words, and the pane's Knowledge section; their live look is still to come. Surface 6 was added and surface 3 rewritten 2026-12-08, when 3d shipped (3a and 3b had built the server and the page); the live look at `/apogee web` and the glance is still to come.

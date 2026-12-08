@@ -6,6 +6,7 @@ import type { EngineInterface } from 'claude-code'
 import { forgetLostJobs } from '../../business/jobs/jobs'
 import { offerSurfaces } from '../../business/surfaces/surfaces'
 import type { DiscoveryOptions } from '../../infrastructure/discovery/discovery'
+import type { WebOptions } from '../../infrastructure/web/options'
 import { registerApogee } from '../commands/apogee'
 import { findAndSayAbsence } from '../notices/absence'
 import { resumePane } from '../pane/open'
@@ -20,7 +21,7 @@ const REFUSAL_TOAST_MS = 10_000
  * registration the engine refuses is said once and the rest go on: the
  * session starts whatever the mod meets.
  */
-export async function startSession($: EngineInterface, discovery: DiscoveryOptions): Promise<void> {
+export async function startSession($: EngineInterface, discovery: DiscoveryOptions, web: WebOptions): Promise<void> {
   const binary = await findAndSayAbsence($, discovery)
   await forgetLostJobs($)
   try {
@@ -41,7 +42,7 @@ export async function startSession($: EngineInterface, discovery: DiscoveryOptio
     $.ui.toast(`Apogee's tools could not be registered: ${reasonOf(error)}`, { timeoutMs: REFUSAL_TOAST_MS })
   }
   startStatusLine($, binary)
-  await resumePane($, binary)
+  await resumePane($, binary, web.pane)
 }
 
 function reasonOf(error: unknown): string {

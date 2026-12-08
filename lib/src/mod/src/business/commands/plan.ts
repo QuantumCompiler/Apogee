@@ -1,7 +1,7 @@
 // What `/apogee <words>` means (the roster is the item's recorded default:
 // check, models, train status, promote, rollback; since 2b graphs and
-// knowledge): each word the real command it runs, read from the CLI's own
-// arguments (lib/src/cli/source/presentation/cli/check.cpp, models.cpp,
+// knowledge; since 3d web and web stop, the browser UI's launcher): each
+// word the real command it runs, read from the CLI's own arguments (lib/src/cli/source/presentation/cli/check.cpp, models.cpp,
 // train.cpp, graph.cpp, knowledge.cpp). The two that change things are
 // planned, never run here: they run only after the person's confirmation, and
 // neither CLI command has a --yes to skip one.
@@ -19,6 +19,7 @@ export type ActionName = 'promote' | 'rollback'
 export type Plan =
   | { kind: 'overview' }
   | { kind: 'pane' }
+  | { kind: 'web'; verb: 'start' | 'stop' }
   | { kind: 'read'; read: FixedReadName; args: string[] }
   | { kind: 'read'; read: 'knowledge'; question: string; args: string[] }
   | { kind: 'action'; action: ActionName; args: string[] }
@@ -60,7 +61,9 @@ export const USAGE: readonly { words: string; does: string }[] = [
   { words: 'knowledge <question>', does: 'the five knowledge records that best answer it, with their branch and date' },
   { words: 'promote <run> --as <backend>', does: "registers a run as the backend's next version; asks first" },
   { words: 'rollback <backend>', does: 'repoints the backend at its previous version; asks first' },
-  { words: 'pane', does: 'opens the pane beside the chat: backends and models, training, the version ledger, the graphs and newest records' },
+  { words: 'pane', does: 'opens the pane beside the chat: the browser UI at a glance, or (the pane option set to detailed) backends and models, training, the version ledger, the graphs and newest records' },
+  { words: 'web', does: "opens Apogee's page in your browser, starting its server on 127.0.0.1 or reusing the one running" },
+  { words: 'web stop', does: "stops Apogee's page's server" },
 ]
 
 /** The plan for the words typed after `/apogee`. */
@@ -80,6 +83,9 @@ export function planApogee(typed: string): Plan {
     return question === '' ? { kind: 'refused', reason: KNOWLEDGE_USAGE } : { kind: 'read', read: 'knowledge', question, args: knowledgeQueryArgs(question) }
   }
   if (said === 'pane') return { kind: 'pane' }
+  if (said === 'web') return { kind: 'web', verb: 'start' }
+  if (said === 'web stop') return { kind: 'web', verb: 'stop' }
+  if (words[0] === 'web') return { kind: 'refused', reason: WEB_USAGE }
   if (words[0] === 'promote') {
     const [, run, as, backend, ...rest] = words
     if (as !== '--as' || rest.length > 0) {
@@ -117,6 +123,7 @@ export function rollbackPlan(backend: string | undefined): Plan {
 
 const PROMOTE_USAGE = 'promote takes a run and the backend: /apogee promote <run> --as <backend>'
 const ROLLBACK_USAGE = 'rollback takes the backend: /apogee rollback <backend>'
+const WEB_USAGE = 'web takes nothing, or stop: /apogee web, /apogee web stop'
 const KNOWLEDGE_USAGE = 'knowledge takes a question: /apogee knowledge <question>'
 
 /** A name that is no one word the CLI reads as a name: empty, holding a space, or a flag. */

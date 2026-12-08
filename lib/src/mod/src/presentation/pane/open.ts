@@ -7,6 +7,8 @@ import { sessionBinary } from '../../business/client/client'
 import type { FoundBinary } from '../../business/client/client'
 import { readPane, startPanePoll } from '../../business/pane/pane'
 import type { PaneVisibility } from '../../business/pane/pane'
+import { startWebPoll } from '../../business/web/web'
+import type { PaneMode } from '../../infrastructure/web/options'
 
 /** The pane's id: `$.ui.open`'s, and the `requestId` its render hook answers. */
 export const PANE_ID = 'apogee'
@@ -14,8 +16,12 @@ export const PANE_ID = 'apogee'
 /** Its tab's label while more than one pane is open. */
 const PANE_TITLE = 'Apogee'
 
-/** Opens the pane and, with a binary, reads its documents and starts its poll; the words say what became of it. */
-export async function openPane($: EngineInterface): Promise<string> {
+/**
+ * Opens the pane and, with a binary, reads its documents and starts its
+ * poll; as the glance (since 3d) it reads the browser UI's state file too,
+ * now and every 15 s while shown. The words say what became of it.
+ */
+export async function openPane($: EngineInterface, mode: PaneMode): Promise<string> {
   let isPlaced: boolean
   let reason = ''
   try {
@@ -28,6 +34,7 @@ export async function openPane($: EngineInterface): Promise<string> {
   const binary = await sessionBinary($)
   if (binary?.kind === 'found') {
     startPanePoll($, binary, () => paneVisibility($))
+    if (mode === 'glance') startWebPoll($, () => paneVisibility($))
   }
 
   return isPlaced ? "Apogee's pane is open." : `Apogee's pane is open, not drawn yet: ${reason}`
@@ -39,10 +46,11 @@ export async function openPane($: EngineInterface): Promise<string> {
  * poll started. A pane that is not open is left alone; a look that fails is
  * nothing to say.
  */
-export async function resumePane($: EngineInterface, binary: FoundBinary): Promise<void> {
+export async function resumePane($: EngineInterface, binary: FoundBinary, mode: PaneMode): Promise<void> {
   try {
     if ((await paneVisibility($)) !== 'closed') {
       startPanePoll($, binary, () => paneVisibility($))
+      if (mode === 'glance') startWebPoll($, () => paneVisibility($))
     }
   } catch {
     // No pane to resume.

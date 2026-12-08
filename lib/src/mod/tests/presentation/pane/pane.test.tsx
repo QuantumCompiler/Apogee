@@ -20,7 +20,7 @@ import {
   TRAIN_STATUS_PIPELINE_RUNNING,
   TRAIN_VERSIONS_ADAPTERS,
 } from '../../support/recorded'
-import { MODELS_STATUS, SURFACES, TRAIN_STATUS, TRAIN_VERSIONS, buttons, lines, mountPane, paneReads, ranCount } from '../../support/pane'
+import { DETAILED, MODELS_STATUS, SURFACES, TRAIN_STATUS, TRAIN_VERSIONS, buttons, lines, mountPane, paneReads, ranCount } from '../../support/pane'
 
 const FOUND = { [`${BIN}/apogee`]: { stdout: RELEASE_VERSION } }
 
@@ -38,7 +38,7 @@ function sectionOf(drawn: readonly string[], heading: string, next?: string): st
   return drawn.slice(drawn.indexOf(heading), next === undefined ? undefined : drawn.indexOf(next))
 }
 
-test('/apogee pane opens the pane, and reads its documents at once', async ($, on) => {
+test('/apogee pane opens the pane, and reads its documents at once', DETAILED, async ($, on) => {
   const made = machine(on, FOUND, undefined, { script: either(served(), RECORDED) })
   await $.session.start(START)
   await made.clock.settle()
@@ -53,7 +53,7 @@ test('/apogee pane opens the pane, and reads its documents at once', async ($, o
   expect(made.runs.find(run => run.argv.slice(1).join(' ') === TRAIN_VERSIONS)?.init).toEqual({ timeoutMs: 30_000 })
 })
 
-test('the pane shows backends and models, training, the ledger and the knowledge from the documents, on every surface', async ($, on) => {
+test('the pane shows backends and models, training, the ledger and the knowledge from the documents, on every surface', DETAILED, async ($, on) => {
   const made = machine(on, FOUND, undefined, { script: either(served(), RECORDED) })
   await $.session.start(START)
   await apogee($, 'pane')
@@ -126,7 +126,7 @@ test('the pane shows backends and models, training, the ledger and the knowledge
   }
 })
 
-test('the ledger lists the versions document as-is: each ledger in its order, each version with what it carries', async ($, on) => {
+test('the ledger lists the versions document as-is: each ledger in its order, each version with what it carries', DETAILED, async ($, on) => {
   const made = machine(on, FOUND, undefined, {
     script: either(served(), paneReads({ models: { stdout: MODELS_LIST_ADAPTERS }, roles: { stdout: MODELS_STATUS_CHAT }, training: { stdout: TRAIN_STATUS_NONE }, ledger: { stdout: TRAIN_VERSIONS_TWO_HANDMADE } })),
   })
@@ -159,7 +159,7 @@ test('the ledger lists the versions document as-is: each ledger in its order, ea
   }
 })
 
-test('nothing trained, an empty ledger and no backends are each said in plain words', async ($, on) => {
+test('nothing trained, an empty ledger and no backends are each said in plain words', DETAILED, async ($, on) => {
   const made = machine(on, FOUND, undefined, {
     script: either(served(), paneReads({ models: { stdout: MODELS_LIST_EMPTY_HANDMADE }, roles: { stdout: MODELS_STATUS_CHAT }, training: { stdout: TRAIN_STATUS_NONE }, ledger: { stdout: TRAIN_VERSIONS_EMPTY_HANDMADE } })),
   })
@@ -178,7 +178,7 @@ test('nothing trained, an empty ledger and no backends are each said in plain wo
   }
 })
 
-test('a cycle history train status could not read is said in its words, never drawn as no cycle; a dead pass\'s lock is the cycle\'s state', async ($, on) => {
+test('a cycle history train status could not read is said in its words, never drawn as no cycle; a dead pass\'s lock is the cycle\'s state', DETAILED, async ($, on) => {
   const UNREADABLE = 'Cycle: history unreadable -- /Users/someone/.apogee/training/cycle/history.json: cycle history: runs must be an array'
   const LOCK = 'stopped -- cycle.lock is left; remove /Users/someone/.apogee/training/cycle/cycle.lock to run again'
   // Hand-made from the recorded none: nothing trained, and the history unreadable or a dead pass's lock left.
@@ -231,7 +231,7 @@ test('a cycle history train status could not read is said in its words, never dr
   }
 })
 
-test('stored models with no backend configured say so above the stored rows', async ($, on) => {
+test('stored models with no backend configured say so above the stored rows', DETAILED, async ($, on) => {
   const stored = JSON.stringify({ data: [JSON.parse(MODELS_LIST_ADAPTERS).data[0]], folded: 0, object: 'list' })
   const made = machine(on, FOUND, undefined, {
     script: either(served(), paneReads({ models: { stdout: stored }, roles: { stdout: MODELS_STATUS_CHAT }, training: { stdout: TRAIN_STATUS_NONE }, ledger: { stdout: TRAIN_VERSIONS_EMPTY_HANDMADE } })),
@@ -253,7 +253,7 @@ test('stored models with no backend configured say so above the stored rows', as
   }
 })
 
-test('with no binary the pane says where the mod looked and how to install it, and reads nothing', async ($, on) => {
+test('with no binary the pane says where the mod looked and how to install it, and reads nothing', DETAILED, async ($, on) => {
   const made = machine(on, {}, undefined, { script: RECORDED })
   await $.session.start(START)
 
@@ -272,7 +272,7 @@ test('with no binary the pane says where the mod looked and how to install it, a
   expect(made.runs.filter(run => run.argv[1] !== 'version')).toEqual([])
 })
 
-test('before the session has looked for the binary, the pane says so', async ($, on) => {
+test('before the session has looked for the binary, the pane says so', DETAILED, async ($, on) => {
   machine(on, FOUND)
 
   for (const surface of SURFACES) {
@@ -283,7 +283,7 @@ test('before the session has looked for the binary, the pane says so', async ($,
   }
 })
 
-test('a document that failed says which command and why; the others are drawn', async ($, on) => {
+test('a document that failed says which command and why; the others are drawn', DETAILED, async ($, on) => {
   const made = machine(on, FOUND, undefined, {
     script: either(
       served(),
@@ -309,7 +309,7 @@ test('a document that failed says which command and why; the others are drawn', 
   }
 })
 
-test('a read that fails after a good one keeps what was read, its age and the failure said, until a read succeeds', async ($, on) => {
+test('a read that fails after a good one keeps what was read, its age and the failure said, until a read succeeds', DETAILED, async ($, on) => {
   let isBroken = false
   const made = machine(on, FOUND, undefined, {
     script: either(served(), (args, init) =>
@@ -347,7 +347,7 @@ test('a read that fails after a good one keeps what was read, its age and the fa
   }
 })
 
-test('a field a document lacked is said under its section', async ($, on) => {
+test('a field a document lacked is said under its section', DETAILED, async ($, on) => {
   const made = machine(on, FOUND, undefined, {
     script: either(
       served(),
@@ -373,7 +373,7 @@ test('a field a document lacked is said under its section', async ($, on) => {
   }
 })
 
-test('the dev channel is said in the heading', async ($, on) => {
+test('the dev channel is said in the heading', DETAILED, async ($, on) => {
   const made = machine(on, { [`${BIN}/apogee-dev`]: { stdout: DEV_VERSION } }, undefined, { script: either(served(), RECORDED) })
   await $.session.start(START)
   await apogee($, 'pane')
@@ -387,7 +387,7 @@ test('the dev channel is said in the heading', async ($, on) => {
   }
 })
 
-test('before the documents are read, each section says it is reading', async ($, on) => {
+test('before the documents are read, each section says it is reading', DETAILED, async ($, on) => {
   let isSlow = false
   const made = machine(on, FOUND, undefined, {
     script: either(served(), async (args, init) => {
@@ -417,7 +417,7 @@ test('before the documents are read, each section says it is reading', async ($,
   }
 })
 
-test('a pane drawn as a widget is a glance: what runs and each active version, no buttons', async ($, on) => {
+test('a pane drawn as a widget is a glance: what runs and each active version, no buttons', DETAILED, async ($, on) => {
   const made = machine(on, FOUND, undefined, { script: either(served(), RECORDED) })
   await $.session.start(START)
   await apogee($, 'pane')
@@ -430,7 +430,7 @@ test('a pane drawn as a widget is a glance: what runs and each active version, n
   await ui.unmount()
 })
 
-test('a widget says a document that failed as read failed, never unread', async ($, on) => {
+test('a widget says a document that failed as read failed, never unread', DETAILED, async ($, on) => {
   const made = machine(on, FOUND, undefined, {
     script: either(
       served(),
@@ -447,7 +447,7 @@ test('a widget says a document that failed as read failed, never unread', async 
   await ui.unmount()
 })
 
-test('a widget over two failed reads says each failed', async ($, on) => {
+test('a widget over two failed reads says each failed', DETAILED, async ($, on) => {
   const made = machine(on, FOUND, undefined, {
     script: either(
       served(),
@@ -469,7 +469,7 @@ test('a widget over two failed reads says each failed', async ($, on) => {
   await ui.unmount()
 })
 
-test('a widget keeping good reads past later failures says how old each is and that the latest failed', async ($, on) => {
+test('a widget keeping good reads past later failures says how old each is and that the latest failed', DETAILED, async ($, on) => {
   let isBroken = false
   const made = machine(on, FOUND, undefined, {
     script: either(served(), (args, init) =>
@@ -493,21 +493,21 @@ test('a widget keeping good reads past later failures says how old each is and t
   await ui.unmount()
 })
 
-test('an open the engine refuses, or one it leaves undrawn, is said', async ($, on) => {
+test('an open the engine refuses, or one it leaves undrawn, is said', DETAILED, async ($, on) => {
   machine(on, FOUND, undefined, { script: either(served(), RECORDED), paneRefusal: 'the pane apogee is held by another plugin (other)' })
   await $.session.start(START)
 
   expect((await apogee($, 'pane')).text).toMatch(/^Apogee's pane could not be opened: .*the pane apogee is held by another plugin \(other\)$/)
 })
 
-test('an open the engine leaves undrawn says why, and the pane waits to be drawn', async ($, on) => {
+test('an open the engine leaves undrawn says why, and the pane waits to be drawn', DETAILED, async ($, on) => {
   machine(on, FOUND, undefined, { script: either(served(), RECORDED), paneWaits: 'no-surface: no surface is attached' })
   await $.session.start(START)
 
   expect((await apogee($, 'pane')).text).toBe("Apogee's pane is open, not drawn yet: no-surface: no surface is attached")
 })
 
-test('a drawing that fails draws its fault in its place, on every surface', async ($, on) => {
+test('a drawing that fails draws its fault in its place, on every surface', DETAILED, async ($, on) => {
   on('state.get', (_, e, next) => (e.plugin === 'apogee' && e.key === 'pane' ? { deny: 'the store is unreadable' } : next(e)))
   const made = machine(on, FOUND, undefined, { script: either(served(), RECORDED) })
   await $.session.start(START)
@@ -521,7 +521,7 @@ test('a drawing that fails draws its fault in its place, on every surface', asyn
   }
 })
 
-test("another pane's drawing is left to what is beneath", async ($, on) => {
+test("another pane's drawing is left to what is beneath", DETAILED, async ($, on) => {
   on('ui.render', ($, e) => {
     const { Text } = $.ui.resolve(e)
 

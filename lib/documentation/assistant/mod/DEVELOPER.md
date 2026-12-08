@@ -6,12 +6,12 @@ The architecture reference for the Claude plugin. The contributor entry point is
 
 ## Layout
 
-As built by the scaffold (1a, 2026-11-21) and grown by the tools, slash commands and status line (1b, 2026-11-21), the pane (1c, 2026-11-21) and the pipeline (1d, 2026-11-21; [MILESTONES](MILESTONES.md#milestone-a--the-mod-is-born)), with the Claude Code plugin beside them (2a, 2026-11-28; [below](#the-claude-code-plugin-2a)) and the graphs and knowledge records in the commands and the pane (2b, 2026-11-28; [below](#graphs-and-knowledge-records-2b)), per [ADR 0001](../../adrs/mod/layer-enforcement.md) (four layers, dependencies down; a package is a folder `src/<layer>/<package>/`, its tests at `tests/<layer>/<package>/`):
+As built by the scaffold (1a, 2026-11-21) and grown by the tools, slash commands and status line (1b, 2026-11-21), the pane (1c, 2026-11-21) and the pipeline (1d, 2026-11-21; [MILESTONES](MILESTONES.md#milestone-a--the-mod-is-born)), with the Claude Code plugin beside them (2a, 2026-11-28; [below](#the-claude-code-plugin-2a)) and the graphs and knowledge records in the commands and the pane (2b, 2026-11-28; [below](#graphs-and-knowledge-records-2b)), the browser UI's server and page beside them (3a, 2026-12-07; 3b, 2026-12-08) and the mod as its launcher (3d, 2026-12-08; [below](#the-launcher-and-the-glance-3d)), per [ADR 0001](../../adrs/mod/layer-enforcement.md) (four layers, dependencies down; a package is a folder `src/<layer>/<package>/`, its tests at `tests/<layer>/<package>/`):
 
 ```
 lib/src/mod/
   .claude-plugin/plugin.json          the manifest: name apogee, version, engines (claude-code >=2.1.326),
-                                      types, and the options binary and channel
+                                      types, and the options binary, channel, and (3d) python and pane
   hooks/hooks.json                    names the hooks module: ./register.tsx
   hooks/register.tsx                  the composition root: every on(...) (session.start, command.run for
                                       /apogee, ui.render for the pane, tool.run for mcp__apogee__*), the options
@@ -24,15 +24,19 @@ lib/src/mod/
     dev/                              the dev variant: the same plugin naming apogee-dev, beside its own
                                       marketplace (apogee-dev); its skill a copy, held byte for byte
   types/index.d.ts                    the contract: the $.state values (apogee.binary, .tools, .jobs, .status,
-                                      .pane) and the document shapes the pane keeps
+                                      .pane, .web since 3d) and the document shapes the pane keeps
   src/infrastructure/discovery/       finding the binary: candidates, locate, the install hints
-  src/infrastructure/runner/          the process runner: runBinary (process.run), superviseBinary (process.spawn)
+  src/infrastructure/runner/          the process runner: runProgram (process.run, every program; runBinary its
+                                      use for apogee), superviseBinary (process.spawn)
   src/infrastructure/timer/           $.clock wrapped: now, after, every
+  src/infrastructure/web/             the browser UI's launcher side (3d): options.ts (python, pane), python.ts
+                                      (the ladder), server.ts (main.py start|stop, web.json through $.fs, the
+                                      data folder from hookEnv, the platform, the opener)
   src/data/documents/                 the documents, tolerant: check, models list|status, train status, train
                                       versions, graph list (graphs.ts), knowledge list|query (knowledge.ts),
-                                      the MCP server's frames, config get's one value
+                                      the MCP server's frames, config get's one value; web.json (web.ts, 3d)
   src/data/state/                     the atoms: binary (binary-1), tools (tools-2), jobs (jobs-1), status (status-1),
-                                      pane (pane-2)
+                                      pane (pane-2), web (web-1, 3d)
   src/business/binary/                findBinary: the answer kept, the absence said once a session
   src/business/client/                the session's binary; readDocument, a command's document through the runner;
                                       isOlderBinary, a read the binary's parser refused (exit status 106 or 109)
@@ -46,6 +50,8 @@ lib/src/mod/
   src/business/jobs/                  the async law: launchJob (a 30 s window, then a job), detachJob (a job
                                       from its start, begun from a timer), the lost jobs
   src/business/status/                the status line's reads and its poll
+  src/business/web/                   the browser UI's decisions (3d): alive, launchWeb, stopWeb, openWeb, the
+                                      link, the channel, the glance's poll
   src/business/pane/                  the pane's reads (serialized, kept), its visibility-scoped poll, and what it
                                       offers: Promote's runs and backends, Roll back's ledgers, the newest records
   src/presentation/notices/           the not-installed toast
@@ -55,8 +61,8 @@ lib/src/mod/
                                       the one shown-command confirmation, shared with the pane
   src/presentation/tools/             the served tools, apogee_complete and apogee_job: registered, answered
   src/presentation/status/            the status line's words
-  src/presentation/pane/              the pane: opened and looked at (open.ts), its words (words.ts), its drawing
-                                      and its presses (pane.tsx)
+  src/presentation/pane/              the pane: opened and looked at (open.ts), its words (words.ts), the glance's
+                                      and /apogee web's words (glance.ts, 3d), its drawing and its presses (pane.tsx)
   web/                                the browser UI's server (3a), Python outside the layers: run as
                                       python3 -E -s web/server/main.py, never loaded by the engine (below)
     server/main.py                    the entry: the Python 3.9 floor checked first, then start | stop | status
@@ -78,7 +84,8 @@ lib/src/mod/
   tests/support/                      machine.ts (the scripted machine: commands, answers, the panes, the mocked
                                       clock), state.ts (the state, watched), apogee.ts (/apogee and the tools
                                       driven), pane.ts (the pane mounted on each surface, its words and buttons),
-                                      recorded.ts (recorded documents), handmade.ts (hand-made ones)
+                                      recorded.ts (recorded documents), handmade.ts (hand-made ones), web.ts
+                                      (3d: a python3 on the ladder, main.py as 3a's answers, web.json, openers)
   tests/<layer>/<package>/*.test.ts   claude plugin test's hermetic tests
   tests/architecture/layering/        the layering check (check.mjs) and its planted violations, run by node
   tests/claude-code/                  the Claude Code plugin's check, run by node (plugin.test.mjs), over
@@ -136,6 +143,8 @@ The listing is read once a session start (10 s); the names the mod registered ar
 | `/apogee promote <run> --as <backend>` | `train promote <run> --as <backend>`, after the yes | what it printed, or its status and last words |
 | `/apogee rollback <backend>` | `train rollback <backend>`, after the yes | the same |
 | `/apogee pane` | nothing itself: opens the pane (below), which reads | `Apogee's pane is open.`, or why it is not drawn yet or could not be opened |
+| `/apogee web` | the Python ladder, then `<python> -E -s <root>/web/server/main.py start --binary <path> --channel <channel> --data <CLAUDE_PLUGIN_DATA>`, then the opener (3d, [below](#the-launcher-and-the-glance-3d)) | where the page runs and for which binary, the link, and whether it was opened; or why not |
+| `/apogee web stop` | the ladder, then `main.py stop --data <CLAUDE_PLUGIN_DATA>` | whether a page was running, with the tabs it closed |
 
 A field a document lacked is said under what is shown. Promote and rollback ask first (`$.ui.ask`: the exact command, `Run it` or `Cancel`); anything but `Run it`, a dismissed dialog included, runs nothing and says so. Neither CLI command has a `--yes`, so the confirmation is the one gate, and no `--yes` is ever passed. They run supervised (`$.process.spawn`), with no time of their own, each a job from its start: the command answers the job's id at once, and the run is begun from a `$.clock` timer, outside the command's dispatch, since the API ends a spawn when the dispatch that started it is abandoned. A toast says its end, and the status line is read back then. With no binary every word says where the mod looked and the install line.
 
@@ -144,6 +153,8 @@ A field a document lacked is said under what is shown. Promote and rollback ask 
 **The status line** (`$.ui.status`): `Apogee: <backend> v<version> · <run state>`, `Apogee (dev)` on the dev channel. The backend is `models status`'s `chat` role (`no chat backend` when it reads `(unset …)`), the version that backend's `active_version` in `train status`'s `versions` (`(no promoted version)` without one), the run state `idle` or `training: <n> runs, pipeline <spec>, cycle pass` from `running`, `active_pipeline` and `cycle_active`. Read at the start, then once a minute (two read-only runs), and after a confirmed command ends; never two at once, each read waiting for the one before it, so a read-back lands after any poll read begun before the command wrote. When the latest read failed, or the reading is two minutes old, the line keeps what it last read and adds `· stale: read <age> ago; <why>`; before any reading it says `status unread: <why>`. Fields the documents lacked are said (`· lacked: …`). With no binary there is no line.
 
 ## The pane (1c)
+
+Since 3d this is the **detailed pane**, drawn when the `pane` option is `detailed` (kept for v0.2.4) and on Windows; the default is the glance ([below](#the-launcher-and-the-glance-3d)). The widget's one line is the same in both.
 
 `/apogee pane` opens it: `$.ui.open({ id: 'apogee', title: 'Apogee' })`, the person's command, so it is placed at any width (docked beside the transcript in the desktop app and the fullscreen terminal, inline otherwise); nothing opens it unasked. The root's `ui.render` hook on `{ component: 'Pane', requestId: 'apogee' }` draws it (`drawPane`), its `.catch` drawing the fault in its place. It opens whatever discovery found: with no binary it shows the absence toast's words and reads nothing.
 
@@ -257,6 +268,17 @@ Exit statuses: 0 done, 1 failed (its words on stderr), 2 usage, 3 Python older t
 - **The words are design 2a's** (`lib/design/prototype/source/presentation/mod/Models/WebWords.ts`), the pane's where the design is silent; a word the design has that 3b does not show yet is in 3b's MILESTONES entry. **The look** is `styles.css`: the design's tokens (Graphite Light and Dark by `prefers-color-scheme`, High Contrast by `prefers-contrast: more`) and the system's fonts.
 - **The fixtures** are answers in `/api/read/<name>`'s shape, each with its `source`: recorded from the branch build in a throwaway home (`apogee config init`, `config add-backend clerk --type mock`, `config set-default clerk`; never `~/.apogee`), design 2a's populated ones named as theirs, and hand-made failures in the CLI's exact shape. Record again when the CLI changes a document the page reads.
 - **A look by hand**: start a server over the build-tree binary in a scratch home (`env -i HOME=<scratch> APOGEE_HOME=<scratch>/ah PATH=/usr/bin:/bin python3 -E -s web/server/main.py start --binary <build tree>/apogee --channel release --data <scratch>/data`), open `http://127.0.0.1:<port>/open?token=<token>` from `<data>/web.json`, and `main.py stop` it after.
+
+## The launcher and the glance (3d)
+
+The mod launches the browser UI ([MILESTONES](MILESTONES.md#2026-12-08--web-launched-from-the-mod-backlog-item-3d-the-mod-launches-its-browser-ui)); it never speaks to it. `$.http` stays no layer's: the TypeScript runs `main.py` and the opener through the runner (`runProgram`) and reads `web.json` through `$.fs`.
+
+- **The Python ladder** (`src/infrastructure/web/python.ts`): the `python` option (trimmed, a leading `~/` the home folder), `/opt/homebrew/bin/python3`, `/usr/bin/python3`; never `PATH`. Each is looked at (`$.fs.exists`) and asked `-E -s -c "import sys; print('%d.%d.%d' % sys.version_info[:3])"` within 10 s; the first at 3.9 or later is taken. On macOS `/usr/bin/python3` is asked only once `/usr/bin/xcode-select -p` exits 0, since without the Command Line Tools it is a stub that asks to install them. A Python found is kept in `apogee.web` for the session; none is looked for again at the next launch. None found is said with every place and what it answered (`not set`, `not found`, `3.8.9, older than 3.9`, `not asked: the Command Line Tools are not installed …`).
+- **The launch** (`launchWeb`, `/apogee web` and the glance's Start): the platform from `$.session.info()` (`windows` has no page: said, nothing run; a hosted session counts as `unknown`); the ladder; the data folder, `CLAUDE_PLUGIN_DATA` from `$.process.hookEnv()`; `web.json` read, and a live server for another binary or channel refused with `/apogee web stop` as the way; then `main.py start --binary <discovery's path> --channel <the binary's own release or dev, else the channel option's> --data <folder>` (30 s), which reuses a live server for the same binary and channel or starts one and returns once it has detached; `web.json` read again for the port and token; the link `http://127.0.0.1:<port>/open?token=<token>` handed to `/usr/bin/open` (macOS) or `xdg-open` (Linux), none elsewhere. `main.py`'s exit 5 is said as another binary's server; 3, 4 and 1 in its own last stderr line, with the status.
+- **The stop** (`stopWeb`, `/apogee web stop` and Stop): the ladder, then `main.py stop --data <folder>`, asking nothing (no store changes; the next Open starts it again); `web.json`'s `tabs` read first, so the words say how many tabs lost the page.
+- **The glance** (`src/presentation/pane/glance.ts`, design 2a's `PaneGlance`): the widget's line (`glanceText`, over the pane's own reads); the status (`running, since <stamp> UTC`, not running, starting, the Python not found with each place, another binary's server, a stale heartbeat as not running with its age, `web.json` unreadable); the facts (Tabs, Jobs, Drives, Runs on, Heard from); a Markdown link whose text elides the token (`http://127.0.0.1:<port>/open?token=…`); **Open** (only where there is an opener), **Copy link** (`$.ui.copy` with the press's surface) and **Stop**, or **Start**; what the last press did, or the idle stop's minutes; and the line saying the detailed pane is behind the `pane` option. Alive is a heartbeat at most 30 s old (`ALIVE_MS`). The state file is read at the open and every 15 s while the pane is shown (`startWebPoll`, the pane's rule), beside the pane's own reads.
+- **The state** is `apogee.web` (shape `web-1`): the platform, the Python found or every place tried, the server as last read (`running`, `stale`, `none`, `unreadable`) with the link inside it, whether a start is under way, and what was last said. The link with its token lives there and in `/apogee web`'s answer; no drawing shows the token.
+- **Its tests** (`tests/infrastructure/web/`, `tests/business/web/`, `tests/presentation/commands/web.test.ts`, `tests/presentation/pane/glance.test.tsx`, `tests/data/documents/web.test.ts`) run over `tests/support/web.ts`: a python3 that answers the probe and runs a `main.py` behaving as 3a's over the machine's files (reuse within 30 s of the heartbeat, exit 5 with its recorded words, `stop`'s two answers), `web.json` in its recorded shape, and both openers. No real Python, server or browser.
 
 ## The contracts the mod builds against
 
