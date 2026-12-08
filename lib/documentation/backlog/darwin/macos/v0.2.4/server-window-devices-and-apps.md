@@ -4,12 +4,12 @@
 |---|---|
 | **Type** | ✨ Feature |
 | **Project** | Apple apps · macOS |
-| **Status** | 🔒 Blocked |
+| **Status** | 🟢 Ready |
 | **Fix version** | v0.2.4 |
 | **Component** | The Apogee Server window, second part (`BusinessServer`, `PresentationServer`'s Devices and Apps, the pairing and scope sheets, the parity table's `devices` and `apps` rows) |
 | **Labels** | `admin-mode` `parity` `pairing` |
 | **Epic** | Track 10 · the server window |
-| **Blocked by** | [10b](server-window-and-server-place.md) ([CLI 62h](../../../../assistant/cli/MILESTONES.md#2026-12-06--local-admin-reads-backlog-item-62h-what-a-local-admin-screen-reads) shipped 2026-12-06) |
+| **Blocked by** | — ([10b](../../../../assistant/darwin/MILESTONES.md#2026-12-08--server-window-and-server-place-backlog-item-10b-the-apogee-server-window-its-way-in-and-server) shipped 2026-12-08; [CLI 62h](../../../../assistant/cli/MILESTONES.md#2026-12-06--local-admin-reads-backlog-item-62h-what-a-local-admin-screen-reads) shipped 2026-12-06) |
 | **Blocks** | [10c](people-screens.md) |
 | **Reporter** | The user's call, from the admin-mode and people spike (2026-11-14) |
 | **Created** | 2026-11-14 |
@@ -18,7 +18,7 @@
 
 ## Summary
 
-The Mac that serves has no screen for the devices and apps paired to its server: today `devices` and `apps` are typed in the console, and their `pair` verbs are refused there. This item, the second of the three parts the server window was split into (2026-12-08), builds the window's **Devices** and **Apps** places in [10b](server-window-and-server-place.md)'s window: the lists with pending pairings, the pairing sheet with the code and a QR the app draws, rename, revoke and cancel, each app's scope beside what it asked for with Grant and the scope editor, and 62g's mark; and it makes `devices` and `apps` screens of `PresentationServer`.
+The Mac that serves has no screen for the devices and apps paired to its server: today `devices` and `apps` are typed in the console, and their `pair` verbs are refused there. This item, the second of the three parts the server window was split into (2026-12-08), builds the window's **Devices** and **Apps** places in [10b](../../../../assistant/darwin/MILESTONES.md#2026-12-08--server-window-and-server-place-backlog-item-10b-the-apogee-server-window-its-way-in-and-server)'s window: the lists with pending pairings, the pairing sheet with the code and a QR the app draws, rename, revoke and cancel, each app's scope beside what it asked for with Grant and the scope editor, and 62g's mark; and it makes `devices` and `apps` screens of `PresentationServer`.
 
 ## Description
 
@@ -30,7 +30,7 @@ The Mac that serves has no screen for the devices and apps paired to its server:
 
 ### Background
 
-The user's call, 2026-11-14, from the admin-mode and people spike: the Mac that runs the person's Apogee server gets an **admin mode**, a separate **"Apogee Server"** window that drives the **local** CLI over pipes ([GUI SPEC](../../../../assistant/gui/SPEC.md) → Core surfaces, item 3; [CLI SPEC](../../../../assistant/cli/SPEC.md) → Core surfaces, item 4, "Revised again 2026-11-14"). [10a](../../../../assistant/darwin/MILESTONES.md#2026-12-07--design-the-server-window-backlog-item-10a-the-apogee-server-window-drawn-before-it-is-built) drew it; on 2026-12-08 the user chose to split the build into three parts and build them in order. [10b](server-window-and-server-place.md) builds the window, its modules, keys and Server place; this part adds Devices and Apps, built as 10a draws them, and changes the parity law so `devices` and `apps` become screens of this window. Activity and Audit are [10e](server-window-activity-and-audit.md)'s, People [10c](people-screens.md)'s, which builds on this part's places and sheets.
+The user's call, 2026-11-14, from the admin-mode and people spike: the Mac that runs the person's Apogee server gets an **admin mode**, a separate **"Apogee Server"** window that drives the **local** CLI over pipes ([GUI SPEC](../../../../assistant/gui/SPEC.md) → Core surfaces, item 3; [CLI SPEC](../../../../assistant/cli/SPEC.md) → Core surfaces, item 4, "Revised again 2026-11-14"). [10a](../../../../assistant/darwin/MILESTONES.md#2026-12-07--design-the-server-window-backlog-item-10a-the-apogee-server-window-drawn-before-it-is-built) drew it; on 2026-12-08 the user chose to split the build into three parts and build them in order. [10b](../../../../assistant/darwin/MILESTONES.md#2026-12-08--server-window-and-server-place-backlog-item-10b-the-apogee-server-window-its-way-in-and-server) builds the window, its modules, keys and Server place; this part adds Devices and Apps, built as 10a draws them, and changes the parity law so `devices` and `apps` become screens of this window. Activity and Audit are [10e](server-window-activity-and-audit.md)'s, People [10c](people-screens.md)'s, which builds on this part's places and sheets.
 
 ### Evidence
 
@@ -46,7 +46,7 @@ The user's call, 2026-11-14, from the admin-mode and people spike: the Mac that 
 ### Split first
 
 This item is the second of the three documents the server window (10b's whole design, `server-window.md`, retired 2026-12-08) was split into:
-1. **The window, its way in, and Server** — [10b](server-window-and-server-place.md), this item's gate.
+1. **The window, its way in, and Server** — [10b](../../../../assistant/darwin/MILESTONES.md#2026-12-08--server-window-and-server-place-backlog-item-10b-the-apogee-server-window-its-way-in-and-server), this item's gate, shipped 2026-12-08.
 2. **Devices and Apps** — this document, 10d.
 3. **Activity and Audit** — [10e](server-window-activity-and-audit.md).
 
@@ -63,7 +63,7 @@ This item is the second of the three documents the server window (10b's whole de
 
 ## Constraints
 
-- **Nothing makes standalone use need a server or an account (the anti-goal).** These places exist only inside the server window, which is offered only on a Mac that serves ([10b](server-window-and-server-place.md)); the harness window is untouched.
+- **Nothing makes standalone use need a server or an account (the anti-goal).** These places exist only inside the server window, which is offered only on a Mac that serves ([10b](../../../../assistant/darwin/MILESTONES.md#2026-12-08--server-window-and-server-place-backlog-item-10b-the-apogee-server-window-its-way-in-and-server)); the harness window is untouched.
 - **Never listens; serving = server.** Every read and change here runs through 10b's runner over `ProcessSpawner`, never 7a's `RoutingSpawner`, never a socket or a `URLSession` ([GUI SPEC](../../../../assistant/gui/SPEC.md) → Non-goals, No HTTP path for local work).
 - **One config mutation path** ([CLI CLAUDE.md](../../../../assistant/cli/CLAUDE.md) → One config mutation path). Every change is the CLI verb that makes it: `devices rename|revoke` and `devices pending cancel` (59a, 62h), `apps scope|rename|revoke` (59f, 62h), and 62g's mark. Each change is read back, as Settings' panes are. The app never writes a file in `APOGEE_HOME`.
 - **Secrets are unleakable** ([CLI CLAUDE.md](../../../../assistant/cli/CLAUDE.md) → Secrets are unleakable by construction; [darwin CLAUDE.md](../../../../assistant/darwin/CLAUDE.md) → The GUI is a machine-mode client). The pairing code and the QR payload's `secret` exist only in the pairing sheet's view-model, for the sheet's life, from the stdout of the `pair` that minted them (62h). They are never in `Preferences`, the system log, a toast, the console's history, a list, an activity or audit row, or a fixture (see Testing). No view-model has a field for a token or a hash.
@@ -95,7 +95,7 @@ Paths under `lib/src/darwin/`.
 
 - The track:
   - [10a](../../../../assistant/darwin/MILESTONES.md#2026-12-07--design-the-server-window-backlog-item-10a-the-apogee-server-window-drawn-before-it-is-built), the boards this builds from (the `server:devices`, `server:pending`, `server:pair`, `server:apps` and `server:scope` entries);
-  - [10b](server-window-and-server-place.md), the window, modules, runner and keys this part builds into;
+  - [10b](../../../../assistant/darwin/MILESTONES.md#2026-12-08--server-window-and-server-place-backlog-item-10b-the-apogee-server-window-its-way-in-and-server), the window, modules, runner and keys this part builds into;
   - [10c](people-screens.md), which builds on this part's places and sheets (`--for`, the person column, the scope editor's ceiling).
 - The CLI words it reads:
   - [62g](../../../../assistant/cli/MILESTONES.md#2026-12-06--administering-local-and-marked-devices-backlog-item-62g-administering-is-local-plus-the-devices-you-mark), the mark;
@@ -134,7 +134,7 @@ Paths under `lib/src/darwin/`.
 | What are the pending rows, `qr_payload` and rename? | `(consumed decision)` | [62h](../../../../assistant/cli/MILESTONES.md#2026-12-06--local-admin-reads-backlog-item-62h-what-a-local-admin-screen-reads)'s; the window reads them in that document's words |
 | The look, the sheets, the keys (Devices ⌘2, Apps ⌘3) and every fallback line? | `(consumed decision)` | [10a](../../../../assistant/darwin/MILESTONES.md#2026-12-07--design-the-server-window-backlog-item-10a-the-apogee-server-window-drawn-before-it-is-built)'s |
 | What is the remote meaning of the `devices` and `apps` rows? | `(consumed decision)` | [7c](../../../../assistant/darwin/MILESTONES.md#2026-12-08--every-place-against-a-server-backlog-item-7c-every-place-works-against-a-server)'s classification (`onServer`, the server's own refusals its word), extended by the CLI's 62g |
-| How the window learns what the binary offers, what polls, the queue of changes, and that the window's commands stay out of the console's history | `(consumed decision)` | [10b](server-window-and-server-place.md)'s defaults |
+| How the window learns what the binary offers, what polls, the queue of changes, and that the window's commands stay out of the console's history | `(consumed decision)` | [10b](../../../../assistant/darwin/MILESTONES.md#2026-12-08--server-window-and-server-place-backlog-item-10b-the-apogee-server-window-its-way-in-and-server)'s defaults |
 | How often does the pairing sheet read? | `[default]` | The pairing sheet reads `devices pending` (or `apps`'s) every second while it is open, up to the CLI's expiry. |
 
 ## Decision log
@@ -151,13 +151,14 @@ Paths under `lib/src/darwin/`.
 | 2026-11-14 | **7a's default is amended.** `devices` (and `apps`, unclassified until now) are screens of the server window, not carve-outs. 59a mints a code for "a local front end over pipes" ([paired-devices.md](../../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices) (Open questions, the default that a pairing code is never minted over HTTP)), and the server window is that front end. The amendment lands in this part, with 7a's line marked in the same change. | the spec |
 | 2026-11-18 | Moved here from v0.2.6 when the releases were merged. | the user |
 | 2026-11-21 | Re-worded by design 1t: 10a's boards are the design app's (its `server` module, presets and gallery entries). | design 1t (default) |
-| 2026-12-08 | **Split and build** (the user's call, 2026-12-07): split from 10b's whole design (`server-window.md`, retired) as the second of the three documents its Split first section listed, with the id 10d, the track's next unused letter (mirroring the CLI's split of 63b into 63b, 63f and 63g, 2026-12-05). Gated on [10b](server-window-and-server-place.md), whose window, modules and runner it builds into, and on CLI 62h, shipped 2026-12-06. It gates [10c](people-screens.md), whose People place pairs for a person through this part's sheet and caps this part's scope editor. | the user |
+| 2026-12-08 | **Split and build** (the user's call, 2026-12-07): split from 10b's whole design (`server-window.md`, retired) as the second of the three documents its Split first section listed, with the id 10d, the track's next unused letter (mirroring the CLI's split of 63b into 63b, 63f and 63g, 2026-12-05). Gated on [10b](../../../../assistant/darwin/MILESTONES.md#2026-12-08--server-window-and-server-place-backlog-item-10b-the-apogee-server-window-its-way-in-and-server), whose window, modules and runner it builds into, and on CLI 62h, shipped 2026-12-06. It gates [10c](people-screens.md), whose People place pairs for a person through this part's sheet and caps this part's scope editor. | the user |
 | 2026-12-08 | **What already shipped settled** (the split's re-reading, Evidence 3; the design kept): 7a kept `devices` as it stood (*flagged* in its record) rather than carving it out, since 2026-11-30's parity entry had already made `devices` and `apps` console rows with their `pair` verbs refused, so this part moves them from console to screen rather than from carve-out to screen; 7c made both rows `onServer`; 10a drew `server:devices`, `server:pending`, `server:pair`, `server:apps` and `server:scope`, the QR as a labelled frame the Mac draws with `CIQRCodeGenerator`, and its Devices and Apps gaps are recorded Closed. | default |
 | 2026-12-08 | **The console keeps refusing `devices pair` and `apps pair`** (the split's default, flagged for veto): the parent's test said "`devices pair` is not refused" when `devices` was to stop being a whole-word carve-out; but the app's refusals are held word for word to the CLI exec line's (`refusalSetIsTheExecLines`), which refuses both, and the Secrets constraint keeps the code out of the console's history. So the console still refuses them, and the pairing sheet runs `pair` through the window's own runner. | default |
+| 2026-12-08 | **10b shipped** ([Milestone J](../../../../assistant/darwin/MILESTONES.md#2026-12-08--server-window-and-server-place-backlog-item-10b-the-apogee-server-window-its-way-in-and-server)): this part's gate is met, so it is 🟢 Ready. It builds into what 10b left: `ServerPlace` gains `devices` and `apps` at ⌘2 and ⌘3, `ServerVerbs` and `refresh-server-fixtures.sh` gain their reads, `ServerReader.verbs(of:)` asks `__complete devices ""` and `__complete apps ""` (10b asks only `serve`'s), and the parity table's verb rows (ADR 0003, 2026-12-08) are there for any family it splits. | default |
 
 ## Out of scope
 
-- The window, its way in, keys and Server ([10b](server-window-and-server-place.md))
+- The window, its way in, keys and Server ([10b](../../../../assistant/darwin/MILESTONES.md#2026-12-08--server-window-and-server-place-backlog-item-10b-the-apogee-server-window-its-way-in-and-server))
 - Activity and Audit ([10e](server-window-activity-and-audit.md))
 - People, presets, allowances, pairing for a person (`--for`) and the scope editor's per-person ceiling (10c, CLI 63a and 63c)
 - The client side's Connections pane, pair sheet and indicator (7a)
@@ -168,8 +169,8 @@ Paths under `lib/src/darwin/`.
 
 ## Links
 
-- **Blocked by:** [10b](server-window-and-server-place.md) (CLI 62h shipped 2026-12-06, [Milestone AX](../../../../assistant/cli/MILESTONES.md#2026-12-06--local-admin-reads-backlog-item-62h-what-a-local-admin-screen-reads)) · **Blocks:** [10c](people-screens.md)
-- **Split siblings:** [10b](server-window-and-server-place.md) (the window and Server) and [10e](server-window-activity-and-audit.md) (Activity and Audit)
+- **Blocked by:** — (10b shipped 2026-12-08, [Milestone J](../../../../assistant/darwin/MILESTONES.md#2026-12-08--server-window-and-server-place-backlog-item-10b-the-apogee-server-window-its-way-in-and-server); CLI 62h shipped 2026-12-06, [Milestone AX](../../../../assistant/cli/MILESTONES.md#2026-12-06--local-admin-reads-backlog-item-62h-what-a-local-admin-screen-reads)) · **Blocks:** [10c](people-screens.md)
+- **Split siblings:** [10b](../../../../assistant/darwin/MILESTONES.md#2026-12-08--server-window-and-server-place-backlog-item-10b-the-apogee-server-window-its-way-in-and-server) (the window and Server) and [10e](server-window-activity-and-audit.md) (Activity and Audit)
 - **Tolerant of:** [CLI 62g](../../../../assistant/cli/MILESTONES.md#2026-12-06--administering-local-and-marked-devices-backlog-item-62g-administering-is-local-plus-the-devices-you-mark)
 - **Amends:** [7a](../../../../assistant/darwin/MILESTONES.md#2026-12-07--app-connection-local-or-server-backlog-item-7a-the-app-reaches-its-cli-over-its-pipes-or-your-own-server)'s default that carves out `devices`; [2026-11-30's parity entry](../../../../assistant/darwin/MILESTONES.md#2026-11-30--devices-and-apps-have-their-places-and-their-pair-verbs-are-refused-from-cli-59a-59f-59g) (console rows become screens); [ADR 0003](../../../../adrs/gui/parity.md)
 - **Follows from:** the admin-mode and people spike (2026-11-14), closing its wall A10 with 10b; [GUI SPEC](../../../../assistant/gui/SPEC.md) → Core surfaces 3; [CLI SPEC](../../../../assistant/cli/SPEC.md) → Core surfaces 4

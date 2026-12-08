@@ -10,6 +10,11 @@
 # it, so a command a new CLI adds fails the app's suite the day this is run
 # against that CLI -- until it is classified -- and one it drops does too.
 #
+# Writes tests/presentation/shell/Fixtures/command-verbs.txt too: for each
+# family the table splits by verb (a `CommandPlace("<family> <verb>"` row in
+# Parity.swift, GUI 10b), the binary's verbs of it as `apogee __complete
+# <family> ""` answers, flags dropped, `<family> <verb>` a line, sorted.
+#
 # The binary runs in a throwaway APOGEE_HOME: nothing of ~/.apogee touched.
 set -euo pipefail
 
@@ -24,4 +29,16 @@ words="$(APOGEE_HOME="$sandbox" "$binary" __complete "" </dev/null | LC_ALL=C so
 [[ -n "$words" ]] || { echo "refresh-parity-fixture.sh: ${binary} answered no command words" >&2; exit 1; }
 mkdir -p "$(dirname "$out")"
 printf '%s\n' "$words" >"$out"
+parity="${app_dir}/source/presentation/shell/ViewModels/Parity.swift"
+verbs_out="${app_dir}/tests/presentation/shell/Fixtures/command-verbs.txt"
+families="$(grep -oE 'CommandPlace\("[a-z_-]+ [a-z_-]+"' "$parity" | sed -E 's/CommandPlace\("([a-z_-]+) .*/\1/' | LC_ALL=C sort -u)"
+: >"$verbs_out"
+for family in $families; do
+    APOGEE_HOME="$sandbox" "$binary" __complete "$family" "" </dev/null | cut -f1 | sed 's/[[:space:]]*$//' |
+        grep -v -e '^-' -e '^$' | sed "s/^/${family} /" >>"$verbs_out" || true
+done
+LC_ALL=C sort -o "$verbs_out" "$verbs_out"
+[[ -z "$families" || -s "$verbs_out" ]] || { echo "refresh-parity-fixture.sh: ${binary} answered no verbs of: ${families}" >&2; exit 1; }
+
 echo "wrote $(wc -l <"$out" | tr -d ' ') command words from $("$binary" version </dev/null | head -1) to ${out#"${app_dir}/"}"
+echo "wrote $(wc -l <"$verbs_out" | tr -d ' ') verbs of the families split by verb to ${verbs_out#"${app_dir}/"}"

@@ -4,12 +4,12 @@
 |---|---|
 | **Type** | ✨ Feature |
 | **Project** | Apple apps · macOS |
-| **Status** | 🔒 Blocked |
+| **Status** | 🟢 Ready |
 | **Fix version** | v0.2.4 |
 | **Component** | The Apogee Server window, third part (`BusinessServer`, `PresentationServer`'s Activity and Audit, the parity table's `serve activity` and `audit` rows) |
 | **Labels** | `admin-mode` `parity` `metadata-only` |
 | **Epic** | Track 10 · the server window |
-| **Blocked by** | [10b](server-window-and-server-place.md) |
+| **Blocked by** | — ([10b](../../../../assistant/darwin/MILESTONES.md#2026-12-08--server-window-and-server-place-backlog-item-10b-the-apogee-server-window-its-way-in-and-server) shipped 2026-12-08) |
 | **Blocks** | — |
 | **Reporter** | The user's call, from the admin-mode and people spike (2026-11-14) |
 | **Created** | 2026-11-14 |
@@ -18,7 +18,7 @@
 
 ## Summary
 
-The Mac that serves has no screen for what its server is doing or what changed on it: 62e's connections and activity and 62f's audit are read only at a prompt. This item, the third of the three parts the server window was split into (2026-12-08), builds the window's **Activity** and **Audit** places in [10b](server-window-and-server-place.md)'s window, each shown when the binary offers its read and otherwise a line naming the release that brings it: Activity polled while visible, metadata only with the honesty line; Audit newest first, filtered by who and by kind, read-only.
+The Mac that serves has no screen for what its server is doing or what changed on it: 62e's connections and activity and 62f's audit are read only at a prompt. This item, the third of the three parts the server window was split into (2026-12-08), builds the window's **Activity** and **Audit** places in [10b](../../../../assistant/darwin/MILESTONES.md#2026-12-08--server-window-and-server-place-backlog-item-10b-the-apogee-server-window-its-way-in-and-server)'s window, each shown when the binary offers its read and otherwise a line naming the release that brings it: Activity polled while visible, metadata only with the honesty line; Audit newest first, filtered by who and by kind, read-only.
 
 ## Description
 
@@ -30,7 +30,7 @@ The Mac that serves has no screen for what its server is doing or what changed o
 
 ### Background
 
-The user's call, 2026-11-14, from the admin-mode and people spike: the Mac that runs the person's Apogee server gets an **admin mode**, a separate **"Apogee Server"** window that drives the **local** CLI over pipes ([GUI SPEC](../../../../assistant/gui/SPEC.md) → Core surfaces, item 3; [CLI SPEC](../../../../assistant/cli/SPEC.md) → Core surfaces, item 4, "Revised again 2026-11-14"). Among the defaults the user took that day: an audit kept 90 days of who, what and when, without request contents. [10a](../../../../assistant/darwin/MILESTONES.md#2026-12-07--design-the-server-window-backlog-item-10a-the-apogee-server-window-drawn-before-it-is-built) drew the window; on 2026-12-08 the user chose to split the build into three parts and build them in order. [10b](server-window-and-server-place.md) builds the window, its modules, keys and Server place, and [10d](server-window-devices-and-apps.md) Devices and Apps; this part adds Activity and Audit, built as 10a draws them.
+The user's call, 2026-11-14, from the admin-mode and people spike: the Mac that runs the person's Apogee server gets an **admin mode**, a separate **"Apogee Server"** window that drives the **local** CLI over pipes ([GUI SPEC](../../../../assistant/gui/SPEC.md) → Core surfaces, item 3; [CLI SPEC](../../../../assistant/cli/SPEC.md) → Core surfaces, item 4, "Revised again 2026-11-14"). Among the defaults the user took that day: an audit kept 90 days of who, what and when, without request contents. [10a](../../../../assistant/darwin/MILESTONES.md#2026-12-07--design-the-server-window-backlog-item-10a-the-apogee-server-window-drawn-before-it-is-built) drew the window; on 2026-12-08 the user chose to split the build into three parts and build them in order. [10b](../../../../assistant/darwin/MILESTONES.md#2026-12-08--server-window-and-server-place-backlog-item-10b-the-apogee-server-window-its-way-in-and-server) builds the window, its modules, keys and Server place, and [10d](server-window-devices-and-apps.md) Devices and Apps; this part adds Activity and Audit, built as 10a draws them.
 
 ### Evidence
 
@@ -42,7 +42,7 @@ The user's call, 2026-11-14, from the admin-mode and people spike: the Mac that 
 ### Split first
 
 This item is the third of the three documents the server window (10b's whole design, `server-window.md`, retired 2026-12-08) was split into:
-1. **The window, its way in, and Server** — [10b](server-window-and-server-place.md), this item's gate.
+1. **The window, its way in, and Server** — [10b](../../../../assistant/darwin/MILESTONES.md#2026-12-08--server-window-and-server-place-backlog-item-10b-the-apogee-server-window-its-way-in-and-server), this item's gate, shipped 2026-12-08.
 2. **Devices and Apps** — [10d](server-window-devices-and-apps.md).
 3. **Activity and Audit** — this document, 10e.
 
@@ -57,7 +57,7 @@ This item is the third of the three documents the server window (10b's whole des
 
 ## Constraints
 
-- **Nothing makes standalone use need a server or an account (the anti-goal).** These places exist only inside the server window, which is offered only on a Mac that serves ([10b](server-window-and-server-place.md)); the harness window is untouched.
+- **Nothing makes standalone use need a server or an account (the anti-goal).** These places exist only inside the server window, which is offered only on a Mac that serves ([10b](../../../../assistant/darwin/MILESTONES.md#2026-12-08--server-window-and-server-place-backlog-item-10b-the-apogee-server-window-its-way-in-and-server)); the harness window is untouched.
 - **Never listens; serving = server.** Every read here runs through 10b's runner over `ProcessSpawner`, never 7a's `RoutingSpawner`, never a socket or a `URLSession` ([GUI SPEC](../../../../assistant/gui/SPEC.md) → Non-goals, No HTTP path for local work).
 - **One config mutation path** ([CLI CLAUDE.md](../../../../assistant/cli/CLAUDE.md) → One config mutation path). Both places are read-only; the app never writes a file in `APOGEE_HOME`.
 - **Secrets are unleakable** ([CLI CLAUDE.md](../../../../assistant/cli/CLAUDE.md) → Secrets are unleakable by construction). No activity or audit row, view-model or fixture holds a pairing code, a token or a hash.
@@ -86,7 +86,7 @@ Paths under `lib/src/darwin/`.
 
 **Reference.**
 
-- The track: [10a](../../../../assistant/darwin/MILESTONES.md#2026-12-07--design-the-server-window-backlog-item-10a-the-apogee-server-window-drawn-before-it-is-built), the boards (the `server:activity` and `server:audit` entries); [10b](server-window-and-server-place.md), the window this part builds into.
+- The track: [10a](../../../../assistant/darwin/MILESTONES.md#2026-12-07--design-the-server-window-backlog-item-10a-the-apogee-server-window-drawn-before-it-is-built), the boards (the `server:activity` and `server:audit` entries); [10b](../../../../assistant/darwin/MILESTONES.md#2026-12-08--server-window-and-server-place-backlog-item-10b-the-apogee-server-window-its-way-in-and-server), the window this part builds into.
 - The CLI words it reads:
   - [62e](../../../../assistant/cli/MILESTONES.md#2026-12-05--connections-and-activity-backlog-item-62e-who-is-connected-to-the-running-server-and-what-each-credential-has-used), `serve activity` (its consumed decision: how the window shows activity and how often it polls);
   - [62f](../../../../assistant/cli/MILESTONES.md#2026-12-05--audit-log-backlog-item-62f-who-changed-approved-or-used-what), the audit.
@@ -113,7 +113,7 @@ Paths under `lib/src/darwin/`.
 | What are the activity and audit documents and verbs? | `(consumed decision)` | [62e](../../../../assistant/cli/MILESTONES.md#2026-12-05--connections-and-activity-backlog-item-62e-who-is-connected-to-the-running-server-and-what-each-credential-has-used)'s and [62f](../../../../assistant/cli/MILESTONES.md#2026-12-05--audit-log-backlog-item-62f-who-changed-approved-or-used-what)'s; the window reads them in those documents' words |
 | The look, the keys (Activity ⌘4, Audit ⌘5), the honesty line and every fallback line? | `(consumed decision)` | [10a](../../../../assistant/darwin/MILESTONES.md#2026-12-07--design-the-server-window-backlog-item-10a-the-apogee-server-window-drawn-before-it-is-built)'s |
 | What is the remote meaning of the new rows? | `(consumed decision)` | [7c](../../../../assistant/darwin/MILESTONES.md#2026-12-08--every-place-against-a-server-backlog-item-7c-every-place-works-against-a-server)'s classification, extended by the CLI's 62g |
-| How the window learns what the binary offers, and what polls and how often | `(consumed decision)` | [10b](server-window-and-server-place.md)'s defaults |
+| How the window learns what the binary offers, and what polls and how often | `(consumed decision)` | [10b](../../../../assistant/darwin/MILESTONES.md#2026-12-08--server-window-and-server-place-backlog-item-10b-the-apogee-server-window-its-way-in-and-server)'s defaults |
 
 ## Decision log
 
@@ -127,12 +127,13 @@ Paths under `lib/src/darwin/`.
 | 2026-11-14 | **Split first** into three documents: more than one session builds to the bar. Activity and Audit are tolerant of 62e and 62f, so each place lights up when its verb arrives. | the spec |
 | 2026-11-18 | Moved here from v0.2.6 when the releases were merged. | the user |
 | 2026-11-21 | Re-worded by design 1t: 10a's boards are the design app's (its `server` module, presets and gallery entries). | design 1t (default) |
-| 2026-12-08 | **Split and build** (the user's call, 2026-12-07): split from 10b's whole design (`server-window.md`, retired) as the third of the three documents its Split first section listed, with the id 10e, the track's next unused letter after 10d (mirroring the CLI's split of 63b into 63b, 63f and 63g, 2026-12-05). Gated on [10b](server-window-and-server-place.md) alone, whose window, modules, runner and polling it builds into; tolerant of CLI 62e and 62f, both shipped 2026-12-05. It gates nothing: 10c reads 62e's activity rows itself. | the user |
+| 2026-12-08 | **Split and build** (the user's call, 2026-12-07): split from 10b's whole design (`server-window.md`, retired) as the third of the three documents its Split first section listed, with the id 10e, the track's next unused letter after 10d (mirroring the CLI's split of 63b into 63b, 63f and 63g, 2026-12-05). Gated on [10b](../../../../assistant/darwin/MILESTONES.md#2026-12-08--server-window-and-server-place-backlog-item-10b-the-apogee-server-window-its-way-in-and-server) alone, whose window, modules, runner and polling it builds into; tolerant of CLI 62e and 62f, both shipped 2026-12-05. It gates nothing: 10c reads 62e's activity rows itself. | the user |
 | 2026-12-08 | **What already shipped settled** (the split's re-reading, Evidence 2; the design kept): 62f's verb is `audit list`, under a top-level `audit` that has been a console row since 62f shipped and `onServer` since 7c, so this part moves `audit` from console to screen; 62e's is `serve activity`, a verb row under 10b's split `serve`; 10a drew `server:activity` and `server:audit` and recorded their gaps Closed, so the fallback lines are for an older apogee only. | default |
+| 2026-12-08 | **10b shipped** ([Milestone J](../../../../assistant/darwin/MILESTONES.md#2026-12-08--server-window-and-server-place-backlog-item-10b-the-apogee-server-window-its-way-in-and-server)): this part's gate is met, so it is 🟢 Ready. `serve activity` is already a verb row queued for this item (`.queued(item: "10e")`), to flip to its screen here; the confirms' "Anything connected now is dropped" gains 62e's count when Activity's read lands. | default |
 
 ## Out of scope
 
-- The window, its way in, keys and Server ([10b](server-window-and-server-place.md))
+- The window, its way in, keys and Server ([10b](../../../../assistant/darwin/MILESTONES.md#2026-12-08--server-window-and-server-place-backlog-item-10b-the-apogee-server-window-its-way-in-and-server))
 - Devices and Apps ([10d](server-window-devices-and-apps.md))
 - People and its usage (10c, CLI 63a and 63c)
 - Any change made from Activity or Audit (both read-only)
@@ -142,8 +143,8 @@ Paths under `lib/src/darwin/`.
 
 ## Links
 
-- **Blocked by:** [10b](server-window-and-server-place.md) · **Blocks:** —
-- **Split siblings:** [10b](server-window-and-server-place.md) (the window and Server) and [10d](server-window-devices-and-apps.md) (Devices and Apps)
+- **Blocked by:** — (10b shipped 2026-12-08, [Milestone J](../../../../assistant/darwin/MILESTONES.md#2026-12-08--server-window-and-server-place-backlog-item-10b-the-apogee-server-window-its-way-in-and-server)) · **Blocks:** —
+- **Split siblings:** [10b](../../../../assistant/darwin/MILESTONES.md#2026-12-08--server-window-and-server-place-backlog-item-10b-the-apogee-server-window-its-way-in-and-server) (the window and Server) and [10d](server-window-devices-and-apps.md) (Devices and Apps)
 - **Tolerant of:** [CLI 62e](../../../../assistant/cli/MILESTONES.md#2026-12-05--connections-and-activity-backlog-item-62e-who-is-connected-to-the-running-server-and-what-each-credential-has-used), [CLI 62f](../../../../assistant/cli/MILESTONES.md#2026-12-05--audit-log-backlog-item-62f-who-changed-approved-or-used-what)
 - **Amends:** [ADR 0003](../../../../adrs/gui/parity.md) (the `serve activity` and `audit` rows)
 - **Follows from:** the admin-mode and people spike (2026-11-14); [GUI SPEC](../../../../assistant/gui/SPEC.md) → Core surfaces 3; [CLI SPEC](../../../../assistant/cli/SPEC.md) → Core surfaces 4

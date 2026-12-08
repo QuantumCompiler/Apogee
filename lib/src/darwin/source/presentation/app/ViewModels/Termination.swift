@@ -10,7 +10,9 @@ import PresentationSessions
 /// anything else happens (GUI 6a), then the delete; beside it each job
 /// stopped as its Stop does, within the same bound (4c) -- and only then
 /// replies, so the process never exits with a child unsignalled or a promise
-/// left behind.
+/// left behind. A change the Apogee Server window runs -- a `config set` or a
+/// service verb, a short command -- is let finish within the same bound
+/// (GUI 10b); the server itself is never stopped: launchd keeps it.
 ///
 /// AppKit-free (ADR 0002): the app delegate asks it, maps its answer to
 /// AppKit's, and writes `log`'s lines to the system log. The reply is given
@@ -45,6 +47,8 @@ final class Termination {
     private let shutDown: @MainActor () async -> ShutdownReport
     private let jobsRunning: @MainActor () -> Int
     private let stopJobs: @MainActor () async -> Bool
+    private let serverChanging: @MainActor () -> Bool
+    private let finishServerChanges: @MainActor () async -> Void
     /// The quit in flight: asked again meanwhile, the app waits on this one.
     private var quitting: Task<Void, Never>?
     /// AppKit's reply, until it has been given.
@@ -52,15 +56,20 @@ final class Termination {
 
     /// Over `pending` -- whether a session must end first -- and `shutDown`,
     /// which ends them; `jobsRunning` -- how many supervised jobs run -- and
-    /// `stopJobs`, which stops them all and says whether all have ended.
+    /// `stopJobs`, which stops them all and says whether all have ended;
+    /// `serverChanging` -- whether the server window runs a change -- and
+    /// `finishServerChanges`, which waits for it.
     init(
         pending: @escaping @MainActor () -> Bool, shutDown: @escaping @MainActor () async -> ShutdownReport,
-        jobsRunning: @escaping @MainActor () -> Int = { 0 }, stopJobs: @escaping @MainActor () async -> Bool = { true }
+        jobsRunning: @escaping @MainActor () -> Int = { 0 }, stopJobs: @escaping @MainActor () async -> Bool = { true },
+        serverChanging: @escaping @MainActor () -> Bool = { false }, finishServerChanges: @escaping @MainActor () async -> Void = {}
     ) {
         self.pending = pending
         self.shutDown = shutDown
         self.jobsRunning = jobsRunning
         self.stopJobs = stopJobs
+        self.serverChanging = serverChanging
+        self.finishServerChanges = finishServerChanges
     }
 
     /// The app asked to quit. `.later` ends the sessions and stops the jobs
@@ -70,7 +79,8 @@ final class Termination {
         if quitting != nil { return .later }
         let session = pending()
         let jobs = jobsRunning()
-        guard session || jobs > 0 else { return .now }
+        let server = serverChanging()
+        guard session || jobs > 0 || server else { return .now }
         self.reply = reply
         let grace = Self.words(SessionViewModel.grace)
         if session {
@@ -79,7 +89,14 @@ final class Termination {
         if jobs > 0 {
             log("quit: stopping \(jobs == 1 ? "the running job" : "the \(jobs) running jobs") first -- interrupted as Ctrl-C does, terminated after \(Self.words(Self.jobGrace)) and killed 2 s later")
         }
+        if server {
+            log("quit: letting the server window's change finish first; the server itself keeps running")
+        }
         quitting = Task {
+            let changing = Task {
+                guard server else { return }
+                await finishServerChanges()
+            }
             let stopping = Task {
                 guard jobs > 0 else { return true }
                 return await stopJobs()
@@ -99,8 +116,12 @@ final class Termination {
             if !(await stopping.value) {
                 log("quit: a job did not end after its stop; quitting anyway")
             }
+            await changing.value
             guard self.reply != nil else { return }
-            log(session ? "quit: the sessions have ended; quitting" : "quit: the jobs have stopped; quitting")
+            log(
+                session
+                    ? "quit: the sessions have ended; quitting"
+                    : jobs > 0 ? "quit: the jobs have stopped; quitting" : "quit: the server window's change has finished; quitting")
             answer()
         }
         return .later

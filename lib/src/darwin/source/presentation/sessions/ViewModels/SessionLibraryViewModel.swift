@@ -768,6 +768,10 @@ public final class SessionLibraryViewModel {
     /// The found binary's version, as `apogee version` said it.
     public var binaryVersion: String? { found?.version }
 
+    /// The found binary's whole version line, as `apogee version` printed it:
+    /// the Apogee Server window's subtitle (GUI 10b).
+    public var binaryVersionLine: String? { found?.versionLine }
+
     /// The binary the library found, for the other places' reads.
     public var binaryURL: URL? { found?.url }
 

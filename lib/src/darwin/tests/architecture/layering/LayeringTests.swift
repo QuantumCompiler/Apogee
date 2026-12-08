@@ -248,6 +248,42 @@ struct LayeringPlantedTests {
         #expect(Planted().violations() == [])
     }
 
+    /// The miniature with the server window's business module (GUI 10b) and
+    /// the connection module beside it, both clean.
+    private func withServerWindow() -> Planted {
+        var planted = Planted()
+        planted.targets.append(Planted.framework("InfrastructureConnection", "source/infrastructure/connection"))
+        planted.targets.append(Planted.framework("BusinessServer", "source/business/server", ["InfrastructureProcess"]))
+        planted.targets.append(Planted.test("InfrastructureConnectionTests", "tests/infrastructure/connection"))
+        planted.targets.append(Planted.test("BusinessServerTests", "tests/business/server"))
+        planted.schemeTestables? += ["InfrastructureConnectionTests", "BusinessServerTests"]
+        planted.files["source/infrastructure/connection/RoutingSpawner.swift"] = "import Foundation\nlet session = URLSession.shared\n"
+        planted.files["source/business/server/ServerVerbs.swift"] = "import Foundation\nimport InfrastructureProcess\n"
+        planted.files["source/infrastructure/CLAUDE.md"] = "# Infrastructure\n\n**Modules:** `process` -- the child, `connection`.\n"
+        planted.files["source/business/CLAUDE.md"] = "# Business\n\n**Modules:** `session`, `server`.\n"
+        return planted
+    }
+
+    @Test("10b: the server window's modules reach this Mac's binary over pipes alone -- a server-reaching dependency, its import, or a socket fails")
+    func serverWindowPipesOnly() {
+        #expect(withServerWindow().violations() == [], "a URLSession in another module is not the window's")
+
+        var depends = withServerWindow()
+        depends.change("BusinessServer") { $0.dependencies.append(.init(name: "InfrastructureConnection", isProduct: false)) }
+        depends.files["source/business/server/ServerVerbs.swift"] = "import Foundation\nimport InfrastructureConnection\n"
+        #expect(depends.violations() == [
+            "BusinessServer depends on InfrastructureConnection: the server window drives this Mac's binary over pipes, never a server's connection",
+            "source/business/server/ServerVerbs.swift:2: imports InfrastructureConnection -- the server window drives this Mac's binary over pipes, never a server's connection",
+        ])
+
+        var socket = withServerWindow()
+        socket.files["source/business/server/ServerVerbs.swift"] = "import Foundation\nimport Network\nlet s = URLSession.shared\n"
+        #expect(socket.violations() == [
+            "source/business/server/ServerVerbs.swift:2: names importNetwork -- the server window never opens a socket, even to its own Mac's port",
+            "source/business/server/ServerVerbs.swift:3: names URLSession -- the server window never opens a socket, even to its own Mac's port",
+        ])
+    }
+
     @Test("an empty map is refused, never passed")
     func emptyMapRefused() {
         var planted = Planted()

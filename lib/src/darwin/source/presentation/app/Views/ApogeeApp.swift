@@ -7,6 +7,7 @@ import PresentationTraining
 import PresentationModels
 import PresentationConsole
 import PresentationMonitor
+import PresentationServer
 import PresentationSessions
 import PresentationSettings
 import PresentationShell
@@ -36,8 +37,9 @@ extension View {
     }
 }
 
-/// The application: one window -- the shell around every screen -- and the
-/// Settings scene. Started by the `Apogee` target's entry point (source/main),
+/// The application: one main window -- the shell around every screen -- a
+/// window per paired server, the Apogee Server window on the Mac that
+/// serves, and the Settings scene. Started by the `Apogee` target's entry point (source/main),
 /// which holds nothing else.
 public struct ApogeeApp: App {
     /// Holds the app's state, and ⌘Q until the sessions have ended
@@ -50,7 +52,8 @@ public struct ApogeeApp: App {
 
     public var body: some Scene {
         // One main window: the app holds one live session on its connection,
-        // and a second window would mean a second.
+        // and a second main window would mean a second. The rule is about
+        // sessions: the Apogee Server window below holds none.
         Window(model.name, id: "main") {
             AppWindow(model: model, theme: model.settings.theme)
                 // The window closing ends its session: the turn cancelled,
@@ -60,8 +63,7 @@ public struct ApogeeApp: App {
         }
         .windowResizability(.contentMinSize)
         .commands {
-            ShellCommands(model: model.shell)
-            SessionCommands(library: model.sessions, shell: model.shell)
+            WindowCommands(model: model)
         }
 
         // A paired server's own window (GUI 7a, New Window): its own session
@@ -79,6 +81,21 @@ public struct ApogeeApp: App {
             }
         }
         .windowResizability(.contentMinSize)
+
+        // The Apogee Server window (GUI 10b): one, offered from the Apogee
+        // menu while the local CLI says this Mac serves. It drives this Mac's
+        // binary over pipes and holds no session; closing it ends its polls
+        // and nothing else, and quitting leaves the server running.
+        Window(model.server.title, id: ServerKeyMap.windowID) {
+            ServerWindowView(model: model.server)
+                .frame(minWidth: 760, minHeight: 520)
+                .appearance(model.settings.theme)
+        }
+        .windowResizability(.contentMinSize)
+        // Opened only by its way in: never at launch, never restored onto a
+        // Mac that may no longer serve.
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
 
         Settings {
             SettingsView(model: model.settings)
@@ -129,5 +146,21 @@ private struct AppWindow: View {
         .navigationSubtitle(model.versionLine)
         // Opened again, it starts once the shutdown before it is done.
         .task { await model.start() }
+    }
+}
+
+/// The menus' commands, routed by the key window (GUI 10b): the harness's
+/// keys live while no window with keys of its own is the key window, the
+/// Apogee Server window's while it is -- so ⌘1 moves one window's place,
+/// never the other's -- and the way in, from either window, on the Mac that
+/// serves alone.
+private struct WindowCommands: Commands {
+    let model: AppViewModel
+    @FocusedValue(\.serverWindow) private var serverWindow
+
+    var body: some Commands {
+        ShellCommands(model: model.shell, active: serverWindow == nil)
+        SessionCommands(library: model.sessions, shell: model.shell)
+        ServerCommands(model: model.server)
     }
 }

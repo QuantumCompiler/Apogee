@@ -38,6 +38,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if servers[id] === window { servers[id] = nil }
     }
 
+    /// The app became active: whether this Mac serves is read again
+    /// (GUI 10b), so a server set up at a prompt is offered.
+    func applicationDidBecomeActive(_ notification: Notification) {
+        Task { await model.becameActive() }
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         switch model.termination.ask(reply: { sender.reply(toApplicationShouldTerminate: $0) }) {
         case .now:

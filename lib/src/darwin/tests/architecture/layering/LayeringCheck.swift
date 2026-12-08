@@ -57,7 +57,12 @@ import Foundation
 ///   literals is added to it or to a name declared from it, and nothing is
 ///   added to a line `Argv` built -- so a name, path or id reaches the verb
 ///   after `--` (GUI M23);
-/// - each layer's card, `source/<layer>/CLAUDE.md`, names exactly its modules.
+/// - each layer's card, `source/<layer>/CLAUDE.md`, names exactly its modules;
+/// - the Apogee Server window's modules (GUI 10b) drive this Mac's binary
+///   over pipes alone: none depends on, or imports, a module that reaches a
+///   server (`BusinessConnections`, `InfrastructureConnection`, where 7a's
+///   routing spawner lives), imports `Network`, or names `URLSession`, a
+///   network connection or a listening call.
 struct LayeringCheck {
     /// Lowest first: a module may depend on its own layer or any before it.
     static let layers = ["infrastructure", "data", "business", "presentation"]
@@ -95,6 +100,13 @@ struct LayeringCheck {
     /// (the CLI's never-listens; serving is the server's).
     static let listeningCalls = [#"\blisten\s*\("#, #"\baccept\s*\("#, #"\bbind\s*\("#, #"\bNWListener\b"#]
 
+    /// The Apogee Server window's modules (GUI 10b), what they never depend
+    /// on -- the modules that reach a server -- and what their sources never
+    /// name: the window never opens a socket, even to its own Mac's port.
+    static let pipesOnlyModules: Set<String> = ["BusinessServer", "PresentationServer"]
+    static let serverReaching: Set<String> = ["BusinessConnections", "InfrastructureConnection"]
+    static let socketNames = [#"\bimport\s+Network\b"#, #"\bURLSession\b"#, #"\bNWConnection\b"#, #"\bURLSessionTransport\b"#] + listeningCalls
+
     /// The sample client, a package of its own beside the app's folders.
     static let samplePath = "samples/apogee-kit-sample"
 
@@ -131,6 +143,7 @@ struct LayeringCheck {
             }
         }
         found += neverListens(kit.modules)
+        found += pipesOnly(modules)
         found += application(byName: byName)
         found += tests(for: modules, packageTests: kit.tests)
         found += scheme()
@@ -374,6 +387,36 @@ struct LayeringCheck {
                         let word = String(code[match.range]).replacingOccurrences(of: " ", with: "")
                         found.append(
                             "\(file):\(Self.line(of: match.range.lowerBound, in: code)): names \(word) -- \(Self.packageName) makes outbound connections only, so an app embedding it never listens")
+                    }
+                }
+            }
+        }
+        return found
+    }
+
+    /// The Apogee Server window's modules reach this Mac's binary over pipes
+    /// alone (GUI 10b): no dependency on, or import of, a module that reaches
+    /// a server, and no socket named in their sources.
+    private func pipesOnly(_ modules: [Module]) -> [String] {
+        var found: [String] = []
+        for module in modules where Self.pipesOnlyModules.contains(module.target.name) {
+            let name = module.target.name
+            for dependency in module.target.dependencies where Self.serverReaching.contains(dependency.name) {
+                found.append("\(name) depends on \(dependency.name): the server window drives this Mac's binary over pipes, never a server's connection")
+            }
+            for file in tree.swiftFiles(under: module.path) {
+                let code = Self.code(tree.contents(of: file) ?? "")
+                for other in Self.serverReaching {
+                    for match in Self.matches(#"\bimport\s+"# + other + #"\b"#, in: code, within: code.startIndex..<code.endIndex) {
+                        found.append(
+                            "\(file):\(Self.line(of: match.range.lowerBound, in: code)): imports \(other) -- the server window drives this Mac's binary over pipes, never a server's connection")
+                    }
+                }
+                for pattern in Self.socketNames {
+                    for match in Self.matches(pattern, in: code, within: code.startIndex..<code.endIndex) {
+                        let word = String(code[match.range]).replacingOccurrences(of: " ", with: "")
+                        found.append(
+                            "\(file):\(Self.line(of: match.range.lowerBound, in: code)): names \(word) -- the server window never opens a socket, even to its own Mac's port")
                     }
                 }
             }

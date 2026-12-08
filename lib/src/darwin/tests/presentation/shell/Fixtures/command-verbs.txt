@@ -1,0 +1,4 @@
+serve activity
+serve reload
+serve service
+serve status

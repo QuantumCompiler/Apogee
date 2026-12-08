@@ -16,6 +16,7 @@ import PresentationGraph
 import PresentationKnowledge
 import PresentationLibrary
 import PresentationReview
+import PresentationServer
 import PresentationTraining
 import PresentationModels
 import PresentationConsole
@@ -96,6 +97,16 @@ final class AppViewModel {
     let children: ChildRegistry
     /// The place changes, applied one after another (GUI 6b).
     let placeChanges: PlaceChanges
+    /// The Apogee Server window (GUI 10b): offered on the Mac that serves,
+    /// over a runner of its own on this Mac's process spawner -- never the
+    /// router, so it drives this Mac's binary whichever connection is in use.
+    let server: ServerWindowViewModel
+    /// Whether the launch's reads are done: the offer is read again on the
+    /// app's becoming active only after them.
+    private var launched = false
+    /// This Mac's binary as the server window last found it while the
+    /// harness works over a server, with its file's fingerprint.
+    private var localFound: (binary: LocalBinary, fingerprint: BinaryFingerprint?)?
 
     /// The composition. `children` is where every job and session the app
     /// starts is listed; `home` holds the media places' folders. A test hands
@@ -104,7 +115,7 @@ final class AppViewModel {
         info: [String: Any]?, preferences: Preferences, starter: (any ChatStarting)? = nil,
         runner: (any CommandRunning)? = nil, jobs: (any JobStarting)? = nil, children: ChildRegistry = .app,
         home: URL = FileManager.default.homeDirectoryForCurrentUser, connections: Connections? = nil,
-        fixed: ActiveConnection? = nil, grants: DeviceGrantBook? = nil
+        fixed: ActiveConnection? = nil, grants: DeviceGrantBook? = nil, serverRunner: (any CommandRunning)? = nil
     ) {
         let version = (info?["CFBundleShortVersionString"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         // Only scripts/build.sh stamps the version; a build from Xcode leaves
@@ -373,11 +384,16 @@ final class AppViewModel {
         self.connectionsSettings = connectionsSettings
         self.children = children
         self.placeChanges = placeChanges
+        let server = ServerWindowViewModel(
+            runner: serverRunner ?? ReadRunner(spawner: ProcessSpawner()), remembered: preferences.serverRoute)
+        server.remember = { [preferences] place in preferences.serverRoute = place.rawValue }
+        self.server = server
         termination = Termination(
             pending: { [weak sessions] in sessions?.needsShutdown ?? false },
             shutDown: { [weak sessions] in await sessions?.quit() ?? ShutdownReport(ended: true, deleteFailure: nil) },
             jobsRunning: { children.children(.job).count },
-            stopJobs: { await children.stop(.job, grace: Termination.jobGrace) })
+            stopJobs: { await children.stop(.job, grace: Termination.jobGrace) },
+            serverChanging: { server.changing }, finishServerChanges: { await server.finishChanges() })
         // A binary the library adopts after launch -- Try again's -- is
         // handed to every place as the launch hands one (GUI 6b).
         sessions.binaryAdopted = { [weak self] _ in await self?.connectPlaces() }
@@ -387,7 +403,45 @@ final class AppViewModel {
         shell.chooseConnection = { [weak self] id in self?.choose(id) }
         shell.reconnect = { [weak self] in await self?.restart() }
         shell.showConnections = { [weak settings] in settings?.pane = .connections }
+        server.locate = { [weak self, preferences, home, channel] in
+            await self?.localBinary(override: preferences.binaryOverride, home: home, channel: channel)
+        }
         describeConnection()
+    }
+
+    // MARK: - The Apogee Server window (GUI 10b)
+
+    /// This Mac's binary for the server window: the library's own on This
+    /// Mac; while the harness works over a server, the one discovery finds
+    /// on the build's channel, found again only when its file changes.
+    private func localBinary(override: URL?, home: URL, channel: InstallChannel) async -> LocalBinary? {
+        if connection == .thisMac, let url = sessions.binaryURL {
+            return LocalBinary(
+                url: url, versionLine: sessions.binaryVersionLine ?? sessions.binaryVersion.map { "apogee \($0)" } ?? "",
+                identity: Self.identity(url))
+        }
+        if let found = localFound, BinaryFingerprint(of: found.binary.url) == found.fingerprint, found.fingerprint != nil {
+            return found.binary
+        }
+        guard case .found(let found, _) = await BinaryDiscovery(spawner: ProcessSpawner(), home: home).locate(override: override, channel: channel)
+        else { return nil }
+        let binary = LocalBinary(url: found.url, versionLine: found.versionLine, identity: Self.identity(found.url))
+        localFound = (binary, BinaryFingerprint(of: found.url))
+        return binary
+    }
+
+    /// A binary's identity: its path and its file's fingerprint (4k), so what
+    /// it offers is asked again when the file changes.
+    static func identity(_ url: URL) -> String {
+        guard let print = BinaryFingerprint(of: url) else { return url.path }
+        return "\(url.path)#\(print.fileNumber)-\(print.size)-\(print.modified.timeIntervalSince1970)"
+    }
+
+    /// The app became active: the offer read again, once the launch's own
+    /// reads are done -- the main window's composition alone.
+    func becameActive() async {
+        guard launched, fixed == nil else { return }
+        await server.refreshOffer()
     }
 
     // MARK: - The connection (GUI 7a)
@@ -504,6 +558,12 @@ final class AppViewModel {
         describeConnection()
         await sessions.start(inView: shell.route == .sessions)
         await connectPlaces()
+        // Whether this Mac serves (GUI 10b): read after the harness's own
+        // launch reads, silent against an older binary; the main window's
+        // composition alone, once.
+        guard fixed == nil, !launched else { return }
+        launched = true
+        await server.refreshOffer()
     }
 
     /// Every place handed the binary the library holds, each reading what it

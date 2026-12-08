@@ -16,6 +16,7 @@ public final class Preferences: Sendable {
     enum Key {
         static let binaryOverride = "binaryOverride"
         static let route = "route"
+        static let serverRoute = "serverRoute"
         static let sidebarHidden = "sidebarHidden"
         static let sidebarWidth = "sidebarWidth"
         static let inspectorOpen = "inspectorOpen"
@@ -60,6 +61,13 @@ public final class Preferences: Sendable {
     public var route: String? {
         get { store.string(forKey: Key.route).flatMap { $0.isEmpty ? nil : $0 } }
         set { store.set(newValue, forKey: Key.route) }
+    }
+
+    /// The place the Apogee Server window last showed, by its name -- its
+    /// own, apart from the harness window's (GUI 10b); `nil` before the first.
+    public var serverRoute: String? {
+        get { store.string(forKey: Key.serverRoute).flatMap { $0.isEmpty ? nil : $0 } }
+        set { store.set(newValue, forKey: Key.serverRoute) }
     }
 
     /// Whether the person hid the sidebar.

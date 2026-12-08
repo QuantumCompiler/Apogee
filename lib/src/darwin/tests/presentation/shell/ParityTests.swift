@@ -10,6 +10,11 @@ private let here = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
 private let appRoot = here.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 private let repoRoot = appRoot.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
+private func fixtureVerbs() throws -> [String] {
+    try String(contentsOf: here.appendingPathComponent("Fixtures/command-verbs.txt"), encoding: .utf8)
+        .split(whereSeparator: \.isNewline).map(String.init)
+}
+
 private func fixtureWords() throws -> [String] {
     try String(contentsOf: here.appendingPathComponent("Fixtures/command-words.txt"), encoding: .utf8)
         .split(whereSeparator: \.isNewline).map(String.init)
@@ -32,11 +37,12 @@ struct ParityTests {
         #expect(ParityTable.violations(words: []) == ["no command words -- the law would pass vacuously"])
     }
 
-    @Test("today's truth: twenty-four screens, the gaps by their items, the console's seven -- devices and apps since the CLI's 59a and 59f, audit since its 62f, people since its 63a, usage since its 63c -- the carve-outs, acp among them (5a), the plumbing, __capabilities the fourth (59g), __device-tools the fifth (7b)")
+    @Test("today's truth: twenty-seven screens -- serve status, reload and service the Apogee Server window's (GUI 10b) -- serve activity the one gap, by its item (10e), the console's seven -- devices and apps since the CLI's 59a and 59f, audit since its 62f, people since its 63a, usage since its 63c -- the carve-outs, acp among them (5a), the plumbing, __capabilities the fourth (59g), __device-tools the fifth (7b)")
     func census() {
         func count(_ match: (CommandPlace.Kind) -> Bool) -> Int { ParityTable.places.filter { match($0.kind) }.count }
-        #expect(count { if case .screen = $0 { true } else { false } } == 24)
-        #expect(count { if case .queued = $0 { true } else { false } } == 0)
+        #expect(count { if case .screen = $0 { true } else { false } } == 27)
+        #expect(count { if case .queued = $0 { true } else { false } } == 1)
+        #expect(ParityTable.place(of: "serve activity")?.kind == .queued(item: "10e"))
         #expect(count { $0 == .console } == 7)
         #expect(count { if case .carvedOut = $0 { true } else { false } } == 5)
         #expect(count { $0 == .plumbing } == 5)
@@ -190,6 +196,56 @@ struct ParityTests {
             "the console refuses 'agents purge' with no reason",
         ])
         #expect(ParityTable.violations(words: words.filter { $0 != "symphonies" }).contains("the console refuses 'symphonies edit', which the binary no longer has"))
+    }
+}
+
+/// GUI 10b: `serve` split by verb -- refused bare, exactly as the CLI's exec
+/// line refuses it, its verbs the Apogee Server window's -- held to the
+/// binary's own verbs, recorded in `Fixtures/command-verbs.txt`.
+@Suite("Parity by verb (GUI 10b)")
+struct ParityVerbTests {
+    @Test("every verb of a family split by verb has its row, and none has vanished")
+    func everyVerbPlaced() throws {
+        let verbs = try fixtureVerbs()
+        #expect(verbs.contains("serve status"), "the real verb list, not a stub")
+        #expect(ParityTable.splitFamilies == ["serve"])
+        #expect(ParityTable.violations(verbs: verbs) == [])
+        for verb in ["serve status", "serve reload", "serve service"] {
+            #expect(ParityTable.place(of: verb)?.kind == .screen(module: "PresentationServer"), "\(verb)")
+        }
+    }
+
+    @Test("the verbs law has teeth: an unclassified verb and a vanished one fail by name, no verbs never passes")
+    func verbLawHasTeeth() throws {
+        let verbs = try fixtureVerbs()
+        #expect(ParityTable.violations(verbs: verbs + ["serve frobnicate"]) == ["'serve frobnicate' has no place in the app -- classify it (ADR 0003)"])
+        #expect(ParityTable.violations(verbs: verbs.filter { $0 != "serve reload" }) == ["'serve reload' is classified, but the binary no longer has it"])
+        #expect(ParityTable.violations(verbs: []) == ["no verbs of 'serve' -- the law would pass vacuously"])
+        #expect(ParityTable.violations(verbs: verbs + ["models frobnicate"]) == [], "a family not split is the console's whole")
+    }
+
+    @Test("bare serve is refused, with its flags too; its verbs run -- the exec line's exact refusal")
+    func exactRefusal() {
+        #expect(ParityTable.refusal(of: ["serve"])?.reason.contains("orphan") == true)
+        #expect(ParityTable.refusal(of: ["serve", "--port", "0"])?.words == ["serve"])
+        #expect(ParityTable.refusal(of: ["serve", "frobnicate"])?.words == ["serve"], "an unclassified word is refused")
+        for path in [["serve", "status"], ["serve", "reload"], ["serve", "service", "stop"], ["serve", "activity"], ["serve", "status", "--output-format", "json"]] {
+            #expect(ParityTable.refusal(of: path) == nil, "\(path)")
+        }
+        #expect(ParityTable.refusals.first { $0.words == ["serve"] }?.exact == true)
+        #expect(ParityTable.refusals.filter(\.exact).map(\.words) == [["serve"]])
+        // On a server, the whole family is refused: it is this Mac's own server.
+        #expect(ParityTable.refusal(of: ["serve", "status"], onServer: true) != nil)
+        #expect(ParityTable.refusal(of: ["serve", "service", "start"], onServer: true) != nil)
+        #expect(ParityTable.remoteRefusals.allSatisfy { !$0.exact })
+    }
+
+    @Test("verb rows are not top-level words: the word law and the remote refusals hold the families alone")
+    func verbRowsApart() throws {
+        let words = try fixtureWords()
+        #expect(!words.contains("serve status"))
+        #expect(ParityTable.violations(words: words) == [])
+        #expect(!ParityTable.remoteRefusals.contains { $0.words.count > 1 && $0.words[0] == "serve" })
     }
 }
 
