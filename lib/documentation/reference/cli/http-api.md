@@ -805,6 +805,14 @@ admin twin's body):
 - `apogee people remove NAME [--yes]` names, then revokes, every device and
   app of theirs and their waiting pairing, in one operation; the id is
   retired. The owner is never removed.
+- *(63h, 2026-12-08.)* `--dry-run` on `people add` and `people access` says
+  what the access would hold -- the same words, or with `--json` the same
+  body plus `"dry_run": true` -- after every check the write makes, and
+  writes nothing: no `people.json` change, no folder, no audit row, no task
+  halted. A refusal is the write's. A dry-run add's `id`, `added_at`,
+  `files_root` and `notes_root` are `null` (no id is minted; the words say
+  "their own files folder"); a dry-run access change carries `changed`,
+  whether the write would change anything.
 
 **What a member may never have.** Whatever the access says, a member is never
 given the families `people`, `devices`, `apps`, `auth`, `config`, `audit`,
@@ -3259,7 +3267,9 @@ The twin of `apogee people add`. Body: `{"name": "…", "preset"?:
 `200` with the person's view plus `words` (the access in plain words) and
 `disk` (the sentence `people add` prints); `400` for an unknown preset, a
 malformed item, an access a member may never hold, or `owner`; `409`
-(`conflict`) for a name taken. It mints no credential.
+(`conflict`) for a name taken. It mints no credential. `"dry_run": true`
+(63h; a boolean, else `400`) answers `people add --dry-run --json`'s body,
+the person it would add with `"dry_run": true`, and writes nothing.
 
 ### `PATCH /v1/admin/people/{id}`
 
@@ -3267,7 +3277,10 @@ The twin of `apogee people rename` and `people access`: `{id}` is the
 person's name (case ignored), or `owner` for a rename. Body: `{"name"?: NEW,
 "preset"?: …, "allow"?: […], "deny"?: […]}`, each optional -- a rename first,
 then the access change, each validated as the CLI's. `200` with the view;
-`404` for no such person; `400`; `409` for a new name taken.
+`404` for no such person; `400`; `409` for a new name taken. `"dry_run":
+true` (63h) answers `people access --dry-run --json`'s body -- the view as
+the change would leave it, `words`, `changed` and `"dry_run": true` --
+writing nothing; beside a `name` (a rename) it is refused `400`.
 
 ### `DELETE /v1/admin/people/{id}`
 

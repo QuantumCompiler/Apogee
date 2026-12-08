@@ -72,12 +72,18 @@ struct PeopleAct {
 /// taken. `before_write`, when set, is told the access in plain words and
 /// the name once all of that passed, before the row is written (the CLI
 /// prints them there).
+///
+/// `dry_run` (63h): every check runs, `before_write` is not called and
+/// nothing is written -- the body is the person the write would add, with
+/// `id`, `added_at`, `files_root` and `notes_root` null (no id is minted),
+/// `words` (their files root said as "their own files folder"), `disk` and
+/// `dry_run: true`.
 [[nodiscard]] PeopleAct add_person(
     secrets::PeopleRegistry& people, const PeopleContext& context, std::string_view name,
     std::string_view preset, const std::vector<std::string>& allow,
     const std::vector<std::string>& deny,
-    const std::function<void(const std::string& words, const std::string& name)>& before_write =
-        {});
+    const std::function<void(const std::string& words, const std::string& name)>& before_write = {},
+    bool dry_run = false);
 
 /// `people rename NAME NEW` (`owner` names the owner): the id kept, so every
 /// binding is kept. `404`, `400` (invalid) or `409` (taken).
@@ -105,11 +111,15 @@ struct AllowanceEdit {
 /// (`scope::allowance_refusal`, `scope::files_root_refusal`) before either
 /// is written, and its plain words join the access's. With nothing to
 /// change, the person's view.
+///
+/// `dry_run` (63h): every check runs and nothing is written or halted --
+/// the body is the person as the write would leave them, `words`, `changed`
+/// (whether the write would change anything) and `dry_run: true`.
 [[nodiscard]] PeopleAct change_access(secrets::PeopleRegistry& people, const PeopleContext& context,
                                       std::string_view name, std::string_view preset,
                                       const std::vector<std::string>& allow,
                                       const std::vector<std::string>& deny,
-                                      const AllowanceEdit& allowance = {});
+                                      const AllowanceEdit& allowance = {}, bool dry_run = false);
 
 /// The devices and apps `people remove NAME` would revoke, by name, devices
 /// first; empty for an unknown name.
@@ -129,14 +139,16 @@ struct AllowanceEdit {
                                              const secrets::DeviceRegistry& devices,
                                              const PeopleContext& context);
 
-/// `POST /v1/admin/people`: `{"name", "preset"?, "allow"?, "deny"?}`.
+/// `POST /v1/admin/people`: `{"name", "preset"?, "allow"?, "deny"?,
+/// "dry_run"?}` -- `dry_run` (63h) a boolean: the preview, nothing written.
 [[nodiscard]] HttpResponse admin_add_person(secrets::PeopleRegistry& people,
                                             const PeopleContext& context,
                                             const HttpRequest& request);
 
 /// `PATCH /v1/admin/people/{id}`: `{"name"?: NEW, "preset"?, "allow"?,
-/// "deny"?, "cloud"?: [...], "limit"?, "no_cloud"?, "files_root"?}` -- a rename and an access
-/// change, each validated as the CLI's.
+/// "deny"?, "cloud"?: [...], "limit"?, "no_cloud"?, "files_root"?, "dry_run"?}` -- a rename and
+/// an access change, each validated as the CLI's; `dry_run` (63h) previews the access change
+/// alone, writing nothing, and is refused `400` beside a rename.
 [[nodiscard]] HttpResponse admin_patch_person(secrets::PeopleRegistry& people,
                                               const PeopleContext& context, std::string_view name,
                                               const HttpRequest& request);

@@ -17354,3 +17354,37 @@ The bare listing costs 11.2 ms on this checkout (3,001 files) and 34.4 ms on 100
 - **The owner's view of a member's waiting task** goes through 63b's metadata path (`task.meta` has no goal); no new leak case was added for a queued goal.
 - **A downgrade**: an older binary reads `queued` as an unknown status and holds only `task.lock`, so it can run beside a newer one's `slots/` holders, and never starts a waiting task.
 - **Costs.** `serve` reads every person's ledgers each time the dispatcher looks -- every 2 s at least, and on each start, end and reload; a terminal run takes one slot lock and one writer lock where it took one lock.
+
+### 2026-12-08 — `people-dry-run` (backlog item 63h): a member's access previewed before it is written
+
+**Why.** The Apple apps' 10c (the server window's People place) shows a member's access in the CLI's own plain words **before** the owner commits an add or a change, and never expands a preset itself (its Open questions row "Where do the plain words shown before a write come from?"). [63a](#2026-12-06--people-on-one-server-backlog-item-63a-every-credential-belongs-to-a-person) said those words only on the way to the write: `people add` printed them through `add_person`'s `before_write` just before `people.add`, and `people access` only after `set_access`/`set_allowance` had written; `--dry-run` on either exited 109 (probed 2026-12-08 on the build-tree binary). The user chose on 2026-12-07 to add this item and build it before 10c, which it gated.
+
+**What was built**
+
+- [x] **One validation, two outcomes** (`httpserver/admin_people.h/.cpp`): `add_person` and `change_access` take `dry_run`. Every check runs as for the write -- the preset, the name, the items, `scope::access_refusal`, the allowance's `--no-cloud`/`--limit`/`--files-root`/`allowance_refusal` -- then, for a dry run, a preview act is built from the would-be person and returned before any registry write; so a refusal is the write's, word for word and status for status. A dry-run add's body has `person_json`'s keys (built by hand: its folders are named by an id, and none is minted) with `id`, `added_at`, `files_root` and `notes_root` `null`, `kept` zero, plus `words` (the files root said as "their own files folder", as the pre-write words always said it), `disk` and `dry_run: true`. A dry-run access change's body is the view as the write would leave the person, `words` (access and allowance, from the one helper `described` that the write now uses too), `changed` -- judged as `set_access` and `set_allowance` judge a change -- and `dry_run: true`; no running task is asked to halt.
+- [x] **The admin twins** (same file): `POST /v1/admin/people` and `PATCH /v1/admin/people/{id}` take an optional boolean `dry_run` (anything else `400`, by one `flag_in`, which `no_cloud` now reads through too); a `PATCH` with `dry_run` beside `name` (a rename) is refused `400`: the preview is of access alone.
+- [x] **The verbs** (`cli/people_cmd.cpp`): `--dry-run` on `people add` and `people access`, tab-completed as every flag is. Text: add says the access and the disk sentence, then `nothing written -- 'apogee people add bob …' adds bob` (built by `harness::render`, `--dry-run` left out, so it runs as printed); access says the words, then `nothing written -- the same command without --dry-run applies it`, or `-- and nothing would change`. `--json`/`--output-format json` print the body.
+- [x] **Tests.** `people_cmd_test` `[63h]` (4): add's words, JSON and its keys against a real add's key for key; the four refusals unchanged; the home's whole tree, bytes included, unchanged by every dry run, and no `people.json` on a fresh home; access's words, JSON (`changed` true and false), its refusals, `people.json` and the audit unchanged, then the real write still writing; `__complete` offering `--dry-run` on both verbs. `person_access_test` `[63h]` (1): `POST` and `PATCH` with `dry_run`, the registry and `GET /v1/admin/people` unchanged, a non-boolean `dry_run` and a rename beside it refused.
+- [x] **Docs.** [http-api.md](../../reference/cli/http-api.md): the verbs' list, `POST` and `PATCH /v1/admin/people`; [machine-mode.md](../../reference/cli/machine-mode.md): the two dry-run lines.
+
+**Decisions** (2026-12-08; the ticket's `[default]`s taken as their answers, and the rulings made while building, each recorded for veto):
+
+| Decision | Choice | Why |
+|---|---|---|
+| Placement | v0.2.4, track 63, id 63h, gating darwin 10c *(the user's call, 2026-12-07)* | 10c asked for it as "a small CLI sibling" once 63a had shipped. |
+| The HTTP twin | `"dry_run": true` on `POST` and `PATCH`, the CLI's `--dry-run --json` body; beside a rename `400` *(default taken)* | Both surfaces share the functions (ADR 0002); a rename needs no preview. |
+| A dry-run add's unminted fields | `id` and `added_at` `null` *(default taken)*, and `files_root` and `notes_root` `null` too (ruling) | Both folders are named by the id; the owner's folders, which an empty id resolves to, would be wrong. |
+| Rename, remove and the pairings | No dry run *(default taken)* | Remove already names what it revokes before it asks. |
+| The shell and the network door | Unchanged: the flag rides leaf commands `tui_parity.cpp` and `remote_parity.cpp` already classify; the darwin parity fixture (verbs, flags dropped) refreshed with no change (ruling) | ADR 0010 and the fifth door classify commands, not flags. |
+
+**Verified.**
+- **Red first.** The five `[63h]` cases were written first and failed on the old code (5 of 5: `--dry-run` refused 109, the admin twin adding Eve), then passed.
+- **Targeted.** `[63h]` green; `[people]`, `[parity]`, `[complete]`, `[admin]`, `[completion]`, `[completer]`, `[leak]` and `[63a]`–`[63g]` green (474 cases, 1 skipped).
+- **Real binary** (`build/macos-arm64/source/apogee`, a scratch `APOGEE_HOME`, stdin closed): on a fresh home `people add bob --dry-run --output-format json` answered the preview and the file list was unchanged; `people add "Carol Ann" --preset limited --deny tools:outbound --dry-run` printed `apogee people add "Carol Ann" --preset limited --deny tools:outbound` as the line to run; a refused dry run (`backend:mock` absent, a taken name) exited 1 in the write's words; `people access bob --allow tools:edit --dry-run` and a no-change dry run left `people.json` byte-identical and the audit at one row; `__complete people access bob --d` offered `--dry-run`.
+- **Suites.** Full gate `cicd.sh --app cli --test` (macos-arm64): 5704 tests, 0 failed, 4 skipped (the two PowerShell cases, pdftotext and the extended-attribute guard, each skipped on this host as before).
+- **Scans.** clang-format (LLVM 22) on every changed file; MinGW g++ `-fsyntax-only -Wall -Wextra -Wmissing-field-initializers` on the four changed `.cpp` files, exit 0 with no warning of ours (the windows-x64 compile database predates 63a, so each borrowed a sibling's flags and the macOS database's include flags). Link sweep: 0 unresolved.
+
+**Not verified, and costs.**
+- **CI has not run**, so neither Linux nor Windows has built it; Windows was syntax-checked only.
+- **No live pass** of the Mac app against it: 10c, which reads it, is not built yet.
+- **The hand-built preview body** follows `person_json`'s keys; a key added there later fails `[63h]`'s key-for-key check rather than drifting silently.

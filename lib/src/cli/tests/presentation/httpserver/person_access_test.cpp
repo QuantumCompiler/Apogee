@@ -393,3 +393,46 @@ TEST_CASE("a Limited member's session is never written, and a kept one is",
             200);
     CHECK(files() >= 1);
 }
+
+TEST_CASE("the admin plane previews an add and an access change with dry_run, writing nothing",
+          "[httpserver][admin][people][63h]") {
+    Fixture fixture;
+    const auto listed = [&] { return fixture.send("GET", "/v1/admin/people", kAdminToken).body; };
+    const std::string before = listed();
+
+    const HttpResponse previewed =
+        fixture.send("POST", "/v1/admin/people", kAdminToken,
+                     {{"name", "Dana"}, {"preset", "limited"}, {"dry_run", true}});
+    REQUIRE(previewed.status == 200);
+    const nlohmann::json dana = parsed(previewed);
+    CHECK(dana["dry_run"] == true);
+    CHECK(dana["name"] == "Dana");
+    CHECK(dana["keeps"] == false);
+    CHECK(dana["id"].is_null());
+    CHECK(has(dana["words"].get<std::string>(), "Dana"));
+    CHECK(has(dana["disk"].get<std::string>(), "Dana"));
+    CHECK_FALSE(fixture.people.by_name("Dana").has_value());
+    // Refused as the write is.
+    CHECK(
+        fixture.send("POST", "/v1/admin/people", kAdminToken, {{"name", "bob"}, {"dry_run", true}})
+            .status == 409);
+    CHECK(
+        fixture.send("POST", "/v1/admin/people", kAdminToken, {{"name", "Eve"}, {"dry_run", "yes"}})
+            .status == 400);
+
+    const HttpResponse changed =
+        fixture.send("PATCH", "/v1/admin/people/Bob", kAdminToken,
+                     {{"allow", nlohmann::json::array({"backend:other"})}, {"dry_run", true}});
+    REQUIRE(changed.status == 200);
+    const nlohmann::json bob = parsed(changed);
+    CHECK(bob["dry_run"] == true);
+    CHECK(bob["changed"] == true);
+    CHECK_FALSE(fixture.people.by_id(fixture.bob.id)->edited);
+    // A preview is of access alone: a rename with it is refused.
+    CHECK(fixture
+              .send("PATCH", "/v1/admin/people/Bob", kAdminToken,
+                    {{"name", "Robert"}, {"dry_run", true}})
+              .status == 400);
+    CHECK(fixture.people.by_id(fixture.bob.id)->name == "Bob");
+    CHECK(listed() == before);
+}

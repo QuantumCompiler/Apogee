@@ -178,6 +178,8 @@ The Mac stays complete with no server, and 9c checks it.
 
 **10e shipped 2026-12-08** ([Milestone J](../../assistant/darwin/MILESTONES.md#2026-12-08--server-window-activity-and-audit-backlog-item-10e-activity-and-audit-in-the-apogee-server-window)): the window gains Activity (⌘4) and Audit (⌘5) -- who is connected and what each credential is running and has used, read every two seconds while shown, metadata only with the honesty line, and the audit newest first, filtered by who and by kind through the CLI's own flags, read-only; Stop, Restart and Remove name who they drop; `serve activity` and `audit` are the window's screens in the parity table. It gated nothing.
 
+**10c regated 2026-12-08** (the user's call of 2026-12-07) on CLI 63h, `--dry-run` on `people add` and `people access`, so Add and the access editor show the CLI's own plain words before anything is written. **63h shipped 2026-12-08** ([the CLI's Milestone AY](../../assistant/cli/MILESTONES.md#2026-12-08--people-dry-run-backlog-item-63h-a-members-access-previewed-before-it-is-written)), so 10c is ready again.
+
 **Merged 2026-11-18** (the user's call): v0.2.4 took in v0.2.6 and v0.2.7 (track 10, the server window and its People place), and v0.2.5 took in v0.3.0 (track 9). The items kept their ids; their documents moved into the `v0.2.4/` and `v0.2.5/` folders, and every reference moved with them. Nothing had shipped under any of those versions.
 
 | # | Item | Version | File | Status |

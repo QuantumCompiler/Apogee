@@ -7,6 +7,7 @@
 
 #include "contracts/layout.h"
 #include "logger/operational.h"
+#include "operations/person_meta.h"
 #include "operations/read_views.h"
 #include "secrets/grants.h"
 #include "tasks/ledger.h"
@@ -94,6 +95,37 @@ std::string text_in(const nlohmann::json& body, std::string_view key, bool& ok) 
     return it->get<std::string>();
 }
 
+/// A member's access and allowance in plain words over their view, as
+/// `people access` says them -- after its write, or for its dry run (63h).
+PeopleAct described(const secrets::Person& person, const PeopleContext& context) {
+    PeopleAct act;
+    act.person = person;
+    act.words = scope::describe_access(person.name, person.access, person.keeps,
+                                       scope::files_root_of(person.id, person.allowance).string());
+    const std::string currency =
+        context.config != nullptr ? context.config->usage.currency : std::string{"USD"};
+    act.words += "\n" + scope::describe_allowance(person.name, person.access, person.allowance,
+                                                  scope::files_root_of(person.id, person.allowance),
+                                                  harness::notes_dir_of(person.id), currency);
+    act.body = view_of(person, nullptr);
+    act.body["words"] = act.words;
+    return act;
+}
+
+/// An optional boolean field: false when absent, `ok` false when not a
+/// boolean.
+bool flag_in(const nlohmann::json& body, std::string_view key, bool& ok) {
+    const auto it = body.find(key);
+    if (it == body.end()) {
+        return false;
+    }
+    if (!it->is_boolean()) {
+        ok = false;
+        return false;
+    }
+    return it->get<bool>();
+}
+
 HttpResponse answer(const PeopleAct& act) {
     if (act.status != 200) {
         return error_response(act.status, act.error, act.type);
@@ -139,7 +171,8 @@ PeopleAct add_person(
     secrets::PeopleRegistry& people, const PeopleContext& context, std::string_view name,
     std::string_view preset, const std::vector<std::string>& allow,
     const std::vector<std::string>& deny,
-    const std::function<void(const std::string& words, const std::string& name)>& before_write) {
+    const std::function<void(const std::string& words, const std::string& name)>& before_write,
+    bool dry_run) {
     const std::string chosen =
         preset.empty() ? std::string{secrets::kPresetFamily} : std::string{preset};
     if (!known_preset(chosen)) {
@@ -173,6 +206,40 @@ PeopleAct add_person(
         return refused(400, "cannot grant " + why, kInvalidType);
     }
     const bool keeps = scope::preset_keeps(chosen);
+    if (dry_run) {
+        // The person the write would add (63h): no id is minted, so nothing
+        // that an id names -- their folders -- is said but in words.
+        const secrets::Person would{.name = cleaned,
+                                    .preset = chosen,
+                                    .edited = !(access == expanded),
+                                    .access = access,
+                                    .keeps = keeps};
+        PeopleAct act;
+        act.person = would;
+        act.words = scope::describe_access(cleaned, access, keeps, "their own files folder");
+        // `person_json`'s keys, built here: its folders are named by an id.
+        act.body = nlohmann::json{{"object", "person"},
+                                  {"id", nullptr},
+                                  {"name", would.name},
+                                  {"owner", false},
+                                  {"preset", would.preset},
+                                  {"edited", would.edited},
+                                  {"access", secrets::app_scope_to_json(would.access)},
+                                  {"keeps", would.keeps},
+                                  {"added_at", nullptr},
+                                  {"devices", nlohmann::json::array()},
+                                  {"apps", nlohmann::json::array()},
+                                  {"kept", operations::to_json(operations::KeptMeta{})},
+                                  {"cloud", nlohmann::json::array()},
+                                  {"limit", nullptr},
+                                  {"files_root", nullptr},
+                                  {"notes_root", nullptr},
+                                  {"shell_from_write", false}};
+        act.body["words"] = act.words;
+        act.body["disk"] = your_disk_sentence(cleaned);
+        act.body["dry_run"] = true;
+        return act;
+    }
     if (before_write) {
         // A member's file tools work in their own files root (63f, 63c), which
         // the id names once written: said plainly until then.
@@ -240,7 +307,7 @@ PeopleAct rename_person(secrets::PeopleRegistry& people, std::string_view from,
 PeopleAct change_access(secrets::PeopleRegistry& people, const PeopleContext& context,
                         std::string_view name, std::string_view preset,
                         const std::vector<std::string>& allow, const std::vector<std::string>& deny,
-                        const AllowanceEdit& allowance) {
+                        const AllowanceEdit& allowance, bool dry_run) {
     if (secrets::is_owner_word(name)) {
         return refused(400,
                        "the owner has no access to set: the owner's devices and apps keep the "
@@ -325,6 +392,29 @@ PeopleAct change_access(secrets::PeopleRegistry& people, const PeopleContext& co
     const bool edited = !(access == expand_preset(chosen, context));
     // Limited keeps nothing; a preset given decides it, else the row's own.
     const bool keeps = preset.empty() ? found->keeps : scope::preset_keeps(chosen);
+    if (dry_run) {
+        // The person as the write would leave them (63h), judged as
+        // `set_access` and `set_allowance` judge a change; nothing written,
+        // no task halted.
+        secrets::Person would = *found;
+        would.preset = chosen;
+        would.access = access;
+        would.edited = edited;
+        would.keeps = keeps;
+        if (std::ranges::find(access.tools, "shell") == access.tools.end()) {
+            would.shell_from_write = false;
+        }
+        if (allowance.any()) {
+            would.allowance = spend;
+        }
+        const bool changed = !(would.access == found->access) || would.preset != found->preset ||
+                             would.edited != found->edited || would.keeps != found->keeps ||
+                             !(would.allowance == found->allowance);
+        PeopleAct act = described(would, context);
+        act.body["changed"] = changed;
+        act.body["dry_run"] = true;
+        return act;
+    }
     secrets::PeopleResult result;
     bool allowance_changed = false;
     try {
@@ -347,19 +437,7 @@ PeopleAct change_access(secrets::PeopleRegistry& people, const PeopleContext& co
         !scope::still_covers(result.person.access, found->access)) {
         halt_narrowed(result.person);
     }
-    PeopleAct act;
-    act.person = result.person;
-    act.words = scope::describe_access(
-        result.person.name, result.person.access, result.person.keeps,
-        scope::files_root_of(result.person.id, result.person.allowance).string());
-    const std::string currency =
-        context.config != nullptr ? context.config->usage.currency : std::string{"USD"};
-    act.words += "\n" + scope::describe_allowance(
-                            result.person.name, result.person.access, result.person.allowance,
-                            scope::files_root_of(result.person.id, result.person.allowance),
-                            harness::notes_dir_of(result.person.id), currency);
-    act.body = view_of(result.person, nullptr);
-    act.body["words"] = act.words;
+    PeopleAct act = described(result.person, context);
     act.body["changed"] = result.outcome == secrets::PeopleOutcome::Done || allowance_changed;
     return act;
 }
@@ -437,19 +515,22 @@ HttpResponse admin_add_person(secrets::PeopleRegistry& people, const PeopleConte
     std::string preset;
     std::vector<std::string> allow;
     std::vector<std::string> deny;
+    bool dry_run = false;
     if (ok) {
         name = text_in(body, "name", ok);
         preset = text_in(body, "preset", ok);
         allow = strings_in(body, "allow", ok);
         deny = strings_in(body, "deny", ok);
+        dry_run = flag_in(body, "dry_run", ok);
     }
     if (!ok || name.empty()) {
         return error_response(400,
                               "the body must be {\"name\": \"…\", \"preset\": \"full|family|"
-                              "limited\", \"allow\": [\"KIND:NAME\"], \"deny\": [\"KIND:NAME\"]}",
+                              "limited\", \"allow\": [\"KIND:NAME\"], \"deny\": [\"KIND:NAME\"], "
+                              "\"dry_run\": true}",
                               kInvalidType);
     }
-    return answer(add_person(people, context, name, preset, allow, deny));
+    return answer(add_person(people, context, name, preset, allow, deny, {}, dry_run));
 }
 
 HttpResponse admin_patch_person(secrets::PeopleRegistry& people, const PeopleContext& context,
@@ -461,6 +542,7 @@ HttpResponse admin_patch_person(secrets::PeopleRegistry& people, const PeopleCon
     std::vector<std::string> allow;
     std::vector<std::string> deny;
     AllowanceEdit spend;
+    bool dry_run = false;
     if (ok) {
         to = text_in(body, "name", ok);
         preset = text_in(body, "preset", ok);
@@ -469,16 +551,20 @@ HttpResponse admin_patch_person(secrets::PeopleRegistry& people, const PeopleCon
         spend.cloud = strings_in(body, "cloud", ok);
         spend.limit = text_in(body, "limit", ok);
         spend.files_root = text_in(body, "files_root", ok);
-        if (const auto none = body.find("no_cloud"); none != body.end()) {
-            ok = ok && none->is_boolean();
-            spend.no_cloud = ok && none->get<bool>();
-        }
+        spend.no_cloud = flag_in(body, "no_cloud", ok);
+        dry_run = flag_in(body, "dry_run", ok);
     }
     if (!ok) {
         return error_response(400,
                               "the body must be {\"name\": NEW, \"preset\": …, \"allow\": […], "
                               "\"deny\": […], \"cloud\": […], \"limit\": …, \"no_cloud\": "
-                              "true, \"files_root\": …}, each optional",
+                              "true, \"files_root\": …, \"dry_run\": true}, each optional",
+                              kInvalidType);
+    }
+    if (dry_run && !to.empty()) {
+        return error_response(400,
+                              "dry_run previews an access change alone -- give the rename "
+                              "without it",
                               kInvalidType);
     }
     std::string current{name};
@@ -494,7 +580,7 @@ HttpResponse admin_patch_person(secrets::PeopleRegistry& people, const PeopleCon
     if (!preset.empty() || !allow.empty() || !deny.empty() || spend.any() ||
         (to.empty() && !secrets::is_owner_word(name))) {
         const PeopleAct changed =
-            change_access(people, context, current, preset, allow, deny, spend);
+            change_access(people, context, current, preset, allow, deny, spend, dry_run);
         if (changed.status != 200) {
             return answer(changed);
         }

@@ -214,6 +214,24 @@ void audit_forget(const GrantsOf& whose, std::string_view action, std::string_vi
     audit::record_in_scope(std::move(entry));
 }
 
+/// The `people add` line a dry run stands for, `--dry-run` left out (63h):
+/// what to run to write it.
+std::string without_dry_run(std::vector<std::string> verbs, const std::string& name,
+                            const std::string& preset, const std::vector<std::string>& allow,
+                            const std::vector<std::string>& deny) {
+    harness::SuggestedCommand line{.verbs = std::move(verbs), .parts = {harness::operand(name)}};
+    if (!preset.empty()) {
+        line.parts.push_back(harness::option("--preset", preset));
+    }
+    for (const std::string& item : allow) {
+        line.parts.push_back(harness::option("--allow", item));
+    }
+    for (const std::string& item : deny) {
+        line.parts.push_back(harness::option("--deny", item));
+    }
+    return harness::render(line);
+}
+
 }  // namespace
 
 std::optional<std::string> person_for(const std::filesystem::path& config_path,
@@ -355,6 +373,7 @@ void PeopleCommand::bind(CLI::App& root, const RootContext& context) {
         std::vector<std::string> allow;
         std::vector<std::string> deny;
         bool json = false;
+        bool dry_run = false;
     };
 
     auto add_flags = std::make_shared<AccessFlags>();
@@ -371,6 +390,8 @@ void PeopleCommand::bind(CLI::App& root, const RootContext& context) {
         ->type_name(kScopeItemValue);
     add->add_option("--deny", add_flags->deny, "Narrow the preset: " + item_help)
         ->type_name(kScopeItemValue);
+    add->add_flag("--dry-run", add_flags->dry_run,
+                  "Say what their access would hold, in words (or as JSON); write nothing");
     add->add_flag("--json", add_flags->json,
                   "Print the person as JSON, as POST /v1/admin/people answers (as "
                   "--output-format json)");
@@ -391,10 +412,18 @@ void PeopleCommand::bind(CLI::App& root, const RootContext& context) {
         };
         const httpserver::PeopleAct act =
             httpserver::add_person(people, people_context, add_flags->name, add_flags->preset,
-                                   add_flags->allow, add_flags->deny, announce);
+                                   add_flags->allow, add_flags->deny, announce, add_flags->dry_run);
         check(act);
         if (json) {
             write_document(std::cout, act.body);
+            return;
+        }
+        if (add_flags->dry_run) {
+            announce(act.words, act.person.name);
+            std::cout << "nothing written -- '"
+                      << without_dry_run({"people", "add"}, act.person.name, add_flags->preset,
+                                         add_flags->allow, add_flags->deny)
+                      << "' adds " << act.person.name << "\n";
             return;
         }
         std::cout << "added " << act.person.name << " (" << capitalised(act.person.preset)
@@ -649,6 +678,8 @@ void PeopleCommand::bind(CLI::App& root, const RootContext& context) {
                      "Where their served file tools, git walk and shell work: an absolute "
                      "folder, or default (people/<id>/files/)")
         ->type_name(kPathValue);
+    access->add_flag("--dry-run", access_flags->dry_run,
+                     "Say what their access would become, in words (or as JSON); write nothing");
     access->add_flag("--json", access_flags->json,
                      "Print the person as JSON, as PATCH /v1/admin/people/{id} answers (as "
                      "--output-format json)");
@@ -661,13 +692,19 @@ void PeopleCommand::bind(CLI::App& root, const RootContext& context) {
         secrets::PeopleRegistry people{secrets::people_path(config_path)};
         const httpserver::PeopleAct act = httpserver::change_access(
             people, people_context, access_flags->name, access_flags->preset, access_flags->allow,
-            access_flags->deny, *spend);
+            access_flags->deny, *spend, access_flags->dry_run);
         check(act);
         if (access_flags->json || *access_format == ReadFormat::Json) {
             write_document(std::cout, act.body);
             return;
         }
         std::cout << act.words << "\n";
+        if (access_flags->dry_run) {
+            std::cout << (act.body.value("changed", false)
+                              ? "nothing written -- the same command without --dry-run applies it\n"
+                              : "nothing written -- and nothing would change\n");
+            return;
+        }
         if (act.body.value("changed", false)) {
             std::cout << "applies now: from each of " << act.person.name
                       << "'s devices' and apps' next request\n";

@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -610,4 +611,150 @@ TEST_CASE("a member sees and forgets their own grants in full, and never another
                                         "alice-secret-63d.example.com"});
     REQUIRE(forgot.code == 0);
     CHECK(apogee::secrets::GrantsStore{path}.load().hosts.empty());
+}
+
+// ---------------------------------------------------------------------------
+// A dry run (63h): the access said, in words and JSON, and nothing written.
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/// Every path under the home, relative, with each file's bytes: what a dry
+/// run must leave exactly as it found it.
+std::string home_tree(const apogee::testing::CliHome& home) {
+    std::string out;
+    std::error_code code;
+    for (std::filesystem::recursive_directory_iterator it{home.home(), code}, end;
+         !code && it != end; it.increment(code)) {
+        out += std::filesystem::relative(it->path(), home.home()).generic_string() + "\n";
+        if (it->is_regular_file()) {
+            std::ifstream in{it->path(), std::ios::binary};
+            out += std::string{std::istreambuf_iterator<char>{in}, {}} + "\n";
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("people add --dry-run says the access and writes nothing", "[cli][people][63h]") {
+    const apogee::testing::CliHome home{std::string{kConfig}};
+    const std::string before = home_tree(home);
+
+    const Run said = run(home, {"people", "add", "bob", "--dry-run"});
+    REQUIRE(said.code == 0);
+    CHECK(has(said.out, "bob may use backends 'mock' and 'other'"));
+    CHECK(has(said.out, "Apogee never shows you bob's chats"));
+    CHECK(has(said.out, "nothing written"));
+    CHECK(has(said.out, "apogee people add bob"));
+    CHECK_FALSE(has(said.out, "added bob"));
+
+    const Run json = run(home, {"people", "add", "bob", "--preset", "limited", "--allow",
+                                "backend:other", "--dry-run", "--json"});
+    REQUIRE(json.code == 0);
+    const nlohmann::json body = nlohmann::json::parse(json.out);
+    CHECK(body["object"] == "person");
+    CHECK(body["name"] == "bob");
+    CHECK(body["preset"] == "limited");
+    CHECK(body["keeps"] == false);
+    CHECK(body["edited"] == true);
+    CHECK(body["id"].is_null());
+    CHECK(body["added_at"].is_null());
+    CHECK(body["dry_run"] == true);
+    CHECK(has(body["words"].get<std::string>(), "bob may use"));
+    CHECK(has(body["disk"].get<std::string>(), "Apogee never shows you bob's chats"));
+    const Run machine = run(home, {"people", "add", "bob", "--dry-run", "--output-format", "json"});
+    REQUIRE(machine.code == 0);
+    CHECK(nlohmann::json::parse(machine.out)["dry_run"] == true);
+
+    // Refused as the write is: no words of access.
+    REQUIRE(run(home, {"people", "add", "carol"}).code == 0);
+    const std::string written = home_tree(home);
+    for (const std::vector<std::string>& args : std::vector<std::vector<std::string>>{
+             {"people", "add", "dan", "--allow", "backend:sub", "--dry-run"},
+             {"people", "add", "owner", "--dry-run"},
+             {"people", "add", "CAROL", "--dry-run"},
+             {"people", "add", "eve", "--preset", "admin", "--dry-run"}}) {
+        const Run refused = run(home, args);
+        CHECK(refused.code != 0);
+        CHECK_FALSE(has(refused.out, "may use"));
+    }
+    CHECK(home_tree(home) == written);
+    // The preview's keys are the write's, key for key.
+    const Run real = run(home, {"people", "add", "frank", "--json"});
+    REQUIRE(real.code == 0);
+    nlohmann::json keys = nlohmann::json::parse(real.out);
+    for (auto it = body.begin(); it != body.end(); ++it) {
+        INFO(it.key());
+        CHECK(keys.contains(it.key()) != (it.key() == "dry_run"));
+        keys.erase(it.key());
+    }
+    CHECK(keys.empty());
+    // The previews before the first write left the home as it was.
+    CHECK(before.find("people.json") == std::string::npos);
+    CHECK(has(written, "people.json"));
+}
+
+TEST_CASE("a dry run on a fresh home creates no file, folder or audit row", "[cli][people][63h]") {
+    const apogee::testing::CliHome home{std::string{kConfig}};
+    const std::string before = home_tree(home);
+    REQUIRE(run(home, {"people", "add", "bob", "--dry-run"}).code == 0);
+    REQUIRE(run(home, {"people", "add", "bob", "--dry-run", "--json"}).code == 0);
+    CHECK(home_tree(home) == before);
+    CHECK_FALSE(std::filesystem::exists(apogee::secrets::people_path(home.config_path())));
+}
+
+TEST_CASE("people access --dry-run says the change and writes nothing", "[cli][people][63h]") {
+    const apogee::testing::CliHome home{std::string{kConfig}};
+    REQUIRE(run(home, {"people", "add", "bob"}).code == 0);
+    const std::filesystem::path file = apogee::secrets::people_path(home.config_path());
+    const std::string before = home_tree(home);
+    const std::string audit_before = audit_text();
+
+    const Run said = run(home, {"people", "access", "bob", "--allow", "tools:edit", "--dry-run"});
+    REQUIRE(said.code == 0);
+    CHECK(has(said.out, "bob may use"));
+    CHECK(has(said.out, "edit"));
+    CHECK(has(said.out, "nothing written"));
+    CHECK_FALSE(has(said.out, "applies now"));
+
+    const Run json = run(home, {"people", "access", "bob", "--allow", "tools:edit", "--dry-run",
+                                "--output-format", "json"});
+    REQUIRE(json.code == 0);
+    const nlohmann::json body = nlohmann::json::parse(json.out);
+    CHECK(body["dry_run"] == true);
+    CHECK(body["changed"] == true);
+    CHECK(body["edited"] == true);
+    CHECK(body["name"] == "bob");
+    CHECK_FALSE(body["id"].get<std::string>().empty());
+    const nlohmann::json tools = body["access"]["tools"];
+    CHECK(std::find(tools.begin(), tools.end(), "edit") != tools.end());
+
+    // Nothing to change: said so, still nothing written.
+    const Run same = run(home, {"people", "access", "bob", "--dry-run", "--json"});
+    REQUIRE(same.code == 0);
+    CHECK(nlohmann::json::parse(same.out)["changed"] == false);
+
+    // A refusal is the write's.
+    const Run refused =
+        run(home, {"people", "access", "bob", "--allow", "command:devices list", "--dry-run"});
+    CHECK(refused.code != 0);
+    const Run nobody = run(home, {"people", "access", "zed", "--dry-run"});
+    CHECK(nobody.code != 0);
+
+    CHECK(home_tree(home) == before);
+    CHECK(audit_text() == audit_before);
+    // The write itself still writes.
+    REQUIRE(run(home, {"people", "access", "bob", "--allow", "tools:edit"}).code == 0);
+    CHECK(home_tree(home) != before);
+}
+
+TEST_CASE("people add and access complete --dry-run", "[cli][people][63h][complete]") {
+    const apogee::testing::CliHome home{std::string{kConfig}};
+    for (const char* verb : {"add", "access"}) {
+        INFO(verb);
+        const Run offered = run(home, {"__complete", "people", verb, "bob", "--dr"});
+        REQUIRE(offered.code == 0);
+        CHECK(has(offered.out, "--dry-run"));
+    }
 }

@@ -2219,6 +2219,8 @@ apogee people list --output-format json     # byte for byte GET /v1/admin/people
 apogee people add <name> --output-format json       # the person's view plus "words","disk", as POST /v1/admin/people answers
 apogee people rename <name> <new> --output-format json   # the person's view plus "renamed_from","changed"; <name> may be owner
 apogee people access <name> --output-format json    # the person's view plus "words","changed", as PATCH /v1/admin/people/{id} answers
+apogee people add <name> --dry-run --output-format json     # 63h: the person it would add -- "id","added_at","files_root","notes_root" null -- plus "words","disk","dry_run":true; nothing written
+apogee people access <name> … --dry-run --output-format json  # 63h: the view as the change would leave it, plus "words","changed","dry_run":true; nothing written
 apogee people remove <name> --yes --output-format json  # {"object":"person.removed","name","id","revoked":[…]}, as DELETE /v1/admin/people/{id} answers
 apogee people grants [<name>] --output-format json  # {"object":"person.grants","person","own","tools":[{"name","granted_at"}],"websites":N,"hosts"?:[{"name","granted_at"}],"warning"?} (63d) -- a member's to the owner: tools and a count of websites, never their names; the caller's own (no name) in full; --forget TOOL|HOST… and --forget-all print it after
 apogee knowledge list --output-format json  # {"object":"list","db":…,"data":[records]}; a shared record a member shared carries "person" (63f)
