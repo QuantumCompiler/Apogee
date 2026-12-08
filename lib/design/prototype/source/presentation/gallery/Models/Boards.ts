@@ -45,7 +45,7 @@ export interface BoardEntry {
   /** The canvas's title: its curated one, not the file's `<title>`. */
   readonly title: string
   readonly page: GalleryPage
-  /** Its row on its page, from the top: the canvas's rows at y 0, 1400, 2720, 4040 and 5360 on Build, and 0 on Foundations. */
+  /** Its row on its page, from the top: the canvas's rows at y 0, 1400, 2720, 4040 and 5360 on Build -- and 10a's sixth, the server window, below them -- and 0 on Foundations. */
   readonly row: number
   /** Its height on the canvas, in px; every board is `boardWidth` wide. */
   readonly height: number
@@ -75,7 +75,7 @@ export const boards: readonly BoardEntry[] = [
   { id: 'BuildContract', title: 'Build · how the app talks to Apogee', page: 'build', row: 0, height: 5600, draws: 'contract' },
   { id: 'BuildLayout', title: 'Build · layout, navigation and native controls', page: 'build', row: 0, height: 3700, draws: 'layout' },
   { id: 'App', title: 'Apogee · the whole app (interactive)', page: 'build', row: 0, height: 900, draws: 'app', props: { apogee: ['installed', 'missing', 'config-typo'] } },
-  { id: 'BuildProcesses', title: 'Build · how the app runs Apogee', page: 'build', row: 0, height: 1040, draws: 'processes' },
+  { id: 'BuildProcesses', title: 'Build · how the app runs Apogee', page: 'build', row: 0, height: 1232, draws: 'processes' },
   { id: 'ScreenSessionStreaming', start: 'chat', title: 'Session · streaming, thinking open', page: 'build', row: 1, height: 900, draws: 'screen' },
   { id: 'ScreenSessionPermission', start: 'chat:retry', title: 'Session · asking permission', page: 'build', row: 1, height: 900, draws: 'screen' },
   { id: 'ScreenSessionSources', start: 'chat:wal', title: 'Session · a source opened', page: 'build', row: 1, height: 900, draws: 'screen' },
@@ -172,6 +172,19 @@ export const boards: readonly BoardEntry[] = [
   { id: 'settings:pair-confirm', start: 'settings:pair-confirm', title: 'Settings · pairing, the pin to compare', page: 'build', row: 4, height: 900, draws: 'screen', noOldBoard: true },
   { id: 'settings:pair-wrong-channel', start: 'settings:pair-wrong-channel', title: 'Settings · pairing refused, the wrong channel', page: 'build', row: 4, height: 900, draws: 'screen', noOldBoard: true },
   { id: 'settings:pair-own-mac', start: 'settings:pair-own-mac', title: 'Settings · pairing refused, this Mac itself', page: 'build', row: 4, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'server:menu', start: 'server:menu', title: 'Server · the way in, the Apogee menu', page: 'build', row: 5, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'server', start: 'server', title: 'Server · running', page: 'build', row: 5, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'server:stopped', start: 'server:stopped', title: 'Server · stopped', page: 'build', row: 5, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'server:pending', start: 'server:pending', title: 'Server · a change waiting for a restart', page: 'build', row: 5, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'server:devices', start: 'server:devices', title: 'Server · devices', page: 'build', row: 5, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'server:pair', start: 'server:pair', title: 'Server · pairing a device', page: 'build', row: 5, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'server:apps', start: 'server:apps', title: 'Server · apps', page: 'build', row: 5, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'server:scope', start: 'server:scope', title: 'Server · an app’s scope', page: 'build', row: 5, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'server:activity', start: 'server:activity', title: 'Server · activity', page: 'build', row: 5, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'server:audit', start: 'server:audit', title: 'Server · audit', page: 'build', row: 5, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'server:people', start: 'server:people', title: 'Server · people', page: 'build', row: 5, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'server:member', start: 'server:member', title: 'Server · a member', page: 'build', row: 5, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'server:older', start: 'server:older', title: 'Server · an older apogee', page: 'build', row: 5, height: 900, draws: 'screen', noOldBoard: true },
   { id: 'ColorTokens', title: 'Foundations · Color tokens', page: 'foundations', row: 0, height: 1520, draws: 'colors', props: { chrome: ['dark', 'light'] } },
   { id: 'TypeSpace', title: 'Foundations · Type, space, shape', page: 'foundations', row: 0, height: 2850, draws: 'type', props: { theme: ['dark', 'light'] } },
   { id: 'ComponentsModel', title: 'Components · Model, context, sources', page: 'foundations', row: 0, height: 2400, draws: 'components', section: 'model', item: '1u', props: { theme: ['dark', 'light', 'contrast'] } },
@@ -181,12 +194,13 @@ export const boards: readonly BoardEntry[] = [
   { id: 'Logo', title: 'Foundations · The logo', page: 'foundations', row: 0, height: 760, draws: 'logo', props: { theme: ['dark', 'light'] } },
 ]
 
-/** The headings: Build's five and Foundations' one (Exploration's two are left out with its boards). */
+/** The headings: Build's six and Foundations' one (Exploration's two are left out with its boards). */
 export const boardHeadings: readonly BoardHeading[] = [
   { text: 'Build — the contract, the measurements, and the app itself', page: 'build', row: 0 },
   { text: 'Screens — sessions, the system monitor and the console', page: 'build', row: 1 },
   { text: 'Screens — models, suites, tasks, the code graph, knowledge, training, the library and review', page: 'build', row: 2 },
   { text: 'Screens — video and voice', page: 'build', row: 3 },
   { text: 'Screens — settings', page: 'build', row: 4 },
+  { text: 'Screens — the server window, on the Mac that serves', page: 'build', row: 5 },
   { text: 'Foundations — color, type, space and components', page: 'foundations', row: 0 },
 ]

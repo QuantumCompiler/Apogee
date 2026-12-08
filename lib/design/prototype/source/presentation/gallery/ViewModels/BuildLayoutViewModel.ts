@@ -1,6 +1,6 @@
 import { textSizes, tokens } from '../../styles/Tokens/Tokens'
 import type { ColorName, TypeStep } from '../../styles/Tokens/Tokens'
-import { keyRows, layoutWords, regions, screenStates, spaceRows, windowDiagram, windowLabels } from '../Models/layout'
+import { keyRows, layoutWords, regions, screenStates, serverRegions, serverStates, spaceRows, windowDiagram, windowLabels } from '../Models/layout'
 import type { KeyRow, WindowPart } from '../Models/layout'
 import { nativeControls, nativeControlsHead } from '../Models/nativeControls'
 import type { NativeControl } from '../Models/nativeControls'
@@ -78,6 +78,8 @@ export interface BuildLayoutFace {
   readonly controls: { readonly head: NativeControl; readonly rows: readonly NativeControl[] }
   readonly type: readonly TypeRowFace[]
   readonly space: ReadonlyArray<{ readonly name: string; readonly words: string }>
+  /** The second window, Apogee Server (APP-10a): its regions and its states. */
+  readonly server: { readonly regions: ReadonlyArray<{ readonly name: string; readonly size: string; readonly words: string }>; readonly states: ReadonlyArray<{ readonly name: string; readonly words: string }> }
 }
 
 /** A placeholder in the page's words: `{layout:sidebar}`, `{key:Search sessions}`. */
@@ -122,6 +124,7 @@ export class BuildLayoutViewModel {
       controls: { head: nativeControlsHead, rows: nativeControls },
       type: this.tokens.sizes.map((size) => ({ step: size.step, variable: `--t-${size.step}`, sample: `Apogee ${size.step}`, px: `${size.px} px` })),
       space: spaceRows.map((row) => ({ name: row.name, words: this.fill(row.words) })),
+      server: { regions: serverRegions.map((region) => ({ name: region.name, size: this.fill(region.size), words: this.fill(region.words) })), states: serverStates.map((state) => ({ ...state })) },
     }
   }
 

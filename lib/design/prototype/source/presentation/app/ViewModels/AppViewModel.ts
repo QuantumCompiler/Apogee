@@ -31,6 +31,9 @@ import { ReviewViewModel } from '../../review/ViewModels/ReviewViewModel'
 import { connectionsIn, connectionsPresetOf, presetWorld, setUpConnections } from '../../settings/Previews/ConnectionsWorlds'
 import { settingsPreferences } from '../../settings/Previews/SettingsWorlds'
 import { SettingsViewModel } from '../../settings/ViewModels/SettingsViewModel'
+import { setUpServer } from '../../server/Previews/ServerPreview'
+import { serverStarts } from '../../server/Previews/ServerWorlds'
+import { ServerWindowViewModel } from '../../server/ViewModels/ServerWindowViewModel'
 import type { SettingsConfirm, SettingsPane } from '../../settings/ViewModels/SettingsViewModel'
 import { SessionKeys } from '../../sessions/ViewModels/SessionKeys'
 import { SuitesViewModel } from '../../suites/ViewModels/SuitesViewModel'
@@ -179,6 +182,8 @@ export class AppViewModel extends Observable {
   readonly suites: SuitesViewModel
   /** The Tasks place (1p): the ledger, a task's page, a run followed live from its stream, and the New task sheet. */
   readonly tasks: TasksViewModel
+  /** The Apogee Server window (APP-10a): a second window on the Mac that serves, over the same reads; drawn in place of the harness window on a `server…` preset. */
+  readonly server: ServerWindowViewModel
   /** Every key the window binds: the shell's and the places' (Sessions'), what Settings › Keyboard lists. */
   readonly boundKeys: readonly BoundKey[] = windowKeys
 
@@ -219,6 +224,7 @@ export class AppViewModel extends Observable {
     const connectionsPreset = connectionsPresetOf(preset.route)
     this.settings = new SettingsViewModel(this.reads, this.jobs, this.theme, () => this.boundKeys, settingsPreferences, this.media, connectionsIn(connectionsPreset === undefined ? 'release' : presetWorld(connectionsPreset)))
     this.training = new TrainingViewModel(this.reads, this.jobs)
+    this.server = new ServerWindowViewModel(this.reads, this.clock)
     // The folders the CLI writes into are the stand-in's (1k), which its jobs write as they run (1l): Video and Compose read the same.
     this.video = new VideoViewModel(this.reads, this.jobs, this.child.folders, this.clock)
     this.compose = new ComposeViewModel(this.reads, this.jobs, this.child.folders, this.clock, this.video.playback, this.media)
@@ -727,6 +733,7 @@ export class AppViewModel extends Observable {
     this.graph.connect(binary)
     this.suites.connect(binary)
     this.tasks.connect(binary)
+    this.server.connect(binary)
     // The console's child shares the preset's mode, so it finds the binary where `child` does.
     this.console.connect(binary)
     // Settings, with the override this launch's discovery passed over, as the app's preferences hold it.
@@ -768,6 +775,15 @@ export class AppViewModel extends Observable {
         this.console.setInput(consoleLines.typed)
         await this.console.complete()
       }
+      return
+    }
+    if (where === 'server') {
+      // The server window (APP-10a) over the Streaming session at its starting frame, the harness window behind it: opened, its place gone to, its sheet opened -- or, for the way in, only read, so the Apogee menu knows whether this Mac serves.
+      this.shell.go('sessions')
+      await this.openStreaming()
+      const start = serverStarts[route]
+      if (start === undefined) await this.server.open()
+      else await setUpServer(this.server, start)
       return
     }
     if (where === 'settings') {

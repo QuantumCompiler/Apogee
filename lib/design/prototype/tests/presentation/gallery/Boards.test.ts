@@ -78,6 +78,19 @@ describe('the board table', () => {
       'settings:pair-confirm',
       'settings:pair-wrong-channel',
       'settings:pair-own-mac',
+      'server:menu',
+      'server',
+      'server:stopped',
+      'server:pending',
+      'server:devices',
+      'server:pair',
+      'server:apps',
+      'server:scope',
+      'server:activity',
+      'server:audit',
+      'server:people',
+      'server:member',
+      'server:older',
     ])
     for (const entry of boardless) {
       expect(entry.title, entry.id).toMatch(/^[A-Z][a-z]+ · \S/)

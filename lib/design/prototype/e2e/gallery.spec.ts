@@ -23,7 +23,7 @@ function watch(page: Page) {
 const tab = (page: Page, name: string) => page.getByRole('tab', { name })
 const heading = (page: Page, name: string) => page.getByRole('heading', { name, exact: true })
 
-test('?gallery opens from disk on the Build page: the canvas’s five headings over their rows, no console error, no request but the file (design 1q)', async ({ page }) => {
+test('?gallery opens from disk on the Build page: the canvas’s five headings over their rows and the server window’s sixth (APP-10a), no console error, no request but the file (design 1q)', async ({ page }) => {
   const { errors, requests } = watch(page)
   await page.goto(`${built}?gallery`)
   await expect(heading(page, 'Gallery')).toBeVisible()
@@ -34,6 +34,7 @@ test('?gallery opens from disk on the Build page: the canvas’s five headings o
     'Screens — models, suites, tasks, the code graph, knowledge, training, the library and review',
     'Screens — video and voice',
     'Screens — settings',
+    'Screens — the server window, on the Mac that serves',
   ]) {
     await expect(heading(page, text)).toBeAttached()
   }

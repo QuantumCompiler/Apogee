@@ -11,6 +11,7 @@ import { modelsPlaceRules, withModelsWorld } from '../../models/Previews/ModelsW
 import type { ModelsWorld } from '../../models/Previews/ModelsWorlds'
 import { monitorPreset } from '../../monitor/Previews/MonitorPreset'
 import { reviewPlaceRules, withReviewFolders } from '../../review/Previews/ReviewWorlds'
+import { serverRules, serverWorldOf } from '../../server/Previews/ServerWorlds'
 import { fixLines, settingsPlaceRules, withSettingsWorld } from '../../settings/Previews/SettingsWorlds'
 import type { SettingsWorld } from '../../settings/Previews/SettingsWorlds'
 import type { PresetOptions } from '../../monitor/Previews/MonitorPreset'
@@ -184,6 +185,22 @@ function reviewPreset(route: string, start = 1): (options: PresetOptions) => Pre
  */
 function placePreset(route: string): (options: PresetOptions) => Preset {
   return ({ still, apogee }) => ({ rules: streamingRules('start'), route, clock: { start: 1, still }, apogee })
+}
+
+/**
+ * A preset of the Apple apps' APP-10a, the Apogee Server window (`server…`):
+ * the window over its world's answers -- running, stopped, a change pending
+ * or an older apogee -- before the Streaming session at its starting frame,
+ * the harness window behind it (composed here, since `server` may not
+ * import `session`). The app root draws the window, or for `server:menu`
+ * the harness with its Apogee menu open. Nothing plays: one start tick.
+ */
+function serverPreset(route: string): (options: PresetOptions) => Preset {
+  return ({ still, apogee }) => {
+    const behind = streamingRules('start')
+    const world = serverRules(serverWorldOf(route) ?? 'running')
+    return { rules: { ...behind, reads: [...behind.reads, ...world.reads], commands: [...(behind.commands ?? []), ...world.commands] }, route, clock: { start: 1, still }, apogee }
+  }
 }
 
 /**
@@ -417,6 +434,19 @@ export const presets: Readonly<Record<string, (options: PresetOptions) => Preset
   'tasks:resumerefused': listing(tasksPreset('tasks:resumerefused', 1)),
   newtask: listing(tasksPreset('newtask')),
   'newtask:recipe': listing(tasksPreset('newtask:recipe')),
+  'server:menu': listing(serverPreset('server:menu')),
+  server: listing(serverPreset('server')),
+  'server:stopped': listing(serverPreset('server:stopped')),
+  'server:pending': listing(serverPreset('server:pending')),
+  'server:devices': listing(serverPreset('server:devices')),
+  'server:pair': listing(serverPreset('server:pair')),
+  'server:apps': listing(serverPreset('server:apps')),
+  'server:scope': listing(serverPreset('server:scope')),
+  'server:activity': listing(serverPreset('server:activity')),
+  'server:audit': listing(serverPreset('server:audit')),
+  'server:people': listing(serverPreset('server:people')),
+  'server:member': listing(serverPreset('server:member')),
+  'server:older': listing(serverPreset('server:older')),
 }
 
 /** The preset opened with no `start`, or an unknown one: `chat`, the old `data-props` default (1v; 1e's interim default was the monitor). */

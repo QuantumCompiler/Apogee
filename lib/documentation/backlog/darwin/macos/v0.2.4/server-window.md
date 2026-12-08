@@ -4,12 +4,12 @@
 |---|---|
 | **Type** | ✨ Feature |
 | **Project** | Apple apps · macOS |
-| **Status** | 🔒 Blocked |
+| **Status** | 🟢 Ready |
 | **Fix version** | v0.2.4 |
 | **Component** | The Apogee Server window (`BusinessServer`, `PresentationServer`, the app's scenes, the parity table) |
 | **Labels** | `split-first` `admin-mode` `parity` `second-window` |
 | **Epic** | Track 10 · the server window |
-| **Blocked by** | [10a](design-the-server-window.md) |
+| **Blocked by** | — (10a shipped 2026-12-07, [Milestone J](../../../../assistant/darwin/MILESTONES.md#2026-12-07--design-the-server-window-backlog-item-10a-the-apogee-server-window-drawn-before-it-is-built)) |
 | **Blocks** | [10c](people-screens.md) |
 | **Reporter** | The user's call, from the admin-mode and people spike (2026-11-14) |
 | **Created** | 2026-11-14 |
@@ -32,7 +32,7 @@ The Mac that runs the person's Apogee server has nowhere in the app to administe
 
 The user's call, 2026-11-14, from the admin-mode and people spike: the Mac that runs the person's Apogee server gets an **admin mode**. It is a separate **"Apogee Server"** window in the macOS app, offered only on that Mac, that administers its server by driving the **local** CLI over pipes ([GUI SPEC](../../../../assistant/gui/SPEC.md) → Core surfaces, item 3; [CLI SPEC](../../../../assistant/cli/SPEC.md) → Core surfaces, item 4, "Revised again 2026-11-14").
 
-[10a](design-the-server-window.md) draws the window. This item builds it: a second `Window` scene with its own composition (reads and commands only, no session), its own Presentation module in MVVM, and five places, **Server, Devices, Apps, Activity and Audit**, each built as 10a draws it. People is [10c](people-screens.md)'s, later in the same release. The window also changes the parity law: `serve` becomes partly a screen and partly refused, and `devices` and `apps` become screens of this window.
+[10a](../../../../assistant/darwin/MILESTONES.md#2026-12-07--design-the-server-window-backlog-item-10a-the-apogee-server-window-drawn-before-it-is-built) draws the window. This item builds it: a second `Window` scene with its own composition (reads and commands only, no session), its own Presentation module in MVVM, and five places, **Server, Devices, Apps, Activity and Audit**, each built as 10a draws it. People is [10c](people-screens.md)'s, later in the same release. The window also changes the parity law: `serve` becomes partly a screen and partly refused, and `devices` and `apps` become screens of this window.
 
 ### Evidence
 
@@ -158,7 +158,7 @@ Paths under `lib/src/darwin/`.
 **Reference.**
 
 - The track:
-  - [10a](design-the-server-window.md), the boards this builds from (the design app's `server…` gallery entries and `server` module, the layout page's window and keys, the processes page's launchd child, the contract page's SERVER WINDOW rows and gaps);
+  - [10a](../../../../assistant/darwin/MILESTONES.md#2026-12-07--design-the-server-window-backlog-item-10a-the-apogee-server-window-drawn-before-it-is-built), the boards this builds from (the design app's `server…` gallery entries and `server` module, the layout page's window and keys, the processes page's launchd child, the contract page's SERVER WINDOW rows and gaps);
   - [10c](people-screens.md), People in this window, gated on this item.
 - The CLI words it reads:
   - [62a](../../../../assistant/cli/MILESTONES.md#2026-12-05--serve-status-and-runtime-record-backlog-item-62a-what-the-running-server-is-doing-readable-over-pipes), `serve status`;
@@ -232,7 +232,7 @@ Paths under `lib/src/darwin/`.
 | What are the activity and audit documents and verbs? | `(consumed decision)` | [62e](../../../../assistant/cli/MILESTONES.md#2026-12-05--connections-and-activity-backlog-item-62e-who-is-connected-to-the-running-server-and-what-each-credential-has-used)'s and [62f](../../../../assistant/cli/MILESTONES.md#2026-12-05--audit-log-backlog-item-62f-who-changed-approved-or-used-what)'s; the window reads them in those documents' words |
 | What is the mark? | `(consumed decision)` | [62g](../../../../assistant/cli/MILESTONES.md#2026-12-06--administering-local-and-marked-devices-backlog-item-62g-administering-is-local-plus-the-devices-you-mark)'s; the window reads it in that document's words |
 | What are the pending rows, `qr_payload` and rename? | `(consumed decision)` | [62h](../../../../assistant/cli/MILESTONES.md#2026-12-06--local-admin-reads-backlog-item-62h-what-a-local-admin-screen-reads)'s; the window reads them in that document's words |
-| The look, the place names, the menu item and its key (⌥⌘S), the window's keys (⌘1–⌘6, People's ⌘6 arriving with 10c), and every fallback line? | `(consumed decision)` | [10a](design-the-server-window.md)'s |
+| The look, the place names, the menu item and its key (⌥⌘S), the window's keys (⌘1–⌘6, People's ⌘6 arriving with 10c), and every fallback line? | `(consumed decision)` | [10a](../../../../assistant/darwin/MILESTONES.md#2026-12-07--design-the-server-window-backlog-item-10a-the-apogee-server-window-drawn-before-it-is-built)'s |
 | What is the remote meaning of the new rows (refused on a connection, except as 62g allows from a marked device)? | `(consumed decision)` | [7c](../../v0.2.4/every-place-against-a-server.md)'s classification, extended by the CLI's 62g |
 | Where does People go, and does it join `PresentationServer` or become a module of its own? | `(consumed decision)` | [10c](people-screens.md)'s |
 | Is the window a single `Window` or a `WindowGroup`? | `[default]` | The window is a SwiftUI `Window` (one instance), not a `WindowGroup`. Re-choosing the menu item brings it forward. Closing it ends its polls and nothing else. |
@@ -281,7 +281,7 @@ Paths under `lib/src/darwin/`.
 
 ## Links
 
-- **Blocked by:** [10a](design-the-server-window.md) (CLI 62h shipped 2026-12-06, [Milestone AX](../../../../assistant/cli/MILESTONES.md#2026-12-06--local-admin-reads-backlog-item-62h-what-a-local-admin-screen-reads); CLI 62c shipped 2026-12-05, [Milestone AX](../../../../assistant/cli/MILESTONES.md#2026-12-05--serve-section-in-config-backlog-item-62c-how-clients-connect-to-the-server-kept-in-the-config); CLI 62a shipped 2026-12-05, [Milestone AX](../../../../assistant/cli/MILESTONES.md#2026-12-05--serve-status-and-runtime-record-backlog-item-62a-what-the-running-server-is-doing-readable-over-pipes)) · **Blocks:** [10c](people-screens.md)
+- **Blocked by:** — (10a shipped 2026-12-07, [Milestone J](../../../../assistant/darwin/MILESTONES.md#2026-12-07--design-the-server-window-backlog-item-10a-the-apogee-server-window-drawn-before-it-is-built); CLI 62h shipped 2026-12-06, [Milestone AX](../../../../assistant/cli/MILESTONES.md#2026-12-06--local-admin-reads-backlog-item-62h-what-a-local-admin-screen-reads); CLI 62c shipped 2026-12-05, [Milestone AX](../../../../assistant/cli/MILESTONES.md#2026-12-05--serve-section-in-config-backlog-item-62c-how-clients-connect-to-the-server-kept-in-the-config); CLI 62a shipped 2026-12-05, [Milestone AX](../../../../assistant/cli/MILESTONES.md#2026-12-05--serve-status-and-runtime-record-backlog-item-62a-what-the-running-server-is-doing-readable-over-pipes)) · **Blocks:** [10c](people-screens.md)
 - **Split parts' gates:** (1) on 10a, 62a and 62c; (2) on (1) and 62h (shipped 2026-12-06); (3) on (1), tolerant of 62e and 62f.
 - **Tolerant of:** [CLI 62b](../../../../assistant/cli/MILESTONES.md#2026-12-05--serve-reload-and-served-vs-disk-backlog-item-62b-a-config-change-reaches-the-running-server-and-what-it-serves-is-read-against-the-file), [CLI 62d](../../../../assistant/cli/MILESTONES.md#2026-12-05--serve-as-a-background-service-backlog-item-62d-the-server-as-a-background-service-on-the-mac), [CLI 62e](../../../../assistant/cli/MILESTONES.md#2026-12-05--connections-and-activity-backlog-item-62e-who-is-connected-to-the-running-server-and-what-each-credential-has-used), [CLI 62f](../../../../assistant/cli/MILESTONES.md#2026-12-05--audit-log-backlog-item-62f-who-changed-approved-or-used-what), [CLI 62g](../../../../assistant/cli/MILESTONES.md#2026-12-06--administering-local-and-marked-devices-backlog-item-62g-administering-is-local-plus-the-devices-you-mark)
 - **Amends:** [7a](../../../../assistant/darwin/MILESTONES.md#2026-12-07--app-connection-local-or-server-backlog-item-7a-the-app-reaches-its-cli-over-its-pipes-or-your-own-server)'s default that carves out `devices`; [ADR 0003](../../../../adrs/gui/parity.md) (the parity law goes below the top level for a split family)

@@ -1,0 +1,14 @@
+{
+  "applied": [
+    "serve.session_ttl"
+  ],
+  "at": "2026-11-14T11:58:00Z",
+  "held_by_flag": [],
+  "needs_restart": [
+    "serve.port"
+  ],
+  "object": "reload",
+  "refused": null,
+  "reloaded": true,
+  "trigger": "verb"
+}

@@ -37,6 +37,9 @@ import { TrainingScreen } from '../../training/Views/TrainingScreen'
 import { PromoteSheet, PullSheet } from '../../training/Views/TrainingSheets'
 import { ConfirmHost, SheetHost } from '../../shell/Views/Hosts'
 import { PlaceholderScreen } from '../../shell/Views/PlaceholderScreen'
+import { ApogeeMenu } from '../../server/Views/ApogeeMenu'
+import { ServerWindow } from '../../server/Views/ServerWindow'
+import { serverKeyLines } from '../../server/ViewModels/ServerKeys'
 import { ShellView } from '../../shell/Views/ShellView'
 import type { ShellFrame } from '../../shell/Views/ShellView'
 import { InstallConsentSheet } from '../../styles/Components/InstallConsentSheet'
@@ -107,6 +110,7 @@ export function ApogeeApp({ model, frame }: { readonly model: AppViewModel; read
   useObserved(model.suites)
   useObserved(model.tasks)
   useObserved(model.settings.connections)
+  useObserved(model.server)
   useEffect(() => {
     void model.start()
     return () => model.stop()
@@ -118,7 +122,10 @@ export function ApogeeApp({ model, frame }: { readonly model: AppViewModel; read
   const training = model.training
   const video = model.video
   const compose = model.compose
-  return (
+  const route = model.preset.route
+  // The Apogee Server window (APP-10a): a second window, drawn in place of the harness window on its presets.
+  if (route.split(':')[0] === 'server' && route !== 'server:menu') return <ServerWindow model={model.server} theme={model.theme} frame={frame} />
+  const harness = (
     <ShellView
       model={shell}
       frame={frame}
@@ -553,6 +560,14 @@ export function ApogeeApp({ model, frame }: { readonly model: AppViewModel; read
       }}
     />
   )
+  if (route !== 'server:menu') return harness
+  // The way in (APP-10a): the harness window with its Apogee menu open, on a Mac that serves and on one that doesn't.
+  return (
+    <div className="ap" data-theme={model.theme.theme} style={{ ...model.theme.style, position: 'relative' }}>
+      {harness}
+      <ApogeeMenu model={model.server} />
+    </div>
+  )
 }
 
 /** The page's address as the window reads it: its query and its hash. */
@@ -575,10 +590,10 @@ export function FramedApp({ mount, size }: { readonly mount: BoardMount; readonl
  * What the gallery is handed: the app to mount in a frame, the modules'
  * specimens, the logo the build inlined, and the key map the layout page
  * draws (1r) -- the lines Settings › Keyboard lists, from the shell's map and
- * every key the window binds.
+ * every key the window binds, then the server window's own (APP-10a).
  */
 export function galleryParts(all: readonly Specimen[] = specimens): GalleryParts {
-  return { mount: (mount, size) => <FramedApp mount={mount} size={size} />, specimens: all, logo: logoArtwork, keys: keyboardLines(KeyMap.reference, windowKeys) }
+  return { mount: (mount, size) => <FramedApp mount={mount} size={size} />, specimens: all, logo: logoArtwork, keys: [...keyboardLines(KeyMap.reference, windowKeys), ...serverKeyLines] }
 }
 
 /** The gallery, outside the app's frame (design 1q), its address the page's. */

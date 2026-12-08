@@ -36,4 +36,6 @@ export const nativeControls: readonly NativeControl[] = [
   { design: 'Waveform, timeline, code graph', swiftui: 'Canvas', qtQuick: 'Canvas or QQuickPaintedItem', winui: 'Win2D CanvasControl' },
   { design: 'Colour wells', swiftui: 'ColorPicker', qtQuick: 'ColorDialog', winui: 'ColorPicker' },
   { design: 'The children', swiftui: 'Process with Pipes, one reader per stream', qtQuick: 'QProcess', winui: 'CreateProcess with anonymous pipes' },
+  { design: 'The server window (APP-10a)', swiftui: 'a Window scene, opened with openWindow(id:) from a CommandGroup, and its own NavigationSplitView', qtQuick: 'a separate Window', winui: 'a second Window' },
+  { design: 'A pairing’s QR code', swiftui: 'CIQRCodeGenerator over the offer’s payload, drawn as an Image', qtQuick: 'a QR image from a library', winui: 'a QR image from a library' },
 ]

@@ -3929,3 +3929,35 @@ Decisions taken (2026-12-07), each for veto:
 - **The real-binary pass was skipped**: `RealBinaryTests` drives the installed `~/.local/bin/apogee`, which this run may not run.
 - **The app was not launched** (no Xcode Run, no `build.sh open`): Previews and the view-model suites are the proof. The Local Network question, the Keychain re-read after an update and the live pass against `apogee-dev serve` on another machine (the optional acceptance criterion) wait for the user.
 - **Not run:** CI's rows, which wait for a push.
+
+## Milestone J — The server window
+
+**Goal.** Track 10 (opened 2026-11-14 from the admin-mode and people spike): on the Mac that serves, a separate **Apogee Server** window drives the local CLI over pipes, never the port, and administers the person's own server -- its status and service, the devices and apps paired to it, what they are doing, what changed, and the people who use it. It is drawn first in the design app (10a), then built (10b) and given its People place (10c).
+
+### 2026-12-07 — `design-the-server-window` (backlog item 10a): the Apogee Server window drawn before it is built
+
+**Why.** The Mac that runs the person's Apogee server had no admin surface, and nothing of one was drawn (A9). The CLI's tracks 62 and 63 (v0.2.4) gave the words: `serve status`, reload, `serve.*` config, the background service, activity, the audit log, remote administering, the local admin reads, and people with their access and usage. This item draws the whole window in the design app, every part against the CLI words it maps to, so 10b and 10c build from boards that already exist. Its design record is [design 10a](../design/MILESTONES.md#2026-12-07--design-the-server-window-backlog-item-10a-the-apogee-server-window-drawn-before-it-is-built).
+
+- [x] **The `server` module** (`lib/design/prototype/source/presentation/server/`, 10b's `PresentationServer` drawn first): `ServerWindowViewModel` over the `ReadRunner` and the clock, `ServerKeys` (⌘1–⌘6 in the window, ⌥⌘S from the Apogee menu), the window, its six places (Server, Devices, Apps, Activity, Audit, People), the pairing, scope and member sheets, the confirms, and the Apogee menu drawn on a Mac that serves and one that doesn't. `business/reads/Server.ts` types the documents. Every view has its preview (25 exports); 32 new unit tests (14 reads, 18 view-model).
+- [x] **Thirteen presets**, `server:menu` … `server:older`, each opening the window at its state over the stand-in CLI (`app/Previews/Presets.ts`, `AppViewModel.applyStart`), and thirteen gallery entries keyed by them, `noOldBoard: true`, titled `Server · <state>`, on a new Build row headed "Screens — the server window, on the Mac that serves".
+- [x] **The documents it reads**: 21 hand-made files in the CLI's shapes from 62a–63c's records (`*-handmade*`, plus the empty `*-none` reads and `config-get-serve.json`), with made-up names (`studio.local`, `192.168.1.20`, "Sam’s laptop"); no recording, since a real `serve` would need a listener and a service.
+- [x] **The Build pages**: the contract's SERVER WINDOW part (14 rows, 12 ready, 2 the app's own), gaps G33–G42 each naming the CLI item that closed it and the fallback drawn against an older apogee, and five decisions; the layout page's second window (regions, sizes, states) and its two key rows; Settings › Keyboard's ⌥⌘S line; two native-control rows (a `Window` scene, `CIQRCodeGenerator`); the processes page's launchd starting `apogee serve` outside the app's children, the window on pipes beside the harness window, nothing from the app to the port.
+- [x] **The rules held, in tests**: no code or secret outside the pairing sheet (and no `apogee_pair` anywhere drawn), metadata only with the honesty line on Activity, Audit and People, billed backends marked, the word "role" absent from the module.
+
+Decisions taken (2026-12-07), each for veto:
+- **The item's `[default]`s, taken as stated:** drawn in the design app as one module shown by the `server…` presets; the way in "Apogee Server…" on ⌥⌘S, present only when the local CLI says this Mac serves; ⌘1–⌘6 the window's own keys; the place names Server, Devices, Apps, Activity, Audit and People, members "people" with their "access", never "role"; Server's status, service and restart-pending; Devices with pending pairings and the pair sheet (code, QR, addresses, port, pin, expiry); Apps with each scope beside what it asked for and Grant what it asked; Activity's metadata and billed marks; Audit newest first, filtered, 90 days, read-only; People with the owner first and members by preset (Full, Family, Limited), a member's page with their limit; no new color token; `server:older` drawing each place's fallback from the CLI's own refusal.
+- **The gaps are recorded Closed** *(supersedes a default)*: the "when" chips were to name v0.2.4, but every closing item (59a and 59f in 0.2.3; 62a–62h and 63a–63g in 0.2.4) had shipped by now, so G33–G42 are Closed, each note naming its item and the older-apogee fallback; `GapWhen` gained no value.
+- **⌥⌘S is listed, not bound, in the harness**: the design app has one browser window, so the key opens the window only by its presets; Settings › Keyboard and the layout page list it.
+- **The QR is a labelled frame**, "QR code drawn by the Mac", with the payload never shown; the app draws it with `CIQRCodeGenerator` (the native-controls row).
+- **The pairing still frame shows waiting**, turning paired after five clock ticks in the view-model test.
+- **`server:older` draws every place's fallback** in the Server place, once each, so one frame shows them all.
+- **No new icons or tokens**: the shell's icons and `status.*`/`model.api` are reused.
+- **The processes page grew** to 1,232 px with a side-by-side link (launchd to `apogee serve`).
+- **Parity's `noOldSide`** *(flagged)*: pairs whose preset the old prototype cannot draw are skipped -- the thirteen `server…` presets and 7a's seven `settings:connections`/`pair-*` presets, whose old side drew support.js's error box and stopped every run.
+- **Parity's debts left as they were** *(flagged)*: the run reports differences from 7a (the Connections button on every Settings pane, the on-server presets) and GUI M22 (the with-a-note presets, two contract rows) that no verdict classes and that were already there before 10a; 10a classes only its own.
+
+**Verified.** See [design 10a](../design/MILESTONES.md#2026-12-07--design-the-server-window-backlog-item-10a-the-apogee-server-window-drawn-before-it-is-built)'s record for the gate and parity totals. `lib/src/darwin` is unchanged, so the app's gate was not run.
+
+**Not done.**
+- **The app was not launched**; the window is not built (10b) and People is not built (10c).
+- **Contrast** was checked by eye in Graphite Dark and Graphite Light screenshots and through the tokens, not measured per frame.

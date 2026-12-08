@@ -45,6 +45,10 @@ export const layoutWords = {
   type: 'Type',
   typeIntro: 'IBM Plex Sans and Mono by default; the person can choose the system fonts or Atkinson Hyperlegible, and Small, Medium, Large or Extra large, which scale every size and round to the half point. Shown at Medium.',
   space: 'Space, shape and motion',
+  server: 'The second window: Apogee Server',
+  serverIntro:
+    'On the Mac that serves only, from the Apogee menu’s Apogee Server… ({key:Apogee Server window, on the Mac that serves}): its own window beside the harness window, never inside its sidebar. It drives the local apogee over pipes, never the port. Its place keys are its own, taken only while it is focused, so they never meet the harness window’s.',
+  serverStates: 'States the server window draws',
 } as const
 
 /** A region of the window: its name, its size and what it is for. */
@@ -75,7 +79,7 @@ export interface KeyRow {
   readonly lines: readonly string[]
 }
 
-/** Navigation and keys: the board's 13 grouped rows, in its words; together they name every line of the key map. */
+/** Navigation and keys: the board's 13 grouped rows, in its words, and the server window's two (APP-10a); together they name every line of the key map. */
 export const keyRows: readonly KeyRow[] = [
   { words: 'Sessions, Models, Suites, Tasks, Code graph, Video, Voice, Knowledge, Training, Library', lines: ['Sessions, Models, Suites, Tasks, Code graph, Video, Voice, Knowledge, Training, Library'] },
   { words: 'Review, the eleventh place', lines: ['Review'] },
@@ -90,6 +94,27 @@ export const keyRows: readonly KeyRow[] = [
   { words: 'Play or pause the focused player', lines: ['Play or pause the focused player'] },
   { words: 'Generate, Speak, Plan or Render, from its form', lines: ['Generate, Speak, Plan or Render, from its form'] },
   { words: 'Hide the sidebar', lines: ['Hide the sidebar'] },
+  { words: 'The Apogee Server window, on the Mac that serves (APP-10a)', lines: ['Apogee Server window, on the Mac that serves'] },
+  { words: 'In the server window: Server, Devices, Apps, Activity, Audit, People', lines: ['Server, Devices, Apps, Activity, Audit, People, in the server window'] },
+]
+
+/** The server window's regions (APP-10a): a second window, its own sizes read from the same tokens. */
+export const serverRegions: readonly Region[] = [
+  { name: 'Window', size: 'at least {layout:windowMin.width} × {layout:windowMin.height}', words: 'Titled Apogee Server; one, opened again from the menu rather than twice.' },
+  { name: 'Sidebar', size: '{layout:sidebar}', words: 'Apogee Server and how clients reach it, then its six places with their keys. No sessions, no system strip.' },
+  { name: 'Place', size: 'the rest, up to {layout:mediaContentMax}', words: 'The place’s header and its sections; a change’s read-back under them.' },
+  { name: 'Sheets', size: '{layout:dialog.download}', words: 'Pairing a device · an app’s scope · a member. The pairing sheet is the only place a code shows.' },
+  { name: 'Confirms', size: '{layout:dialog.confirm}', words: 'Stop, restart, remove the service, revoke, remove a person, may administer: each says who it drops.' },
+]
+
+/** States the server window draws, beyond every screen's (APP-10a). */
+export const serverStates: readonly ScreenState[] = [
+  { name: 'Running', words: 'Its address and port, how it started, and Restart, Stop and Remove the service, each asked first.' },
+  { name: 'Stopped', words: 'Why, in the CLI’s words, and Start or Install as a background service.' },
+  { name: 'Waiting for a restart', words: 'Each changed setting, what runs beside what the config says, and Restart.' },
+  { name: 'An older apogee', words: 'Each place’s one line naming the release that brings it; never an empty place.' },
+  { name: 'Nothing paired', words: 'One sentence, and Pair….' },
+  { name: 'Metadata only', words: 'Activity, Audit and People say what ran, never what was said, and that whoever controls this Mac can still read its disk.' },
 ]
 
 /** A state every screen draws: its name and what it shows. */

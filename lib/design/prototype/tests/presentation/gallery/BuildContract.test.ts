@@ -7,15 +7,17 @@ const contract = (rows: readonly ContractRow[] = contractRows, gaps: readonly Ga
 const counts = (model: BuildContractViewModel) => model.cards().map((card) => [card.status, card.count])
 
 describe("the contract page's data (design 1r): BuildContract at 1c's frozen revision, as typed data", () => {
-  test("the frozen board's 11 parts, 5 steps, 10 decisions and 3 calls", () => {
-    expect(contractParts).toEqual(['SESSIONS', 'MODELS', 'SUITES', 'TASKS', 'CODE GRAPH', 'KNOWLEDGE', 'TRAINING', 'LIBRARY', 'REVIEW', 'VIDEO AND VOICE', 'SETTINGS AND SYSTEM'])
+  test("the frozen board's 11 parts and APP-10a's SERVER WINDOW, 5 steps, the board's 10 decisions and APP-10a's five, and 3 calls", () => {
+    expect(contractParts).toEqual(['SESSIONS', 'MODELS', 'SUITES', 'TASKS', 'CODE GRAPH', 'KNOWLEDGE', 'TRAINING', 'LIBRARY', 'REVIEW', 'VIDEO AND VOICE', 'SETTINGS AND SYSTEM', 'SERVER WINDOW'])
     expect(startingUp.map((step) => step.lead)).toEqual(['Find the binary.', 'Check the vocabulary.', 'Check health.', 'First reads.', 'Open the last session.'])
-    expect(contractDecisions).toHaveLength(10)
+    expect(contractDecisions).toHaveLength(15)
+    expect(contractDecisions.slice(10).map((decision) => decision.lead)).toEqual(['A second window, only on the Mac that serves.', 'The server window uses the pipes, never the port.', 'The service outside the app’s children.', 'Metadata, never contents.', 'People and access, never roles.'])
     expect(contractCalls.map((call) => call.lead)).toEqual(['Which gaps land before the app’s first release?', 'The lowest macOS version', 'If the CLI isn’t installed'])
   })
 
-  test("the board's 108 rows, then the 8 the shipped items handed it (1e's six, 1h's two), each at the end of its part, and GUI M22's two ready rows, and APP-7a's five ready and one app row", () => {
-    expect(contractRows).toHaveLength(124)
+  test("the board's 108 rows, then the 8 the shipped items handed it (1e's six, 1h's two), each at the end of its part, and GUI M22's two ready rows, and APP-7a's five ready and one app row, and APP-10a's SERVER WINDOW, twelve ready and two app rows", () => {
+    expect(contractRows).toHaveLength(138)
+    expect(contractRows.slice(-14).every((row) => row.part === 'SERVER WINDOW')).toBe(true)
     const handed = contractRows.filter((row) => row.status === 'gap' && Number(row.gap.slice(1)) > 24)
     expect(handed.map((row) => [row.part, row.status === 'gap' ? row.gap : ''])).toEqual([
       ['MODELS', 'G31'],
@@ -34,12 +36,18 @@ describe("the contract page's data (design 1r): BuildContract at 1c's frozen rev
     }
   })
 
-  test("the gaps: the board's G1 to G24, then G25 to G32 from the shipped items, each open one Later", () => {
-    expect(contractGaps.map((gap) => gap.id)).toEqual(Array.from({ length: 32 }, (_, index) => `G${index + 1}`))
+  test("the gaps: the board's G1 to G24, then G25 to G32 from the shipped items, each open one Later, then APP-10a's G33 to G42, each closed by its CLI item", () => {
+    expect(contractGaps.map((gap) => gap.id)).toEqual(Array.from({ length: 42 }, (_, index) => `G${index + 1}`))
     const when = (ids: readonly Gap[]) => ids.reduce<Record<string, number>>((tally, gap) => ({ ...tally, [gap.when]: (tally[gap.when] ?? 0) + 1 }), {})
     expect(when(contractGaps.slice(0, 24))).toEqual({ Closed: 16, Later: 4, 'Before v1': 4 })
-    expect(when(contractGaps.slice(24))).toEqual({ Later: 8 })
-    for (const gap of contractGaps.slice(24)) expect(gap.when === 'Closed' ? '' : gap.fallback, gap.id).not.toBe('')
+    expect(when(contractGaps.slice(24, 32))).toEqual({ Later: 8 })
+    for (const gap of contractGaps.slice(24, 32)) expect(gap.when === 'Closed' ? '' : gap.fallback, gap.id).not.toBe('')
+    expect(when(contractGaps.slice(32))).toEqual({ Closed: 10 })
+    const items = ['62a', '62b', '62c', '62d', '62e', '62f', '62g', '59a', '62h', '63a']
+    contractGaps.slice(32).forEach((gap, index) => {
+      expect(gap.when === 'Closed' ? gap.note : '', gap.id).toContain(`CLI’s ${items[index]}`)
+      expect(gap.when === 'Closed' ? gap.note : '', gap.id).toContain('Against an older apogee:')
+    })
   })
 
   test('the words are plain text, inline code in backticks: no markup or entity is left of the board', () => {
@@ -53,10 +61,10 @@ describe("the contract page's data (design 1r): BuildContract at 1c's frozen rev
 })
 
 describe('the stat cards, counted (design 1r’s guardrail)', () => {
-  test('the rows counted by status, and the gaps open by their when: 94 ready, 14 app, 16 gaps open, 0 assumed', () => {
+  test('the rows counted by status, and the gaps open by their when: 106 ready, 16 app, 16 gaps open, 0 assumed', () => {
     expect(counts(contract())).toEqual([
-      ['ready', 94],
-      ['app', 14],
+      ['ready', 106],
+      ['app', 16],
       ['gap', 16],
       ['verify', 0],
     ])
@@ -71,8 +79,8 @@ describe('the stat cards, counted (design 1r’s guardrail)', () => {
   test('a planted extra ready row raises the ready card by one, with no other edit', () => {
     const planted: ContractRow = { part: 'MODELS', shows: 'A planted part', how: '`models planted`', status: 'ready' }
     expect(counts(contract([...contractRows, planted]))).toEqual([
-      ['ready', 95],
-      ['app', 14],
+      ['ready', 107],
+      ['app', 16],
       ['gap', 16],
       ['verify', 0],
     ])
@@ -80,11 +88,11 @@ describe('the stat cards, counted (design 1r’s guardrail)', () => {
 
   test('a planted verify row raises the assumed card; a planted open gap, named by a row, raises the gaps card', () => {
     const verify: ContractRow = { part: 'TASKS', shows: 'A planted part', how: 'assumed', status: 'verify' }
-    const gap: Gap = { id: 'G33', title: 'A planted gap', change: 'a planted change', when: 'Later', fallback: 'a planted fallback' }
-    const naming: ContractRow = { part: 'TASKS', shows: 'Another planted part', how: 'none yet', status: 'gap', gap: 'G33' }
+    const gap: Gap = { id: 'G43', title: 'A planted gap', change: 'a planted change', when: 'Later', fallback: 'a planted fallback' }
+    const naming: ContractRow = { part: 'TASKS', shows: 'Another planted part', how: 'none yet', status: 'gap', gap: 'G43' }
     expect(counts(contract([...contractRows, verify, naming], [...contractGaps, gap]))).toEqual([
-      ['ready', 94],
-      ['app', 14],
+      ['ready', 106],
+      ['app', 16],
       ['gap', 17],
       ['verify', 1],
     ])
@@ -93,8 +101,8 @@ describe('the stat cards, counted (design 1r’s guardrail)', () => {
   test('the gaps card counts the gaps open, not the rows naming them: a second row naming G25 leaves it at 16', () => {
     const second: ContractRow = { part: 'MODELS', shows: 'A second part needing G25', how: 'none yet', status: 'gap', gap: 'G25' }
     expect(counts(contract([...contractRows, second]))).toEqual([
-      ['ready', 94],
-      ['app', 14],
+      ['ready', 106],
+      ['app', 16],
       ['gap', 16],
       ['verify', 0],
     ])
@@ -105,8 +113,8 @@ describe('the contract map (design 1r)', () => {
   test("the rows grouped by part, in the parts' order, each part's rows in table order", () => {
     const parts = contract().parts()
     expect(parts.map((part) => part.part)).toEqual([...contractParts])
-    // The frozen board's 24, 17, 2, 9, 6, 3, 10, 4, 7, 16 and 10, with Models' two and Settings and system's six handed in, and the Code graph's and Knowledge's one each from GUI M22, and Settings and system's six from APP-7a.
-    expect(parts.map((part) => part.rows.length)).toEqual([24, 19, 2, 9, 7, 4, 10, 4, 7, 16, 22])
+    // The frozen board's 24, 17, 2, 9, 6, 3, 10, 4, 7, 16 and 10, with Models' two and Settings and system's six handed in, and the Code graph's and Knowledge's one each from GUI M22, and Settings and system's six from APP-7a; then APP-10a's Server window, fourteen.
+    expect(parts.map((part) => part.rows.length)).toEqual([24, 19, 2, 9, 7, 4, 10, 4, 7, 16, 22, 14])
     expect(parts.flatMap((part) => part.rows.map((row) => row.shows))).toEqual(contractRows.map((row) => row.shows))
   })
 
@@ -127,7 +135,7 @@ describe('the contract map (design 1r)', () => {
 
   test('the gaps: a closed one dimmed, its note after "Closed:", in the accent; an open one its fallback after "Until then:"', () => {
     const gaps = contract().gapRows()
-    expect(gaps).toHaveLength(32)
+    expect(gaps).toHaveLength(42)
     expect(gaps[0]).toMatchObject({ id: 'G1', closed: true, until: 'Closed: it shipped with the CLI’s 52a, and the app draws it: the card’s line counts and Show changes, from the diff; checked by probe.', when: 'Closed' })
     expect(gaps.find((gap) => gap.id === 'G20')).toMatchObject({ closed: false, until: 'Until then: Report pass or fail from the exit status, with the CLI’s text in the job’s log.', when: 'Before v1' })
   })

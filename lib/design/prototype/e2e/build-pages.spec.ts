@@ -29,14 +29,14 @@ test('the contract page opens from disk at its address: its stat cards counted, 
   const board = page.getByRole('region', { name: 'Build · how the app talks to Apogee' })
   await expect(board.getByRole('heading', { name: 'How the app talks to Apogee', exact: true })).toBeVisible()
   for (const [status, count] of [
-    ['ready', '94'],
-    ['app', '14'],
+    ['ready', '106'],
+    ['app', '16'],
     ['gap', '16'],
     ['verify', '0'],
   ] as const) {
     await expect(board.locator(`[data-card="${status}"]`)).toContainText(count)
   }
-  for (const part of ['SESSIONS', 'MODELS', 'SETTINGS AND SYSTEM']) await expect(board.getByRole('heading', { name: part, exact: true })).toBeAttached()
+  for (const part of ['SESSIONS', 'MODELS', 'SETTINGS AND SYSTEM', 'SERVER WINDOW']) await expect(board.getByRole('heading', { name: part, exact: true })).toBeAttached()
   const gap = board.locator('[id="contract-gap-G25"]')
   await expect(gap).not.toBeInViewport()
   await board.getByRole('link', { name: 'gap G25' }).click()

@@ -313,7 +313,9 @@ export interface CommandRecipe {
 /**
  * Settings' reads (design 1i): the web search address as `config get` reads
  * it, set to the old prototype's address and on a fresh config (unset), and
- * recall's flag on a fresh config.
+ * recall's flag on a fresh config; and the server window's (APP-10a): a
+ * fresh home's `serve` section, `serve status` with no server, and the empty
+ * device and app registries.
  */
 export const commandRecipes: Readonly<Record<string, CommandRecipe>> = {
   'config-get-search-url': {
@@ -331,6 +333,27 @@ export const commandRecipes: Readonly<Record<string, CommandRecipe>> = {
     name: 'config-get-memory-recall',
     output: 'business/reads/config-get-memory-recall.txt',
     command: ['config', 'get', 'memory.recall'],
+  },
+  // The Apple apps' APP-10a, the server window: what a fresh home answers -- how clients would connect, no server, no device, no app.
+  'config-get-serve': {
+    name: 'config-get-serve',
+    output: 'business/reads/config-get-serve.json',
+    command: ['config', 'get', 'serve', '--output-format', 'json'],
+  },
+  'serve-status-none': {
+    name: 'serve-status-none',
+    output: 'business/reads/serve-status-none.json',
+    command: ['serve', 'status', '--output-format', 'json'],
+  },
+  'devices-list-none': {
+    name: 'devices-list-none',
+    output: 'business/reads/devices-list-none.json',
+    command: ['devices', 'list', '--output-format', 'json'],
+  },
+  'apps-list-none': {
+    name: 'apps-list-none',
+    output: 'business/reads/apps-list-none.json',
+    command: ['apps', 'list', '--output-format', 'json'],
   },
 }
 

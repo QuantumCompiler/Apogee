@@ -2353,3 +2353,27 @@ Decisions taken while building (2026-11-21, an unattended group run), each for v
 - **You try the file afterwards:** double-click `lib/design/main.html`; the Playwright tests stood in for that look during the run.
 - **Your veto, if you want one,** on the decisions above, among them: the ADR's Context line kept, "byte-identical" but for the sources hash, the tokens' `"source"` words, M19 re-worded, 10a's reading of "1s-style parity" (its Build pairs and Settings › Keyboard named as where its changes land), and the review's fixes (the layer card's link outside the item's list of darwin paths, the server window's entries keyed by preset).
 - **No commit**: the run's owner commits, staging the rename of `tokens.json` and the deletions.
+
+## Other queues' designs
+
+Designs another queue's item draws in the design app, recorded here because the parity proof reads this file for the item a `fix` verdict cites.
+
+### 2026-12-07 — `design-the-server-window` (backlog item 10a): the Apogee Server window drawn before it is built
+
+**Why.** The Apple apps' 10a ([its record](../darwin/MILESTONES.md#2026-12-07--design-the-server-window-backlog-item-10a-the-apogee-server-window-drawn-before-it-is-built), Milestone J) draws the Apogee Server window in the design app before 10b builds it: a second window on the Mac that serves, reached from the Apogee menu's ⌥⌘S, its six places over the CLI's tracks 62 and 63 read over pipes, never the port.
+
+- [x] **The `server` module** (`source/presentation/server/`, in `modules.json` with `infrastructure/clock`, `infrastructure/process`, `data/protocol`, `business/reads`, `presentation/shell` and `presentation/styles`; `presentation/app` gains it): the view-model, its keys, four views, 25 previews; `business/reads/Server.ts`; 21 hand-made fixtures; 32 new tests.
+- [x] **Thirteen presets and gallery entries**, `server:menu` … `server:older`, `noOldBoard: true`, on the sixth Build row "Screens — the server window, on the Mac that serves" (7 headings, 120 entries, 43 boardless).
+- [x] **The Build pages' data**: the contract's SERVER WINDOW part (14 rows), gaps G33–G42 (all Closed, each naming its item), five decisions (12 parts, 15 decisions, 138 rows); the layout page's second window (`serverRegions`, `serverStates`) and two key rows; `KeyMap.reference`'s 24th line, ⌥⌘S; two native-control rows (18); the processes page's launchd and `apogee serve` boxes, the window's box and their link (1,232 px).
+- [x] **Parity**: `noOldSide` in `scripts/parity.ts` skips the pairs the old prototype cannot draw -- the thirteen `server…` presets and 7a's seven `settings:connections`/`pair-*` presets, whose old side drew support.js's error box and stopped every run. 10a's differences are classed by `fix` verdicts citing 10a: three new verdicts (BuildContract's SERVER WINDOW heading and five decisions; BuildLayout's second window, states and key rows; `settings:keyboard@installed`'s ⌥⌘S line), and 1r's verdict on the native controls' header line rewritten to cite 10a, since 10a's two rows now share that one line with its MACOS 27 (the reason keeps 1r's words). BuildProcesses' page is one outline line that 1r's verdict 80 classes whole, so 10a's launchd, `apogee serve` and server-window boxes land inside it and need no verdict of their own *(flagged)*.
+
+Decisions (2026-12-07) are the darwin record's; the two the proof needed are `noOldSide` and the debts below, both flagged.
+
+**Verified.**
+- **The gate** (`npm run check`): typecheck clean, 2,118 unit tests, the layering check's 79, `stale` green, 220 end-to-end; `main.html` rebuilt by `npm run build`.
+- **Parity against HEAD**: `npm run parity` on this build and, in a detached worktree under the session scratchpad, on HEAD's committed `main.html` (with `noOldSide`, without which HEAD's run stops at `settings:connections@installed`). HEAD: 129 pairs, 166 unclassed differences. This build: the same 129 pairs, the same 166 and 10a's 13, which its verdicts class; `--rejudge` then reads every verdict standing and used, 166 open, all of them HEAD's.
+- **By eye**: every `server…` preset in Graphite Dark and `server:people` in Graphite Light, and the layout and processes pages, through Playwright screenshots of the built file; no console error.
+
+**Not done.**
+- **Parity is not green** *(flagged)*: its 166 open differences are 7a's (the Connections button on 13 Settings panes; `chat:on-server`, `chat:server-unreachable`, `video:on-server`) and GUI M22's (the with-a-note presets of Graph and Knowledge, two contract rows, the contract's stat card); they were there before 10a, and a `fix` verdict for them needs a record here citing their items, which is theirs to write.
+- **The app is not built**: 10b builds the window, 10c its People place.

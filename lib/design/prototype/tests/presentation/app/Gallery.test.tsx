@@ -10,6 +10,7 @@ import { presetFor } from '../../../source/presentation/app/Previews/Presets'
 import { boards } from '../../../source/presentation/gallery/Models/Boards'
 import { GalleryViewModel } from '../../../source/presentation/gallery/ViewModels/GalleryViewModel'
 import { chord, KeyMap, keyboardLines, symbols } from '../../../source/presentation/shell/ViewModels/KeyMap'
+import { serverKeyLines } from '../../../source/presentation/server/ViewModels/ServerKeys'
 
 /** Timers a test runs by hand: what a still frame never asks for, and a live one does. */
 function handTimers(): Timers & { readonly pending: number; run(milliseconds: number): void } {
@@ -68,11 +69,11 @@ describe("the gallery's key (design 1q): one key app owns, outside the shell's k
     expect(keyboardLines(KeyMap.reference, app.boundKeys).filter((line) => line.keys.includes('⌥⌘G'))).toEqual([])
   })
 
-  test("the gallery is handed the key map the layout page draws (1r): Settings › Keyboard's lines, from every key the window binds", () => {
+  test("the gallery is handed the key map the layout page draws (1r): Settings › Keyboard's lines, from every key the window binds, then the server window's own (APP-10a)", () => {
     const app = new AppViewModel(presetFor({ still: true, apogee: 'installed' }).preset, modeRules)
     expect(app.boundKeys).toBe(windowKeys)
-    expect(galleryParts([]).keys).toEqual(keyboardLines(KeyMap.reference, app.boundKeys))
-    expect(galleryParts([]).keys).toHaveLength(23)
+    expect(galleryParts([]).keys).toEqual([...keyboardLines(KeyMap.reference, app.boundKeys), ...serverKeyLines])
+    expect(galleryParts([]).keys).toHaveLength(25)
   })
 })
 

@@ -98,6 +98,7 @@ export const KeyMap = {
     ['Play or pause the focused player', 'space'],
     ['Generate, Speak, Plan or Render, from its form', '⌘⏎'],
     ['Hide the sidebar', '⌃⌘S'],
+    ['Apogee Server window, on the Mac that serves', '⌥⌘S'],
   ].map(([label, keys]): KeyReference => ({ label: label ?? '', keys: keys ?? '' })) as readonly KeyReference[],
 }
 

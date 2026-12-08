@@ -5,6 +5,7 @@ import { modeRules } from '../../../source/presentation/app/Previews/ModeRules'
 import { AppViewModel, scenarioTurns } from '../../../source/presentation/app/ViewModels/AppViewModel'
 import type { ApogeeMode } from '../../../source/infrastructure/process/StandInChild'
 import { kvChat, sessionSamples } from '../../../source/presentation/session/Previews/SessionPresets'
+import { serverWindowKeys, serverWindowLine } from '../../../source/presentation/server/ViewModels/ServerKeys'
 import { chord } from '../../../source/presentation/shell/ViewModels/KeyMap'
 
 /** Lets every read the start began land. */
@@ -825,9 +826,10 @@ describe('Settings in the composition (design 1i)', () => {
     expect(app.models.tab).toBe('backends')
   })
 
-  test("Keyboard: the shell's keys and Sessions' five, every one named by the design's list", async () => {
+  test("Keyboard: the shell's keys and Sessions' five, every one named by the design's list, and the server window's way in (APP-10a)", async () => {
     const app = await started('settings:keyboard')
-    expect(app.settings.face().keyboard).toHaveLength(23)
+    expect(app.settings.face().keyboard).toHaveLength(24)
+    expect(app.settings.face().keyboard.at(-1)).toEqual({ label: serverWindowLine, keys: serverWindowKeys })
   })
 
   test("Models' Add an API key… opens Settings on Backends & keys with that provider's key field open, as the old one sets keyEdit; Manage key… opens the bare pane (1h's hand-off)", async () => {

@@ -62,7 +62,7 @@ const arrowGap = 1
  * The processes page (design 1r): the old BuildProcesses diagram over typed
  * data (`Models/processes.ts`) -- the boxes where the board drew them, and the
  * connectors computed from them: a dashed line between each stacked pair at
- * its middle, and the app's fan, a line from its right edge to a bus halfway to
+ * its middle (across, between a pair side by side), and the app's fan, a line from its right edge to a bus halfway to
  * its children, the bus from the first child's middle to the last's, and an
  * arrow to each. Every color is a token, so it follows the theme. Plain
  * TypeScript: the view draws it.
@@ -80,6 +80,14 @@ export class BuildProcessesViewModel {
     for (const link of this.links) {
       const from = this.box(link.from)
       const to = this.box(link.to)
+      if (to.x >= from.x + from.width) {
+        // Side by side (APP-10a's launchd and its server): across at the first box's middle, the label centred over the line.
+        const y = from.y + from.height / 2
+        const left = from.x + from.width
+        lines.push({ x1: left, y1: y, x2: to.x, y2: y, dashed: true, arrow: false })
+        labels.push({ text: link.label, x: left + overFan.inset, y: y - overFan.above, width: to.x - left - 2 * overFan.inset })
+        continue
+      }
       const x = from.x + from.width / 2
       const top = from.y + from.height
       lines.push({ x1: x, y1: top, x2: x, y2: to.y, dashed: true, arrow: false })

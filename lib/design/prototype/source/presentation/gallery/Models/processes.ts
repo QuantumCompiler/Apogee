@@ -4,13 +4,16 @@
  * boxes where the board drew them, their words, and what joins them. Its words
  * are the board's, "SwiftUI first" among them, since it describes the Mac app
  * the design is built for; its 74 hex values are the page's tokens now, so it
- * follows the theme. Inline code is written in backticks.
+ * follows the theme. Inline code is written in backticks. Under the board's
+ * boxes, the Apple apps' APP-10a added the Apogee Server window, in the app's
+ * own process, and launchd's `apogee serve` beside it, outside the app's
+ * children: the one listener, which the app never connects to.
  */
 
 /** A line in a box: a command or a path in the code face, a note in the secondary text, plain words, or an empty line. */
 export type ProcessLine = { readonly kind: 'code' | 'note' | 'plain'; readonly text: string } | { readonly kind: 'space' }
 
-/** A box: where it sits on the 1440 × 1040 page, its title, its lines, and whether it is the app itself, drawn in the accent. */
+/** A box: where it sits on the 1440 × 1232 page, its title, its lines, and whether it is the app itself, drawn in the accent. */
 export interface ProcessBox {
   readonly id: string
   readonly x: number
@@ -22,7 +25,7 @@ export interface ProcessBox {
   readonly app?: true
 }
 
-/** Two stacked boxes joined by a dashed line, labelled beside it. */
+/** Two boxes joined by a dashed line: stacked, labelled beside it; side by side, labelled over it. */
 export interface ProcessLink {
   readonly from: string
   readonly to: string
@@ -39,7 +42,7 @@ export interface ProcessFan {
 /** The page's size, title and words. */
 export const processesPage = {
   width: 1440,
-  height: 1040,
+  height: 1232,
   title: 'How the app runs Apogee',
   intro: 'One app process starting `apogee` children and speaking to them over their pipes. It never links Apogee and never opens a port: only `apogee serve` owns one, and that is for server deployments.',
 } as const
@@ -159,12 +162,51 @@ export const processBoxes: readonly ProcessBox[] = [
       { kind: 'note', text: 'plus the memory of the app’s own children, which only the app knows' },
     ],
   },
+  {
+    id: 'serverWindow',
+    x: 64,
+    y: 864,
+    width: 300,
+    height: 120,
+    title: 'The Apogee Server window',
+    lines: [
+      { kind: 'note', text: 'on the Mac that serves only, in the app’s own process' },
+      { kind: 'plain', text: 'its reads and changes are the app’s children, over pipes, as every place’s' },
+    ],
+  },
+  {
+    id: 'launchd',
+    x: 64,
+    y: 1048,
+    width: 300,
+    height: 120,
+    title: 'launchd, outside the app',
+    lines: [
+      { kind: 'plain', text: 'the person’s LaunchAgent' },
+      { kind: 'code', text: 'apogee serve service install' },
+      { kind: 'note', text: 'run as a change, never held as a child' },
+    ],
+  },
+  {
+    id: 'serve',
+    x: 700,
+    y: 1048,
+    width: 676,
+    height: 120,
+    title: 'apogee serve: the one listener, never the app’s child',
+    lines: [
+      { kind: 'code', text: 'serve status | reload | activity · devices · apps · audit list · people · usage --output-format json' },
+      { kind: 'note', text: 'what the server window runs to read and change it, as the reads and changes above; it outlives the app' },
+      { kind: 'note', text: 'its port is for paired devices and apps; the app never connects to it, even on this Mac' },
+    ],
+  },
 ]
 
-/** The app's own files and the media's records, each joined to the app by a dashed line. */
+/** The app's own files and the media's records, each joined to the app by a dashed line; and launchd to the server it keeps running (APP-10a). */
 export const processLinks: readonly ProcessLink[] = [
   { from: 'files', to: 'app', label: 'writes' },
   { from: 'app', to: 'records', label: 'reads' },
+  { from: 'launchd', to: 'serve', label: 'starts and keeps running' },
 ]
 
 /** The app starting its children. */

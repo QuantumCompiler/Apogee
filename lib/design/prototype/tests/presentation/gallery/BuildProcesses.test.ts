@@ -6,14 +6,14 @@ import { colorNames } from '../../../source/presentation/styles/Tokens/Tokens'
 const face = () => new BuildProcessesViewModel().face()
 
 describe('the processes page (design 1r): the app, its apogee children and the files it reads and writes', () => {
-  test("the board's 1440 × 1040 page, its title and words", () => {
+  test("the board's 1440 wide page, 1232 tall since APP-10a's row under it, its title and words", () => {
     const page = face()
-    expect([page.width, page.height]).toEqual([1440, 1040])
+    expect([page.width, page.height]).toEqual([1440, 1232])
     expect(page.title).toBe('How the app runs Apogee')
     expect(page.intro).toBe('One app process starting `apogee` children and speaking to them over their pipes. It never links Apogee and never opens a port: only `apogee serve` owns one, and that is for server deployments.')
   })
 
-  test("the nine boxes where the board drew them, each in its words, the app's own in the accent and still \"SwiftUI first\"", () => {
+  test("the nine boxes where the board drew them, each in its words, the app's own in the accent and still \"SwiftUI first\"; then APP-10a's three: the server window, launchd and apogee serve", () => {
     expect(face().boxes.map((box) => [box.id, box.x, box.y, box.width, box.height, box.title, box.border])).toEqual([
       ['files', 64, 216, 300, 120, 'The app’s own files', 'line.strong'],
       ['app', 64, 400, 300, 200, 'Apogee.app', 'status.accent'],
@@ -24,7 +24,11 @@ describe('the processes page (design 1r): the app, its apogee children and the f
       ['reads', 700, 588, 676, 92, 'Reads: one-shot, run again after every change the app makes', 'line.strong'],
       ['changes', 700, 728, 676, 92, 'Changes: one command each, the one a person would type', 'line.strong'],
       ['machine', 700, 868, 676, 92, 'The machine, while the system monitor is open', 'line.strong'],
+      ['serverWindow', 64, 864, 300, 120, 'The Apogee Server window', 'line.strong'],
+      ['launchd', 64, 1048, 300, 120, 'launchd, outside the app', 'line.strong'],
+      ['serve', 700, 1048, 676, 120, 'apogee serve: the one listener, never the app’s child', 'line.strong'],
     ])
+    expect(processBoxes.find((box) => box.id === 'serve')?.lines).toContainEqual({ kind: 'note', text: 'its port is for paired devices and apps; the app never connects to it, even on this Mac' })
     expect(processBoxes.find((box) => box.id === 'app')?.lines).toEqual([
       { kind: 'note', text: 'SwiftUI first' },
       { kind: 'space' },
@@ -38,11 +42,12 @@ describe('the processes page (design 1r): the app, its apogee children and the f
     ])
   })
 
-  test('the connectors: writes and reads dashed between the stacked boxes, and starts, over pipes fanning out to the six children, an arrow to each one’s middle', () => {
+  test('the connectors: writes and reads dashed between the stacked boxes, launchd’s dashed across to the server it keeps running (APP-10a), and starts, over pipes fanning out to the six children, an arrow to each one’s middle', () => {
     const page = face()
     expect(page.lines.map((line) => [line.x1, line.y1, line.x2, line.y2, line.dashed, line.arrow])).toEqual([
       [214, 336, 214, 400, true, false],
       [214, 600, 214, 664, true, false],
+      [364, 1108, 700, 1108, true, false],
       [364, 500, 532, 500, false, false],
       [532, 214, 532, 914, false, false],
       [532, 214, 699, 214, false, true],
@@ -56,6 +61,7 @@ describe('the processes page (design 1r): the app, its apogee children and the f
     expect(page.labels.map((label) => [label.text, label.x, label.y, label.width ?? null])).toEqual([
       ['writes', 226, 360, null],
       ['reads', 226, 624, null],
+      ['starts and keeps running', 380, 1080, 304],
       ['starts, over pipes', 380, 472, 136],
     ])
   })
@@ -64,7 +70,7 @@ describe('the processes page (design 1r): the app, its apogee children and the f
     const moved = processBoxes.map((box) => (box.id === 'machine' ? { ...box, y: 1008 } : box))
     const page = new BuildProcessesViewModel(moved).face()
     expect(page.lines.at(-1)).toMatchObject({ x1: 532, y1: 1054, x2: 699, y2: 1054 })
-    expect(page.lines[3]).toMatchObject({ y1: 214, y2: 1054 })
+    expect(page.lines[4]).toMatchObject({ y1: 214, y2: 1054 })
   })
 
   test('every color the page draws is a token, never a hex: it follows the theme', () => {

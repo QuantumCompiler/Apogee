@@ -15,6 +15,7 @@ import {
   judge,
   type Judged,
   newPresets,
+  noOldSide,
   outlineOf,
   outlinesList,
   pairsOf,
@@ -362,6 +363,19 @@ describe('the presets', () => {
       'settings:pair-confirm',
       'settings:pair-wrong-channel',
       'settings:pair-own-mac',
+      'server:menu',
+      'server',
+      'server:stopped',
+      'server:pending',
+      'server:devices',
+      'server:pair',
+      'server:apps',
+      'server:scope',
+      'server:activity',
+      'server:audit',
+      'server:people',
+      'server:member',
+      'server:older',
     ])
   })
 
@@ -369,8 +383,10 @@ describe('the presets', () => {
     const baseline = JSON.parse(readFileSync(join(prototype, 'parity/baseline.json'), 'utf8')) as Pick<Baseline, 'presets' | 'modes'>
     const pairs = pairsOf(baseline, newPresets())
     const screens = pairs.filter((pair) => pair.kind === 'screen')
-    // 1c's 97, then the presets the new app adds: 1j's and 1i's five, GUI M22's three runs that left a note, and the Apple apps' APP-7a's ten.
-    expect(screens).toHaveLength(97 + 18)
+    // 1c's 97, then the presets the new app adds: 1j's and 1i's five, GUI M22's three runs that left a note, and the Apple apps' APP-7a's three the old prototype can open -- its seven Connections presets and APP-10a's thirteen have no old side.
+    expect(screens).toHaveLength(97 + 11)
+    for (const preset of noOldSide) expect(screens.some((pair) => pair.preset === preset), preset).toBe(false)
+    expect(noOldSide.filter((preset) => !newPresets().includes(preset))).toEqual([])
     expect(pairs.find((pair) => pair.id === 'library@config-typo')).toMatchObject({ preset: 'library', mode: 'config-typo', old: { image: 'screens/library@config-typo.png' } })
     expect(pairs.find((pair) => pair.id === 'training:regimes@installed')).toMatchObject({ old: { start: 'training', click: 'Regimes' } })
     expect(pairs.find((pair) => pair.id === 'settings:roles@installed')?.old.image).toBeUndefined()

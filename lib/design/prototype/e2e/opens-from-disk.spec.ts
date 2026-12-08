@@ -844,9 +844,9 @@ test('Appearance restyles every screen at once, and its resets put it back: a co
 test('Keyboard lists every key the shell binds, and Sessions’ keys, in the design’s words (design 1i)', async ({ page }) => {
   await page.goto(`${built}?start=settings:keyboard&still=true`)
   const keys = settingsWindow(page).locator('[data-keys] > [data-key-line]')
-  await expect(keys).toHaveCount(23)
+  await expect(keys).toHaveCount(24)
   const listed = (await keys.allTextContents()).join('\n')
-  for (const chord of ['⌘N', '⇧⌘N', '⌥⌘N', '⌥⌘I', '⇧⌘F', '⌥⌘M', '⇧⌘K', '⌘,', '⇧⌘R', '⇧⌘L', '⌃⌘S', '⌘1 – ⌘9, ⌘0']) expect(listed).toContain(chord)
+  for (const chord of ['⌘N', '⇧⌘N', '⌥⌘N', '⌥⌘I', '⇧⌘F', '⌥⌘M', '⇧⌘K', '⌘,', '⇧⌘R', '⇧⌘L', '⌃⌘S', '⌘1 – ⌘9, ⌘0', '⌥⌘S']) expect(listed).toContain(chord)
 })
 
 test('Backends & keys: Add key… opens the field, a key saved goes and the field closes; Register… opens the sheet in the TUI’s words (design 1i)', async ({ page }) => {

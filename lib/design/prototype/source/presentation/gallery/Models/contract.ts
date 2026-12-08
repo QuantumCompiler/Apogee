@@ -10,11 +10,14 @@
  * after its 108 rows and 24 gaps come the eight the shipped items handed this
  * page (1e's six from the monitor, 1h's two from the Models place), and the
  * rows later items drew here (GUI M22's two; the Apple apps' APP-7a's six,
- * the app's connection to a paired server, at the end of Settings and system).
+ * the app's connection to a paired server, at the end of Settings and system;
+ * and the Apple apps' APP-10a's SERVER WINDOW part, the Apogee Server window
+ * on the Mac that serves, with its gaps G33 to G42, each closed by the CLI
+ * item that shipped its word, and its five decisions).
  */
 
-/** The map's parts, its `SESSIONS` … `SETTINGS AND SYSTEM` labels, in the board's order. */
-export const contractParts = ['SESSIONS', 'MODELS', 'SUITES', 'TASKS', 'CODE GRAPH', 'KNOWLEDGE', 'TRAINING', 'LIBRARY', 'REVIEW', 'VIDEO AND VOICE', 'SETTINGS AND SYSTEM'] as const
+/** The map's parts, its `SESSIONS` … `SETTINGS AND SYSTEM` labels, in the board's order, then the Apple apps' APP-10a's `SERVER WINDOW`. */
+export const contractParts = ['SESSIONS', 'MODELS', 'SUITES', 'TASKS', 'CODE GRAPH', 'KNOWLEDGE', 'TRAINING', 'LIBRARY', 'REVIEW', 'VIDEO AND VOICE', 'SETTINGS AND SYSTEM', 'SERVER WINDOW'] as const
 
 export type ContractPart = (typeof contractParts)[number]
 
@@ -225,13 +228,30 @@ export const contractRows: readonly ContractRow[] = [
   { part: 'SETTINGS AND SYSTEM', shows: 'The store, format by format', how: '`disk.store_bytes` is one total; the store listing carries `bytes` on some rows only', status: 'gap', gap: 'G28' },
   { part: 'SETTINGS AND SYSTEM', shows: 'The name of the store’s volume', how: '`disk` gives the volume’s free and total bytes, not its name', status: 'gap', gap: 'G29' },
   { part: 'SETTINGS AND SYSTEM', shows: 'Which models the sessions hold', how: 'a one-shot `system` reports only its own `models_held`, always empty: `none by this process -- a session holds its own`', status: 'gap', gap: 'G30' },
+  { part: 'SERVER WINDOW', shows: 'Whether this Mac serves: the Apogee menu’s Apogee Server… (⌥⌘S), present or absent', how: '`serve status --output-format json`: a server `running`, or a record kept; `serve service status --output-format json`, `installed`; or a `serve.*` key whose `config get serve` source is `config` (62a’s meaning, G33)', status: 'ready' },
+  { part: 'SERVER WINDOW', shows: 'Server: running or stopped, since when, the address and port, TLS and the pin, devices only, what it serves', how: '`serve status --output-format json`’s `servers[]`: `record` (`address`, `flags`, `managed_by`, `last_reload`), `live`, `state` and `problem` (62a, G33)', status: 'ready' },
+  { part: 'SERVER WINDOW', shows: 'A change applied now or waiting for a restart, served beside what is on disk', how: '`serve reload --output-format json` says what it applied; `serve status`’s `drift` rows, each key’s running and configured value and `restart` (62b, G34)', status: 'ready' },
+  { part: 'SERVER WINDOW', shows: 'How clients connect, as a form', how: '`config get serve --output-format json` reads each key and its source; `config set serve.<key> <value>` sets one, read back and said applied now or needing a restart (62c, G35)', status: 'ready' },
+  { part: 'SERVER WINDOW', shows: 'The background service: Install, Start, Stop, Restart, Remove', how: '`serve service status | install | start | stop | restart | uninstall --output-format json`; Stop, Restart and Remove asked first, each naming how many devices and apps it drops from `serve activity` (62d, 62e, G36)', status: 'ready' },
+  { part: 'SERVER WINDOW', shows: 'Devices: paired, pending, their person, Revoke', how: '`devices list --output-format json`: each device with its `person`, `admin` and `last_seen`, and `pending` pairings with their expiry (59a, 62h); `devices revoke <name>`, asked first naming the apps that go with it (59f’s cascade) (G40, G41)', status: 'ready' },
+  { part: 'SERVER WINDOW', shows: 'Pair a device: the code, the QR code, where to connect, the pin, the expiry, then Paired as', how: '`devices pair --output-format json`’s `device.pairing_offer`: `code`, `addresses`, `port`, `pin`, `expires_at` and its `pending` id; the QR drawn by the app from `qr_payload`, never shown as text, its `secret` never kept; `devices list` read again until that pending row is `paired` (62h, G41)', status: 'ready' },
+  { part: 'SERVER WINDOW', shows: 'May administer from this device', how: '`devices admin <name> on | off`, off by default and asked first, saying what it allows (62g, G39)', status: 'ready' },
+  { part: 'SERVER WINDOW', shows: 'Apps: each app’s device, its scope in plain words, what it asks for beyond it, Grant, Revoke', how: '`apps list --output-format json`: `scope`, `requested` and `asks_for`, in `AppScope`’s five parts; `apps scope <name> --grant-requested`; `apps revoke <name>`, asked first (59f, 62h, G40, G41)', status: 'ready' },
+  { part: 'SERVER WINDOW', shows: 'Activity: who is connected, what each runs, use per credential, billed marked', how: '`serve activity --output-format json`: each credential’s `requests`, `backends` and `in_flight`; `usage --output-format json`: each person’s `by_backend` and `by_credential`, `metered` marked billed (62e, 63c, G37)', status: 'ready' },
+  { part: 'SERVER WINDOW', shows: 'Audit: who did what to what, and when, newest first, filtered by who', how: '`audit list --output-format json`: each entry’s `actor`, `door`, `action`, `target` and `outcome`, and `keep_days`; read-only, no clearing (62f, G38)', status: 'ready' },
+  { part: 'SERVER WINDOW', shows: 'People: the owner, the members, their access, devices, apps and use against a limit; Remove', how: '`people list --output-format json`: the owner first, each member’s preset, `kept`, `cloud` and `limit`; `usage --output-format json` beside it; `people remove <name> --yes`, asked first naming their devices and apps (63a, 63c, G42)', status: 'ready' },
+  { part: 'SERVER WINDOW', shows: 'Against an older apogee: each place’s one line, naming the release that brings it', how: 'a word an older apogee lacks exits 109, “The following arguments were not expected”: the place says its fallback, never an empty place', status: 'app' },
+  { part: 'SERVER WINDOW', shows: 'Metadata only: what ran, never what was said', how: 'the window reads no transcript, prompt or answer; Activity and People say so, and that whoever controls this Mac can still read its disk', status: 'app' },
 ]
 
 /**
  * The gaps to close in the CLI: the frozen board's G1 to G24, then G25 to G32,
  * the gaps the shipped items handed this page -- 1e's six from the monitor
  * (G25 to G30) and 1h's two from the Models place (G31, G32) -- each in the
- * CLI's words with its fallback, Later, as no call for you marks it before v1.
+ * CLI's words with its fallback, Later, as no call for you marks it before v1;
+ * then G33 to G42, the Apogee Server window's (APP-10a), each closed by the
+ * CLI item that shipped its word, its note naming that item and what the
+ * window draws against an older apogee.
  */
 export const contractGaps: readonly Gap[] = [
   { id: 'G1', title: 'Permission questions don’t carry the change', change: 'Add `detail` to the `write_file` and `edit_file` permission questions: a unified diff, as `fetch_url` already carries its URL.', when: 'Closed', note: 'it shipped with the CLI’s 52a, and the app draws it: the card’s line counts and Show changes, from the diff; checked by probe.' },
@@ -266,6 +286,16 @@ export const contractGaps: readonly Gap[] = [
   { id: 'G30', title: 'No reading names the models the sessions hold', change: '`system` gains the models each running session holds, by its process -- additive.', when: 'Later', fallback: 'Say “none by this process”, the CLI’s words, never “No models loaded”.' },
   { id: 'G31', title: 'A repository’s kind isn’t said before its pull', change: 'a read that says what a repository holds (a model, a diffusion pipeline, a voice model) before `models pull` stores it -- additive.', when: 'Later', fallback: 'The download sheet draws the model form for every repository; what it holds is said once its pull has stored it.' },
   { id: 'G32', title: 'The store’s free space comes only from `system`', change: '`models list --output-format json` gains the store volume’s free bytes, as `system` says them in `disk.volume_available_bytes` -- additive.', when: 'Later', fallback: 'The Models header says the sets’ stated total and no free space; the system monitor says the volume’s.' },
+  { id: 'G33', title: 'The CLI doesn’t say whether this Mac serves', change: '`serve status --output-format json`: each server’s runtime record, running or kept, readable over pipes -- additive.', when: 'Closed', note: 'it shipped with the CLI’s 62a in apogee 0.2.4, and the window draws it; checked by probe of the build tree’s apogee. Against an older apogee: no menu item and no window, and `serve` stays a carve-out.' },
+  { id: 'G34', title: 'A change reaches the server only by restarting it', change: '`serve reload`, and `serve status`’s `drift`: what the server serves beside what is on disk -- additive.', when: 'Closed', note: 'it shipped with the CLI’s 62b in apogee 0.2.4, and the window draws it. Against an older apogee: every change says it applies when the server restarts.' },
+  { id: 'G35', title: 'How clients connect isn’t kept in the config', change: 'a `serve` section in the config, read with `config get serve` and set with `config set serve.<key>` -- additive.', when: 'Closed', note: 'it shipped with the CLI’s 62c in apogee 0.2.4, and the window draws it. Against an older apogee: how clients connect is read-only, from status, and says to restart with the flags.' },
+  { id: 'G36', title: 'The server can’t run as a background service', change: '`serve service install | start | stop | restart | uninstall | status`, a LaunchAgent the CLI writes and loads -- additive.', when: 'Closed', note: 'it shipped with the CLI’s 62d in apogee 0.2.4, and the window draws it. Against an older apogee: Install, Start, Stop and Restart are not drawn, and the place says to run `apogee serve` at a prompt.' },
+  { id: 'G37', title: 'No one can see who is connected, or what each has used', change: '`serve activity` and `usage`: each credential’s requests, backends and work in flight, and each person’s use, billed marked -- additive.', when: 'Closed', note: 'it shipped with the CLI’s 62e and 63c in apogee 0.2.4, and the window draws it. Against an older apogee: Activity says this apogee doesn’t report it yet.' },
+  { id: 'G38', title: 'Nothing records who changed, approved or used what', change: '`audit list`: an append-only log, newest first, kept a set number of days, never what was asked -- additive.', when: 'Closed', note: 'it shipped with the CLI’s 62f in apogee 0.2.4, and the window draws it. Against an older apogee: Audit says nothing is recorded yet.' },
+  { id: 'G39', title: 'Administering is one token for any network caller', change: '`devices admin <name> on | off`: administering is this Mac’s, plus the devices the owner marks -- additive.', when: 'Closed', note: 'it shipped with the CLI’s 62g in apogee 0.2.4, and the window draws it. Against an older apogee: no mark, and administering is this Mac only.' },
+  { id: 'G40', title: 'No devices or apps to pair', change: '`devices pair | list | revoke` and `apps pair | list | scope | revoke`, each app held to its `AppScope` -- additive.', when: 'Closed', note: 'it shipped with the CLI’s 59a and 59f in apogee 0.2.3, and the window draws it. Against an older apogee: Devices and Apps say this apogee doesn’t pair yet.' },
+  { id: 'G41', title: 'A local admin screen can’t read what it needs', change: 'pending pairings listed with their expiry, an app’s requested scope beside its own, rename, the pairing offer’s QR payload, and policy reads in JSON -- additive.', when: 'Closed', note: 'it shipped with the CLI’s 62h in apogee 0.2.4, and the window draws it. Against an older apogee: the sheet shows the typed code only, with no QR, no pending row and no Rename.' },
+  { id: 'G42', title: 'One server has one person', change: '`people` with presets and allowances, and `usage`: whose keys pay, each person’s limit and what they used -- additive.', when: 'Closed', note: 'it shipped with the CLI’s 63a and 63c in apogee 0.2.4, and the window draws it. Against an older apogee: People shows the owner alone and says members arrive with a later apogee.' },
 ]
 
 /** The decisions the design makes, each one vetoable. */
@@ -280,6 +310,11 @@ export const contractDecisions: readonly Lead[] = [
   { lead: 'SwiftUI first, the core kept portable.', text: 'macOS 27 or later, on Apple silicon. The protocol client, the process supervisor and the stores stay free of SwiftUI so the Qt and WinUI apps can follow the same shape.' },
   { lead: 'Where it lives.', text: '`lib/src/darwin`, then `linux` and `windows`, one app per platform, beside the CLI (SPEC: the GUI sibling applications).' },
   { lead: 'Narrow windows.', text: 'At least 960 × 640. Below 900 wide the sidebar becomes icons and side panes close.' },
+  { lead: 'A second window, only on the Mac that serves.', text: 'Apogee Server is its own window, offered from the Apogee menu (⌥⌘S) only when the local CLI says this Mac serves; a Mac that doesn’t serve sees no trace of it, and becoming a server stays the CLI’s first step.' },
+  { lead: 'The server window uses the pipes, never the port.', text: 'It drives the local `apogee` as every screen does, reads and commands over pipes, and never connects to the server’s own port, even on loopback.' },
+  { lead: 'The service outside the app’s children.', text: 'launchd runs `apogee serve` as the person’s LaunchAgent: it outlives the app, which installs, starts, stops and removes it with `serve service`, and never holds it as a child.' },
+  { lead: 'Metadata, never contents.', text: 'Activity, Audit and People say who, what ran, when and how much, never a prompt, an answer or a file’s name, and say that whoever controls this Mac can still read its disk.' },
+  { lead: 'People and access, never roles.', text: 'A member is a person, what they may use is their access, set by a preset (Full, Family, Limited); the owner is this Mac’s account, never removable.' },
 ]
 
 /** The calls for you, each answered or recommended. */
