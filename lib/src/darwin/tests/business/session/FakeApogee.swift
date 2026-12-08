@@ -25,6 +25,13 @@ final class FakeApogee {
         case protocol2
         /// Ignores end of input and SIGTERM: only SIGKILL ends it.
         case stubborn
+        /// Says `structured_output` (the CLI's 59h): a turn with a schema
+        /// requiring `title` answers it conforming, one without plainly.
+        case structured
+        /// Says `client_tools` (60c): a turn calls the first declared tool
+        /// and answers with what it said; a turn saying "cancel" calls it and
+        /// waits for a `cancel`, then sends `tool_cancel`.
+        case clientTools
     }
 
     init() throws {
@@ -81,6 +88,11 @@ final class FakeApogee {
         session = {"type": "session", "protocol_version": 2 if scenario == "protocol2" else 1, "model": "fake",
                    "next_turn": 1, "capabilities": {"events": ["session"], "accepts": ["user", "answer", "attach", "hello", "cancel"],
                                                     "tools": True, "ask": True, "schema": "2026-10-13"}}
+        if scenario == "structured":
+            session["capabilities"].update({"schema": "2026-11-30", "structured_output": True})
+        if scenario == "clientTools":
+            session["capabilities"].update({"schema": "2026-12-05", "client_tools": True})
+        declared = []
         if scenario == "unknown":
             session["future_field"] = {"nested": True}
         if os.environ.get("FAKE_CWD"):
@@ -108,6 +120,9 @@ final class FakeApogee {
                     while True:
                         time.sleep(1)
                 break
+            if line.get("type") == "tools":
+                declared = [tool["name"] for tool in line.get("tools", [])]
+                continue
             if line.get("type") != "user":
                 continue
             turn += 1
@@ -140,6 +155,32 @@ final class FakeApogee {
                     if stop is None or (stop and stop.get("type") == "cancel"):
                         break
                 emit({"type": "result", "text": said, "model": "fake", "finish_reason": "cancelled", "turn": turn})
+            elif scenario == "structured":
+                if line.get("schema"):
+                    emit({"type": "result", "turn": turn, "text": "{\"title\": \"Engineer\"}", "model": "fake",
+                          "finish_reason": "stop", "json": {"title": "Engineer"}, "conforms": True, "attempts": 1, "errors": []})
+                else:
+                    stream(turn, "plain")
+            elif scenario == "clientTools":
+                if not declared:
+                    stream(turn, "no tools")
+                    continue
+                call = "dt-%d" % turn
+                emit({"type": "tool_request", "call_id": call, "device": "stdio", "name": declared[0],
+                      "arguments": {"q": line["text"]}, "turn": turn})
+                if line["text"] == "cancel":
+                    while True:
+                        waited = next_line()
+                        if waited is None or waited.get("type") == "cancel":
+                            break
+                    emit({"type": "tool_cancel", "call_id": call, "turn": turn})
+                    emit({"type": "result", "text": "", "model": "fake", "finish_reason": "cancelled", "turn": turn})
+                    continue
+                while True:
+                    answered = next_line()
+                    if answered is None or (answered.get("type") == "tool_result" and answered.get("call_id") == call):
+                        break
+                stream(turn, "tool said: " + (answered or {}).get("content", "") + (" (error)" if (answered or {}).get("is_error") else ""))
             elif scenario == "unknown":
                 emit({"type": "hologram", "turn": turn, "shape": "cube"})
                 print("this is not json", flush=True)

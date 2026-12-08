@@ -1,5 +1,4 @@
 import DataConnections
-import DataPreferences
 import Foundation
 import Testing
 
@@ -47,15 +46,15 @@ struct ConnectionsStoreTests {
         id: "one", name: "studio.local", host: "192.168.1.20", addresses: ["192.168.1.20"], port: 8080, channel: "dev",
         device: "laptop", pairedAt: Date(timeIntervalSince1970: 1_796_700_000))
 
-    @Test("the paired servers and the active connection round-trip through the preferences")
+    @Test("the paired servers and the active connection round-trip through the storage")
     func roundTrip() {
-        let preferences = Preferences(store: MemoryStore())
-        let store = ConnectionsStore(preferences: preferences)
+        let preferences = MemoryConnectionsStorage()
+        let store = ConnectionsStore(storage: preferences)
         #expect(store.servers.isEmpty)
         #expect(store.active == .thisMac)
         store.save([server])
         store.active = .server(id: "one")
-        let again = ConnectionsStore(preferences: preferences)
+        let again = ConnectionsStore(storage: preferences)
         #expect(again.servers == [server])
         #expect(again.server("one") == server)
         #expect(again.active == .server(id: "one"))
@@ -68,9 +67,9 @@ struct ConnectionsStoreTests {
 
     @Test("an unreadable record is no crash: nothing paired")
     func unreadable() {
-        let preferences = Preferences(store: MemoryStore())
+        let preferences = MemoryConnectionsStorage()
         preferences.pairedServers = "not json"
-        #expect(ConnectionsStore(preferences: preferences).servers.isEmpty)
+        #expect(ConnectionsStore(storage: preferences).servers.isEmpty)
         #expect(ActiveConnection(stored: "server:") == .thisMac)
         #expect(ActiveConnection(stored: "garbage") == .thisMac)
     }

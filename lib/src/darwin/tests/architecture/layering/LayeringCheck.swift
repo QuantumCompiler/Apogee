@@ -15,15 +15,30 @@ import Foundation
 /// - the map is not empty; every target builds one folder, with no membership
 ///   exceptions, and sits and is named as above;
 /// - a module depends only on modules of its own layer or a lower one, and
-///   nothing in the project reaches outside it -- no Swift package, no search
-///   path or linker flag (the app links nothing of the CLI's);
+///   nothing in the project reaches outside it -- no Swift package but
+///   ApogeeKit, no search path or linker flag (the app links nothing of the
+///   CLI's);
+/// - the project references one package, ApogeeKit, by its local path to the
+///   repository root (GUI 7d), whose manifest -- read by SwiftPM itself --
+///   declares no dependency, plugin, binary target, `unsafeFlags` or
+///   `linkerSettings`; each of its modules is a target building
+///   `lib/src/darwin/source/<layer>/<package>/` in Infrastructure, Data or
+///   Business, named as a framework is and never `DataPreferences`, with its
+///   test target mirroring it, one product of its own name and the umbrella
+///   `ApogeeKit` holding them all; no package module depends on a project
+///   target; a project target links a module's own product, never the
+///   umbrella; no folder is built by both maps; no package source names a
+///   listening call (`listen(`, `accept(`, `bind(`, `NWListener`); and the
+///   sample (`samples/apogee-kit-sample/`) imports only the kit's modules,
+///   Foundation and Testing;
 /// - a source file imports another module of the project only when its target
 ///   declares the dependency;
 /// - a UI framework is imported only in Presentation (the entry point counts),
 ///   and never in a `ViewModels/` file;
 /// - every Presentation module but `styles` has `Views/` and `ViewModels/`,
 ///   with its files inside them; `styles` depends on no sibling;
-/// - the application embeds exactly the frameworks it needs at run time;
+/// - the application embeds exactly the frameworks it needs at run time, and
+///   links exactly the package products they reach;
 /// - every module has its mirroring test bundle, and the shared scheme runs
 ///   every test bundle;
 /// - every Presentation module has its own shared scheme, named for it,
@@ -67,6 +82,22 @@ struct LayeringCheck {
     /// real binary or the person's machine (ADR 0004).
     static let realStarters = ["ApogeeClient", "ReadRunner", "JobStarter", "ProcessSpawner"]
 
+    /// The one package the project references (GUI 7d): its name, its path
+    /// from the project's folder, where the app's folder sits inside it, the
+    /// layers it may hold, and the module of those layers it never holds.
+    static let packageName = "ApogeeKit"
+    static let packagePath = "../../.."
+    static let appFolder = "lib/src/darwin/"
+    static let packageLayers = ["infrastructure", "data", "business"]
+    static let appOnlyModules: Set<String> = ["DataPreferences"]
+
+    /// What no package source may name: an embedding app never listens
+    /// (the CLI's never-listens; serving is the server's).
+    static let listeningCalls = [#"\blisten\s*\("#, #"\baccept\s*\("#, #"\bbind\s*\("#, #"\bNWListener\b"#]
+
+    /// The sample client, a package of its own beside the app's folders.
+    static let samplePath = "samples/apogee-kit-sample"
+
     let map: ModuleMap
     let tree: SourceTree
 
@@ -77,13 +108,15 @@ struct LayeringCheck {
         }
         var found: [String] = []
         found += folders()
-        let modules = sourceModules(&found)
+        let kit = packageModules(&found)
+        let modules = sourceModules(&found) + kit.modules
         guard !modules.isEmpty else {
             return found + ["the module map has no framework targets at source/<layer>/<package>/"]
         }
-        let byName = Dictionary(uniqueKeysWithValues: modules.map { ($0.target.name, $0) })
+        let byName = Dictionary(modules.map { ($0.target.name, $0) }, uniquingKeysWith: { project, _ in project })
 
-        found += outside()
+        found += outside(byName: byName)
+        found += oneCopy(kit)
         for module in modules {
             found += edges(of: module, byName: byName)
             found += imports(
@@ -97,11 +130,13 @@ struct LayeringCheck {
                 found += dialogs(of: module)
             }
         }
+        found += neverListens(kit.modules)
         found += application(byName: byName)
-        found += tests(for: modules)
+        found += tests(for: modules, packageTests: kit.tests)
         found += scheme()
         found += cards(for: modules)
         found += argvLines()
+        found += sample(kit.modules)
         return found
     }
 
@@ -126,6 +161,8 @@ struct LayeringCheck {
         let target: ModuleMap.Target
         let layer: String
         let package: String
+        /// A target of ApogeeKit rather than of the project (GUI 7d).
+        var inPackage = false
         var path: String { "source/\(layer)/\(package)" }
         var rank: Int { LayeringCheck.layers.firstIndex(of: layer)! }
     }
@@ -168,14 +205,10 @@ struct LayeringCheck {
             .joined()
     }
 
-    // MARK: - Nothing outside the project
+    // MARK: - Nothing outside the project but ApogeeKit
 
-    private func outside() -> [String] {
+    private func outside(byName: [String: Module]) -> [String] {
         var found: [String] = []
-        if map.packageReferences > 0 {
-            found.append(
-                "Apogee.xcodeproj references \(map.packageReferences) Swift package(s): the app links nothing outside this project")
-        }
         for setting in map.projectOutsideSettings {
             found.append("the project sets \(setting): the app links nothing it does not build")
         }
@@ -184,8 +217,194 @@ struct LayeringCheck {
                 found.append("\(target.name) sets \(setting): the app links nothing it does not build")
             }
             for dependency in target.dependencies where dependency.isProduct {
+                if map.package != nil && dependency.name == Self.packageName {
+                    found.append(
+                        "\(target.name) links the umbrella product \(Self.packageName): the app links each module's own product, so one copy of each is embedded")
+                } else if byName[dependency.name]?.inPackage != true {
+                    found.append(
+                        "\(target.name) depends on the package product \(dependency.name), which is not a module of \(Self.packageName): the app links nothing else outside this project")
+                }
+            }
+        }
+        return found
+    }
+
+    // MARK: - ApogeeKit (GUI 7d)
+
+    /// The project's package references: ApogeeKit alone, by its local path.
+    private func references() -> [String] {
+        var found: [String] = []
+        for reference in map.packageReferences {
+            if let url = reference.url {
                 found.append(
-                    "\(target.name) depends on the package product \(dependency.name): the app links nothing outside this project")
+                    "Apogee.xcodeproj references the remote package \(url): the one package it references is \(Self.packageName), by its local path \(Self.packagePath)")
+            } else if let path = reference.relativePath, path != Self.packagePath {
+                found.append(
+                    "Apogee.xcodeproj references the package at \(path): the one package it references is \(Self.packageName), at the repository root (\(Self.packagePath))")
+            }
+        }
+        let locals = map.packageReferences.filter { $0.relativePath == Self.packagePath }.count
+        if locals > 1 {
+            found.append("Apogee.xcodeproj references \(Self.packageName) \(locals) times: it references it once")
+        }
+        return found
+    }
+
+    /// A path in the package as one under the app's folder, or `nil` when it
+    /// is not under it.
+    private static func appRelative(_ path: String?) -> String? {
+        guard let path, path.hasPrefix(appFolder) else { return nil }
+        return String(path.dropFirst(appFolder.count))
+    }
+
+    /// The package's modules and test targets, each placed and named by the
+    /// rules; the manifest held to standing alone.
+    private func packageModules(_ found: inout [String]) -> (modules: [Module], tests: [ModuleMap.Target]) {
+        found += references()
+        guard let package = map.package else { return ([], []) }
+        let name = Self.packageName
+        if package.name != name {
+            found.append("the package the project references is \(package.name): it is \(name)")
+        }
+        if package.dependencies > 0 {
+            found.append(
+                "\(name) declares \(package.dependencies) package dependencies: it depends on nothing, so an app embedding it takes nothing else")
+        }
+        var modules: [Module] = []
+        var tests: [ModuleMap.Target] = []
+        for target in package.targets {
+            for setting in target.unsafe {
+                found.append("\(name)'s \(target.name) sets \(setting): the package builds with nothing from outside it")
+            }
+            let dependencies = target.dependencies.map { ModuleMap.Dependency(name: $0, isProduct: false) }
+            switch target.kind {
+            case "regular":
+                guard let path = Self.appRelative(target.path) else {
+                    found.append(
+                        "\(name)'s \(target.name) is at \(target.path ?? "the default path"), not \(Self.appFolder)source/<layer>/<package>/")
+                    continue
+                }
+                let parts = path.split(separator: "/").map(String.init)
+                guard parts.count == 3, parts[0] == "source", Self.layers.contains(parts[1]) else {
+                    found.append(
+                        "\(name)'s \(target.name) is at \(Self.appFolder)\(path), not \(Self.appFolder)source/<layer>/<package>/")
+                    continue
+                }
+                guard Self.packageLayers.contains(parts[1]) else {
+                    found.append(
+                        "\(name)'s \(target.name) is \(parts[1]): the package holds Infrastructure, Data and Business alone, and Presentation stays in the project")
+                    continue
+                }
+                let expected = Self.moduleName(layer: parts[1], package: parts[2])
+                if target.name != expected {
+                    found.append("\(name)'s \(target.name) is at \(Self.appFolder)\(path), so it must be named \(expected)")
+                }
+                if Self.appOnlyModules.contains(target.name) {
+                    found.append("\(name) holds \(target.name): the app's own settings stay in the project, and an embedder keeps its own")
+                }
+                if !target.exclude.isEmpty {
+                    found.append("\(name)'s \(target.name) excludes files from its folder: the directory is the module, whole")
+                }
+                modules.append(
+                    Module(
+                        target: ModuleMap.Target(
+                            name: target.name, kind: .framework, paths: [path], dependencies: dependencies,
+                            linked: target.dependencies),
+                        layer: parts[1], package: parts[2], inPackage: true))
+            case "test":
+                guard let path = Self.appRelative(target.path) else {
+                    found.append(
+                        "\(name)'s \(target.name) is at \(target.path ?? "the default path"), not \(Self.appFolder)tests/<layer>/<package>/")
+                    continue
+                }
+                if !target.exclude.isEmpty && target.exclude != ["Fixtures"] {
+                    found.append(
+                        "\(name)'s \(target.name) excludes \(target.exclude.joined(separator: ", ")): a test target leaves out its Fixtures/ alone")
+                }
+                tests.append(ModuleMap.Target(name: target.name, kind: .test, paths: [path], dependencies: dependencies))
+            default:
+                found.append(
+                    "\(name) declares the \(target.kind) target \(target.name): the package holds modules and their tests alone -- no plugin, binary, executable or macro")
+            }
+        }
+        for module in modules
+        where !package.products.contains(.init(name: module.target.name, targets: [module.target.name])) {
+            found.append(
+                "\(name) has no product \(module.target.name) holding \(module.target.name) alone: the app links one product per module")
+        }
+        if let umbrella = package.products.first(where: { $0.name == name }) {
+            let missing = modules.map(\.target.name).filter { !umbrella.targets.contains($0) }
+            if !missing.isEmpty {
+                found.append(
+                    "\(name)'s umbrella product leaves out \(missing.joined(separator: ", ")): an embedder takes every module through it")
+            }
+        } else if !modules.isEmpty {
+            found.append("\(name) has no umbrella product \(name): an embedder takes every module through it")
+        }
+        return (modules, tests)
+    }
+
+    /// One copy: a module lives in the package or the project, never both.
+    private func oneCopy(_ kit: (modules: [Module], tests: [ModuleMap.Target])) -> [String] {
+        var found: [String] = []
+        let built = kit.modules.map(\.target) + kit.tests
+        for target in built {
+            for other in map.targets {
+                if other.paths.contains(where: { target.paths.contains($0) }) {
+                    found.append(
+                        "\(target.paths.joined()) is built by both \(Self.packageName)'s \(target.name) and the project's \(other.name): a module lives in the package or the project, never both")
+                } else if other.name == target.name {
+                    found.append(
+                        "\(target.name) is a target of both \(Self.packageName) and the project: a module lives in one of them")
+                }
+            }
+        }
+        return found
+    }
+
+    /// No package source names a listening call: the package makes outbound
+    /// connections only, so an app embedding it never listens.
+    private func neverListens(_ modules: [Module]) -> [String] {
+        var found: [String] = []
+        for module in modules {
+            for file in tree.swiftFiles(under: module.path) {
+                let code = Self.code(tree.contents(of: file) ?? "")
+                for pattern in Self.listeningCalls {
+                    for match in Self.matches(pattern, in: code, within: code.startIndex..<code.endIndex) {
+                        let word = String(code[match.range]).replacingOccurrences(of: " ", with: "")
+                        found.append(
+                            "\(file):\(Self.line(of: match.range.lowerBound, in: code)): names \(word) -- \(Self.packageName) makes outbound connections only, so an app embedding it never listens")
+                    }
+                }
+            }
+        }
+        return found
+    }
+
+    /// The sample client imports only the kit's modules, Foundation and
+    /// Testing (and its own targets): it proves an app outside the project
+    /// builds on the kit's public products alone.
+    private func sample(_ modules: [Module]) -> [String] {
+        guard map.package != nil else { return [] }
+        let files = tree.swiftFiles(under: Self.samplePath).filter { !$0.hasSuffix("/Package.swift") }
+        guard !files.isEmpty else {
+            return ["\(Self.samplePath)/ holds no Swift source: the kit's sample proves it builds outside the app"]
+        }
+        let own = Set(files.compactMap { file -> String? in
+            let parts = file.dropFirst(Self.samplePath.count + 1).split(separator: "/")
+            return parts.count > 2 && parts[0] == "Sources" ? String(parts[1]) : nil
+        })
+        // A target's module is its name with each dash an underscore: what
+        // the sample's own test imports.
+        .reduce(into: Set<String>()) { names, name in
+            names.insert(name)
+            names.insert(name.replacingOccurrences(of: "-", with: "_"))
+        }
+        let allowed = Set(modules.map(\.target.name)).union(["Foundation", "Testing"]).union(own)
+        var found: [String] = []
+        for file in files {
+            for imported in Self.importedModules(in: tree.contents(of: file) ?? "") where !allowed.contains(imported) {
+                found.append("\(file) imports \(imported): the sample uses \(Self.packageName)'s modules, Foundation and Testing alone")
             }
         }
         return found
@@ -196,9 +415,17 @@ struct LayeringCheck {
     private func edges(of module: Module, byName: [String: Module]) -> [String] {
         var found: [String] = []
         let name = module.target.name
-        for dependency in module.target.dependencies where !dependency.isProduct {
+        for dependency in module.target.dependencies {
             guard let other = byName[dependency.name] else {
-                found.append("\(name) depends on \(dependency.name), which is not a module of this map")
+                // A product that is no module of ApogeeKit is said by `outside`.
+                if !dependency.isProduct {
+                    found.append("\(name) depends on \(dependency.name), which is not a module of this map")
+                }
+                continue
+            }
+            if module.inPackage && !other.inPackage {
+                found.append(
+                    "\(Self.packageName)'s \(name) depends on \(other.target.name), a target of the project: the package stands alone")
                 continue
             }
             if other.rank > module.rank {
@@ -296,30 +523,42 @@ struct LayeringCheck {
         found += imports(of: app, at: Self.applicationPath, layer: "presentation", byName: byName)
 
         // What dyld will look for in Contents/Frameworks: every framework the
-        // application links, and every one those link in turn.
+        // application links, and every one those link in turn -- the
+        // project's, and ApogeeKit's products they reach (GUI 7d), which the
+        // application links for Xcode to embed them.
         var needed: [String] = []
         func reach(_ name: String) {
             guard !needed.contains(name), let module = byName[name] else { return }
             needed.append(name)
             module.target.linked.forEach(reach)
+            module.target.linkedProducts.forEach(reach)
         }
         app.linked.forEach(reach)
-        for missing in needed where !app.embedded.contains(missing) {
+        let neededHere = needed.filter { byName[$0]?.inPackage != true }
+        let neededKit = needed.filter { byName[$0]?.inPackage == true }
+        for missing in neededHere where !app.embedded.contains(missing) {
             found.append("\(app.name) does not embed \(missing), which it needs at run time: the app would not launch")
         }
-        for extra in app.embedded where !needed.contains(extra) {
+        for extra in app.embedded where !neededHere.contains(extra) {
             found.append("\(app.name) embeds \(extra), which nothing it links needs")
+        }
+        for missing in neededKit where !app.linkedProducts.contains(missing) {
+            found.append(
+                "\(app.name) does not link \(Self.packageName)'s \(missing), which it needs at run time: Xcode embeds the products the application links")
+        }
+        for extra in app.linkedProducts where !neededKit.contains(extra) && extra != Self.packageName {
+            found.append("\(app.name) links \(Self.packageName)'s \(extra), which nothing it links needs")
         }
         return found
     }
 
     // MARK: - Tests mirror the source
 
-    private func tests(for modules: [Module]) -> [String] {
+    private func tests(for modules: [Module], packageTests: [ModuleMap.Target]) -> [String] {
         var found: [String] = []
         var mirrored: Set<String> = []
-        let byPath = Dictionary(uniqueKeysWithValues: modules.map { ($0.path, $0) })
-        for target in map.targets where target.kind == .test {
+        let byPath = Dictionary(modules.map { ($0.path, $0) }, uniquingKeysWith: { project, _ in project })
+        for target in map.targets + packageTests where target.kind == .test {
             guard let path = target.path else { continue }
             if path.hasPrefix(Self.architectureTests) {
                 let check = String(path.dropFirst(Self.architectureTests.count))

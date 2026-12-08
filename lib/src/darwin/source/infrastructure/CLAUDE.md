@@ -6,8 +6,8 @@
 
 **May import:** this layer and the system's non-UI frameworks (Foundation, Darwin, os, Security, CryptoKit, Vision, ImageIO). No UI framework, no module above.
 
-**Enforced by:** [`tests/architecture/layering`](../../tests/architecture/layering/LayeringCheck.swift), which reads [`Apogee.xcodeproj`](../../Apogee.xcodeproj/project.pbxproj) and fails an upward or undeclared edge and a UI framework below Presentation.
+**Enforced by:** [`tests/architecture/layering`](../../tests/architecture/layering/LayeringCheck.swift), which reads [`Apogee.xcodeproj`](../../Apogee.xcodeproj/project.pbxproj) and, since 7d, the repository root's [`Package.swift`](../../../../../Package.swift) (ApogeeKit) through `swift package dump-package`, and fails an upward or undeclared edge, a UI framework below Presentation, a module built by both, and a listening call in the package.
 
-**Changing this layer:** a new module is a directory `source/infrastructure/<package>/`, a framework target named `Infrastructure<Package>` in `Apogee.xcodeproj` building that folder, its test bundle at `tests/infrastructure/<package>/` in the shared scheme, and its name on this card's **Modules** line.
+**Changing this layer:** a new module is a directory `source/infrastructure/<package>/`, a target named `Infrastructure<Package>` in ApogeeKit's `Package.swift` building that folder with its product, its test target at `tests/infrastructure/<package>/`, the products the app needs linked in `Apogee.xcodeproj`, and its name on this card's **Modules** line (since 7d, 2026-12-08).
 
 **Depth:** [the GUI's ADRs](../../../../documentation/adrs/gui/README.md) · [CLAUDE.md](../../../../documentation/assistant/darwin/CLAUDE.md) · [DEVELOPER.md](../../../../documentation/assistant/darwin/DEVELOPER.md).

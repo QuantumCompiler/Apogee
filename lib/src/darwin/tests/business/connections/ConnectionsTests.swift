@@ -1,7 +1,6 @@
 import BusinessConnections
 import DataConnections
 import DataDiscovery
-import DataPreferences
 import DataProtocol
 import Foundation
 import InfrastructureConnection
@@ -34,7 +33,7 @@ let token = "apd_" + String(repeating: "b", count: 64)
 /// A world: a store in memory, a credential store in memory, a scripted
 /// transport counted as it is made, and this Mac's addresses fixed.
 struct World {
-    let preferences = Preferences(store: MemoryStore())
+    let preferences = MemoryConnectionsStorage()
     let credentials = MemoryCredentialStore()
     let transport = ScriptedTransport()
     let made = Counter()
@@ -44,7 +43,7 @@ struct World {
         let transport = transport
         let made = made
         connections = Connections(
-            channel: channel, store: ConnectionsStore(preferences: preferences), credentials: credentials,
+            channel: channel, store: ConnectionsStore(storage: preferences), credentials: credentials,
             transport: {
                 made.add()
                 return transport
@@ -54,13 +53,13 @@ struct World {
     }
 
     /// A server answering the pair exchange and `version` on `channel`.
-    func serve(channel: String, pairStatus: Int = 200) {
+    func serve(channel: String, pairStatus: Int = 200, issuing: String = token) {
         transport.identity = .success(ServerIdentity(name: "studio.local", pin: pin))
         transport.answer = { exchange in
             switch exchange.path {
             case "/v1/pair":
                 pairStatus == 200
-                    ? answer(200, #"{"object":"device.pairing","name":"laptop","kind":"mac","token":"\#(token)","pin":"\#(pin)"}"#)
+                    ? answer(200, #"{"object":"device.pairing","name":"laptop","kind":"mac","token":"\#(issuing)","pin":"\#(pin)"}"#)
                     : answer(pairStatus, #"{"error":{"message":"no","type":"authentication_error"}}"#)
             case "/v1/harness/run":
                 answer(200, #"{"object":"harness.run","exit":0,"stdout":"apogee 0.2.4 (b59bd9c8, 2026-12-06, macos-arm64)\nchannel: \#(channel)\n","stderr_tail":""}"#)
@@ -69,10 +68,12 @@ struct World {
         }
     }
 
-    func pair() async -> Result<PairedServer, PairingRefusal> {
+    func pair(app: String? = nil) async -> Result<PairedServer, PairingRefusal> {
         let offer = try! PairingCode.typed(code: "K7M2Q-8XR4T", host: "studio.local", port: "8080").get()
         switch await connections.identify(offer) {
-        case .success(let offered): return await connections.pair(offered, deviceName: "laptop")
+        case .success(let offered):
+            if let app { return await connections.pairApp(offered, appName: app) }
+            return await connections.pair(offered, deviceName: "laptop")
         case .failure(let refusal): return .failure(refusal)
         }
     }
@@ -144,6 +145,44 @@ struct PairingTests {
         #expect(!kept.contains(pin))
         #expect(world.transport.requests.allSatisfy { exchange in exchange.query.allSatisfy { !($0.value ?? "").contains("apd_") } })
         #expect(world.connections.active == .thisMac, "paired, not yet in use")
+    }
+
+    @Test("an app pairs with an apps-pair code (59f, GUI 7d): its apa_ token and the pin in the Keychain alone, no command asked")
+    func pairsAnApp() async throws {
+        let appToken = "apa_" + String(repeating: "c", count: 64)
+        let world = World(channel: .release)
+        world.serve(channel: "release", issuing: appToken)
+        let paired = try await world.pair(app: "portfolio").get()
+        #expect(try world.credentials.credential(for: paired.id) == ServerCredential(token: appToken, pin: pin))
+        let pairBody = object(world.transport.requests.first { $0.path == "/v1/pair" }?.body)
+        #expect(pairBody["name"] as? String == "portfolio" && pairBody["kind"] == nil, "an app offers its name, no device kind")
+        #expect(!world.transport.requests.contains { $0.path == "/v1/harness/run" }, "an app's scope may grant no command")
+        #expect(paired.channel.isEmpty)
+        // The handle the embedder keeps holds no secret: reflected, no field
+        // is a token and no value says one.
+        let fields = Mirror(reflecting: paired).children
+        #expect(!fields.contains { ($0.label ?? "").lowercased().contains("token") || ($0.label ?? "").lowercased().contains("pin") })
+        #expect(!fields.contains { "\($0.value)".contains("apa_") || "\($0.value)".contains(pin) })
+        let kept = [world.preferences.pairedServers ?? "", world.preferences.activeConnection ?? ""].joined()
+        #expect(!kept.contains("apa_") && !kept.contains(pin))
+    }
+
+    @Test("a device token where an app's is expected, or an app's where a device's is, is refused and nothing kept")
+    func tokenKinds() async {
+        let world = World(channel: .dev)
+        world.serve(channel: "dev")
+        guard case .failure(.server(let said)) = await world.pair(app: "portfolio") else {
+            Issue.record("an apd_ token taken for an app")
+            return
+        }
+        #expect(said.contains("apps pair"))
+        let other = World(channel: .dev)
+        other.serve(channel: "dev", issuing: "apa_" + String(repeating: "c", count: 64))
+        guard case .failure = await other.pair() else {
+            Issue.record("an apa_ token taken for this Mac")
+            return
+        }
+        #expect(world.connections.servers.isEmpty && other.connections.servers.isEmpty)
     }
 
     @Test("the wrong channel is refused, naming it, and nothing is kept", arguments: [

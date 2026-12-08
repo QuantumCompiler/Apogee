@@ -4,12 +4,12 @@
 |---|---|
 | **Type** | 🛠️ Task |
 | **Project** | Apple apps |
-| **Status** | 🔒 Blocked |
+| **Status** | 🟢 Ready |
 | **Fix version** | v0.2.4 |
 | **Component** | ApogeeKit (darwin ADRs, the layering check, contributor docs) |
 | **Labels** | `adr` `contributor-docs` `apogeekit` `public-interface-check` |
 | **Epic** | Track 7 · apps as clients (7d–7e) |
-| **Blocked by** | [7d](apogeekit-swift-package.md) |
+| **Blocked by** | — (7d shipped 2026-12-08, [Milestone I](../../../assistant/darwin/MILESTONES.md#2026-12-08--apogeekit-swift-package-backlog-item-7d-the-client-core-as-a-swift-package)) |
 | **Blocks** | — |
 | **Reporter** | The user (2026-11-14) |
 | **Created** | 2026-11-14 |
@@ -18,7 +18,7 @@
 
 ## Summary
 
-[7d](apogeekit-swift-package.md) carves the Mac app's client core into **ApogeeKit**, a Swift package other apps embed and the Mac app depends on, but nothing yet stops the package drifting: what it publishes, what lives in it, and whether it is the only copy. This item gives the package the same law the app's other rules have: a darwin ADR, enforcement in the layering check and a public-interface check, and the contributor rules.
+[7d](../../../assistant/darwin/MILESTONES.md#2026-12-08--apogeekit-swift-package-backlog-item-7d-the-client-core-as-a-swift-package) carves the Mac app's client core into **ApogeeKit**, a Swift package other apps embed and the Mac app depends on, but nothing yet stops the package drifting: what it publishes, what lives in it, and whether it is the only copy. This item gives the package the same law the app's other rules have: a darwin ADR, enforcement in the layering check and a public-interface check, and the contributor rules.
 
 ## Description
 
@@ -32,7 +32,7 @@
 
 The user's call, 2026-11-14: *"Make sure there is a task to update adrs / claude documentation about how to maintain this integration."*
 
-[7d](apogeekit-swift-package.md) carves the Mac app's client core into **ApogeeKit**, a Swift package that other apps embed (Taylor'd Portfolio first), and that the Mac app itself depends on. Once the package exists, three things can drift without anyone noticing:
+[7d](../../../assistant/darwin/MILESTONES.md#2026-12-08--apogeekit-swift-package-backlog-item-7d-the-client-core-as-a-swift-package) carves the Mac app's client core into **ApogeeKit**, a Swift package that other apps embed (Taylor'd Portfolio first), and that the Mac app itself depends on. Once the package exists, three things can drift without anyone noticing:
 - **What it publishes.** A public type renamed in a refactor of the Mac app breaks every outside app that depends on it. The app's own build and tests stay green.
 - **What lives in it.** A Business change that imports SwiftUI, or a view-model helper that drifts into the package, would make it depend on a UI framework. An app shouldn't get that.
 - **Whether it's the only copy.** A convenience written in the app instead of the package grows a second client core. That is the drift the GUI's [machine-mode-client rule](../../../assistant/darwin/CLAUDE.md) exists to prevent.
@@ -41,7 +41,7 @@ The app's other laws are held by ADRs and the layering check (the GUI's [0001](.
 
 ### Evidence
 
-1. **W6 — there is no package to depend on** (the 2026-11-14 spike's measurement, carried in [7d](apogeekit-swift-package.md)): the lower layers are 8 modules, 56 files and about 8,300 lines, with no UI imports, and there is no `Package.swift`. This is the new ADR's Context.
+1. **W6 — there is no package to depend on** (the 2026-11-14 spike's measurement, carried in [7d](../../../assistant/darwin/MILESTONES.md#2026-12-08--apogeekit-swift-package-backlog-item-7d-the-client-core-as-a-swift-package)): the lower layers are 8 modules, 56 files and about 8,300 lines, with no UI imports, and there is no `Package.swift`. This is the new ADR's Context.
 
 ## Acceptance criteria
 
@@ -93,7 +93,7 @@ The app's other laws are held by ADRs and the layering check (the GUI's [0001](.
 - a capability the CLI adds for apps (CLI 60e's census) gets the package's support in the same release.
 
 **Reference.**
-- [7d](apogeekit-swift-package.md), the package this item maintains.
+- [7d](../../../assistant/darwin/MILESTONES.md#2026-12-08--apogeekit-swift-package-backlog-item-7d-the-client-core-as-a-swift-package), the package this item maintains.
 - [CLI 60e](../../cli/v0.2.4/maintaining-the-app-integration.md), the integration's law on the harness side, whose census names "the package's support" as one of a capability's duties.
 - [CLI 60d](../../cli/v0.2.4/building-an-app-on-apogee.md), the integrator's guide and the compatibility promise this record enforces for the package.
 - Darwin [ADR 0004](../../../adrs/darwin/module-schemes-and-previews.md), the precedent for a darwin rule that the layering check enforces.
@@ -110,7 +110,7 @@ The app's other laws are held by ADRs and the layering check (the GUI's [0001](.
 |---|---|---|
 | What does the public-interface check compare, and where does it run? | `[default]` | `swift-api-digester` against a committed baseline, run in the darwin suite; if it proves unreliable on the CI image, a symbol-graph dump compared as JSON |
 | How far ahead of a removal does a deprecation ship, and where is it said? | `[default]` | at least one release before a removal, said in the package's changelog section of the darwin MILESTONES |
-| What the package holds and how it is consumed | `(consumed decision)` | [7d](apogeekit-swift-package.md) |
+| What the package holds and how it is consumed | `(consumed decision)` | [7d](../../../assistant/darwin/MILESTONES.md#2026-12-08--apogeekit-swift-package-backlog-item-7d-the-client-core-as-a-swift-package) |
 | The compatibility promise's wording | `(consumed decision)` | [CLI 60d](../../cli/v0.2.4/building-an-app-on-apogee.md) |
 
 ## Decision log
@@ -124,11 +124,11 @@ The app's other laws are held by ADRs and the layering check (the GUI's [0001](.
 ## Out of scope
 
 - Taylor'd Portfolio's own side (not specced now, the user's call, 2026-11-14).
-- Any change to what the package holds. This item writes the rule; [7d](apogeekit-swift-package.md) builds the package.
+- Any change to what the package holds. This item writes the rule; [7d](../../../assistant/darwin/MILESTONES.md#2026-12-08--apogeekit-swift-package-backlog-item-7d-the-client-core-as-a-swift-package) builds the package.
 
 ## Links
 
-- **Blocked by:** [7d](apogeekit-swift-package.md) · **Blocks:** —
+- **Blocked by:** [7d](../../../assistant/darwin/MILESTONES.md#2026-12-08--apogeekit-swift-package-backlog-item-7d-the-client-core-as-a-swift-package) · **Blocks:** —
 - **Sibling:** [CLI 60e](../../cli/v0.2.4/maintaining-the-app-integration.md), the integration's law on the harness side
-- **Follows from:** [7d](apogeekit-swift-package.md), the package this item maintains
+- **Follows from:** [7d](../../../assistant/darwin/MILESTONES.md#2026-12-08--apogeekit-swift-package-backlog-item-7d-the-client-core-as-a-swift-package), the package this item maintains
 - **Relates to:** [CLI 60d](../../cli/v0.2.4/building-an-app-on-apogee.md) (the compatibility promise); [8a](../v0.2.5/app-builds-for-ios-and-ipados.md) (plans GUI ADR 0005; the ADR numbering); the GUI's [ADR 0001](../../../adrs/gui/layer-enforcement.md) and [ADR 0003](../../../adrs/gui/parity.md); darwin's [ADR 0002](../../../adrs/darwin/presentation-mvvm.md) and [ADR 0004](../../../adrs/darwin/module-schemes-and-previews.md); the CLI's [ADR 0006](../../../adrs/cli/backwards-compatibility.md); the [machine-mode-client rule](../../../assistant/darwin/CLAUDE.md)

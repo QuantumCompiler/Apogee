@@ -1,6 +1,5 @@
 import BusinessSession
 import DataProtocol
-import DataPreferences
 import Foundation
 import InfrastructureProcess
 import Testing
@@ -110,8 +109,8 @@ struct ChatLaunchTests {
         let home = fake.directory.appendingPathComponent("home")
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         let client = ApogeeClient(
-            identity: ClientIdentity(version: "0.2.0"), spawner: ProcessSpawner(),
-            preferences: Preferences(store: MemoryStore()), home: home)
+            identity: ClientIdentity(name: "Apogee", version: "0.2.0"), spawner: ProcessSpawner(),
+            binaryOverride: { nil }, home: home)
         let cwd = fake.directory.appendingPathComponent("cwd")
         let session = client.startChat(
             binary: fake.executable,
@@ -136,8 +135,8 @@ struct ChatLaunchTests {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         }
         let client = ApogeeClient(
-            identity: ClientIdentity(version: "0.2.0"), spawner: ProcessSpawner(),
-            preferences: Preferences(store: MemoryStore()), home: home)
+            identity: ClientIdentity(name: "Apogee", version: "0.2.0"), spawner: ProcessSpawner(),
+            binaryOverride: { nil }, home: home)
         let cwd = fake.directory.appendingPathComponent("cwd")
         let session = client.startChat(
             binary: fake.executable, launch: ChatLaunch(execute: ChatLaunch.Execute(), folder: project),

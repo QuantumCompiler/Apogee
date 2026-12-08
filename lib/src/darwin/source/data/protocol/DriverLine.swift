@@ -6,8 +6,9 @@
 public enum DriverLine: Sendable, Equatable {
     /// The optional first line: who is driving, and what it wants.
     case hello(clientName: String, clientVersion: String, wants: [String])
-    /// A turn.
-    case user(String)
+    /// A turn; held to `schema` (a JSON Schema, draft-07) when one is given
+    /// (the CLI's 59h) -- only where the session says `structured_output`.
+    case user(String, schema: JSONValue? = nil)
     /// One answer to one question of a `question` event.
     case answer(String)
     /// A file, folder or glob attached to the chat; `graph` is `code` or `off`.
@@ -23,6 +24,10 @@ public enum DriverLine: Sendable, Equatable {
     /// The tools this device offers a served session (the CLI's 60b), under
     /// the folder it names; an empty list withdraws them.
     case tools(grant: String, tools: [JSONValue])
+    /// The driver's own tools (the CLI's 60c), each definition marked
+    /// `runs: client`; no grant, since none acts on a folder. An empty list
+    /// withdraws them.
+    case clientTools([JSONValue])
     /// A line of a device call's progress (60b).
     case toolProgress(callID: String, text: String)
     /// A device call's answer (60b): what the model reads.
@@ -44,8 +49,8 @@ public enum DriverLine: Sendable, Equatable {
                 ("client", object([("name", q(name)), ("version", q(version))])),
                 ("wants", "[" + wants.map(q).joined(separator: ",") + "]"),
             ])
-        case .user(let text):
-            object([("type", q("user")), ("text", q(text))])
+        case .user(let text, let schema):
+            object([("type", q("user")), ("text", q(text))] + (schema.map { [("schema", $0.serialized)] } ?? []))
         case .answer(let text):
             object([("type", q("answer")), ("text", q(text))])
         case .attach(let path, let graph):
@@ -63,6 +68,8 @@ public enum DriverLine: Sendable, Equatable {
                 ("type", q("tools")), ("grant", q(grant)),
                 ("tools", "[" + tools.map(\.serialized).joined(separator: ",") + "]"),
             ])
+        case .clientTools(let tools):
+            object([("type", q("tools")), ("tools", "[" + tools.map(\.serialized).joined(separator: ",") + "]")])
         case .toolProgress(let id, let text):
             object([("type", q("tool_progress")), ("call_id", q(id)), ("text", q(text))])
         case .toolResult(let id, let content, let isError):

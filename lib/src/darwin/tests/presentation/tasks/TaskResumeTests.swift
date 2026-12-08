@@ -8,9 +8,16 @@ import Testing
 @testable import PresentationTasks
 
 /// A document recorded from the branch's binary over a sandbox home, the
-/// home written `/Users/someone` (tests/presentation/tasks/Fixtures).
+/// home written `/Users/someone` (tests/presentation/tasks/Fixtures) -- or,
+/// for the rows the reads' own tests read too, beside those tests
+/// (tests/business/reads/Fixtures: a downward reach, as the Tasks screen's
+/// imports reach BusinessReads, so ApogeeKit's tests read nothing above them,
+/// GUI 7d).
 func taskFixture(_ name: String) -> String {
-    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/\(name)")
+    let here = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    let own = here.appendingPathComponent("Fixtures/\(name)")
+    let url = FileManager.default.fileExists(atPath: own.path)
+        ? own : here.appendingPathComponent("../../business/reads/Fixtures/\(name)").standardizedFileURL
     return (try? String(contentsOf: url, encoding: .utf8)) ?? ""
 }
 

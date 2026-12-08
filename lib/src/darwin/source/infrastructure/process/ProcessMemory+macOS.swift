@@ -1,3 +1,4 @@
+#if os(macOS)
 import Darwin
 import Foundation
 
@@ -14,3 +15,4 @@ public enum ProcessMemory {
         return Int(info.pti_resident_size)
     }
 }
+#endif

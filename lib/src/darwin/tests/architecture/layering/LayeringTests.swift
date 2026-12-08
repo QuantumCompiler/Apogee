@@ -18,12 +18,15 @@ struct LayeringOnThisProjectTests {
         #expect(violations.isEmpty, "\(violations.joined(separator: "\n"))")
     }
 
-    @Test("every layer has a module, so the shape is real rather than aspirational")
+    @Test("every layer has a module, in the project or ApogeeKit, so the shape is real rather than aspirational")
     func everyLayerIsPresent() throws {
         let map = try ModuleMap(projectAt: project)
-        let layers = Set(
-            map.targets.filter { $0.kind == .framework }
-                .compactMap { $0.path?.split(separator: "/").dropFirst().first.map(String.init) })
+        let paths =
+            map.targets.filter { $0.kind == .framework }.compactMap(\.path)
+            + (map.package?.targets ?? []).filter { $0.kind == "regular" }.compactMap {
+                $0.path.map { String($0.dropFirst(LayeringCheck.appFolder.count)) }
+            }
+        let layers = Set(paths.compactMap { $0.split(separator: "/").dropFirst().first.map(String.init) })
         for layer in LayeringCheck.layers {
             #expect(layers.contains(layer), "no module in \(layer)")
         }
@@ -38,21 +41,67 @@ struct LayeringOnThisProjectTests {
         func targetID(_ name: String) throws -> String {
             try #require(objects.first { $0.value["isa"] as? String == "PBXNativeTarget" && $0.value["name"] as? String == name }?.key)
         }
-        // DataProtocol made to depend on BusinessSession, as Xcode would write it.
-        let dataProtocol = try targetID("DataProtocol")
+        // DataPreferences made to depend on PresentationStyles, as Xcode would write it.
+        let preferences = try targetID("DataPreferences")
         objects["PLANTED0000000000000DEP1"] = [
-            "isa": "PBXTargetDependency", "target": try targetID("BusinessSession"),
+            "isa": "PBXTargetDependency", "target": try targetID("PresentationStyles"),
         ]
-        let dependencies = (objects[dataProtocol]?["dependencies"] as? [String]) ?? []
-        objects[dataProtocol]?["dependencies"] = dependencies + ["PLANTED0000000000000DEP1"]
+        let dependencies = (objects[preferences]?["dependencies"] as? [String]) ?? []
+        objects[preferences]?["dependencies"] = dependencies + ["PLANTED0000000000000DEP1"]
         plist["objects"] = objects
         let scheme = try String(
             contentsOf: project.appendingPathComponent("xcshareddata/xcschemes/Apogee.xcscheme"), encoding: .utf8)
-        let map = try ModuleMap(projectPlist: plist, schemeXML: scheme, schemes: ModuleMap.sharedSchemes(of: project))
+        let planted = try ModuleMap(projectPlist: plist, schemeXML: scheme, schemes: ModuleMap.sharedSchemes(of: project))
+        let real = try ModuleMap(projectAt: project)
+        let map = ModuleMap(
+            targets: planted.targets, packageReferences: planted.packageReferences, package: real.package,
+            schemeTestables: planted.schemeTestables, schemes: planted.schemes)
         let violations = LayeringCheck(map: map, tree: DiskTree(root: appRoot)).violations()
         #expect(violations == [
+            "upward edge: DataPreferences (data) depends on PresentationStyles (presentation) -- dependencies point down"
+        ])
+    }
+
+    @Test("ApogeeKit's manifest is read by SwiftPM, and a dependency planted in it fails as an upward edge (GUI 7d)")
+    func plantedManifestFails() throws {
+        let real = try ModuleMap(projectAt: project)
+        let package = try #require(real.package, "the project references ApogeeKit and its manifest is read")
+        #expect(real.packageReferences == [.local("../../..")])
+        #expect(package.name == "ApogeeKit")
+        #expect(package.targets.contains { $0.name == "BusinessSession" && $0.path == "lib/src/darwin/source/business/session" })
+        let targets = package.targets.map { target in
+            target.name == "DataProtocol"
+                ? ModuleMap.Package.Target(
+                    name: target.name, kind: target.kind, path: target.path, dependencies: ["BusinessSession"])
+                : target
+        }
+        let map = ModuleMap(
+            targets: real.targets, packageReferences: real.packageReferences,
+            package: ModuleMap.Package(name: package.name, targets: targets, products: package.products),
+            schemeTestables: real.schemeTestables, schemes: real.schemes)
+        #expect(LayeringCheck(map: map, tree: DiskTree(root: appRoot)).violations() == [
             "upward edge: DataProtocol (data) depends on BusinessSession (business) -- dependencies point down"
         ])
+    }
+
+    @Test("the manifest dump is read as SwiftPM prints it: dependencies, excludes and unsafe settings")
+    func manifestDumpRead() throws {
+        let json = #"""
+            {"name":"ApogeeKit","dependencies":[{"sourceControl":[{}]}],
+             "products":[{"name":"DataProtocol","targets":["DataProtocol"],"type":{"library":["automatic"]}}],
+             "targets":[
+              {"name":"DataProtocol","type":"regular","path":"lib/src/darwin/source/data/protocol","exclude":[],
+               "dependencies":[{"target":["InfrastructureProcess",null]},{"byName":["DataDiscovery",null]},{"product":["Other","pkg",null,null]}],
+               "settings":[{"tool":"swift","kind":{"unsafeFlags":[["-Xfrontend"]]}},{"tool":"linker","kind":{"linkedLibrary":["z"]}}]},
+              {"name":"DataProtocolTests","type":"test","path":"lib/src/darwin/tests/data/protocol","exclude":["Fixtures"],"dependencies":[],"settings":[]}
+             ]}
+            """#
+        let package = try ModuleMap.Package(json: Data(json.utf8))
+        #expect(package.dependencies == 1)
+        #expect(package.products == [.init(name: "DataProtocol", targets: ["DataProtocol"])])
+        #expect(package.targets[0].dependencies == ["InfrastructureProcess", "DataDiscovery", "Other"])
+        #expect(package.targets[0].unsafe == ["linkerSettings", "unsafeFlags"])
+        #expect(package.targets[1].exclude == ["Fixtures"])
     }
 
     @Test("every Presentation module's own scheme is on disk, read for what it builds and tests")
@@ -110,7 +159,8 @@ private struct Planted {
         test("PresentationAppTests", "tests/presentation/app"),
         test("ArchitectureLayeringTests", "tests/architecture/layering"),
     ]
-    var packageReferences = 0
+    var packageReferences: [ModuleMap.PackageReference] = []
+    var package: ModuleMap.Package?
     var schemes: [String: ModuleMap.Scheme] = [
         "PresentationStyles": .init(built: ["PresentationStyles"], tested: ["PresentationStylesTests"]),
         "PresentationApp": .init(built: ["PresentationApp"], tested: ["PresentationAppTests"]),
@@ -159,6 +209,7 @@ private struct Planted {
         var paths: [String]
         var dependencies: [ModuleMap.Dependency]
         var linked: [String]
+        var linkedProducts: [String]
         var embedded: [String]
         var outsideSettings: [String]
         var hasMembershipExceptions: Bool
@@ -167,6 +218,7 @@ private struct Planted {
             paths = target.paths
             dependencies = target.dependencies
             linked = target.linked
+            linkedProducts = target.linkedProducts
             embedded = target.embedded
             outsideSettings = target.outsideSettings
             hasMembershipExceptions = target.hasMembershipExceptions
@@ -175,14 +227,15 @@ private struct Planted {
         func target(name: String, kind: ModuleMap.Kind) -> ModuleMap.Target {
             ModuleMap.Target(
                 name: name, kind: kind, paths: paths, dependencies: dependencies, linked: linked,
-                embedded: embedded, outsideSettings: outsideSettings, hasMembershipExceptions: hasMembershipExceptions)
+                linkedProducts: linkedProducts, embedded: embedded, outsideSettings: outsideSettings, hasMembershipExceptions: hasMembershipExceptions)
         }
     }
 
     func violations() -> [String] {
         LayeringCheck(
             map: ModuleMap(
-                targets: targets, packageReferences: packageReferences, schemeTestables: schemeTestables, schemes: schemes),
+                targets: targets, packageReferences: packageReferences, package: package, schemeTestables: schemeTestables,
+                schemes: schemes),
             tree: PlantedTree(files: files)
         ).violations()
     }
@@ -252,14 +305,14 @@ struct LayeringPlantedTests {
     @Test("anything from outside the project fails: a package, a product, a search path, a linker flag")
     func outsideTheProject() {
         var planted = Planted()
-        planted.packageReferences = 1
+        planted.packageReferences = [.remote("https://example.com/cli.git")]
         planted.change("BusinessSession") { $0.dependencies.append(.init(name: "ApogeeCLI", isProduct: true)) }
         planted.change("InfrastructureProcess") { $0.outsideSettings = ["LIBRARY_SEARCH_PATHS", "OTHER_LDFLAGS"] }
         #expect(planted.violations() == [
-            "Apogee.xcodeproj references 1 Swift package(s): the app links nothing outside this project",
+            "Apogee.xcodeproj references the remote package https://example.com/cli.git: the one package it references is ApogeeKit, by its local path ../../..",
             "InfrastructureProcess sets LIBRARY_SEARCH_PATHS: the app links nothing it does not build",
             "InfrastructureProcess sets OTHER_LDFLAGS: the app links nothing it does not build",
-            "BusinessSession depends on the package product ApogeeCLI: the app links nothing outside this project",
+            "BusinessSession depends on the package product ApogeeCLI, which is not a module of ApogeeKit: the app links nothing else outside this project",
         ])
     }
 
@@ -631,6 +684,243 @@ struct LayeringPlantedTests {
             """
         #expect(LayeringCheck.importedModules(in: source) == [
             "Foundation", "PresentationApp", "AppKit", "DataProtocol", "SwiftUI", "Observation",
+        ])
+    }
+}
+
+extension Planted {
+    /// The miniature with its lower layers carved into ApogeeKit (GUI 7d):
+    /// `InfrastructureProcess`, `DataProtocol` and `BusinessSession` are the
+    /// package's targets and tests, the project's frameworks link their
+    /// products, the application links the products they reach, and the
+    /// sample imports the kit.
+    static func kit() -> Planted {
+        var planted = Planted()
+        let moved = ["InfrastructureProcess", "DataProtocol", "BusinessSession"]
+        planted.targets.removeAll { moved.contains($0.name) || moved.map { $0 + "Tests" }.contains($0.name) }
+        planted.schemeTestables?.removeAll { moved.map { $0 + "Tests" }.contains($0) }
+        planted.change("PresentationApp") {
+            $0.dependencies = [.init(name: "PresentationStyles", isProduct: false), .init(name: "BusinessSession", isProduct: true)]
+            $0.linked = ["PresentationStyles"]
+            $0.linkedProducts = ["BusinessSession"]
+        }
+        planted.change("Apogee") {
+            $0.dependencies = [.init(name: "PresentationApp", isProduct: false)]
+                + moved.map { .init(name: $0, isProduct: true) }
+            $0.linkedProducts = moved
+            $0.embedded = ["PresentationApp", "PresentationStyles"]
+        }
+        planted.packageReferences = [.local("../../..")]
+        planted.package = ModuleMap.Package(
+            name: "ApogeeKit",
+            targets: [
+                .init(name: "InfrastructureProcess", kind: "regular", path: "lib/src/darwin/source/infrastructure/process"),
+                .init(name: "DataProtocol", kind: "regular", path: "lib/src/darwin/source/data/protocol"),
+                .init(
+                    name: "BusinessSession", kind: "regular", path: "lib/src/darwin/source/business/session",
+                    dependencies: ["InfrastructureProcess", "DataProtocol"]),
+                .init(
+                    name: "InfrastructureProcessTests", kind: "test", path: "lib/src/darwin/tests/infrastructure/process",
+                    dependencies: ["InfrastructureProcess"]),
+                .init(
+                    name: "DataProtocolTests", kind: "test", path: "lib/src/darwin/tests/data/protocol",
+                    dependencies: ["DataProtocol"], exclude: ["Fixtures"]),
+                .init(
+                    name: "BusinessSessionTests", kind: "test", path: "lib/src/darwin/tests/business/session",
+                    dependencies: ["BusinessSession"]),
+            ],
+            products: moved.map { .init(name: $0, targets: [$0]) } + [.init(name: "ApogeeKit", targets: moved)])
+        planted.files["samples/apogee-kit-sample/Package.swift"] = "import PackageDescription\n"
+        planted.files["samples/apogee-kit-sample/Sources/apogee-kit-sample/main.swift"] =
+            "import BusinessSession\nimport DataProtocol\nimport Foundation\n"
+        planted.files["samples/apogee-kit-sample/Tests/SampleTests/SampleTests.swift"] = "import Testing\nimport BusinessSession\n"
+        return planted
+    }
+
+    /// The kit's manifest with `name`'s target changed by `change`.
+    mutating func changeKit(_ name: String, _ change: (inout ModuleMap.Package.Target) -> Void) {
+        guard let package else { return }
+        var targets = package.targets
+        if let index = targets.firstIndex(where: { $0.name == name }) {
+            var target = targets[index]
+            change(&target)
+            targets[index] = target
+        }
+        self.package = ModuleMap.Package(
+            name: package.name, dependencies: package.dependencies, targets: targets, products: package.products)
+    }
+}
+
+extension ModuleMap.Package.Target {
+    /// The same target with other dependencies, excludes or unsafe settings.
+    func with(dependencies: [String]? = nil, exclude: [String]? = nil, unsafe: [String]? = nil) -> Self {
+        .init(
+            name: name, kind: kind, path: path, dependencies: dependencies ?? self.dependencies,
+            exclude: exclude ?? self.exclude, unsafe: unsafe ?? self.unsafe)
+    }
+}
+
+@Suite("The layering check reads both maps: ApogeeKit and the project (GUI 7d)")
+struct LayeringPackageTests {
+    @Test("the miniature carved into ApogeeKit is clean before anything is planted")
+    func kitBaselineIsClean() {
+        #expect(Planted.kit().violations() == [])
+    }
+
+    @Test("a remote package, another local one, or ApogeeKit twice fails; the project references ApogeeKit alone")
+    func references() {
+        var planted = Planted.kit()
+        planted.packageReferences += [.remote("https://github.com/someone/kit.git"), .local("../vendor"), .local("../../..")]
+        #expect(planted.violations() == [
+            "Apogee.xcodeproj references the remote package https://github.com/someone/kit.git: the one package it references is ApogeeKit, by its local path ../../..",
+            "Apogee.xcodeproj references the package at ../vendor: the one package it references is ApogeeKit, at the repository root (../../..)",
+            "Apogee.xcodeproj references ApogeeKit 2 times: it references it once",
+        ])
+    }
+
+    @Test("a package dependency, a plugin or binary target, unsafeFlags or linkerSettings fails")
+    func manifestStandsAlone() throws {
+        var planted = Planted.kit()
+        let package = try #require(planted.package)
+        planted.package = ModuleMap.Package(
+            name: package.name, dependencies: 1,
+            targets: package.targets + [
+                .init(name: "Generator", kind: "plugin", path: "Plugins/Generator"),
+                .init(name: "Prebuilt", kind: "binary", path: "Prebuilt.xcframework"),
+            ],
+            products: package.products)
+        planted.changeKit("DataProtocol") { $0 = $0.with(unsafe: ["linkerSettings", "unsafeFlags"]) }
+        #expect(planted.violations() == [
+            "ApogeeKit declares 1 package dependencies: it depends on nothing, so an app embedding it takes nothing else",
+            "ApogeeKit's DataProtocol sets linkerSettings: the package builds with nothing from outside it",
+            "ApogeeKit's DataProtocol sets unsafeFlags: the package builds with nothing from outside it",
+            "ApogeeKit declares the plugin target Generator: the package holds modules and their tests alone -- no plugin, binary, executable or macro",
+            "ApogeeKit declares the binary target Prebuilt: the package holds modules and their tests alone -- no plugin, binary, executable or macro",
+        ])
+    }
+
+    @Test("a Presentation or DataPreferences target in the package fails, and so does one misplaced or misnamed, by target")
+    func packagePlacement() throws {
+        var planted = Planted.kit()
+        let package = try #require(planted.package)
+        planted.package = ModuleMap.Package(
+            name: package.name,
+            targets: package.targets + [
+                .init(name: "PresentationExtra", kind: "regular", path: "lib/src/darwin/source/presentation/extra"),
+                .init(name: "DataPreferences", kind: "regular", path: "lib/src/darwin/source/data/preferences"),
+                .init(name: "Helpers", kind: "regular", path: "Sources/Helpers"),
+            ],
+            products: package.products)
+        planted.changeKit("DataProtocol") { $0 = .init(name: "Protocol", kind: "regular", path: $0.path) }
+        planted.files["source/data/CLAUDE.md"] = "**Modules:** `protocol`, `preferences`.\n"
+        let violations = planted.violations()
+        #expect(violations.contains("ApogeeKit's Protocol is at lib/src/darwin/source/data/protocol, so it must be named DataProtocol"))
+        #expect(violations.contains(
+            "ApogeeKit's PresentationExtra is presentation: the package holds Infrastructure, Data and Business alone, and Presentation stays in the project"))
+        #expect(violations.contains(
+            "ApogeeKit holds DataPreferences: the app's own settings stay in the project, and an embedder keeps its own"))
+        #expect(violations.contains("ApogeeKit's Helpers is at Sources/Helpers, not lib/src/darwin/source/<layer>/<package>/"))
+    }
+
+    @Test("an upward edge across the maps fails, and so does a package target leaning on the project")
+    func edgesAcrossTheMaps() {
+        var planted = Planted.kit()
+        planted.changeKit("DataProtocol") { $0 = $0.with(dependencies: ["BusinessSession"]) }
+        planted.changeKit("InfrastructureProcess") { $0 = $0.with(dependencies: ["PresentationStyles"]) }
+        #expect(planted.violations() == [
+            "ApogeeKit's InfrastructureProcess depends on PresentationStyles, a target of the project: the package stands alone",
+            "upward edge: DataProtocol (data) depends on BusinessSession (business) -- dependencies point down",
+        ])
+    }
+
+    @Test("a UI framework imported in a package target fails, as anywhere below Presentation")
+    func uiImportInThePackage() {
+        var planted = Planted.kit()
+        planted.files["source/data/protocol/MachineProtocol.swift"] = "import SwiftUI\n"
+        #expect(planted.violations() == [
+            "source/data/protocol/MachineProtocol.swift imports SwiftUI: UI frameworks stay in Presentation, and DataProtocol is data"
+        ])
+    }
+
+    @Test("a folder built by both a package target and a framework target fails: one copy")
+    func folderBuiltTwice() {
+        var planted = Planted.kit()
+        planted.targets.append(Planted.framework("DataProtocol", "source/data/protocol"))
+        let violations = planted.violations()
+        #expect(violations.contains(
+            "source/data/protocol is built by both ApogeeKit's DataProtocol and the project's DataProtocol: a module lives in the package or the project, never both"))
+    }
+
+    @Test("a listening call in a package source fails by file and line; one in a comment or string does not")
+    func neverListens() {
+        var planted = Planted.kit()
+        planted.files["source/infrastructure/process/Server.swift"] = """
+            import Foundation
+            // listen( in a comment, "bind(" in a string
+            let fd = socket(AF_INET, SOCK_STREAM, 0)
+            _ = listen(fd, 5)
+            let listener = try NWListener(using: .tcp)
+            """
+        #expect(planted.violations() == [
+            "source/infrastructure/process/Server.swift:4: names listen( -- ApogeeKit makes outbound connections only, so an app embedding it never listens",
+            "source/infrastructure/process/Server.swift:5: names NWListener -- ApogeeKit makes outbound connections only, so an app embedding it never listens",
+        ])
+    }
+
+    @Test("the app links exactly the per-module products it needs, never the umbrella beside them")
+    func appLinksProducts() {
+        var planted = Planted.kit()
+        planted.change("Apogee") {
+            $0.linkedProducts.removeAll { $0 == "DataProtocol" }
+            $0.linkedProducts.append("ApogeeKit")
+            $0.dependencies.append(.init(name: "ApogeeKit", isProduct: true))
+        }
+        #expect(planted.violations() == [
+            "Apogee links the umbrella product ApogeeKit: the app links each module's own product, so one copy of each is embedded",
+            "Apogee does not link ApogeeKit's DataProtocol, which it needs at run time: Xcode embeds the products the application links",
+        ])
+        var extra = Planted.kit()
+        extra.package = ModuleMap.Package(
+            name: "ApogeeKit",
+            targets: extra.package!.targets + [
+                .init(name: "DataDiscovery", kind: "regular", path: "lib/src/darwin/source/data/discovery"),
+                .init(name: "DataDiscoveryTests", kind: "test", path: "lib/src/darwin/tests/data/discovery", dependencies: ["DataDiscovery"]),
+            ],
+            products: extra.package!.products.map { $0.name == "ApogeeKit" ? .init(name: "ApogeeKit", targets: $0.targets + ["DataDiscovery"]) : $0 }
+                + [.init(name: "DataDiscovery", targets: ["DataDiscovery"])])
+        extra.files["source/data/CLAUDE.md"] = "**Modules:** `protocol`, `discovery`.\n"
+        extra.change("Apogee") { $0.linkedProducts.append("DataDiscovery") }
+        #expect(extra.violations() == ["Apogee links ApogeeKit's DataDiscovery, which nothing it links needs"])
+    }
+
+    @Test("a package module without its product, or left out of the umbrella, or without its tests, fails")
+    func productsAndTests() throws {
+        var planted = Planted.kit()
+        let package = try #require(planted.package)
+        planted.package = ModuleMap.Package(
+            name: package.name,
+            targets: package.targets.filter { $0.name != "DataProtocolTests" },
+            products: package.products.filter { $0.name != "DataProtocol" }.map {
+                $0.name == "ApogeeKit" ? .init(name: "ApogeeKit", targets: ["InfrastructureProcess", "BusinessSession"]) : $0
+            })
+        #expect(planted.violations() == [
+            "ApogeeKit has no product DataProtocol holding DataProtocol alone: the app links one product per module",
+            "ApogeeKit's umbrella product leaves out DataProtocol: an embedder takes every module through it",
+            "DataProtocol has no test bundle at tests/data/protocol/",
+        ])
+    }
+
+    @Test("the sample imports only the kit's modules, Foundation and Testing; a sample with no source fails")
+    func sampleImports() {
+        var planted = Planted.kit()
+        planted.files["samples/apogee-kit-sample/Sources/apogee-kit-sample/main.swift"] = "import SwiftUI\nimport PresentationApp\nimport BusinessSession\n"
+        #expect(planted.violations() == [
+            "samples/apogee-kit-sample/Sources/apogee-kit-sample/main.swift imports SwiftUI: the sample uses ApogeeKit's modules, Foundation and Testing alone",
+            "samples/apogee-kit-sample/Sources/apogee-kit-sample/main.swift imports PresentationApp: the sample uses ApogeeKit's modules, Foundation and Testing alone",
+        ])
+        planted.files = planted.files.filter { !$0.key.hasPrefix("samples/") }
+        #expect(planted.violations() == [
+            "samples/apogee-kit-sample/ holds no Swift source: the kit's sample proves it builds outside the app"
         ])
     }
 }

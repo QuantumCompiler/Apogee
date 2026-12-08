@@ -2,7 +2,8 @@
 # build.sh -- the Apogee macOS application's one build entry point.
 #
 #   build.sh build  [--channel C] [--target T] [--jobs N]   the app, signed ad hoc (release)
-#   build.sh test   [--target T] [--jobs N]   the whole suite (the scheme's tests), hermetic
+#   build.sh test   [--target T] [--jobs N]   the whole suite (the scheme's tests and
+#                                             ApogeeKit's), the kit's iOS build and its sample
 #   build.sh open   [--channel C] [--target T] [--jobs N]   build, then open the app (dev)
 #   build.sh package [--target T]             the built release app zipped with its README
 #   build.sh clean  [--target T]              remove build/<T>/
@@ -53,6 +54,15 @@
 # is right-click -> Open (or System Settings -> Privacy & Security -> Open
 # Anyway). The version is stamped here, from the release's lib/release/VERSION;
 # a build from Xcode carries none and says it is a development build.
+#
+# ApogeeKit (GUI 7d), the client core the app links, is the Swift package at
+# the repository root (Package.swift), its targets in this tree. Xcode cannot
+# run a referenced package's tests from the project's scheme, so `test` runs
+# them through the root's own scheme, ApogeeKit-Package, into a second result
+# bundle -- the two bundles' counts together are the suite's -- then builds
+# the package for the iOS Simulator (its platform split) and builds and tests
+# the sample, samples/apogee-kit-sample/, a package of its own that depends on
+# the kit by path as an embedder does.
 #
 # The suite needs no network, no `apogee` binary and no window: every test
 # bundle is hosted by nothing, every test drives scripted fakes, and the
@@ -139,6 +149,7 @@ for t in "${TARGETS[@]}"; do [[ "$t" == "$target" ]] && known=1; done
 app_dir="$(cd "$(dirname "$0")/.." && pwd)"
 build_dir="${app_dir}/build/${target}"
 derived="${build_dir}/xcode"
+repo_root="$(cd "${app_dir}/../../.." && pwd)"
 bundle="${build_dir}/${app_name:-Apogee}.app"
 
 if [[ "$command" == "clean" ]]; then
@@ -259,6 +270,52 @@ README
     log "[${target}] ${zip}: Apogee ${version}, the app and its README, its signature verified once unpacked; its source in ${record}"
 }
 
+# ApogeeKit's own checks (GUI 7d): its tests through the root's scheme, its
+# iOS build, and the sample's build and tests -- each with its derived data
+# under build/<target>/.
+test_kit() {
+    local results="${build_dir}/kit-tests.xcresult"
+    rm -rf "$results"
+    log "[${target}] running ApogeeKit's tests (the root's ApogeeKit-Package scheme)"
+    if ! (cd "$repo_root" && xcodebuild -scheme ApogeeKit-Package -destination "platform=macOS,arch=arm64"         -derivedDataPath "${build_dir}/kit-xcode" -jobs "$jobs" -quiet -resultBundlePath "$results" test); then
+        report_failures "$results"
+        die "ApogeeKit's tests failed (results: ${results})"
+    fi
+    log "[${target}] building ApogeeKit for the iOS Simulator"
+    (cd "$repo_root" && xcodebuild -scheme ApogeeKit -destination "generic/platform=iOS Simulator"         -derivedDataPath "${build_dir}/kit-ios" -jobs "$jobs" -quiet build) ||
+        die "ApogeeKit did not build for iOS"
+    log "[${target}] building and testing the sample (samples/apogee-kit-sample)"
+    (cd "${app_dir}/samples/apogee-kit-sample" && swift build --scratch-path "${build_dir}/sample" &&
+        swift test --scratch-path "${build_dir}/sample") || die "the sample failed"
+    run_sample
+}
+
+# The sample run against the branch's own CLI build, where one is at hand: on
+# the mock backend, in a throwaway APOGEE_HOME, with nothing but this
+# script's PATH -- never the installed apogee or ~/.apogee. Skipped, and
+# said, where the branch's CLI is not built.
+run_sample() {
+    local cli="${repo_root}/lib/src/cli/build/${target}/source/apogee"
+    if [[ ! -x "$cli" ]]; then
+        log "[${target}] the sample's run skipped: no branch CLI at ${cli}"
+        return 0
+    fi
+    local home
+    home="$(mktemp -d "${TMPDIR:-/tmp}/apogee-kit-sample.XXXXXX")"
+    mkdir -p "${home}/apogee/config"
+    printf '%s\n' '{"models": {"default": "mock"}, "backends": {"mock": {"type": "mock"}}}' >"${home}/apogee/config/config.json"
+    local said
+    said="$(env -i PATH=/usr/bin:/bin HOME="$home" APOGEE_HOME="${home}/apogee" APOGEE_NO_UPDATE_CHECK=1 \
+        "${build_dir}/sample/debug/apogee-kit-sample" --binary "$cli" --backend mock </dev/null)" ||
+        { rm -rf "$home"; die "the sample's run failed"; }
+    local hello
+    hello="$(grep -rh "hello from apogee-kit-sample" "${home}/apogee" 2>/dev/null | head -n 1)"
+    rm -rf "$home"
+    [[ "$said" == *"mock response"* && -n "$hello" ]] ||
+        die "the sample's run did not stream mock response and log its hello: ${said}"
+    log "[${target}] the sample ran on the branch CLI: ${hello##*INFO }"
+}
+
 # Each failed test and its messages, from a result bundle.
 report_failures() {
     xcrun xcresulttool get test-results tests --path "$1" 2>/dev/null | python3 -I -c '
@@ -302,6 +359,7 @@ case "$command" in
             report_failures "$results"
             die "the suite failed (results: ${results})"
         fi
+        test_kit
         log "[${target}] suite done"
         ;;
 esac

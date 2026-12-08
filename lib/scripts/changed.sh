@@ -52,6 +52,9 @@ paths_of() {
             # The macOS application's own tree: its package, sources, tests
             # and build scripts.
             echo "lib/src/darwin/"
+            # ApogeeKit's manifest (GUI 7d): the client core's package sits at
+            # the repository root, its targets in lib/src/darwin/.
+            echo "Package.swift"
             # The entry point every build of it goes through, and this
             # declaration.
             echo "lib/scripts/cicd.sh"

@@ -1,0 +1,1033 @@
+{
+  "agents": [
+    {
+      "description": "Offline, diff-first security review of the branch under review: findings with impact, remediation and CWE, and a verdict",
+      "name": "security-review",
+      "output_schema": true
+    },
+    {
+      "description": "Categorized release notes (features, fixes, breaking changes) for a commit range or the branch under review",
+      "name": "release-notes",
+      "output_schema": true
+    },
+    {
+      "description": "Merge-readiness review of the branch under review against acceptance criteria and ADRs from a collection; peer review or self review with a paste-ready description",
+      "name": "merge-request",
+      "output_schema": true
+    },
+    {
+      "description": "Correctness and simplification review of a diff, a file or the branch under review: findings with location, severity and a suggested fix, and a verdict",
+      "name": "code-review",
+      "output_schema": true
+    },
+    {
+      "description": "The behaviors a diff, a file or the branch under review adds that no test would notice breaking, each with a suggested test",
+      "name": "test-gaps",
+      "output_schema": true
+    },
+    {
+      "description": "Documentation statements the branch under review made untrue, checked against a collection of the project's docs (--rag) and its files, each with an edit",
+      "name": "doc-drift",
+      "output_schema": true
+    },
+    {
+      "description": "Minutes from a meeting transcript: decisions, action items with owner and due date, and open questions",
+      "name": "meeting-minutes",
+      "output_schema": true
+    }
+  ],
+  "backends": [
+    {
+      "default": true,
+      "embeds": false,
+      "generates": true,
+      "kind": "local",
+      "name": "root",
+      "openai": false,
+      "sees": true,
+      "type": "mock"
+    }
+  ],
+  "caller": {
+    "kind": "local"
+  },
+  "collections": [],
+  "commands": [
+    {
+      "family": "acp",
+      "leaves": [
+        "acp",
+        "acp registration"
+      ]
+    },
+    {
+      "family": "agents",
+      "leaves": [
+        "agents edit",
+        "agents create",
+        "agents delete",
+        "agents list"
+      ]
+    },
+    {
+      "family": "analyze",
+      "leaves": [
+        "analyze"
+      ]
+    },
+    {
+      "family": "apps",
+      "leaves": [
+        "apps pair",
+        "apps list",
+        "apps scope",
+        "apps rename",
+        "apps revoke"
+      ]
+    },
+    {
+      "family": "audit",
+      "leaves": [
+        "audit list"
+      ]
+    },
+    {
+      "family": "auth",
+      "leaves": [
+        "auth add",
+        "auth clear",
+        "auth list"
+      ]
+    },
+    {
+      "family": "bootstrap",
+      "leaves": [
+        "bootstrap"
+      ]
+    },
+    {
+      "family": "chat",
+      "leaves": [
+        "chat"
+      ]
+    },
+    {
+      "family": "chats",
+      "leaves": [
+        "chats recall",
+        "chats title",
+        "chats delete",
+        "chats compact",
+        "chats list",
+        "chats info",
+        "chats show"
+      ]
+    },
+    {
+      "family": "check",
+      "leaves": [
+        "check"
+      ]
+    },
+    {
+      "family": "complete",
+      "leaves": [
+        "complete"
+      ]
+    },
+    {
+      "family": "config",
+      "leaves": [
+        "config init",
+        "config set-default-video",
+        "config migrate",
+        "config upgrade",
+        "config add-backend",
+        "config delete-backend",
+        "config rename-backend",
+        "config set-backend",
+        "config set-default",
+        "config set-default-embedding",
+        "config set-default-extraction",
+        "config set-default-vision",
+        "config set-default-transcription",
+        "config set-default-utility",
+        "config format",
+        "config set-permission",
+        "config set",
+        "config add-allowed-host",
+        "config delete-allowed-host",
+        "config delete-mcp-server",
+        "config add-graph",
+        "config delete-graph",
+        "config add-suite",
+        "config set-suite",
+        "config delete-suite",
+        "config set-default-suite",
+        "config scan",
+        "config get",
+        "config path"
+      ]
+    },
+    {
+      "family": "datasets",
+      "leaves": [
+        "datasets pull",
+        "datasets prepare",
+        "datasets synth",
+        "datasets create",
+        "datasets consent",
+        "datasets delete",
+        "datasets kits",
+        "datasets list",
+        "datasets info"
+      ]
+    },
+    {
+      "family": "devices",
+      "leaves": [
+        "devices pair",
+        "devices admin",
+        "devices list",
+        "devices revoke",
+        "devices pending",
+        "devices pending cancel",
+        "devices rename"
+      ]
+    },
+    {
+      "family": "embed",
+      "leaves": [
+        "embed ingest",
+        "embed delete",
+        "embed query",
+        "embed list",
+        "embed info"
+      ]
+    },
+    {
+      "family": "execute",
+      "leaves": [
+        "execute"
+      ]
+    },
+    {
+      "family": "graph",
+      "leaves": [
+        "graph build",
+        "graph update",
+        "graph communities",
+        "graph delete",
+        "graph dedupe",
+        "graph list",
+        "graph stats",
+        "graph show",
+        "graph report",
+        "graph path",
+        "graph explain",
+        "graph neighbors",
+        "graph query",
+        "graph export html",
+        "graph export graphml",
+        "graph export mermaid"
+      ]
+    },
+    {
+      "family": "knowledge",
+      "leaves": [
+        "knowledge capture",
+        "knowledge link",
+        "knowledge status",
+        "knowledge delete",
+        "knowledge share",
+        "knowledge reindex",
+        "knowledge query",
+        "knowledge list",
+        "knowledge info",
+        "knowledge export"
+      ]
+    },
+    {
+      "family": "mcp",
+      "leaves": [
+        "mcp serve",
+        "mcp create",
+        "mcp enable",
+        "mcp disable",
+        "mcp list",
+        "mcp test",
+        "mcp presets"
+      ]
+    },
+    {
+      "family": "models",
+      "leaves": [
+        "models pull",
+        "models convert",
+        "models quantize",
+        "models delete",
+        "models repair",
+        "models migrate",
+        "models rename",
+        "models list",
+        "models info",
+        "models status"
+      ]
+    },
+    {
+      "family": "people",
+      "leaves": [
+        "people list",
+        "people add",
+        "people rename",
+        "people remove",
+        "people access",
+        "people grants"
+      ]
+    },
+    {
+      "family": "providers",
+      "leaves": [
+        "providers register",
+        "providers scan"
+      ]
+    },
+    {
+      "family": "reset",
+      "leaves": [
+        "reset"
+      ]
+    },
+    {
+      "family": "review",
+      "leaves": [
+        "review mr",
+        "review sweep",
+        "review targets add",
+        "review targets delete",
+        "review skills list",
+        "review skills show"
+      ]
+    },
+    {
+      "family": "serve",
+      "leaves": [
+        "serve",
+        "serve status",
+        "serve activity",
+        "serve reload",
+        "serve service status",
+        "serve service install",
+        "serve service start",
+        "serve service stop",
+        "serve service restart",
+        "serve service uninstall"
+      ]
+    },
+    {
+      "family": "symphonies",
+      "leaves": [
+        "symphonies edit",
+        "symphonies play",
+        "symphonies create",
+        "symphonies delete",
+        "symphonies list",
+        "symphonies show"
+      ]
+    },
+    {
+      "family": "system",
+      "leaves": [
+        "system"
+      ]
+    },
+    {
+      "family": "task",
+      "leaves": [
+        "task run",
+        "task resume",
+        "task attach",
+        "task halt",
+        "task cancel",
+        "task status",
+        "task list",
+        "task recipes",
+        "task recipes show"
+      ]
+    },
+    {
+      "family": "train",
+      "leaves": [
+        "train setup",
+        "train run",
+        "train eval",
+        "train promote",
+        "train rollback",
+        "train pipeline run",
+        "train pipeline resume",
+        "train pipeline attach",
+        "train regime run",
+        "train cycle run",
+        "train cycle halt",
+        "train cycle resume",
+        "train versions",
+        "train status",
+        "train regime list",
+        "train regime show",
+        "train pipeline list",
+        "train pipeline show",
+        "train pipeline status",
+        "train cycle status"
+      ]
+    },
+    {
+      "family": "tui",
+      "leaves": [
+        "tui"
+      ]
+    },
+    {
+      "family": "uninstall",
+      "leaves": [
+        "uninstall"
+      ]
+    },
+    {
+      "family": "update",
+      "leaves": [
+        "update"
+      ]
+    },
+    {
+      "family": "usage",
+      "leaves": [
+        "usage"
+      ]
+    },
+    {
+      "family": "version",
+      "leaves": [
+        "version"
+      ]
+    },
+    {
+      "family": "video",
+      "leaves": [
+        "video generate",
+        "video compose"
+      ]
+    },
+    {
+      "family": "voice",
+      "leaves": [
+        "voice say"
+      ]
+    }
+  ],
+  "graphs": [],
+  "mcp_servers": [],
+  "object": "capabilities",
+  "problems": [],
+  "protocol_version": 1,
+  "recipes": [
+    {
+      "description": "Sweep a transcript for its decisions and capture each as a knowledge record.",
+      "input": "The transcript file, relative to where the task runs.",
+      "name": "capture-decisions",
+      "tools": true
+    },
+    {
+      "description": "Turn an excerpt of a git log into a CHANGELOG section.",
+      "input": "The commits, as git log prints their subjects and bodies.",
+      "name": "changelog-draft",
+      "tools": false
+    },
+    {
+      "description": "Read a folder and write a digest of it to DIGEST.md.",
+      "input": "The folder to digest, relative to where the task runs.",
+      "name": "digest-folder",
+      "tools": true
+    }
+  ],
+  "schema": "2026-12-05",
+  "tools": [
+    {
+      "description": "Describe a collection: chunk count, embedding model, and its sources.",
+      "input_schema": {
+        "properties": {
+          "collection": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "collection"
+        ],
+        "type": "object"
+      },
+      "name": "collection_info",
+      "read_only": true
+    },
+    {
+      "description": "Delete a single file permanently. Directories are not accepted -- use the shell tool for recursive removal. Access is restricted to <working folder> and its subdirectories. This operation requires the user's permission.",
+      "input_schema": {
+        "properties": {
+          "path": {
+            "description": "Absolute path, ~ path, or a path relative to the root",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "name": "delete_file",
+      "read_only": false
+    },
+    {
+      "description": "Delete a saved note by key. This operation requires the user's permission.",
+      "input_schema": {
+        "properties": {
+          "key": {
+            "description": "The note's name: letters, digits, hyphens, underscores",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "type": "object"
+      },
+      "name": "delete_note",
+      "read_only": false
+    },
+    {
+      "description": "Replace exact text in an existing file, leaving the rest of it byte for byte as it was. old_string must match the file exactly, whitespace and indentation included, and only once: include enough surrounding lines to make it unique, or set replace_all to replace every occurrence. Nothing is changed when it is missing or ambiguous. To create a file, use write_file. Access is restricted to <working folder> and its subdirectories. This operation requires the user's permission.",
+      "input_schema": {
+        "properties": {
+          "new_string": {
+            "description": "The text to put in its place",
+            "type": "string"
+          },
+          "old_string": {
+            "description": "The exact text to replace",
+            "type": "string"
+          },
+          "path": {
+            "description": "Absolute path, ~ path, or a path relative to the root",
+            "type": "string"
+          },
+          "replace_all": {
+            "description": "Replace every occurrence rather than exactly one",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path",
+          "old_string",
+          "new_string"
+        ],
+        "type": "object"
+      },
+      "name": "edit_file",
+      "read_only": false
+    },
+    {
+      "description": "Read a web page for what it says now: a URL the user gives you, a link a search result or another page names, or a page whose address you know. It returns the page's main content as Markdown: its headings, lists, code, tables and links (absolute URLs you can fetch next), without the menus, banners and footers around it. The first call returns up to 6 KB of the page, and reading on up to 12 KB a call: a longer page says so and gives the offset to read on from. It reads HTML and text (plain, Markdown, JSON, XML); a PDF, an image or any other file is refused. It cannot search: give it a URL, not a query. A website the user has not allowed is asked about first, and may be refused.",
+      "input_schema": {
+        "properties": {
+          "offset": {
+            "description": "Where to read on from in a long page: the offset the previous page ended with. Leave it out for the start.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "url": {
+            "description": "The absolute URL to fetch.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "type": "object"
+      },
+      "name": "fetch_url",
+      "read_only": false
+    },
+    {
+      "description": "Show a diff. With `head`/`base`: the merge-base diff base...head (what the head branch adds), resolving refs against `remote` and fetching them when absent. Otherwise `target`: omitted diffs the current branch against the default branch (or shows uncommitted changes when on it); an integer N shows the last N commits; a commit SHA diffs from it to HEAD; any other ref diffs ref...HEAD. `file` restricts the diff to one path.",
+      "input_schema": {
+        "properties": {
+          "base": {
+            "description": "The base to compare against; defaults to the default branch",
+            "type": "string"
+          },
+          "fetch": {
+            "enum": [
+              "auto",
+              "always",
+              "never"
+            ],
+            "type": "string"
+          },
+          "file": {
+            "description": "Restrict to one path",
+            "type": "string"
+          },
+          "head": {
+            "description": "The branch under review",
+            "type": "string"
+          },
+          "remote": {
+            "description": "Remote to resolve refs against; default origin",
+            "type": "string"
+          },
+          "repo": {
+            "description": "Repository path; defaults to the nearest repository above the working directory",
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "git_diff",
+      "read_only": false
+    },
+    {
+      "description": "Show recent commits: hash, date, subject, author. `range` is a revision range like v1.0..v2.0 or main..HEAD; a bare ref means everything since that ref.",
+      "input_schema": {
+        "properties": {
+          "branch": {
+            "description": "A branch to log instead of the current one",
+            "type": "string"
+          },
+          "n": {
+            "description": "How many commits (1-200); default 10, or 200 with a range",
+            "type": "integer"
+          },
+          "range": {
+            "description": "A revision range, or a bare ref meaning <ref>..HEAD",
+            "type": "string"
+          },
+          "repo": {
+            "description": "Repository path; defaults to the nearest repository above the working directory",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "git_log",
+      "read_only": false
+    },
+    {
+      "description": "Show one commit (message and file stats); defaults to HEAD.",
+      "input_schema": {
+        "properties": {
+          "ref": {
+            "description": "A commit, tag or branch; default HEAD",
+            "type": "string"
+          },
+          "repo": {
+            "description": "Repository path; defaults to the nearest repository above the working directory",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "git_show",
+      "read_only": true
+    },
+    {
+      "description": "Show the working tree status, the current branch and the default branch.",
+      "input_schema": {
+        "properties": {
+          "repo": {
+            "description": "Repository path; defaults to the nearest repository above the working directory",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "git_status",
+      "read_only": true
+    },
+    {
+      "description": "Explain one entity in a knowledge graph: its kind, where it is defined (file:line) or which documents mention it, how many edges it has, its neighbours grouped by relation (what it calls and what calls it, what it imports, what it is defined in), its community, and the decision records attached to it. Address a node by name, kind:name (function:pkg.mod.run) or path:line (src/app.py:12); a code node also by its unqualified name when only one qualified name ends in it. A name several nodes share is never guessed: the error lists each by the address that names it alone. Returns JSON.",
+      "input_schema": {
+        "properties": {
+          "collection": {
+            "description": "Read the graph covering this collection instead: a named graph listing it, else its own",
+            "type": "string"
+          },
+          "graph": {
+            "description": "The graph to read: a named graph or a collection's own graph. Omit when only one graph is built; an error lists them otherwise",
+            "type": "string"
+          },
+          "max_neighbors": {
+            "description": "Neighbours listed per relation (1-100; default 12)",
+            "type": "integer"
+          },
+          "node": {
+            "description": "The entity: a name, kind:name or path:line",
+            "type": "string"
+          }
+        },
+        "required": [
+          "node"
+        ],
+        "type": "object"
+      },
+      "name": "graph_explain",
+      "read_only": true
+    },
+    {
+      "description": "List an entity's neighbours in a knowledge graph, grouped by relation, optionally only one relation (such as calls) and one direction (out: what it calls or imports; in: what calls or imports it), capped per relation with the total said. Address a node by name, kind:name (function:pkg.mod.run) or path:line (src/app.py:12); a code node also by its unqualified name when only one qualified name ends in it. A name several nodes share is never guessed: the error lists each by the address that names it alone. Returns JSON.",
+      "input_schema": {
+        "properties": {
+          "collection": {
+            "description": "Read the graph covering this collection instead: a named graph listing it, else its own",
+            "type": "string"
+          },
+          "direction": {
+            "description": "out: edges from the entity; in: edges to it; both (default)",
+            "enum": [
+              "both",
+              "out",
+              "in"
+            ],
+            "type": "string"
+          },
+          "graph": {
+            "description": "The graph to read: a named graph or a collection's own graph. Omit when only one graph is built; an error lists them otherwise",
+            "type": "string"
+          },
+          "max_neighbors": {
+            "description": "Neighbours listed per relation (1-100; default 12)",
+            "type": "integer"
+          },
+          "node": {
+            "description": "The entity: a name, kind:name or path:line",
+            "type": "string"
+          },
+          "relation": {
+            "description": "Only this relation, such as calls",
+            "type": "string"
+          }
+        },
+        "required": [
+          "node"
+        ],
+        "type": "object"
+      },
+      "name": "graph_neighbors",
+      "read_only": true
+    },
+    {
+      "description": "Find how one entity in a knowledge graph reaches another: the shortest path between them, each hop with its relation (calls, imports, inherits, references, defined_in, or a document's own) and whether it was parsed from source (extracted) or asserted by a model (inferred), with the call site where the source states it. For how code reaches other code, pass relations [\"calls\"] and directed true. Undirected by default, at most 8 hops. Address a node by name, kind:name (function:pkg.mod.run) or path:line (src/app.py:12); a code node also by its unqualified name when only one qualified name ends in it. A name several nodes share is never guessed: the error lists each by the address that names it alone. Returns JSON.",
+      "input_schema": {
+        "properties": {
+          "collection": {
+            "description": "Read the graph covering this collection instead: a named graph listing it, else its own",
+            "type": "string"
+          },
+          "directed": {
+            "description": "Follow edges only the way they point (from calls to); default false",
+            "type": "boolean"
+          },
+          "from": {
+            "description": "Where the path starts: a name, kind:name or path:line",
+            "type": "string"
+          },
+          "graph": {
+            "description": "The graph to read: a named graph or a collection's own graph. Omit when only one graph is built; an error lists them otherwise",
+            "type": "string"
+          },
+          "max_hops": {
+            "description": "The longest path looked for (1-32; default 8)",
+            "type": "integer"
+          },
+          "relations": {
+            "description": "Walk only these relations, such as [\"calls\"]; default every one",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "to": {
+            "description": "Where it ends",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
+      "name": "graph_path",
+      "read_only": true
+    },
+    {
+      "description": "Search a knowledge graph by a question: the entities whose names it matches, and the bounded neighbourhood around them with the relations among them -- what is connected to what. For a code graph: functions, classes, files and modules, with where each is defined. Returns JSON.",
+      "input_schema": {
+        "properties": {
+          "collection": {
+            "description": "Read the graph covering this collection instead: a named graph listing it, else its own",
+            "type": "string"
+          },
+          "graph": {
+            "description": "The graph to read: a named graph or a collection's own graph. Omit when only one graph is built; an error lists them otherwise",
+            "type": "string"
+          },
+          "hops": {
+            "description": "How far to walk from them: 1 (default) or 2",
+            "type": "integer"
+          },
+          "max_entities": {
+            "description": "Entities returned at most (1-50; default the graph's own, 8 unless configured)",
+            "type": "integer"
+          },
+          "question": {
+            "description": "An entity's name, or words naming the entities to start from",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question"
+        ],
+        "type": "object"
+      },
+      "name": "graph_query",
+      "read_only": true
+    },
+    {
+      "description": "Search the contents of files for a regular expression (ECMAScript syntax), recursively, and return each matching line as path:line: text, the path relative to <working folder>. Returns at most 100 matches and 16 KB, saying how many more there were. Hidden directories (.git and the like) and binary files are skipped. Access is restricted to <working folder> and its subdirectories.",
+      "input_schema": {
+        "properties": {
+          "glob": {
+            "description": "Search only files whose name matches this pattern, such as *.cpp",
+            "type": "string"
+          },
+          "ignore_case": {
+            "description": "Match regardless of case",
+            "type": "boolean"
+          },
+          "path": {
+            "description": "A directory to search, or one file; defaults to the root",
+            "type": "string"
+          },
+          "pattern": {
+            "description": "A regular expression, such as TODO or ^int main",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pattern"
+        ],
+        "type": "object"
+      },
+      "name": "grep_files",
+      "read_only": true
+    },
+    {
+      "description": "List the ingested collections that can be searched.",
+      "input_schema": {
+        "properties": {},
+        "type": "object"
+      },
+      "name": "list_collections",
+      "read_only": true
+    },
+    {
+      "description": "List a directory: subdirectories first, then files with their sizes. Access is restricted to <working folder> and its subdirectories.",
+      "input_schema": {
+        "properties": {
+          "path": {
+            "description": "Absolute path, ~ path, or a path relative to the root",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "name": "list_directory",
+      "read_only": true
+    },
+    {
+      "description": "List every saved note with its size.",
+      "input_schema": {
+        "properties": {},
+        "type": "object"
+      },
+      "name": "list_notes",
+      "read_only": true
+    },
+    {
+      "description": "Read a file and return its contents as text. A file larger than 64 KB is not returned whole: read it in ranges by passing offset (the line to start at, counting from 1) and limit (how many lines), or search it first with grep_files. A ranged read prefixes each line with its number and a tab, which are not part of the file, and returns at most 64 KB. Access is restricted to <working folder> and its subdirectories.",
+      "input_schema": {
+        "properties": {
+          "limit": {
+            "description": "How many lines to read",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "The line to start reading at, counting from 1",
+            "type": "integer"
+          },
+          "path": {
+            "description": "Absolute path, ~ path, or a path relative to the root",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "name": "read_file",
+      "read_only": true
+    },
+    {
+      "description": "Read a saved note by key.",
+      "input_schema": {
+        "properties": {
+          "key": {
+            "description": "The note's name: letters, digits, hyphens, underscores",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "type": "object"
+      },
+      "name": "read_note",
+      "read_only": true
+    },
+    {
+      "description": "Run a shell command and return its output. Commands run through the system shell with a 30-second timeout. Output longer than 16 KB keeps only its first and last 8 KB: redirect a long output to a file and read that in ranges. Default working directory: <working folder>. This operation requires the user's permission.",
+      "input_schema": {
+        "properties": {
+          "command": {
+            "description": "The command line to run",
+            "type": "string"
+          },
+          "cwd": {
+            "description": "Working directory; defaults to the current one",
+            "type": "string"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "type": "object"
+      },
+      "name": "run_command",
+      "read_only": false
+    },
+    {
+      "description": "Search an ingested collection for passages relevant to a query. `retriever` is auto (default), lexical (BM25; needs no model), vector, or hybrid; the answer says which one actually ran, because their scores are not comparable.",
+      "input_schema": {
+        "properties": {
+          "collection": {
+            "description": "The collection name, as `apogee embed list` shows it",
+            "type": "string"
+          },
+          "query": {
+            "type": "string"
+          },
+          "retriever": {
+            "enum": [
+              "auto",
+              "lexical",
+              "vector",
+              "hybrid"
+            ],
+            "type": "string"
+          },
+          "top_k": {
+            "description": "How many passages (1-20); default 5",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "query",
+          "collection"
+        ],
+        "type": "object"
+      },
+      "name": "search_documents",
+      "read_only": true
+    },
+    {
+      "description": "Find files whose name matches a shell-style pattern (*, ?, [abc]) under a directory, recursively. Hidden directories (.git and the like) are skipped. Access is restricted to <working folder> and its subdirectories.",
+      "input_schema": {
+        "properties": {
+          "pattern": {
+            "description": "A filename pattern such as *.md",
+            "type": "string"
+          },
+          "root": {
+            "description": "Directory to search; defaults to the sandbox root",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pattern"
+        ],
+        "type": "object"
+      },
+      "name": "search_files",
+      "read_only": true
+    },
+    {
+      "description": "Write text to a file, creating it and any missing parent directories. Overwrites existing content. Access is restricted to <working folder> and its subdirectories. This operation requires the user's permission.",
+      "input_schema": {
+        "properties": {
+          "content": {
+            "description": "The text to write",
+            "type": "string"
+          },
+          "path": {
+            "description": "Absolute path, ~ path, or a path relative to the root",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "content"
+        ],
+        "type": "object"
+      },
+      "name": "write_file",
+      "read_only": false
+    },
+    {
+      "description": "Save a note under a key, replacing any note with that key. Notes persist across sessions in <data directory>/notes. This operation requires the user's permission.",
+      "input_schema": {
+        "properties": {
+          "content": {
+            "description": "The note's text",
+            "type": "string"
+          },
+          "key": {
+            "description": "The note's name: letters, digits, hyphens, underscores",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "content"
+        ],
+        "type": "object"
+      },
+      "name": "write_note",
+      "read_only": false
+    }
+  ],
+  "version": "0.2.4"
+}

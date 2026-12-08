@@ -132,7 +132,8 @@ final class AppViewModel {
         let base =
             starter
             ?? ApogeeClient(
-                identity: ClientIdentity(version: version ?? "development"), spawner: router, preferences: preferences,
+                identity: ClientIdentity(name: "Apogee", version: version ?? "development"), spawner: router,
+                binaryOverride: { [preferences] in preferences.binaryOverride },
                 home: home, children: children, channel: channel,
                 locate: { local in await connections.locate(connection(), local: local) })
         // A session on a paired server offers this Mac's files once the

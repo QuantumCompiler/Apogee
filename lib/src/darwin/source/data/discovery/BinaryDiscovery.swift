@@ -19,11 +19,9 @@ public struct BinaryDiscovery: Sendable {
     private let home: URL
     private let timeout: Duration
 
-    /// `home` is the user's home directory -- a test's own temporary one.
-    public init(
-        spawner: any ChildSpawner, home: URL = FileManager.default.homeDirectoryForCurrentUser,
-        timeout: Duration = .seconds(10)
-    ) {
+    /// `home` is the person's home directory -- a test's own temporary one.
+    /// (On a Mac, `BinaryDiscovery+macOS.swift` defaults it.)
+    public init(spawner: any ChildSpawner, home: URL, timeout: Duration = .seconds(10)) {
         self.spawner = spawner
         self.home = home
         self.timeout = timeout

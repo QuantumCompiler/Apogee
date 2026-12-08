@@ -231,16 +231,6 @@ public struct JobStarter: JobStarting {
     private let folder: URL?
     private let registry: ChildRegistry
 
-    /// Over real processes, listed in the app's registry.
-    public init() {
-        self.init(spawner: ProcessSpawner(), folder: nil, registry: .app)
-    }
-
-    /// Over real processes, listed in `registry`.
-    public init(registry: ChildRegistry) {
-        self.init(spawner: ProcessSpawner(), folder: nil, registry: registry)
-    }
-
     public init(spawner: any ChildSpawner, folder: URL?) {
         self.init(spawner: spawner, folder: folder, registry: .app)
     }
@@ -251,12 +241,21 @@ public struct JobStarter: JobStarting {
         self.registry = registry
     }
 
+    /// Where a run with no folder works: the person's home directory.
+    static var home: URL {
+        #if os(macOS)
+            FileManager.default.homeDirectoryForCurrentUser
+        #else
+            URL(fileURLWithPath: NSHomeDirectory())
+        #endif
+    }
+
     public func startJob(binary: URL, arguments: [String], streaming: Bool, folder: URL?) -> any JobRunning {
         SupervisedJob.start(
             spawner: spawner,
             command: ChildCommand(
                 executable: binary, arguments: arguments,
-                workingDirectory: folder ?? self.folder ?? FileManager.default.homeDirectoryForCurrentUser),
+                workingDirectory: folder ?? self.folder ?? Self.home),
             streaming: streaming, registry: registry)
     }
 }

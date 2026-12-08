@@ -196,14 +196,25 @@ public struct Capabilities: Sendable, Equatable {
     /// shell (`device_tools`, the CLI's 60b): a served session's, never a
     /// stdio one's, and `false` from a binary that never says.
     public let deviceTools: Bool
+    /// Whether a `user` line's `schema` holds its turn (`structured_output`,
+    /// the CLI's 59h); `false` from a binary that never says.
+    public let structuredOutput: Bool
+    /// Whether the driver may offer its own tools (`client_tools`, the CLI's
+    /// 60c); `false` from a binary that never says.
+    public let clientTools: Bool
 
-    public init(events: [String], accepts: [String], tools: Bool, ask: Bool, schema: String, deviceTools: Bool = false) {
+    public init(
+        events: [String], accepts: [String], tools: Bool, ask: Bool, schema: String, deviceTools: Bool = false,
+        structuredOutput: Bool = false, clientTools: Bool = false
+    ) {
         self.events = events
         self.accepts = accepts
         self.tools = tools
         self.ask = ask
         self.schema = schema
         self.deviceTools = deviceTools
+        self.structuredOutput = structuredOutput
+        self.clientTools = clientTools
     }
 }
 
@@ -249,15 +260,49 @@ public struct TurnResult: Sendable, Equatable {
     public let finishReason: String?
     /// Absent when the provider reported none: absent is not zero.
     public let usage: Usage?
+    /// The verdict on a turn held to a schema (the CLI's 59h); `nil` for an
+    /// ordinary turn, which carries none of its fields.
+    public let verdict: SchemaVerdict?
 
-    public init(text: String, model: String?, finishReason: String?, usage: Usage?) {
+    public init(text: String, model: String?, finishReason: String?, usage: Usage?, verdict: SchemaVerdict? = nil) {
         self.text = text
         self.model = model
         self.finishReason = finishReason
         self.usage = usage
+        self.verdict = verdict
     }
 
     public var wasCancelled: Bool { finishReason == "cancelled" }
+}
+
+/// What Apogee found of an answer held to a schema (the CLI's 59h): the
+/// `result`'s `json`, `conforms`, `attempts` and `errors`, on a driven turn
+/// and on `complete --json-schema`'s document alike.
+public struct SchemaVerdict: Sendable, Equatable {
+    /// The answer parsed, conforming or not; `nil` when it held no JSON.
+    public let json: JSONValue?
+    public let conforms: Bool
+    /// Model answers taken: 1, or 2 after the one correction.
+    public let attempts: Int
+    /// The validator's complaints, each a JSON pointer first; empty when it conforms.
+    public let errors: [String]
+
+    public init(json: JSONValue?, conforms: Bool, attempts: Int, errors: [String]) {
+        self.json = json
+        self.conforms = conforms
+        self.attempts = attempts
+        self.errors = errors
+    }
+
+    /// The verdict `fields` carry -- a `result` event's or `complete`'s
+    /// document -- or `nil` when they carry no `conforms`.
+    public init?(_ fields: JSONValue) {
+        guard let conforms = fields["conforms"]?.boolValue else { return nil }
+        let json = fields["json"].flatMap { $0 == .null ? nil : $0 }
+        self.init(
+            json: json, conforms: conforms, attempts: fields["attempts"]?.intValue ?? 1,
+            errors: fields["errors"]?.arrayValue?.compactMap(\.stringValue) ?? [])
+    }
 }
 
 public struct Usage: Sendable, Equatable {

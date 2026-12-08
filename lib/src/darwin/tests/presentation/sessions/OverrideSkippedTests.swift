@@ -73,7 +73,7 @@ struct OverrideSkippedTests {
         let preferences = Preferences(store: store)
         preferences.binaryOverride = mine
         let client = ApogeeClient(
-            identity: ClientIdentity(version: "test"), spawner: ProcessSpawner(), preferences: preferences, home: install.home)
+            identity: ClientIdentity(name: "Apogee", version: "test"), spawner: ProcessSpawner(), binaryOverride: { [preferences] in preferences.binaryOverride }, home: install.home)
         let library = SessionLibraryViewModel(starter: client, runner: ScriptedRunner(), preferences: preferences)
         var said: [String] = []
         library.say = { said.append($0) }
@@ -100,7 +100,7 @@ struct OverrideSkippedTests {
         let preferences = Preferences(store: MemoryStore())
         preferences.binaryOverride = mine
         let client = ApogeeClient(
-            identity: ClientIdentity(version: "test"), spawner: ProcessSpawner(), preferences: preferences, home: install.home)
+            identity: ClientIdentity(name: "Apogee", version: "test"), spawner: ProcessSpawner(), binaryOverride: { [preferences] in preferences.binaryOverride }, home: install.home)
         let library = SessionLibraryViewModel(starter: client, runner: ScriptedRunner(), preferences: preferences)
         var said: [String] = []
         library.say = { said.append($0) }

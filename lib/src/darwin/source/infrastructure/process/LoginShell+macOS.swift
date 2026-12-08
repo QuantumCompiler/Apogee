@@ -1,3 +1,4 @@
+#if os(macOS)
 import Darwin
 import Foundation
 
@@ -154,3 +155,4 @@ struct LoginShell {
         return posix_spawn(&pid, executable, &actions, &attributes, argv, envp)
     }
 }
+#endif

@@ -1,14 +1,46 @@
-import DataPreferences
 import Foundation
+import Synchronization
 
-/// The paired servers and the active connection, kept in the app's own
-/// preferences (GUI 7a) -- under the build's own bundle identifier, so a
-/// development build's are its own (GUI M18). No secret is kept here.
+/// Where the paired servers and the connection in use are kept between
+/// launches: two texts, as `ConnectionsStore` writes them. The Mac app keeps
+/// them in its own preferences (`DataPreferences`, which conforms); an app
+/// embedding ApogeeKit keeps them where it keeps its settings (GUI 7d). No
+/// secret ever passes through it.
+public protocol ConnectionsStorage: Sendable {
+    /// The paired servers, as JSON; `nil` before the first.
+    var pairedServers: String? { get nonmutating set }
+    /// The connection in use, as `ActiveConnection.stored` names it; `nil`
+    /// is this device.
+    var activeConnection: String? { get nonmutating set }
+}
+
+/// Storage in memory: a test's, a preview's, or an app that keeps nothing
+/// between launches.
+public final class MemoryConnectionsStorage: ConnectionsStorage {
+    private let values = Mutex<(servers: String?, active: String?)>((nil, nil))
+
+    public init() {}
+
+    public var pairedServers: String? {
+        get { values.withLock { $0.servers } }
+        set { values.withLock { $0.servers = newValue } }
+    }
+
+    public var activeConnection: String? {
+        get { values.withLock { $0.active } }
+        set { values.withLock { $0.active = newValue } }
+    }
+}
+
+/// The paired servers and the active connection (GUI 7a), kept in the
+/// storage it is handed -- the Mac app's own preferences, under the build's
+/// own bundle identifier, so a development build's are its own (GUI M18).
+/// No secret is kept here.
 public struct ConnectionsStore: Sendable {
-    private let preferences: Preferences
+    private let preferences: any ConnectionsStorage
 
-    public init(preferences: Preferences) {
-        self.preferences = preferences
+    public init(storage: any ConnectionsStorage) {
+        self.preferences = storage
     }
 
     /// The paired servers, in the order paired. A record the app cannot read

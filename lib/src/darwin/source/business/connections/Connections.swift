@@ -187,11 +187,27 @@ public final class Connections: Sendable {
     /// saw, the token taken once, the server's channel checked, and only then
     /// the token and pin kept in the Keychain and the server listed.
     public func pair(_ offered: Offered, deviceName: String) async -> Result<PairedServer, PairingRefusal> {
+        await exchange(offered, name: deviceName, kind: "mac", tokenPrefix: "apd_")
+    }
+
+    /// The same exchange for an app (the CLI's 59f, GUI 7d): the code is the
+    /// one `apogee apps pair` drew on the server, where the person approved
+    /// the app's scope; the server answers an `apa_` token, kept in the
+    /// Keychain service this store was made with -- the embedding app's own
+    /// -- beside the pin. The server's channel is not asked: an app's scope
+    /// grants no command unless the person allowed one, so its record keeps
+    /// none. `appName` is offered; the server's name for the app wins.
+    public func pairApp(_ offered: Offered, appName: String) async -> Result<PairedServer, PairingRefusal> {
+        await exchange(offered, name: appName, kind: nil, tokenPrefix: "apa_")
+    }
+
+    private func exchange(
+        _ offered: Offered, name deviceName: String, kind: String?, tokenPrefix: String
+    ) async -> Result<PairedServer, PairingRefusal> {
         let pin = offered.identity.pin
         let endpoint = ServerEndpoint(host: offered.host, port: offered.offer.port, pin: pin, token: nil)
-        let body: [String: String] = [
-            "proof": PairingProof.proof(code: offered.offer.code, pin: pin), "name": deviceName, "kind": "mac",
-        ]
+        var body: [String: String] = ["proof": PairingProof.proof(code: offered.offer.code, pin: pin), "name": deviceName]
+        if let kind { body["kind"] = kind }
         let answer: HTTPAnswer
         do {
             answer = try await transport.request(
@@ -205,28 +221,26 @@ public final class Connections: Sendable {
         default: return .failure(.server(answer.message))
         }
         guard let object = try? JSONSerialization.jsonObject(with: answer.body) as? [String: Any],
-            let token = object["token"] as? String, token.hasPrefix("apd_")
-        else { return .failure(.server("the server's answer held no device token")) }
+            let token = object["token"] as? String, token.hasPrefix(tokenPrefix)
+        else {
+            return .failure(.server(
+                tokenPrefix == "apa_"
+                    ? "the server's answer held no app token: was the code drawn by apogee apps pair?"
+                    : "the server's answer held no device token"))
+        }
         let device = object["name"] as? String ?? deviceName
         let id = UUID().uuidString.lowercased()
         let server = PairedServer(
             id: id, name: offered.identity.name, host: offered.host, addresses: offered.offer.addresses,
             port: offered.offer.port, channel: "", device: device, pairedAt: now())
-        // The channel, asked with the new token before anything is kept.
-        let probe = RemoteSpawner(
-            endpoint: ServerEndpoint(host: offered.host, port: offered.offer.port, pin: pin, token: token),
-            transport: transport, policy: policy)
-        let said: ServerDiscovery.Said
-        switch await ServerDiscovery(spawner: RoutingSpawner(local: probe) { _ in probe }).said(by: id) {
-        case .success(let read): said = read
-        case .failure(let error):
-            return .failure(.unreachable("paired, but the server's version could not be read: \(error) -- on the server, run apogee devices revoke \(device), then pair again"))
-        }
-        if let refusal = ServerDiscovery.channelRefusal(server: server.name, reported: said.channel, app: channel) {
-            return .failure(.wrongChannel("\(refusal) On the server, run apogee devices revoke \(device) to remove this Mac."))
-        }
         var kept = server
-        kept.channel = said.channel ?? ""
+        // A device's channel is checked before anything is kept.
+        if tokenPrefix == "apd_" {
+            switch await channelCheck(server, pin: pin, token: token) {
+            case .failure(let refusal): return .failure(refusal)
+            case .success(let channel): kept.channel = channel
+            }
+        }
         do {
             try credentials.save(ServerCredential(token: token, pin: pin), for: id)
         } catch {
@@ -234,6 +248,26 @@ public final class Connections: Sendable {
         }
         store.save(store.servers + [kept])
         return .success(kept)
+    }
+
+    /// The channel, asked with the new token before anything is kept.
+    private func channelCheck(
+        _ server: PairedServer, pin: String, token: String
+    ) async -> Result<String, PairingRefusal> {
+        let device = server.device
+        let probe = RemoteSpawner(
+            endpoint: ServerEndpoint(host: server.host, port: server.port, pin: pin, token: token),
+            transport: transport, policy: policy)
+        let said: ServerDiscovery.Said
+        switch await ServerDiscovery(spawner: RoutingSpawner(local: probe) { _ in probe }).said(by: server.id) {
+        case .success(let read): said = read
+        case .failure(let error):
+            return .failure(.unreachable("paired, but the server's version could not be read: \(error) -- on the server, run apogee devices revoke \(device), then pair again"))
+        }
+        if let refusal = ServerDiscovery.channelRefusal(server: server.name, reported: said.channel, app: channel) {
+            return .failure(.wrongChannel("\(refusal) On the server, run apogee devices revoke \(device) to remove this Mac."))
+        }
+        return .success(said.channel ?? "")
     }
 }
 

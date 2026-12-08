@@ -85,7 +85,7 @@ struct ChildrenSeenTests {
         return AppViewModel(
             info: nil, preferences: preferences,
             starter: ApogeeClient(
-                identity: ClientIdentity(version: "test"), spawner: ProcessSpawner(), preferences: preferences,
+                identity: ClientIdentity(name: "Apogee", version: "test"), spawner: ProcessSpawner(), binaryOverride: { [preferences] in preferences.binaryOverride },
                 home: home.url, children: registry),
             runner: runner, jobs: JobStarter(spawner: ProcessSpawner(), folder: home.url, registry: registry),
             children: registry, home: home.url)
@@ -275,7 +275,7 @@ struct ChildrenSeenTests {
         let app = AppViewModel(
             info: nil, preferences: preferences,
             starter: ApogeeClient(
-                identity: ClientIdentity(version: "test"), spawner: ProcessSpawner(), preferences: preferences,
+                identity: ClientIdentity(name: "Apogee", version: "test"), spawner: ProcessSpawner(), binaryOverride: { [preferences] in preferences.binaryOverride },
                 home: home.url, children: registry),
             runner: AppRunner(), jobs: JobStarter(spawner: ProcessSpawner(), folder: home.url, registry: registry),
             children: registry, home: home.url)

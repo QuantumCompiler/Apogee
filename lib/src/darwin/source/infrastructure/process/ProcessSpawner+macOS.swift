@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import Synchronization
 
@@ -294,3 +295,4 @@ extension Duration {
         return TimeInterval(seconds) + TimeInterval(attoseconds) / 1e18
     }
 }
+#endif
