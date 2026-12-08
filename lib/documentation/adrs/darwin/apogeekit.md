@@ -14,7 +14,7 @@ Once the package exists, three things can drift without anyone noticing:
 - **What lives in it.** A Business change that imports SwiftUI, or a view-model helper that drifts into the package, makes it depend on a UI framework, which an embedding app should never take.
 - **Whether it is the only copy.** A convenience written in the app instead of the package grows a second client core: the drift the GUI's machine-mode-client rule exists to prevent.
 
-The user's call, 2026-11-14: *"Make sure there is a task to update adrs / claude documentation about how to maintain this integration."* This record is the package's half (7e); the CLI's [60e](../../backlog/cli/v0.2.4/maintaining-the-app-integration.md) writes the integration's law on the harness side.
+The user's call, 2026-11-14: *"Make sure there is a task to update adrs / claude documentation about how to maintain this integration."* This record is the package's half (7e); the CLI's [60e](../../assistant/cli/MILESTONES.md#2026-12-08--maintaining-the-app-integration-backlog-item-60e-the-integrations-law-written-and-held) writes the integration's law on the harness side.
 
 ## Decision
 

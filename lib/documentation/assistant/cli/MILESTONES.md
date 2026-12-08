@@ -16548,6 +16548,49 @@ The bare listing costs 11.2 ms on this checkout (3,001 files) and 34.4 ms on 100
 - **A subset comparison does not catch a trimmed expectation**; the guide is reviewed as prose for that.
 - **Costs.** About 1.5 s per run; three homes and one `serve` per run.
 
+### 2026-12-08 — `maintaining-the-app-integration` (backlog item 60e): the integration's law, written and held
+
+**Why.** Tracks 59 and 60 and darwin 7d made Apogee something other apps build on -- a paired app held to a scope (59f), discovery (59g), structured output (59h), an app's own tools (60c), ApogeeKit (7d), the guide and its promise (60d) -- but none made the integration a standing rule. A verb, read, tool or backend kind added after v0.2.4 would compile, pass its own tests and quietly never reach an outside app: no scope class naming it, no discovery entry, one door carrying it and the other not. The user's call (2026-11-14): *"Make sure there is a task to update adrs / claude documentation about how to maintain this integration."* Darwin 7e wrote the package's half ([ADR 0005](../../adrs/darwin/apogeekit.md)); this is the harness's.
+
+**What was built**
+
+- [x] **[ADR 0013](../../adrs/cli/apps-as-clients.md)**, "Every capability reaches an outside app through both doors, inside its scope" (`adrs/cli/apps-as-clients.md`, and its index row). Context: the apps-as-clients spike's walls and the user's calls. Decision: a capability a person can use is classified for apps in the change that adds it -- its scope class, its discovery entry, both doors or a recorded reason one lacks it, ApogeeKit's support in the same release; every request checked against the app's scope at every door, by the one narrowing; what an app reads grows only by addition (ADR 0006 restated for apps, chapter 12's promise); the integration an add-on, never making the CLI or the Mac app need a server, a network or an account; one home per fact (the guide the how, the record the rule, the contributor guide the duty). Enforcement names 59f's scope cases, 59g's discovery tests, 59h's and 60c's, `cli.apps_guide_conformance`, `remote_parity_test`, darwin's ADR 0005, and the census. It extends ADRs 0002 and 0006 and edits neither.
+- [x] **The apps census** (`tests/presentation/httpserver/parity_test.cpp`, the HTTP parity table extended, no fourth table). Every row of the table gains `.apps(...)`, how a paired app reaches the command: `by_command` (`command:WORDS`, the command door, listed in discovery once granted; 90 rows), `by_session` (`backend:NAME` with `tools:` and `collection:`, the OpenAI plane and a session on `/v1/harness/machine`; `chat`, `execute`, `complete`), `by_task` (`task:…`, a served task; `task run`, `resume`, `attach`), or withheld: `never_an_apps` (25), `administers` (48), `door_refused` (23, whose reason stays in `cli/remote_parity.cpp` alone) -- 192 leaves. `apps_census_violations` holds each statement to the live doors: the command door's `commands_for` for an app granted everything that could name the leaf (`command:<leaf>`, `task:goal`) and for one with an empty scope, `scope::command_refusal` and `scope::never_an_apps_families()` behind it, and discovery's `capability_leaves` (a granted command is listed, an ungranted one is not, a withheld one never; hidden `__` plumbing aside, as discovery leaves it). A leaf with no row or no statement fails naming it, with the reach the doors give today; a statement the doors contradict fails naming both; a row for a gone command fails. **`apps_routes()`**: every served route outside the admin plane (21: the OpenAI plane's 8, the harness plane's 13) says what holds an app there -- its scope class, its own records alone, or why none applies -- completeness both ways, and every `/v1/admin` route is the admin plane's.
+- [x] **Contributor docs.** [CLAUDE.md](CLAUDE.md#other-apps-are-clients-too): "Other apps are clients too" after the dev channel, a checklist line in Implementing a Feature ("Other apps reach it"), and Documentation and Status's sixth step (the reference docs, and the guide where what an app sees changed). [DEVELOPER.md](DEVELOPER.md#adding-a-capability-an-app-can-use): "Adding a capability an app can use" (the census row, the scope class, the discovery entry, the two doors, the guide, the package), its line in Adding a new extension point, and `parity_test.cpp`'s row. The docs-pass skill (`.claude/skills/apogee-maintenance-update-documents/SKILL.md`): one sentence in its step 1, auditing the integration whenever the diff touches a command, a read, a tool or the protocol, beside the completion surface. [apps.md](../../reference/cli/apps.md) chapter 12 names ADR 0013 as the rule behind its promise; darwin's ADR 0005 links 60e's record here in place of the deleted ticket.
+
+**Decisions** (2026-12-08; the ticket's `[default]`s taken as their answers, and the rulings made while building, each recorded for veto):
+
+| Decision | Choice | Why |
+|---|---|---|
+| The record's number and file | ADR 0013, `apps-as-clients.md` -- still the next free number *(default taken)* | |
+| Where the census lives | The HTTP parity table, each row extended with its apps statement, rather than a new table *(default taken)* | The table already lists every leaf; a command added there is classified for apps in the same row. |
+| When the skill's step runs | Only when the diff touches a command, a read, a tool or the protocol, as the completion step does *(default taken)* | |
+| What a statement is | One of six reaches, each held to the live doors, not free text (ruling) | Free text would be a suggestion; a reach the doors contradict fails. The scope class and doors of each reach are said once, on its enum. |
+| The OpenAI plane and a command | A command's reach records why the OpenAI plane lacks it once, for every `by_command` row: that plane carries model calls alone (ruling) | The recorded reason ADR 0013 asks for, without 90 copies. |
+| Withheld reasons | Named by kind, never re-worded: a `door_refused` row points at `remote_parity.cpp`'s reason (ruling) | 59d's rule: a refusal is written there and nowhere else. |
+| Which reach wins | What the door says to an app: `Administer` rows are `administers`, `Refused` rows `door_refused`, a command or job of a never-an-app family `never_an_apps` (ruling) | `commands_for`'s own order. |
+| `task attach` | `by_task`, though its door is the session's (ruling) | It follows a task the app started. |
+| Leaves only | The census walks leaves, as the parity table does; the groups with callbacks (`acp`, `serve`, `task recipes`) are covered by their leaves and `remote_parity_test` (ruling) | |
+| Served reads | Every non-admin route in `apps_routes()`, held for completeness; what each says is proven by 59f's door cases, not re-proven here (ruling) | The census's teeth are on commands; routes are few and each door's scope cases exist. |
+| ApogeeKit's support | A duty in ADR 0013 and the checklist, held by darwin's ADR 0005, not a census column (ruling) | No CLI test can see the package. |
+| The darwin ADR's link | Re-pointed from the deleted ticket to this record (ruling) | A link fix, not a change of decision. |
+| Ticket bookkeeping | The decisions are recorded here; the ticket's document is deleted on ship (ruling) | The Decision log would leave with the document. |
+| The release table | The emptied v0.2.4 table and its heading stay for the pre-merge docs pass (ruling, per the group run) | Retiring it is that pass's step. |
+
+**Verified.**
+- **Red first.** With the statements absent, "every command is classified for apps" failed on all 192 leaves, each naming its reach today; the planted cases pin a planted `frobnicate` (no row, named alone), a statement removed (`models list`), two contradicted (`config get` as `by_command`, `chat` as `by_task`) and a gone command (`models teleport`), each named once, and an empty registry. `harness.layer_context` failed on the unindexed record until its row was written.
+- **Targeted**: `apogee_tests '[parity]'` from an empty cwd under `env -i` -- 62 cases, 2,493 assertions; `'[parity][apps]'` 3 cases, 209 assertions. ctest `harness.layer_context`, `cli.apps_guide_conformance`, `cli.test_names` passed.
+- **The gate**, `lib/scripts/cicd.sh --app cli --test`: exit 0, **5,707 ctest cases**, 100% passed in 972 s, four skipped as before (the two `[powershell]` cases, no `pdftotext`, the extended-attribute guard), no compiler warning in the log. Only this record's text was edited after it.
+- **Scans.** `clang-format` (Homebrew LLVM 22) over `parity_test.cpp`. **MinGW GCC** `-fsyntax-only -Wall -Wextra -Wmissing-field-initializers` with the windows-x64 compile database's flags for `parity_test.cpp`: no error, no warning.
+
+**Not verified, and costs.**
+- **CI has not run**; Windows was syntax-checked only.
+- **The routes' statements are held for completeness alone**: what each says is proven by 59f's and 59g's door cases, not by the census.
+- **The census reads the doors as they are**: it cannot tell a capability that should reach apps from one that is withheld by mistake -- widening the scope law is a deliberate change, then its row.
+- **The docs-pass skill's new step** is exercised on the first branch after this ships.
+- **No real-binary probe**: nothing in the binary changed.
+- **Costs.** One more statement per command; the census builds 192 scoped listings, a fraction of a second.
+
 ## Milestone AX — The server console
 
 **Goal.** What the person's server is doing, readable by the CLI over pipes on the Mac that serves it (track 62, from the admin-mode and people spike of 2026-11-14): whether a server runs, where and how, its live state, reload, the settings it reads, a background service, connections per credential and an audit log -- the CLI half of the Apogee Server window (darwin track 10), with the CLI alone and the Mac app over pipes still complete and needing no server.

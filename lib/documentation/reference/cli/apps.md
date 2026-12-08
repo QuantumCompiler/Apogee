@@ -1016,4 +1016,6 @@ prints it, every release archive carries it, and
 `cli.machine_schema_conformance` holds it to the code. This guide is itself a
 behavior contract: changing what it promises takes a dated revision here,
 never a quiet edit, and `cli.apps_guide_conformance` keeps every example in it
-true.
+true. The rule that holds Apogee's own contributors to this promise -- every
+capability classified for apps, both doors, inside its scope -- is
+[ADR 0013](../../adrs/cli/apps-as-clients.md).
