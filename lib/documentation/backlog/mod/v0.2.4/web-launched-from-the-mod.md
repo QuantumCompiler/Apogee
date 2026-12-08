@@ -135,7 +135,7 @@ Hermetic: every test runs over `tests/support/machine.ts` (the engine's test dou
 
 ## Out of scope
 
-- The server, its security, the state file and the packaging ([3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone)); the page ([3b](web-ui-at-parity.md), [3c](web-actions-and-live-training.md), [3e](web-richer-views.md)).
+- The server, its security, the state file and the packaging ([3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone)); the page ([3b](../../../assistant/mod/MILESTONES.md#2026-12-08--web-ui-at-parity-backlog-item-3b-the-browser-page-at-parity-with-the-pane), [3c](web-actions-and-live-training.md), [3e](web-richer-views.md)).
 - Removing the detailed pane (a later release, the user's call 3).
 - The Claude Code plugin of static files (`claude-code/`): it registers the MCP server only and is unchanged.
 - Windows support for the browser UI.
@@ -143,5 +143,5 @@ Hermetic: every test runs over `tests/support/machine.ts` (the engine's test dou
 ## Links
 
 - **Blocked by:** — ([3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone) shipped 2026-12-07)
-- **Relates to:** [3b](web-ui-at-parity.md) · [design 2a](../../../assistant/design/MILESTONES.md#2026-12-07--browser-ui-screens-backlog-item-2a-the-browser-uis-screens-drawn-before-the-mod-builds-them) · [ADR 0001](../../../adrs/mod/layer-enforcement.md) · [mod SPEC](../../../assistant/mod/SPEC.md) · [CLI SPEC](../../../assistant/cli/SPEC.md)
+- **Relates to:** [3b](../../../assistant/mod/MILESTONES.md#2026-12-08--web-ui-at-parity-backlog-item-3b-the-browser-page-at-parity-with-the-pane) · [design 2a](../../../assistant/design/MILESTONES.md#2026-12-07--browser-ui-screens-backlog-item-2a-the-browser-uis-screens-drawn-before-the-mod-builds-them) · [ADR 0001](../../../adrs/mod/layer-enforcement.md) · [mod SPEC](../../../assistant/mod/SPEC.md) · [CLI SPEC](../../../assistant/cli/SPEC.md)
 - **Follows from:** the browser-UI spike (2026-12-05)

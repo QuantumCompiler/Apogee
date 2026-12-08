@@ -1,0 +1,77 @@
+{
+ "command": "apogee models status --output-format json",
+ "document": {
+  "fields": [
+   {
+    "field": "chat",
+    "value": "(unset -- no models.default configured)"
+   },
+   {
+    "field": "embedding",
+    "value": "(unset -- no models.default configured)"
+   },
+   {
+    "field": "extraction",
+    "value": "(unset -- no models.default configured)"
+   },
+   {
+    "field": "vision",
+    "value": "(unset -- the chat's own backend)"
+   },
+   {
+    "field": "transcription",
+    "value": "(unset -- the chat's own backend)"
+   },
+   {
+    "field": "utility",
+    "value": "(unset -- the chat's own backend)"
+   }
+  ],
+  "roles": [
+   {
+    "backend": null,
+    "configured": false,
+    "from": "nothing",
+    "role": "chat"
+   },
+   {
+    "backend": null,
+    "configured": false,
+    "from": "nothing",
+    "role": "embedding"
+   },
+   {
+    "backend": null,
+    "configured": false,
+    "from": "nothing",
+    "role": "extraction"
+   },
+   {
+    "backend": null,
+    "configured": false,
+    "from": "nothing",
+    "helper": true,
+    "role": "vision"
+   },
+   {
+    "backend": null,
+    "configured": false,
+    "from": "nothing",
+    "helper": true,
+    "role": "transcription"
+   },
+   {
+    "backend": null,
+    "configured": false,
+    "from": "nothing",
+    "helper": true,
+    "role": "utility"
+   }
+  ]
+ },
+ "exit_code": 0,
+ "name": "roles",
+ "source": "recorded from the branch build, apogee 0.2.4 (1ddeb899, 2026-12-08, macos-arm64), in a throwaway home (apogee config init), its paths rewritten to /Users/someone",
+ "stderr": "",
+ "text": null
+}

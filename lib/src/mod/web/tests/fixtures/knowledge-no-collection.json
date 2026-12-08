@@ -1,0 +1,9 @@
+{
+ "command": "apogee knowledge list --output-format json",
+ "document": null,
+ "exit_code": 1,
+ "name": "knowledge",
+ "source": "hand-made: knowledge list before the CLI's 65a on a fresh store (the ticket's evidence 4; knowledge.cpp:216's sentence, which the branch build's knowledge query still says)",
+ "stderr": "apogee knowledge: no knowledge collection named 'knowledge' -- capture a record first with 'apogee knowledge capture'\n",
+ "text": null
+}

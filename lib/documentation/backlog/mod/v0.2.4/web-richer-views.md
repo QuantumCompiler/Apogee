@@ -4,12 +4,12 @@
 |---|---|
 | **Type** | ✨ Feature |
 | **Project** | Claude plugin (mod) |
-| **Status** | 🔒 Blocked |
+| **Status** | 🟢 Ready |
 | **Fix version** | v0.2.4 |
 | **Component** | `lib/src/mod/web/static/` (charts, the graph and knowledge views), `web/server/` (the embedded graph's route) |
 | **Labels** | `web-ui` `charts` `graphs` `knowledge` |
 | **Epic** | Track 3 · Apogee in the browser |
-| **Blocked by** | [3b](web-ui-at-parity.md) |
+| **Blocked by** | — ([3b](../../../assistant/mod/MILESTONES.md#2026-12-08--web-ui-at-parity-backlog-item-3b-the-browser-page-at-parity-with-the-pane) shipped 2026-12-08) |
 | **Blocks** | — |
 | **Reporter** | The browser-UI spike, 2026-12-05 (the user's request) |
 | **Created** | 2026-12-05 |
@@ -49,7 +49,7 @@ Measured, not guessed (2026-12-05, sandboxed probe, branch build `apogee 0.2.3 (
 - [ ] **Given** a graph picked from `graph list`, **then** the server's `graph-html` row's page is shown in a sandboxed iframe (`sandbox="allow-scripts"`, no `allow-same-origin`) served from `/graph/<name>` with its own policy, and it cannot reach `/api/` (an opaque origin, no cookie).
 - [ ] **Given** the same graph, **then** its report (hubs, communities, decisions) and stats are drawn beside it from `graph-report` and `graph-stats`.
 - [ ] **Given** a question typed in Knowledge, **then** the `knowledge-query` row runs with it after `--`, and the top 5 records are shown with their scores as the document gives them; an empty question runs nothing.
-- [ ] **Given** a read that is too old for the binary (exit 106 or 109, no document) or fails, **then** the view says it as [3b](web-ui-at-parity.md) does and the rest of the page works.
+- [ ] **Given** a read that is too old for the binary (exit 106 or 109, no document) or fails, **then** the view says it as [3b](../../../assistant/mod/MILESTONES.md#2026-12-08--web-ui-at-parity-backlog-item-3b-the-browser-page-at-parity-with-the-pane) does and the rest of the page works.
 
 ## Constraints
 
@@ -100,6 +100,7 @@ Hermetic: [3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backl
 | 2026-12-05 | Placement: mod track 3, the v0.2.4 table. | the user |
 | 2026-12-05 | Design first: the views are drawn in `lib/design` before they are built. | the user |
 | 2026-12-05 | SVG charts drawn by the page, no library, no build step, no CDN. | default |
+| 2026-12-08 | What 3b shipped for this item: the page in `web/static/` (`api.js`, `documents/`, `words/`, `page.js`, `draw/`); the ledger drawn as rows in a card per backend until this item's timeline; graphs as rows with no Open; knowledge's 5 newest and "N more records in knowledge.", design 2a's sentence cut short of its ": search below finds the ones that answer a question.", which this item restores with the search. | 3b, at build |
 
 ## Out of scope
 
@@ -109,6 +110,6 @@ Hermetic: [3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backl
 
 ## Links
 
-- **Blocked by:** [3b](web-ui-at-parity.md)
+- **Blocked by:** — ([3b](../../../assistant/mod/MILESTONES.md#2026-12-08--web-ui-at-parity-backlog-item-3b-the-browser-page-at-parity-with-the-pane) shipped 2026-12-08)
 - **Relates to:** [3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone) · [3c](web-actions-and-live-training.md) · [design 2a](../../../assistant/design/MILESTONES.md#2026-12-07--browser-ui-screens-backlog-item-2a-the-browser-uis-screens-drawn-before-the-mod-builds-them) · [CLI 65c](../../../assistant/cli/MILESTONES.md#2026-12-05--pipeline-events-file-backlog-item-65c-a-pipeline-writes-its-events-beside-its-manifest)
 - **Follows from:** the browser-UI spike (2026-12-05)

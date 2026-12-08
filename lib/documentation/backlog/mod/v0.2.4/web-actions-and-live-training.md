@@ -4,12 +4,12 @@
 |---|---|
 | **Type** | ✨ Feature |
 | **Project** | Claude plugin (mod) |
-| **Status** | 🔒 Blocked |
+| **Status** | 🟢 Ready |
 | **Fix version** | v0.2.4 |
 | **Component** | `lib/src/mod/web/static/` (the dialogs, the live view), `web/server/` (the training watch and its events) |
 | **Labels** | `web-ui` `actions` `live-training` `sse` |
 | **Epic** | Track 3 · Apogee in the browser |
-| **Blocked by** | [3b](web-ui-at-parity.md) |
+| **Blocked by** | — ([3b](../../../assistant/mod/MILESTONES.md#2026-12-08--web-ui-at-parity-backlog-item-3b-the-browser-page-at-parity-with-the-pane) shipped 2026-12-08) |
 | **Blocks** | — |
 | **Reporter** | The browser-UI spike, 2026-12-05 (the user's request) |
 | **Created** | 2026-12-05 |
@@ -18,7 +18,7 @@
 
 ## Summary
 
-The page at parity ([3b](web-ui-at-parity.md)) shows training and the ledger but cannot act or watch. This item adds the pane's two actions, Promote and Roll back, each confirmed in a dialog showing the exact command the server will run, and a live training view: pushed over Server-Sent Events while a tab is connected, from the run's events where they can be had and from a 5 s poll of `train status` where they cannot. After an action the page re-reads the ledger, since promote and rollback answer in text today.
+The page at parity ([3b](../../../assistant/mod/MILESTONES.md#2026-12-08--web-ui-at-parity-backlog-item-3b-the-browser-page-at-parity-with-the-pane)) shows training and the ledger but cannot act or watch. This item adds the pane's two actions, Promote and Roll back, each confirmed in a dialog showing the exact command the server will run, and a live training view: pushed over Server-Sent Events while a tab is connected, from the run's events where they can be had and from a 5 s poll of `train status` where they cannot. After an action the page re-reads the ledger, since promote and rollback answer in text today.
 
 ## Description
 
@@ -107,6 +107,7 @@ Hermetic: [3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backl
 | 2026-12-05 | SSE for live updates. | default |
 | 2026-12-05 | A browser click gets its own gate: the shown-command dialog over 3a's planned, single-use actions. | the spike |
 | 2026-12-05 | Runs started elsewhere are watched by a 5 s `train status` poll while a tab is connected, and from `events.jsonl` once CLI 65c writes it; the outcome of promote and rollback is read back from the ledger until CLI 65d. Neither CLI item gates this one. | the spike |
+| 2026-12-08 | What 3b shipped for this item: the page in `web/static/` (`api.js` the one door, `documents/` the decoders, `words/` the pure words, `page.js` the loop with its 15 s poll, `draw/` the DOM); the Training and Version ledger sections without Promote or Roll back; the Jobs section showing the server's running actions as "Promoting" / "Rolling back" and `train status`'s running runs; and design 2a's "Nothing running." cut short of its ": Promote and Roll back run here once you confirm them.", which this item restores. | 3b, at build |
 
 ## Out of scope
 
@@ -116,7 +117,7 @@ Hermetic: [3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backl
 
 ## Links
 
-- **Blocked by:** [3b](web-ui-at-parity.md)
+- **Blocked by:** — ([3b](../../../assistant/mod/MILESTONES.md#2026-12-08--web-ui-at-parity-backlog-item-3b-the-browser-page-at-parity-with-the-pane) shipped 2026-12-08)
 - **Sibling:** [CLI 65c](../../../assistant/cli/MILESTONES.md#2026-12-05--pipeline-events-file-backlog-item-65c-a-pipeline-writes-its-events-beside-its-manifest) · [CLI 65d](../../../assistant/cli/MILESTONES.md#2026-12-05--promote-and-rollback-answer-in-json-backlog-item-65d-promote-and-rollback-answer-in-json)
 - **Relates to:** [3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone) · [3e](web-richer-views.md)
 - **Follows from:** the browser-UI spike (2026-12-05)

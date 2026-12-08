@@ -619,3 +619,67 @@ The recorded defaults, taken as stated (2026-11-28; the ticket's Decision log he
 **Not done.**
 - **Your look**, once 3d launches it: `/apogee web` opening the page from the desktop app and from Claude Code, a release and a dev server side by side, and the idle stop after 30 minutes with the tab closed.
 - **Nothing in the mod starts the server yet** (3d). The page is a placeholder (3b).
+
+### 2026-12-08 — `web-ui-at-parity` (backlog item 3b): the browser page at parity with the pane
+
+**Why.** Measured at `3ae36b54` before the build: [3a](#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone)'s server served a placeholder ("Apogee · connected" and the binary's version line), so nothing in a browser showed what the pane shows. [Design 2a](../design/MILESTONES.md#2026-12-07--browser-ui-screens-backlog-item-2a-the-browser-uis-screens-drawn-before-the-mod-builds-them) had drawn the page. This item builds its parity half in `web/static/`: the header and the seven sections, each read through the server's command table and drawn as the design draws it, in plain ES modules, CSS and SVG with no build step. The pane's rendering is ported to JavaScript over the same documents (the spike's W13).
+
+- [x] **The page** (`lib/src/mod/web/static/`, the placeholder's `style.css` deleted):
+  - `index.html`: the header (the title, the version line, Read again with its key `r`), the sections' container, one `<script type="module" src="/app.js">`, one stylesheet and `icon.svg` (the favicon 3a's Trade-offs left for this item). No inline script, style or handler.
+  - `api.js`: the one door to the server. `read(name)` fetches `/api/read/<name>`, `jobs()` fetches `/api/jobs`, each with `X-Apogee-Web: 1`, answering `{status, body}`. The page builds no argv and names no command.
+  - `documents/`: the tolerant decoders, ported from `src/data/documents/` one read each. `reader.js` is `document.ts`'s `readerOf`, over values the server already parsed. Then `version.js` (design 2a's `VersionLine`), `roles.js` (65b's `roles` when present, else `fields`), `models.js`, `training.js`, `ledger.js`, `graphs.js`, `knowledge.js` and `jobs.js`. An unknown field is ignored; an expected one missing is noted under its path. `answer.js` turns an answer into its outcome: a document, read whatever the exit status; an older binary (106 or 109, no document); an empty store (`knowledge list` exiting 1 with "no knowledge collection named", before 65a); or a failure in the CLI's words (stderr's last line and `(exited with status N)`, as design 2a says it). `nextRead` keeps the last good document beside a later failure.
+  - `words/`: `words.js` holds design 2a's reads, sections, keys and words (`WebWords.ts`), the 15 s poll and `ageText` and `stamp`. `sections.js` is `pageFace(state, now)`, design 2a's `WebPageViewModel.face()` for the parity sections. It is pure, so node tests it.
+  - `page.js`: the loop. Opening and Read again read `version`, the server's jobs, then `roles`, `models`, `training`, `ledger`, `graphs` and `knowledge`, one at a time, each waiting for the one before. A tick reads jobs and `training` again when the tab is visible, nothing is being read, and the last training read began 15 s ago or more. A hidden tab reads nothing.
+  - `draw/`: `dom.js`'s `h()` (text as text nodes, classes and attributes, never HTML or an inline style) and `page.js`, the header and each section drawn from the face as design 2a's `WebPage.tsx` lays them out.
+  - `app.js`: the wiring. The loop runs over `api.js` and `Date.now()`; one drawing per frame; Read again on its button and on `r`; `1`–`7` go to each section; a 1 s tick, plus `visibilitychange`, asks the loop whether the read is due.
+  - `styles.css`: design 2a's layout and the design's tokens. Graphite Light and Graphite Dark follow `prefers-color-scheme`, and High Contrast follows `prefers-contrast: more`.
+- [x] **The tests:**
+  - `web/tests/static/` (node, 51 cases): `documents.test.mjs` (16), `answer.test.mjs` (12), `sections.test.mjs` (16) and `page.test.mjs` (7), with `support.mjs`.
+  - `web/tests/fixtures/` (21 answers in `/api/read/<name>`'s shape, each naming its `source`). Ten were recorded from the branch build (`apogee 0.2.4 (1ddeb899, 2026-12-08, macos-arm64)`) in throwaway homes: no config, after `config init`, and with a mock backend `clerk` set as the default. Eight are design 2a's fixtures, named as theirs: its populated documents (the branch build's output under a mock trainer, paths rewritten), its dev and 0.2.1 version lines and its pre-65b `models status`. Three are hand-made failures in the CLI's exact shape: `knowledge list`'s pre-65a sentence, an exit 109, and apogee 0.2.1's exit-106 refusal (design 2a's).
+  - `web/tests/test_static.py` (9 unittest cases): every file served with its type, 3a's CSP and `nosniff`. Every module `app.js` imports, followed transitively, is served, and that is every `.js` file there. There is one module script and one stylesheet, and no inline script, style or handler. Nothing loads from outside: HTML references are root-relative, CSS has no `url(` or `@import`, JS has no dynamic import, `innerHTML`, `eval` or `.style`, and only `api.js` fetches, `/api/read/…` and `/api/jobs`. The SVG runs nothing. Each of the page's `READS` reaches the fake with its row's argv, `/api/jobs` runs nothing, and a failed or refused read answers its stderr, exit code and null document.
+  - `package.json`: `test:node` also takes `web/tests/**/*.test.mjs`.
+
+**Acceptance criteria, each proven:**
+- **Every section in the design's order and words:** `sections.test.mjs` (the sections, keys and read words; each section over its fixture), and the live look below.
+- **The 15 s poll only while visible:** `page.test.mjs` ("while visible … every 15 s, never sooner", "while hidden, no read is made").
+- **Read again, one read at a time:** `page.test.mjs` (the order, and at most one read open even when asked twice at once).
+- **The last good reading kept with its age and the CLI's words:** `answer.test.mjs` (`nextRead`), `sections.test.mjs` and `page.test.mjs` ("Shown as read 45 s ago; the latest read failed: apogee models: … (exited with status 1)").
+- **106 or 109 with no document is too old:** `answer.test.mjs` and `sections.test.mjs`. The section says the release where known and its channel's install, never `apogee update`, and the rest of the page is drawn.
+- **A fresh store:** `knowledge-no-collection` and 65a's `knowledge-fresh` both say "No knowledge records yet." as a shown section.
+- **Roles either way:** `roles-structured` and `roles-fresh` (65b's data), and `roles-textual` (display text under the design's lead).
+- **Unknown fields ignored, a missing one said:** `documents.test.mjs` and `sections.test.mjs` ("apogee models list lacked: data[2].state").
+- **Nothing from outside, under the CSP:** `test_static.py`, and the browser's request list below.
+
+**Decisions** (2026-12-08; the ticket's two `[default]` open questions, taken as their answers):
+- **The Jobs section shows the server's own jobs** (`/api/jobs`, its running actions) **and `train status`'s running runs.** A session's jobs stay in that session's pane or glance.
+- **The training view polls every 15 s while visible**, the pane's `PANE_POLL_MS`. 3c raises it to 5 s for its live view.
+
+**Build-time rulings** (2026-12-08, each the conservative reading, for your veto):
+- **Design words that point at 3c's or 3e's controls are cut to their first half until those items land.** "Nothing running: Promote and Roll back run here once you confirm them." is "Nothing running.". "N more records in knowledge: search below finds the ones that answer a question." is "N more records in knowledge.". A page that says a control is there when it is not would be wrong; 3c and 3e restore the design's words.
+- **Both empty-store answers say "No knowledge records yet."** Design 2a shows the CLI's own sentence for the pre-65a exit 1, but the ticket's criterion asks for the same words both ways, and the ticket is the spec.
+- **The ledger is drawn as rows in a card per backend** (`v2 · active`, run, promoted, eval), not design 2a's SVG timeline, which is 3e's "ledger timeline". The rows say what the timeline says.
+- **Where the design is silent, the pane's words.** "<read> lacked: <paths>" under a section (the criterion asks for a missing field to be said; the design draws none). A graph whose store gave an error says `unreadable: <error>` in place of its size.
+- **What the design's face leaves out stays out.** `train status`'s `cycle_error` and `stale_lock`, which the pane's training lines show, are not drawn. A version's weights path and a record's discipline and link are read by the pane but not drawn by the design.
+- **The update line follows the design:** the dev channel's `make` line, else the release install. The pane's third case, the test channel's `MODE=test`, is not drawn.
+- **The poll also reads `/api/jobs`**, which runs nothing, so the Jobs section's runs and the server's actions stay as fresh as Training.
+- **The system's fonts.** The design's default IBM Plex would need a font file or service, and the page loads nothing from outside. Its "system" stacks are used.
+- **A read that throws** (the server gone) is said as "the page could not reach its server: <why>", and the rest of the page goes on reading.
+- **An age is as fresh as the last drawing.** The page redraws on every read, so with the 15 s poll an age is at most a poll old. A redraw every second would lose a text selection.
+
+**Trade-offs.**
+- **The whole sections column is drawn afresh on each change**, without a framework. A text selection inside a section is lost at the next read, at most 15 s later while visible.
+- **Python's signal exits** (a negative return code) are said as `ended by signal N`, the Mac app's words, from the server's `exit_code`.
+
+**Verified.** On this host: macOS 27, node 26, Python 3.14.5 and `/usr/bin/python3` 3.9.6.
+- **Test first.** The four node files were written before the page and failed to load (its modules missing). `test_static.py` was written before the new page: 4 failures and 1 error over the placeholder (no `styles.css`, `api.js` or `page.js`, no module script).
+- **The gate:** `CLAUDE=<the desktop app's 2.1.335> npm run check` in `lib/src/mod`, exit 0. `tsc` clean; `layering: 41 files and 224 imports hold ADR 0001`; `node --test` 133 of 133 (82 before, plus the page's 51); `test:python` 75 OK (66 before, plus 9); `plugin validate --strict` and `validate:claude-code` passed; `claude plugin test .` 240 pass, 0 fail. `test_static.py` also passed under `/usr/bin/python3` 3.9.6.
+- **Packaging:** `npm run package` now holds 70 files (53 before: the page's 20 files where the placeholder had 3, no fixture or test). `npm run validate:package` passed.
+- **A live look, in the built-in browser** (Chromium), on loopback:
+  - First over a fake binary answering design 2a's populated documents, with `graph list` refused by exit 106. Every section was drawn; Graphs said `This apogee (0.2.4) is too old to list graphs: graph list came with apogee 0.2.2.` with the dev install line. Read again (the button, and `r`) with `models list` then failing kept the models beside "Shown as read 7 s ago; the latest read failed: … (exited with status 1)". Light and dark both drew from the tokens. There was no console message, and every request went to `127.0.0.1`.
+  - Then over the branch build in a throwaway home (`config init`, a mock backend): the version line, six roles via `models.default`, the one backend, and "Nothing trained yet", "No version promoted yet.", "No graph yet…" and "No knowledge records yet.".
+  - Each server was stopped with `main.py stop`, and `pgrep` found none left.
+- **Not run:** Safari, and the dev host's `apogee-dev` against a real store (the ticket's live look is yours, once 3d launches the page); any workflow on GitHub; `lib/scripts/cicd.sh` (no CLI or darwin source changed); any `claude` subcommand but `plugin validate` and `plugin test`.
+
+**Not done.**
+- **Your look in Chrome and Safari against `apogee-dev`**, once 3d's `/apogee web` opens the page.
+- **The actions, the live view, the timeline, the graph view and search** are 3c's and 3e's. Their design words cut here (above) come back with them.

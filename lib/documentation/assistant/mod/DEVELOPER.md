@@ -68,8 +68,13 @@ lib/src/mod/
     server/gate.py                    the CLI's request_refusal (mux.cpp), rule for rule
     server/commands.py                the command table, its patterns, the reads (run_read) and the jobs
     server/events.py                  /events: the tabs, the keep-alive, publish
-    static/                           the page: index.html, app.js, style.css (a placeholder until 3b)
-    tests/                            the unittest suite (npm run test:python) and fake_apogee.py; never zipped
+    static/                           the page (3b), plain ES modules, no build step (below): index.html,
+                                      styles.css, icon.svg, app.js (the wiring), api.js (the one door),
+                                      page.js (the loop), documents/ (the decoders), words/ (the words, pure),
+                                      draw/ (the DOM)
+    tests/                            the unittest suite (npm run test:python) and fake_apogee.py; static/ (the
+                                      page's modules under node) and fixtures/ (answers, each with its source);
+                                      never zipped
   tests/support/                      machine.ts (the scripted machine: commands, answers, the panes, the mocked
                                       clock), state.ts (the state, watched), apogee.ts (/apogee and the tools
                                       driven), pane.ts (the pane mounted on each surface, its words and buttons),
@@ -239,7 +244,19 @@ Exit statuses: 0 done, 1 failed (its words on stderr), 2 usage, 3 Python older t
 
 **The lifetime.** One server per data folder (the mod's data folder is per plugin id, so a `--plugin-dir` load and an installed mod keep their own), reused by every session, outliving Claude Code. It stops itself when no `/events` stream has been open for `--idle-seconds`, counted from its start and again from a tab's close or a job's end, never while a job runs; on SIGTERM or SIGINT it ends, and either way removes its state file. The environment it was started with is passed to `apogee` unchanged.
 
-**The tests** (`web/tests/`, `npm run test:python`, about 20 s): `test_gate.py` (the Host and Origin matrices, the echo), `test_session.py` (the token, the cookie, the header, 405, the security headers, the static root), `test_commands.py` (each row's argv from the fake's log, the patterns, the bound), `test_actions.py` (plans, jobs, `/events`), `test_daemon.py` (`main.py` run as the mod runs it: the state file, the detach, reuse, the heartbeat, the idle stop, `stop`, `status`, exits 2 to 5, the log, the version gate). `fake_apogee.py` is copied into each test's temp folder as `apogee` and logs every argv; every socket is loopback and every wait has a deadline. Run the floor too where it is at hand: `/usr/bin/python3 -m unittest discover -s web/tests`.
+**The tests** (`web/tests/`, `npm run test:python`, about 20 s): `test_gate.py` (the Host and Origin matrices, the echo), `test_session.py` (the token, the cookie, the header, 405, the security headers, the static root), `test_commands.py` (each row's argv from the fake's log, the patterns, the bound), `test_actions.py` (plans, jobs, `/events`), `test_daemon.py` (`main.py` run as the mod runs it: the state file, the detach, reuse, the heartbeat, the idle stop, `stop`, `status`, exits 2 to 5, the log, the version gate), and since 3b `test_static.py` (the page as served: types, CSP, every imported module, nothing inline or from outside, each page read's argv). `fake_apogee.py` is copied into each test's temp folder as `apogee` and logs every argv; every socket is loopback and every wait has a deadline. Run the floor too where it is at hand: `/usr/bin/python3 -m unittest discover -s web/tests`.
+
+## The browser page (3b)
+
+`web/static/` is the page the server serves ([MILESTONES](MILESTONES.md#2026-12-08--web-ui-at-parity-backlog-item-3b-the-browser-page-at-parity-with-the-pane)), at parity with the pane and drawn as [design 2a](../design/MILESTONES.md#2026-12-07--browser-ui-screens-backlog-item-2a-the-browser-uis-screens-drawn-before-the-mod-builds-them) draws it: plain ES modules, one stylesheet and an SVG icon, no build step, no library, nothing loaded from outside the server, and nothing inline (the server's CSP allows `'self'` alone, so no `<script>` body, no `style=` and no `element.style`).
+
+- **One door.** `api.js` alone fetches: `/api/read/<name>` (a row of the command table by name) and `/api/jobs`, each with `X-Apogee-Web: 1`. The page names no command and builds no argv; a new read is a new row in `commands.py` first (3a's rule), then its name in `words/words.js`'s `READS`.
+- **Pure where it can be.** `documents/` decodes (`reader.js`, the mod's `document.ts` ported: unknown fields ignored, a missing one noted under its path) and `documents/answer.js` says what an answer gives: a document whatever the exit status, an older binary (106 or 109 and no document), an empty knowledge store before the CLI's 65a, or a failure in the CLI's words; `nextRead` keeps the last good reading beside a later failure. `words/sections.js`'s `pageFace(state, now)` is design 2a's `WebPageViewModel.face()`; `page.js` is the loop over an injected server, clock and visibility. Node tests all of them (`web/tests/static/*.test.mjs`, in `npm run test:node`) over `web/tests/fixtures/`.
+- **The DOM is drawn, never written as HTML.** `draw/dom.js`'s `h(tag, {class, …}, …children)` sets text as text nodes; a document's words are never markup. `test_static.py` holds the files to it (no `innerHTML`, no `eval`, no dynamic import, only `api.js` fetching).
+- **The loop**: on open and on Read again (its button or `r`), `version`, the server's jobs, then `roles`, `models`, `training`, `ledger`, `graphs` and `knowledge`, one at a time; every 15 s while the tab is visible (`document.visibilityState`), jobs and `training` again, and nothing while it is hidden. `1`–`7` go to the sections.
+- **The words are design 2a's** (`lib/design/prototype/source/presentation/mod/Models/WebWords.ts`), the pane's where the design is silent; a word the design has that 3b does not show yet is in 3b's MILESTONES entry. **The look** is `styles.css`: the design's tokens (Graphite Light and Dark by `prefers-color-scheme`, High Contrast by `prefers-contrast: more`) and the system's fonts.
+- **The fixtures** are answers in `/api/read/<name>`'s shape, each with its `source`: recorded from the branch build in a throwaway home (`apogee config init`, `config add-backend clerk --type mock`, `config set-default clerk`; never `~/.apogee`), design 2a's populated ones named as theirs, and hand-made failures in the CLI's exact shape. Record again when the CLI changes a document the page reads.
+- **A look by hand**: start a server over the build-tree binary in a scratch home (`env -i HOME=<scratch> APOGEE_HOME=<scratch>/ah PATH=/usr/bin:/bin python3 -E -s web/server/main.py start --binary <build tree>/apogee --channel release --data <scratch>/data`), open `http://127.0.0.1:<port>/open?token=<token>` from `<data>/web.json`, and `main.py stop` it after.
 
 ## The contracts the mod builds against
 
@@ -258,7 +275,7 @@ npm ci                                   # TypeScript 6.0.3 into node_modules/, 
 npm run check                            # the seven below, in order; exit 0 when the mod is sound
 npm run typecheck                        # tsc -p . (against vendor/claude-code, no engine needed)
 npm run layering                         # the layering check over the tree: "layering: N files and M imports hold ADR 0001"
-npm run test:node                        # node --test "tests/**/*.test.mjs": the check's planted violations, the pipeline's proofs, the Claude Code plugin's check
+npm run test:node                        # node --test "tests/**/*.test.mjs" "web/tests/**/*.test.mjs": the check's planted violations, the pipeline's proofs, the Claude Code plugin's check, the browser page's modules (3b)
 npm run test:python                      # python3 -m unittest discover -s web/tests: the web server's suite (3a), Python 3.9 or newer
 npm run validate                         # claude plugin validate --strict .
 npm run validate:claude-code             # the same over claude-code/, claude-code/dev and the root marketplace

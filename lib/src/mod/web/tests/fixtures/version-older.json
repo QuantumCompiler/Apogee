@@ -1,0 +1,9 @@
+{
+ "command": "apogee version",
+ "document": null,
+ "exit_code": 0,
+ "name": "version",
+ "source": "design 2a's version-older-handmade.txt (hand-made: apogee 0.2.1's version line)",
+ "stderr": "",
+ "text": "apogee 0.2.1 (48fd6778, 2026-11-26, macos-arm64)\nchannel: release\nroot: /Users/someone/.apogee (the release channel's own root, baked into this build)\n"
+}

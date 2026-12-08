@@ -9,7 +9,7 @@
   "scripts": {
     "typecheck": "tsc -p .",
     "layering": "node tests/architecture/layering/main.mjs",
-    "test:node": "node --test \"tests/**/*.test.mjs\"",
+    "test:node": "node --test \"tests/**/*.test.mjs\" \"web/tests/**/*.test.mjs\"",
     "test:python": "python3 -m unittest discover -s web/tests",
     "validate": "\"${CLAUDE:-claude}\" plugin validate --strict .",
     "validate:claude-code": "\"${CLAUDE:-claude}\" plugin validate --strict claude-code && \"${CLAUDE:-claude}\" plugin validate --strict claude-code/dev && \"${CLAUDE:-claude}\" plugin validate --strict ../../../.claude-plugin/marketplace.json",

@@ -3,15 +3,24 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>Apogee</title>
-<link rel="stylesheet" href="/style.css">
-<script src="/app.js" defer></script>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/styles.css">
+<script type="module" src="/app.js"></script>
 </head>
 <body>
-<!-- A placeholder until the mod's 3b draws the browser UI (design 2a's screens). -->
-<main>
-<h1>Apogee · <span id="connection">connecting</span></h1>
-<p id="binary">Asking the server which Apogee it drives…</p>
+<!-- The mod's browser page (3b), drawn as design 2a draws it. Its sections are app.js's to fill. -->
+<main class="page">
+<header class="page-head">
+<div class="page-title">
+<h1 id="title">Apogee</h1>
+<p id="version" class="muted">Reading apogee version…</p>
+</div>
+<button type="button" id="read-again" class="btn" aria-keyshortcuts="r"><span id="read-again-label">Read again</span><span id="read-again-key" class="meta mono">r</span></button>
+</header>
+<div id="sections" class="sections"></div>
+<noscript><p>This page needs JavaScript: it reads Apogee through its server.</p></noscript>
 </main>
 </body>
 </html>

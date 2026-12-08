@@ -1,0 +1,25 @@
+{
+ "command": "apogee graph list --output-format json",
+ "document": {
+  "data": [
+   {
+    "built": true,
+    "collections": [],
+    "edges": 82,
+    "kind": "named",
+    "last_build": "2026-12-08T05:59:36Z",
+    "name": "ingest",
+    "nodes": 60,
+    "sources": [
+     "/Users/someone/code/ingest"
+    ]
+   }
+  ],
+  "object": "list"
+ },
+ "exit_code": 0,
+ "name": "graphs",
+ "source": "design 2a's lib/design/prototype/fixtures/business/reads/graph-list-handmade.json: apogee 0.2.4's output under a mock trainer and backends, its paths rewritten (hand-made)",
+ "stderr": "",
+ "text": null
+}
