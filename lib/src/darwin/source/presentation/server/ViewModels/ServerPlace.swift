@@ -3,12 +3,14 @@ import Foundation
 /// The Apogee Server window's own route (GUI 10b, drawn by 10a): its places,
 /// in the sidebar's order, apart from the harness window's `Destination`.
 /// Only the places built are cases -- Server since 10b, Devices and Apps
-/// since 10d; Activity and Audit join with 10e, People with 10c -- each at
+/// since 10d, Activity and Audit since 10e; People joins with 10c -- each at
 /// its fixed key, so no key ever moves and no place is drawn empty.
 public enum ServerPlace: String, CaseIterable, Sendable, Identifiable {
     case server
     case devices
     case apps
+    case activity
+    case audit
 
     public var id: String { rawValue }
 
@@ -18,6 +20,8 @@ public enum ServerPlace: String, CaseIterable, Sendable, Identifiable {
         case .server: "Server"
         case .devices: "Devices"
         case .apps: "Apps"
+        case .activity: "Activity"
+        case .audit: "Audit"
         }
     }
 
@@ -28,6 +32,8 @@ public enum ServerPlace: String, CaseIterable, Sendable, Identifiable {
         case .server: "1"
         case .devices: "2"
         case .apps: "3"
+        case .activity: "4"
+        case .audit: "5"
         }
     }
 
@@ -37,6 +43,8 @@ public enum ServerPlace: String, CaseIterable, Sendable, Identifiable {
         case .server: "This Mac’s Apogee server: whether it runs, how it starts, and how clients connect."
         case .devices: "The devices paired with this server. A device pairs at this Mac, with a code that shows only here."
         case .apps: "The apps paired with this server, each held to the scope you approved, never past its person’s access."
+        case .activity: "Who is connected now, what each is running, and how much each has used."
+        case .audit: "Who changed, approved or used what, and when."
         }
     }
 

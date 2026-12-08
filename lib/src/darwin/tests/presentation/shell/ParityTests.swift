@@ -37,13 +37,14 @@ struct ParityTests {
         #expect(ParityTable.violations(words: []) == ["no command words -- the law would pass vacuously"])
     }
 
-    @Test("today's truth: twenty-nine screens -- serve status, reload and service the Apogee Server window's (GUI 10b), devices and apps its places since GUI 10d -- serve activity the one gap, by its item (10e), the console's five -- audit since its 62f, people since its 63a, usage since its 63c -- the carve-outs, acp among them (5a), the plumbing, __capabilities the fourth (59g), __device-tools the fifth (7b)")
+    @Test("today's truth: thirty-one screens -- serve status, reload and service the Apogee Server window's (GUI 10b), devices and apps its places since GUI 10d, serve activity and audit since GUI 10e -- no gap, the console's four -- people since its 63a, usage since its 63c -- the carve-outs, acp among them (5a), the plumbing, __capabilities the fourth (59g), __device-tools the fifth (7b)")
     func census() {
         func count(_ match: (CommandPlace.Kind) -> Bool) -> Int { ParityTable.places.filter { match($0.kind) }.count }
-        #expect(count { if case .screen = $0 { true } else { false } } == 29)
-        #expect(count { if case .queued = $0 { true } else { false } } == 1)
-        #expect(ParityTable.place(of: "serve activity")?.kind == .queued(item: "10e"))
-        #expect(count { $0 == .console } == 5)
+        #expect(count { if case .screen = $0 { true } else { false } } == 31)
+        #expect(count { if case .queued = $0 { true } else { false } } == 0)
+        #expect(ParityTable.place(of: "serve activity")?.kind == .screen(module: "PresentationServer"))
+        #expect(ParityTable.place(of: "audit")?.kind == .screen(module: "PresentationServer"))
+        #expect(count { $0 == .console } == 4)
         #expect(count { if case .carvedOut = $0 { true } else { false } } == 5)
         #expect(count { $0 == .plumbing } == 5)
     }
@@ -62,6 +63,23 @@ struct ParityTests {
         }
         #expect(ParityTable.refusal(of: ["devices", "pair"]) != nil)
         #expect(ParityTable.refusal(of: ["apps", "pair"]) != nil)
+    }
+
+    /// GUI 10e: serve activity and audit are the Apogee Server window's
+    /// Activity and Audit; the console still runs them, and bare serve stays refused.
+    @Test("10e: serve activity and audit are Apogee Server places, run at the console as typed, bare serve still refused")
+    func activityAndAuditRows() throws {
+        let audit = try #require(ParityTable.place(of: "audit"))
+        #expect(audit.remote == .onServer)
+        let activity = try #require(ParityTable.place(of: "serve activity"))
+        guard case .notRemote = activity.remote else {
+            Issue.record("serve activity is \(activity.remote) on a server")
+            return
+        }
+        for path in [["serve", "activity"], ["audit", "list"], ["audit", "list", "--actor", "device"]] {
+            #expect(ParityTable.refusal(of: path) == nil, "\(path)")
+        }
+        #expect(ParityTable.refusal(of: ["serve"]) != nil)
     }
 
     /// GUI 5a: the CLI's 56a carved `acp` out of the shell -- an agent host

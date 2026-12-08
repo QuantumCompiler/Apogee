@@ -1,8 +1,8 @@
 import BusinessReads
 import Foundation
 
-/// Every line the Apogee Server window runs, in one place (GUI 10b, 10d; 10e
-/// adds its own): each a verb a person types at a prompt, run by the local
+/// Every line the Apogee Server window runs, in one place (GUI 10b, 10d,
+/// 10e): each a verb a person types at a prompt, run by the local
 /// `apogee` over pipes. The reads take `--output-format json` from the
 /// runner; the commands run as typed.
 public enum ServerVerbs {
@@ -26,6 +26,20 @@ public enum ServerVerbs {
     /// protocol). A completion ask, so exempt from `Argv`'s name rule.
     public static func verbs(of family: String) -> [String] {
         ["__complete", family, ""]
+    }
+
+    // MARK: - Activity and Audit (GUI 10e)
+
+    /// Who is connected to the running server and what each credential used (62e).
+    public static let activity = ["serve", "activity"]
+
+    /// The audit log, newest first (62f), filtered by the CLI's own flags:
+    /// `--actor KIND` and `--door DOOR`, each a fixed word, never a name.
+    public static func audit(_ filter: AuditFilter = AuditFilter()) -> [String] {
+        var options: [Argv.Option] = []
+        if let actor = filter.who.actor { options.append(.value("--actor", actor)) }
+        if let door = filter.kind.door { options.append(.value("--door", door)) }
+        return Argv.line(["audit", "list"], options: options)
     }
 
     // MARK: - Devices and Apps (GUI 10d)

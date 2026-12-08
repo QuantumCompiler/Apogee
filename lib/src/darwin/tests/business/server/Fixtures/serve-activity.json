@@ -1,0 +1,85 @@
+{
+  "object": "activity",
+  "rows": [
+    {
+      "addresses": [
+        "127.0.0.1"
+      ],
+      "backends": [],
+      "connected": true,
+      "connected_since": "2026-12-08T09:53:02Z",
+      "in_flight": [],
+      "key": "admin",
+      "kind": "admin",
+      "last_seen": "2026-12-08T09:53:02Z",
+      "name": null,
+      "requests": {
+        "cancelled": 0,
+        "failed": 0,
+        "ok": 2,
+        "refused": 0
+      },
+      "revoked": false,
+      "sessions": [],
+      "tools": {}
+    },
+    {
+      "addresses": [
+        "127.0.0.1"
+      ],
+      "backends": [],
+      "connected": true,
+      "connected_since": "2026-12-08T09:53:02Z",
+      "in_flight": [],
+      "key": "anonymous:127.0.0.1",
+      "kind": "anonymous",
+      "last_seen": "2026-12-08T09:53:02Z",
+      "name": null,
+      "requests": {
+        "cancelled": 0,
+        "failed": 0,
+        "ok": 0,
+        "refused": 1
+      },
+      "revoked": false,
+      "sessions": [],
+      "tools": {}
+    },
+    {
+      "addresses": [
+        "127.0.0.1"
+      ],
+      "backends": [
+        {
+          "completion_tokens": 0,
+          "estimated": {
+            "completion_tokens": 2,
+            "prompt_tokens": 4
+          },
+          "last_used": "2026-12-08T09:53:02Z",
+          "name": "actor",
+          "prompt_tokens": 0,
+          "requests": 2
+        }
+      ],
+      "connected": true,
+      "connected_since": "2026-12-08T09:53:02Z",
+      "in_flight": [],
+      "key": "device:Sam's iPhone",
+      "kind": "device",
+      "last_seen": "2026-12-08T09:53:02Z",
+      "name": "Sam's iPhone",
+      "requests": {
+        "cancelled": 0,
+        "failed": 0,
+        "ok": 2,
+        "refused": 0
+      },
+      "revoked": false,
+      "sessions": [],
+      "tools": {}
+    }
+  ],
+  "since": "2026-12-08T09:53:01Z",
+  "window_seconds": 300
+}

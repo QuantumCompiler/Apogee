@@ -34,12 +34,30 @@ enum ServerPreview {
         case appsWaiting
         case appsEmpty
         case appsOlder
+        /// Activity (10e): an app queued, a device answering, one revoked, the folded unpaired.
+        case activity
+        /// Activity as recorded: the admin token, an unpaired caller refused, a device answered.
+        case activityRecorded
+        case activityIdle
+        /// `serve activity` with no server running: the CLI's refusal.
+        case activityNoServer
+        /// An `apogee` from before `serve activity`.
+        case activityOlder
+        /// Audit (10e): everything recorded, newest first.
+        case audit
+        /// Filtered to the devices.
+        case auditDevices
+        case auditEmpty
+        /// An `apogee` from before `audit`.
+        case auditOlder
 
         /// The place the world opens on.
         var place: String {
             switch self {
             case .devices, .devicesEmpty, .devicesUnmarked, .devicesOlder: "devices"
             case .apps, .appsWaiting, .appsEmpty, .appsOlder: "apps"
+            case .activity, .activityRecorded, .activityIdle, .activityNoServer, .activityOlder: "activity"
+            case .audit, .auditDevices, .auditEmpty, .auditOlder: "audit"
             default: "server"
             }
         }
@@ -48,6 +66,24 @@ enum ServerPreview {
     /// The pairing sheet's states.
     enum Pairing {
         case waiting, paired, older
+    }
+
+    // Activity's and Audit's documents (10e), as refresh-server-fixtures.sh
+    // recorded them -- the busy and idle activity by hand.
+    static let activityRecorded = #"{"object":"activity","rows":[{"addresses":["127.0.0.1"],"backends":[],"connected":true,"connected_since":"2026-12-08T09:53:02Z","in_flight":[],"key":"admin","kind":"admin","last_seen":"2026-12-08T09:53:02Z","name":null,"requests":{"cancelled":0,"failed":0,"ok":2,"refused":0},"revoked":false,"sessions":[],"tools":{}},{"addresses":["127.0.0.1"],"backends":[],"connected":true,"connected_since":"2026-12-08T09:53:02Z","in_flight":[],"key":"anonymous:127.0.0.1","kind":"anonymous","last_seen":"2026-12-08T09:53:02Z","name":null,"requests":{"cancelled":0,"failed":0,"ok":0,"refused":1},"revoked":false,"sessions":[],"tools":{}},{"addresses":["127.0.0.1"],"backends":[{"completion_tokens":0,"estimated":{"completion_tokens":2,"prompt_tokens":4},"last_used":"2026-12-08T09:53:02Z","name":"actor","prompt_tokens":0,"requests":2}],"connected":true,"connected_since":"2026-12-08T09:53:02Z","in_flight":[],"key":"device:Sam's iPhone","kind":"device","last_seen":"2026-12-08T09:53:02Z","name":"Sam's iPhone","requests":{"cancelled":0,"failed":0,"ok":2,"refused":0},"revoked":false,"sessions":[],"tools":{}}],"since":"2026-12-08T09:53:01Z","window_seconds":300}"#
+    static let activityBusy = #"{"object":"activity","rows":[{"addresses":["192.0.2.7"],"backends":[{"completion_tokens":610,"estimated":{"completion_tokens":0,"prompt_tokens":0},"last_used":"2026-12-08T09:27:40Z","name":"actor","prompt_tokens":2400,"requests":5}],"connected":true,"connected_since":"2026-12-08T09:20:02Z","in_flight":[{"backend":"actor","method":"POST","place":2,"route":"/v1/chat/completions","session_id":null,"started":"2026-12-08T09:27:58Z","state":"queued"}],"key":"app:Shortcuts","kind":"app","last_seen":"2026-12-08T09:27:40Z","name":"Shortcuts","requests":{"cancelled":0,"failed":0,"ok":5,"refused":1},"revoked":false,"sessions":[],"tools":{}},{"addresses":["192.0.2.5"],"backends":[{"completion_tokens":0,"estimated":{"completion_tokens":340,"prompt_tokens":1812},"last_used":"2026-12-08T09:27:40Z","name":"actor","prompt_tokens":0,"requests":9}],"connected":true,"connected_since":"2026-12-08T09:10:02Z","in_flight":[{"backend":"actor","method":"POST","route":"/v1/sessions/{id}/messages","session_id":"20261208-091002-0001","started":"2026-12-08T09:27:41Z","state":"running"},{"backend":null,"method":"GET","route":"/v1/harness/machine","session_id":null,"started":"2026-12-08T09:10:02Z","state":"attached"}],"key":"device:Sam's iPhone","kind":"device","last_seen":"2026-12-08T09:27:40Z","name":"Sam's iPhone","requests":{"cancelled":2,"failed":1,"ok":9,"refused":0},"revoked":false,"sessions":[{"backend":"actor","last_active":"2026-12-08T09:27:40Z","session_id":"20261208-091002-0001","state":"running","turns":3}],"tools":{"read_file":3}},{"addresses":["192.0.2.9"],"backends":[],"connected":false,"connected_since":null,"in_flight":[],"key":"device:Old iPad","kind":"device","last_seen":"2026-12-08T09:01:12Z","name":"Old iPad","requests":{"cancelled":0,"failed":0,"ok":1,"refused":0},"revoked":true,"sessions":[],"tools":{}},{"addresses":["192.0.2.30","192.0.2.31"],"backends":[],"connected":false,"connected_since":null,"folded":2,"in_flight":[],"key":"anonymous (others)","kind":"anonymous","last_seen":"2026-12-08T09:05:00Z","name":null,"requests":{"cancelled":0,"failed":0,"ok":0,"refused":14},"revoked":false,"sessions":[],"tools":{}}],"since":"2026-12-08T08:55:34Z","window_seconds":300}"#
+    static let activityIdle = #"{"object":"activity","rows":[],"since":"2026-12-08T08:55:34Z","window_seconds":300}"#
+    static let activityNone = #"apogee serve activity: no server is running for this install (/Users/someone/.apogee/config)"#
+    static let auditList = #"{"entries":[{"action":"POST /v1/admin/reload","actor":{"kind":"admin","peer":"127.0.0.1","person":"owner"},"door":"admin","outcome":"ok","status":200,"target":[],"time":"2026-12-08T09:53:02.411Z","v":1},{"action":"config set","actor":{"kind":"local","person":"owner","user":"someone","via":"pipe"},"door":"cli","outcome":"ok","target":["serve.session_ttl"],"time":"2026-12-08T09:53:02.407Z","v":1},{"action":"GET /v1/admin/activity","actor":{"kind":"unknown","peer":"127.0.0.1"},"door":"admin","outcome":"refused","reason":"authentication_error","status":401,"target":[],"time":"2026-12-08T09:53:02.373Z","v":1},{"action":"POST /v1/chat/completions","actor":{"kind":"device","name":"Sam's iPhone","peer":"127.0.0.1","person":"owner","person_name":"Owner"},"backend":"actor","door":"inference","outcome":"ok","status":200,"target":[],"time":"2026-12-08T09:53:02.366Z","tokens":{"completion":1,"estimated":true,"prompt":2},"v":1},{"action":"POST /v1/chat/completions","actor":{"kind":"device","name":"Sam's iPhone","peer":"127.0.0.1","person":"owner","person_name":"Owner"},"backend":"actor","door":"inference","outcome":"ok","status":200,"target":[],"time":"2026-12-08T09:53:02.358Z","tokens":{"completion":1,"estimated":true,"prompt":2},"v":1},{"action":"POST /v1/admin/reload","actor":{"kind":"admin","peer":"127.0.0.1","person":"owner"},"door":"admin","outcome":"ok","status":200,"target":[],"time":"2026-12-08T09:53:02.315Z","v":1},{"action":"devices pending cancel","actor":{"kind":"local","person":"owner","user":"someone","via":"pipe"},"detail":{"id":"589c23b0","kind":"app","registry":"pairing cancelled"},"door":"cli","outcome":"ok","target":["Raycast"],"time":"2026-12-08T09:53:01.542Z","v":1},{"action":"apps pair","actor":{"kind":"local","person":"owner","user":"someone","via":"machine"},"detail":{"id":"589c23b0","kind":"app","registry":"pairing minted"},"door":"cli","outcome":"ok","target":["Raycast"],"time":"2026-12-08T09:53:01.487Z","v":1},{"action":"devices pair","actor":{"kind":"local","person":"owner","user":"someone","via":"machine"},"detail":{"id":"8aa4aea8","kind":"device","registry":"pairing minted"},"door":"cli","outcome":"ok","target":["Work Mac"],"time":"2026-12-08T09:53:01.395Z","v":1},{"action":"devices admin","actor":{"kind":"local","person":"owner","user":"someone","via":"pipe"},"detail":{"kind":"device","registry":"admin on"},"door":"cli","outcome":"ok","target":["iPad"],"time":"2026-12-08T09:53:01.383Z","v":1},{"action":"apps pair","actor":{"kind":"local","person":"owner","user":"someone","via":"pipe"},"detail":{"kind":"app","registry":"paired"},"door":"cli","outcome":"ok","target":["Notes"],"time":"2026-12-08T09:53:01.371Z","v":1},{"action":"apps pair","actor":{"kind":"local","person":"owner","user":"someone","via":"pipe"},"detail":{"kind":"app","registry":"paired"},"door":"cli","outcome":"ok","target":["Shortcuts"],"time":"2026-12-08T09:53:01.359Z","v":1},{"action":"devices pair","actor":{"kind":"local","person":"owner","user":"someone","via":"pipe"},"detail":{"kind":"device","registry":"paired"},"door":"cli","outcome":"ok","target":["iPad"],"time":"2026-12-08T09:53:01.348Z","v":1},{"action":"devices pair","actor":{"kind":"local","person":"owner","user":"someone","via":"pipe"},"detail":{"kind":"device","registry":"paired"},"door":"cli","outcome":"ok","target":["Sam's iPhone"],"time":"2026-12-08T09:53:01.337Z","v":1},{"action":"config add-backend","actor":{"kind":"local","person":"owner","user":"someone","via":"pipe"},"detail":{"default":"actor"},"door":"cli","outcome":"ok","target":["models.default","backends.actor"],"time":"2026-12-08T09:53:00.945Z","v":1}],"keep_days":90,"newest":"2026-12-08","object":"audit","oldest":"2026-12-08","skipped":0,"truncated":false}"#
+    static let auditDevices = #"{"entries":[{"action":"POST /v1/chat/completions","actor":{"kind":"device","name":"Sam's iPhone","peer":"127.0.0.1","person":"owner","person_name":"Owner"},"backend":"actor","door":"inference","outcome":"ok","status":200,"target":[],"time":"2026-12-08T09:53:02.366Z","tokens":{"completion":1,"estimated":true,"prompt":2},"v":1},{"action":"POST /v1/chat/completions","actor":{"kind":"device","name":"Sam's iPhone","peer":"127.0.0.1","person":"owner","person_name":"Owner"},"backend":"actor","door":"inference","outcome":"ok","status":200,"target":[],"time":"2026-12-08T09:53:02.358Z","tokens":{"completion":1,"estimated":true,"prompt":2},"v":1}],"keep_days":90,"newest":"2026-12-08","object":"audit","oldest":"2026-12-08","skipped":0,"truncated":false}"#
+    static let auditEmpty = #"{"entries":[],"keep_days":90,"newest":null,"object":"audit","oldest":null,"skipped":0,"truncated":false}"#
+
+    static func activityRunner(activity: String? = nil, audit: String = auditList, refused: [[String]: (Int32, String)] = [:]) -> PreviewRunner {
+        var documents = reads(status: running, service: serviceRunning, settings: defaults)
+        documents[ServerVerbs.audit()] = audit
+        documents[ServerVerbs.audit(AuditFilter(who: .device))] = auditDevices
+        if let activity { documents[ServerVerbs.activity] = activity }
+        return PreviewRunner(reads: documents, refused: refused)
     }
 
     // Devices and Apps' documents (10d), as refresh-server-fixtures.sh recorded
@@ -101,6 +137,16 @@ enum ServerPreview {
         case .apps: devicesRunner(devices: devicesList, apps: appsList)
         case .appsWaiting: devicesRunner(devices: devicesList, apps: appsWaitingList)
         case .appsEmpty: devicesRunner(devices: emptyList, apps: emptyList)
+        case .activity: activityRunner(activity: activityBusy)
+        case .activityRecorded: activityRunner(activity: activityRecorded)
+        case .activityIdle: activityRunner(activity: activityIdle)
+        case .activityNoServer: activityRunner(refused: [ServerVerbs.activity: (1, activityNone)])
+        case .activityOlder:
+            PreviewRunner(
+                reads: reads(status: running, service: serviceRunning, settings: defaults), completions: ["serve": "reload\nservice\nstatus\n"])
+        case .audit, .auditDevices: activityRunner()
+        case .auditEmpty: activityRunner(audit: auditEmpty)
+        case .auditOlder: activityRunner(refused: [ServerVerbs.audit(): (109, auditRefusal)])
         case .devicesOlder, .appsOlder:
             PreviewRunner(
                 reads: reads(status: running, service: serviceRunning, settings: defaults),
@@ -110,6 +156,7 @@ enum ServerPreview {
     }
 
     static let devicesRefusal = "The following arguments were not expected: devices\nRun with --help for more information."
+    static let auditRefusal = "The following arguments were not expected: audit list\nRun with --help for more information."
     static let appsRefusal = "The following arguments were not expected: apps\nRun with --help for more information."
 
     static func devicesRunner(devices: String, apps: String, pending: String = pendingWaiting) -> PreviewRunner {
@@ -158,6 +205,7 @@ enum ServerPreview {
         Task {
             await model.refreshOffer()
             await model.opened()
+            if world == .auditDevices { await model.audit.choose(who: .device) }
             if world == .gone {
                 runner.reads.withLock { $0 = reads(status: none, service: serviceAbsent, settings: defaults) }
                 await model.refreshOffer()

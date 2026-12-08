@@ -6,7 +6,7 @@ import Observation
 /// today, else `Dec 8` -- in the person's own time zone.
 enum ServerTime {
     static func words(_ printed: String, now: Date, zone: TimeZone = .current) -> String {
-        guard let time = PairingTicket.time(printed) else { return printed }
+        guard let time = date(printed) else { return printed }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = zone
         let formatter = DateFormatter()
@@ -14,6 +14,15 @@ enum ServerTime {
         formatter.timeZone = zone
         formatter.dateFormat = calendar.isDate(time, inSameDayAs: now) ? "HH:mm" : "MMM d"
         return formatter.string(from: time)
+    }
+
+    /// A time the CLI printed, with or without milliseconds (an audit
+    /// entry's has them, GUI 10e).
+    static func date(_ printed: String) -> Date? {
+        if let time = PairingTicket.time(printed) { return time }
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return fractional.date(from: printed)
     }
 
     static func count(_ number: Int, _ one: String, _ many: String) -> String {

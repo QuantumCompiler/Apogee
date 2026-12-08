@@ -230,17 +230,19 @@ extension ServerWindowViewModel {
         case .reload: await reload()
         case .install: await install()
         case .start: await start()
-        case .restart: ask(.restart)
-        case .stop: ask(.stop)
-        case .uninstall: ask(.uninstall)
+        case .restart, .stop, .uninstall:
+            ask(act == .restart ? .restart : act == .stop ? .stop : .uninstall)
+            // Who it drops, read now (GUI 10e): the question names them once it lands.
+            await activity.read()
         }
     }
 
-    /// The question each confirm asks, naming what it drops: anything
-    /// connected now -- the count arrives with Activity's read (10e) -- or the
-    /// device and the apps that go with it (10d), or what the mark allows.
+    /// The question each confirm asks, naming what it drops: who is
+    /// connected now, as Activity last read it (10e) -- anything connected,
+    /// until it has -- or the device and the apps that go with it (10d), or
+    /// what the mark allows.
     public func words(_ kind: ServerConfirm) -> ConfirmWords {
-        let dropping = "Anything connected now is dropped."
+        let dropping = Self.dropping(activity.connectedNow)
         return switch kind {
         case .stop:
             ConfirmWords(
@@ -272,6 +274,14 @@ extension ServerWindowViewModel {
                     "From that device someone could change the config, pair and revoke devices, and manage people, as you can at this Mac. Off by default; turn it off again here.",
                 confirm: "Allow", destructive: false)
         }
+    }
+
+    /// What Stop, Restart and Remove drop: each connected now by name, from
+    /// Activity's last read; anything connected, before one lands.
+    static func dropping(_ connected: [String]?) -> String {
+        guard let connected else { return "Anything connected now is dropped." }
+        if connected.isEmpty { return "Nothing is connected now." }
+        return "\(connected.count) connected now \(connected.count == 1 ? "is" : "are") dropped: \(connected.joined(separator: ", "))."
     }
 
     static func count(_ number: Int, _ one: String) -> String {

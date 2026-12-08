@@ -115,6 +115,9 @@ public final class ServerWindowViewModel {
     /// Devices and Apps (GUI 10d).
     public let devices: DevicesViewModel
     public let apps: AppsViewModel
+    /// Activity and Audit (GUI 10e).
+    public let activity: ActivityViewModel
+    public let audit: AuditViewModel
     /// The pairing sheet's view-model while the sheet is open, and only then:
     /// the one place a code lives.
     public private(set) var pairing: PairingViewModel?
@@ -141,10 +144,13 @@ public final class ServerWindowViewModel {
     private var polling: Task<Void, Never>?
     private var lastChange: Task<Void, Never>?
 
+    /// How often the place in view is read while the window can be seen: every two seconds.
+    public static let pollInterval: Duration = .seconds(2)
+
     /// Over `runner`, which reaches this Mac's process spawner alone;
     /// `remembered` is the place it last showed, by name.
     public init(
-        runner: any CommandRunning, remembered: String? = nil, interval: Duration = .seconds(2),
+        runner: any CommandRunning, remembered: String? = nil, interval: Duration = ServerWindowViewModel.pollInterval,
         pairingInterval: Duration = .seconds(1), now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.runner = runner
@@ -154,8 +160,12 @@ public final class ServerWindowViewModel {
         route = ServerPlace.remembered(remembered)
         devices = DevicesViewModel()
         apps = AppsViewModel()
+        activity = ActivityViewModel()
+        audit = AuditViewModel()
         devices.window = self
         apps.window = self
+        activity.window = self
+        audit.window = self
     }
 
     // MARK: - The offer
@@ -259,12 +269,14 @@ public final class ServerWindowViewModel {
         await read()
     }
 
-    /// The place in view read: Server's, Devices' or Apps'.
+    /// The place in view read: Server's, Devices', Apps', Activity's or Audit's.
     func read() async {
         switch route {
         case .server: await readServer()
         case .devices: await devices.read()
         case .apps: await apps.read()
+        case .activity: await activity.read()
+        case .audit: await audit.read()
         }
     }
 
@@ -305,6 +317,9 @@ public final class ServerWindowViewModel {
 
     /// Whether the binary has 62d's service verbs.
     public var hasService: Bool { verbs.isEmpty || verbs.contains("service") }
+    /// Whether the binary has 62e's activity; an unanswered completion
+    /// assumes it does, and its read says otherwise.
+    public var hasActivity: Bool { verbs.isEmpty || verbs.contains("activity") }
     /// Whether the binary has 62b's reload.
     public var hasReload: Bool { verbs.contains("reload") }
 

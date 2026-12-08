@@ -65,10 +65,24 @@ final class ScriptedRunner: CommandRunning, @unchecked Sendable {
     }
 
     func read(binary: URL, _ arguments: [String]) async -> ReadOutcome {
-        state.withLock {
+        let held = state.withLock {
             $0.ran.append(arguments)
             $0.binaries.append(binary)
-            return $0.reads[arguments] ?? .couldNotStart("no scripted read for \(arguments)")
+            return $0.held.contains(arguments)
+        }
+        if held { await waitForRelease(arguments) }
+        return state.withLock { $0.reads[arguments] ?? .couldNotStart("no scripted read for \(arguments)") }
+    }
+
+    /// Waits until `arguments` is released (GUI 10e: a read held as a command is).
+    private func waitForRelease(_ arguments: [String]) async {
+        await withCheckedContinuation { continuation in
+            let resumeNow = state.withLock { state in
+                guard state.held.contains(arguments) else { return true }
+                state.waiting[arguments, default: []].append(continuation)
+                return false
+            }
+            if resumeNow { continuation.resume() }
         }
     }
 

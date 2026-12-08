@@ -14,6 +14,8 @@
 
 *2026-12-08: `devices` and `apps` are the Apogee Server window's screens (GUI 10d), Devices and Apps in `PresentationServer`, no longer console rows; 7a's default that would have carved `devices` out beside `serve` is amended. Their remote meaning stays `onServer`, and the console still runs their verbs as typed -- `devices list`, `apps scope` -- but `devices pair` and `apps pair` stay refused there: a pairing code is minted only in the window's pairing sheet, which shows it and nothing else does. The census is 29 screens, 1 gap, 5 console, 5 carve-outs and 5 plumbing over 45 rows.*
 
+*2026-12-08: `serve activity` and `audit` are the Apogee Server window's screens (GUI 10e), Activity and Audit in `PresentationServer`: `serve activity` no longer a gap queued for 10e, `audit` no longer a console row. Their remote meanings stay -- `serve activity` `notRemote` with the rest of `serve`, `audit` `onServer` -- and the console still runs both as typed (`audit list --actor device`); bare `serve` is still refused exactly. The census is 31 screens, no gap, 4 console, 5 carve-outs and 5 plumbing over 45 rows.*
+
 ## Context
 
 The user's first hands-on run of the built app, 2026-10-20, found the structural hole. The GUI covered the design's 29 screens, but nothing held it to the CLI's whole surface. An audit against the TUI's own classification (`lib/src/cli/source/presentation/cli/tui_parity.cpp`, the CLI's ADR 0010) measured **8 whole command families with no GUI place**: `knowledge`, `embed`, `symphonies`, `train`, `datasets`, `agents`, `mcp` and `review`. It also found partials (execute sessions, prose graphs, task recipes, `analyze`) and no recorded carve-outs.

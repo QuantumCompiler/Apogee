@@ -102,6 +102,21 @@ public struct ServerReader: Sendable {
         return ServerRead(failure: outcome)
     }
 
+    /// Activity's read (GUI 10e): one server's document, or several servers'
+    /// -- a list the CLI prints for an install with more than one -- as one.
+    public func activity() async -> ServerRead<ServeActivity> {
+        let outcome = await runner.read(binary: binary, ServerVerbs.activity)
+        if case .undecodable(let stdout, _) = outcome, let several = ServeActivity.several(stdout) {
+            return .read(several)
+        }
+        return ServerRead(outcome, decode: ServeActivity.init(document:))
+    }
+
+    /// Audit's read (GUI 10e), filtered as `filter` asks.
+    public func audit(_ filter: AuditFilter) async -> ServerRead<AuditLog> {
+        ServerRead(await runner.read(binary: binary, ServerVerbs.audit(filter)), decode: AuditLog.init(document:))
+    }
+
     /// The verbs the binary has under `family`, as its completion answers
     /// them, flags dropped; none when it does not answer.
     public func verbs(of family: String) async -> Set<String> {

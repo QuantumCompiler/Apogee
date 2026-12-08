@@ -5,7 +5,8 @@ import SwiftUI
 
 /// The Apogee Server window (GUI 10b, drawn by 10a): its own sidebar of the
 /// places built, each on its ⌘ key, beside the place shown -- Server, and
-/// since 10d Devices and Apps, with the pairing, scope and rename sheets; titled Apogee
+/// since 10d Devices and Apps, with the pairing, scope and rename sheets, and
+/// since 10e Activity and Audit; titled Apogee
 /// Server, its subtitle the binary's version line. The window publishes its
 /// view-model as the focused scene's, so its keys are live only while it is
 /// the key window, and tells the view-model when it opens, closes, and can or
@@ -35,6 +36,8 @@ public struct ServerWindowView: View {
             case .server: ServerPlaceView(model: model)
             case .devices: DevicesView(model: model)
             case .apps: AppsView(model: model)
+            case .activity: ActivityView(model: model)
+            case .audit: AuditView(model: model)
             }
         }
         .sheet(item: Binding(get: { model.sheet }, set: { if $0 == nil { Task { await model.dismissSheet() } } })) { sheet in
@@ -125,6 +128,16 @@ private struct WindowVisibility: NSViewRepresentable {
 #Preview("Apogee Server: Devices") {
     ServerWindowView(model: ServerPreview.window(.devices))
         .frame(width: 1040, height: 620)
+}
+
+#Preview("Apogee Server: Activity") {
+    ServerWindowView(model: ServerPreview.window(.activity))
+        .frame(width: 1040, height: 620)
+}
+
+#Preview("Apogee Server: Audit") {
+    ServerWindowView(model: ServerPreview.window(.audit))
+        .frame(width: 1040, height: 700)
 }
 
 #Preview("Apogee Server: an older apogee") {

@@ -13,8 +13,12 @@
 # Apps reads: `devices list`, `apps list` and `devices pending`, empty and
 # with paired devices, apps, a marked device and a waiting pairing; the
 # offer `devices pair` prints; and the verbs `__complete devices ""` and
-# `__complete apps ""` answer. 10e adds its reads here. The admin-mode
-# spike's probe, kept as the regression fixture.
+# `__complete apps ""` answer. Since 10e, Activity and Audit: `serve
+# activity` with no server (its refusal, `.err`) and while one runs, after a
+# paired device asked it twice for an answer and a caller with no token was
+# refused, both over loopback with curl; and `audit list`, every entry and
+# only the devices'. The admin-mode spike's probe, kept as the regression
+# fixture.
 #
 # The one rewrite (10d): the pairing offer's code and its QR payload's
 # secret are live credentials, so each is written as the one marked
@@ -94,6 +98,11 @@ if isinstance(offer, dict) and str(offer.get("object", "")).endswith("pairing_of
         text = text.replace(chr(34) + address + chr(34), chr(34) + "192.0.2.%d" % (10 + index) + chr(34))
         text = text.replace(chr(92) + chr(34) + address + chr(92) + chr(34), chr(92) + chr(34) + "192.0.2.%d" % (10 + index) + chr(92) + chr(34))
 document = json.loads(text)
+if isinstance(document, dict) and document.get("object") == "audit":
+    for entry in document.get("entries") or []:
+        actor = entry.get("actor") or {}
+        if actor.get("user"):
+            actor["user"] = "someone"
 with open(path, "w") as file:
     json.dump(document, file, indent=2, sort_keys=True)
     file.write("\n")
@@ -109,6 +118,12 @@ printf '{"turns":[{"text":"ok"}]}\n' >"$sandbox/apogee/actor.json"
 record serve-status-none.json serve status --output-format json
 record config-get-serve-defaults.json config get serve --output-format json
 record serve-service-absent.json serve service status --output-format json
+# Activity with no server (10e): exit 1 and 62a's words, the sandbox's path a person's.
+if "$binary" serve activity --output-format json </dev/null >/dev/null 2>"$sandbox/activity.err"; then
+  echo "refresh-server-fixtures.sh: serve activity answered with no server running" >&2
+  exit 1
+fi
+sed -e "s#${sandbox}/apogee#/Users/someone/.apogee#g" "$sandbox/activity.err" >"$out/serve-activity-none.err"
 
 # Devices and Apps (10d): what each verb family offers, the empty lists, then
 # two devices and an app paired by token on this terminal (no code minted),
@@ -117,7 +132,7 @@ record serve-service-absent.json serve service status --output-format json
 "$binary" __complete apps "" </dev/null | grep -v '^-' >"$out/complete-apps.txt"
 record devices-list-empty.json devices list --output-format json
 record apps-list-empty.json apps list --output-format json
-"$binary" devices pair --print-token --name "Sam's iPhone" </dev/null >/dev/null 2>&1
+phone_token="$("$binary" devices pair --print-token --name "Sam's iPhone" </dev/null 2>/dev/null)"
 "$binary" devices pair --print-token --name "iPad" </dev/null >/dev/null 2>&1
 "$binary" apps pair --print-token --name "Shortcuts" --on "Sam's iPhone" --allow tools:read </dev/null >/dev/null 2>&1
 "$binary" apps pair --print-token --name "Notes" --allow collection:notes --allow task:goal </dev/null >/dev/null 2>&1
@@ -146,6 +161,17 @@ sleep 0.5
 record serve-status-running.json serve status --output-format json
 record serve-reload.json serve reload --output-format json
 
+# Activity (10e): the paired phone asks twice for an answer, a caller with no
+# token is refused once -- each over loopback -- and the server is asked.
+base="$(python3 -I -c 'import glob, json, sys; print(json.load(open(sorted(glob.glob(sys.argv[1] + "/apogee/config/servers/*.json"))[0]))["address"]["url"])' "$sandbox")"
+for _ in 1 2; do
+  curl -s -o /dev/null --max-time 20 -H 'Content-Type: application/json' -H "Authorization: Bearer ${phone_token}" \
+    -d '{"model":"actor","messages":[{"role":"user","content":"hello"}]}' "$base/v1/chat/completions"
+done
+curl -s -o /dev/null --max-time 20 "$base/v1/admin/activity"
+phone_token=""
+record serve-activity.json serve activity --output-format json
+
 # A change the file holds that the server does not serve: a restart's.
 "$binary" config set serve.session_ttl 5 </dev/null >/dev/null 2>"$sandbox/set.err"
 record config-get-serve-set.json config get serve --output-format json
@@ -156,6 +182,12 @@ kill -9 "$server_pid"
 wait "$server_pid" 2>/dev/null || true
 server_pid=""
 record serve-status-stale.json serve status --output-format json
+
+# Audit (10e): everything this run recorded -- the config edits at this
+# terminal, the pairings, the mark, the served requests and the refusal --
+# and the devices' alone, as the window's filter asks.
+record audit-list.json audit list --output-format json
+record audit-list-devices.json audit list --actor device --output-format json
 
 [[ ! -e "$sandbox/home/Library/LaunchAgents" ]] || { echo "refresh-server-fixtures.sh: something wrote a LaunchAgent" >&2; exit 1; }
 echo "wrote $(ls "$out" | wc -l | tr -d ' ') fixtures from $("$binary" version </dev/null | head -1) to ${out#"${app_dir}/"}"

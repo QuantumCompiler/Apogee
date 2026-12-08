@@ -35,6 +35,10 @@ final class ScriptedRunner: CommandRunning, @unchecked Sendable {
         state.withLock { $0.reads[arguments] = .failed(exit: ChildExit(reason: .exited, status: exit), stderrTail: tail) }
     }
 
+    func outcome(_ arguments: [String], _ outcome: ReadOutcome) {
+        state.withLock { $0.reads[arguments] = outcome }
+    }
+
     func answering(_ arguments: [String], _ outcome: CommandOutcome) {
         state.withLock { $0.commands[arguments] = outcome }
     }

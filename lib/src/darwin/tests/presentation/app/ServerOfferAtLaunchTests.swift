@@ -147,7 +147,7 @@ struct ServerOfferAtLaunchTests {
 
     @Test("its place is remembered apart from the harness window's")
     func route() {
-        let store = MemoryStore(["route": "models", "serverRoute": "activity"])
+        let store = MemoryStore(["route": "models", "serverRoute": "people"])
         let app = AppViewModel(
             info: nil, preferences: Preferences(store: store), starter: FoundStarter(), runner: LoggedRunner("harness", RunLog()),
             children: ChildRegistry(), serverRunner: LoggedRunner("server", RunLog()))
