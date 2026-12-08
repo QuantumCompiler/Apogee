@@ -4,12 +4,12 @@
 |---|---|
 | **Type** | ✨ Feature |
 | **Project** | Claude plugin (mod) |
-| **Status** | 🔒 Blocked |
+| **Status** | 🟢 Ready |
 | **Fix version** | v0.2.4 |
 | **Component** | The mod: a new Infrastructure package (`src/infrastructure/web/`), `/apogee web`, the pane (`src/presentation/pane/`), the plugin's options; the mod CLAUDE.md and ADR 0001 |
 | **Labels** | `web-ui` `launcher` `pane` `spec-revision` |
 | **Epic** | Track 3 · Apogee in the browser |
-| **Blocked by** | [3a](web-server.md) |
+| **Blocked by** | — ([3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone) shipped 2026-12-07) |
 | **Blocks** | — |
 | **Reporter** | The browser-UI spike, 2026-12-05 (the user's request) |
 | **Created** | 2026-12-05 |
@@ -18,7 +18,7 @@
 
 ## Summary
 
-The server ([3a](web-server.md)) can start, but nothing in Claude starts it or points the person at it. This item makes the mod its launcher: `/apogee web` finds a Python 3.9 or later, starts the server for the session's binary or reuses the one running, and opens it in the browser; `/apogee web stop` ends it. The pane becomes a glance (whether the server runs, its tabs and jobs) with **Open**, **Copy link** and **Stop**, the old detailed pane kept behind a plugin setting for v0.2.4. And the narrowed no-ports rule is recorded where agents read it: the mod CLAUDE.md's invariant and checklist, and a note on ADR 0001.
+The server ([3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone)) can start, but nothing in Claude starts it or points the person at it. This item makes the mod its launcher: `/apogee web` finds a Python 3.9 or later, starts the server for the session's binary or reuses the one running, and opens it in the browser; `/apogee web stop` ends it. The pane becomes a glance (whether the server runs, its tabs and jobs) with **Open**, **Copy link** and **Stop**, the old detailed pane kept behind a plugin setting for v0.2.4. And the narrowed no-ports rule is recorded where agents read it: the mod CLAUDE.md's invariant and checklist, and a note on ADR 0001.
 
 ## Description
 
@@ -40,8 +40,8 @@ Measured, not guessed (2026-12-05, sandboxed probe; the API read from `lib/src/m
 
 1. **W1 — written rules forbid the localhost UI.** Mod `SPEC.md:9` ("…never a port") and `:26` ("No ports, no cloud sessions"); mod `CLAUDE.md:26` (⚠ the mod is a client of the binary: "never opens or connects to a localhost port"), `:34` (`$.http` refused, "so nothing of the mod opens a port"), `:90` (the checklist: "no ports"); `adrs/mod/layer-enforcement.md:30` (`http` no layer's, "opens no port"); CLI `SPEC.md:31` and `:77` (local front-ends are pipes, strengthened 2026-08-24); CLI `CLAUDE.md:110` (no HTTP path for local work); GUI `SPEC.md:34`. Settled by the user's call 1, its SPEC revisions dated 2026-12-05; the mod CLAUDE.md and the ADR are this item's.
 2. **W4 — in the desktop app a link to `http://127.0.0.1` is plain text.** `LinkProps.href`: "on a remote surface anything but the `https:` URL its wire promises: the text is drawn plain" (`index.d.ts:6712-6714`); the terminal draws OSC 8 links (works). `Markdown` accepts `http:` (`:6774`) with `onLinkPress` (`:6790`); its click behaviour is untested. So the pane cannot rely on a link: an **Open** button runs the platform's opener through `$.process`, beside **Copy link** (`$.ui.copy`, `:2942`) and a Markdown link.
-3. **W5 (the mod's side) — nothing the mod spawns outlives it.** No detach option on `ProcessSpawnRequest` (`:10068-10091`); `$.process.spawn`'s loop is the child's life (`:4187-4207`); `session.end` gives one 1.5 s bound (`:13885-13893`). So the mod runs `main.py start` with `$.process.run` (one shot, `:4166-4183`), which returns once the daemon has detached ([3a](web-server.md)), and never holds the server as its child.
-4. **W6 — the mod cannot health-check the server over HTTP.** `$.http` refused in every layer (`tests/architecture/layering/check.mjs:65`). The server's heartbeat in `web.json` ([3a](web-server.md)) is read through `$.fs.read` (`:3854-3860`), Infrastructure's noun.
+3. **W5 (the mod's side) — nothing the mod spawns outlives it.** No detach option on `ProcessSpawnRequest` (`:10068-10091`); `$.process.spawn`'s loop is the child's life (`:4187-4207`); `session.end` gives one 1.5 s bound (`:13885-13893`). So the mod runs `main.py start` with `$.process.run` (one shot, `:4166-4183`), which returns once the daemon has detached ([3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone)), and never holds the server as its child.
+4. **W6 — the mod cannot health-check the server over HTTP.** `$.http` refused in every layer (`tests/architecture/layering/check.mjs:65`). The server's heartbeat in `web.json` ([3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone)) is read through `$.fs.read` (`:3854-3860`), Infrastructure's noun.
 5. **W7 — there is no open-in-browser API.** The `$.ui` methods (`:2668-2973`) have none; W4's Open button is the answer.
 6. **The pieces the API gives.** `$.plugin.root` locates the plugin's files, `web/server/main.py` among them (`:2655-2662`, `:3861`); `CLAUDE_PLUGIN_DATA` comes from `$.process.hookEnv()` (`:4228-4235`); `$.store` keeps JSON across sessions (`:3992-3997`); `$.clock` timers (`:4074-4115`); `$.session.info()` says the platform (`:3339-3347`; `platform`: `macos | windows | wsl | linux | unknown`, `:14038`). The process API is marked "CLI only" (`~:4160`).
 7. **The binary is already resolved.** Discovery's answer (path, version, channel, source) is in `$.state` (`src/business/client/client.ts:33-35`, `src/data/state/binary.ts:10-35`); discovery reads the `binary` and `channel` options (`src/infrastructure/discovery/discovery.ts:56-61`), never `PATH` (`:4`). The launcher hands that answer to the server; it never looks for the binary again.
@@ -64,7 +64,7 @@ Measured, not guessed (2026-12-05, sandboxed probe; the API read from `lib/src/m
 ## Constraints
 
 - **The narrowed no-ports rule** (the user's call 1): the mod's TypeScript opens and connects to no port; the one port is the mod's own Python server's, on `127.0.0.1`, token-gated, driving `apogee` over pipes; `apogee` opens none for local use.
-- **The security design and the state file are consumed** ([3a](web-server.md)): the launcher passes the binary and the data folder, reads `web.json`'s fields as 3a defines them, and derives the URL from `port` and `token`. It never writes `web.json`.
+- **The security design and the state file are consumed** ([3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone)): the launcher passes the binary and the data folder, reads `web.json`'s fields as 3a defines them, and derives the URL from `port` and `token`. It never writes `web.json`.
 - **One door to `$.process`**: every program the mod runs goes through Infrastructure's runner (mod CLAUDE.md → Code Style, "Every run of the binary goes through Infrastructure's runner").
 - **Dev never drives production** (`discovery.ts:8-10`): the server is started with discovery's answer and channel, never with a binary of the launcher's own finding.
 - **A run that cannot start is a value said, never a throw** (Code Style).
@@ -93,7 +93,7 @@ Paths under `lib/src/mod/`.
 **Docs this item writes** (the record of the narrowed rule, W1):
 
 - **[mod CLAUDE.md](../../../assistant/mod/CLAUDE.md)**: ⚠ The mod is a client of the binary — the rule reads "The mod's TypeScript never opens or connects to a port; its one port is its own web server's (`web/`, since 3a), bound to `127.0.0.1`, token-gated, driving `apogee` over pipes; `apogee` opens none for local use" with the date and the user's call; the Enforced-by paragraph keeps `$.http` refused and names 3a's tests as the server's enforcement; the checklist line "no ports" becomes "no port from the TypeScript; the web server's rules (3a) hold". The Codebase Map gains `src/infrastructure/web/`, `src/business/web/`, `src/data/state/web.ts`, and the options in the manifest row. Code Style gains "the mod starts the web server and reads its state file, never speaks to it".
-- **[ADR 0001](../../../adrs/mod/layer-enforcement.md)**: a dated note "Beside it 2026-12-xx (3a, 3d)": `web/` is the mod's Python server and static page, outside the four layers and unread by the layering check, held by its unittest suite and the package test; `http` stays no layer's; the narrowing is the user's call of 2026-12-05.
+- **[ADR 0001](../../../adrs/mod/layer-enforcement.md)**: 3a wrote the note "Beside it 2026-12-07" (`web/` outside the four layers, unread by the layering check, held by its unittest suite and the package test; `http` stays no layer's); this item adds the launcher's side to it (the TypeScript starts the server and reads its state file through `$.process` and `$.fs`, never `$.http`).
 - **The mod SPEC**: Core surfaces 3 (the pane) and a new surface (the browser UI) in the words of what shipped; the revision itself is already dated there.
 - **The CLI CLAUDE.md `:110` and the GUI SPEC `:34`**: read and left standing when their words concern `apogee` and the GUI (they do not forbid the mod's server); a one-line pointer to the mod SPEC's revision only if a reader could take them to.
 
@@ -117,7 +117,7 @@ Hermetic: every test runs over `tests/support/machine.ts` (the engine's test dou
 | Does Stop ask first? | `[default]` | No: it changes no store, and the server starts again on the next Open. The glance says how many tabs it closes. |
 | Is the Python ladder's answer kept across sessions? | `[default]` | No: probed once a session (about 30 ms a probe), kept in `$.state`; `$.store` only if the live look finds it slow. |
 | A live server for another binary | `[default]` | Never replaced silently: said, with `/apogee web stop` as the way. |
-| The state file's name and fields, the URL, the gates | `(consumed decision)` | [3a](web-server.md). |
+| The state file's name and fields, the URL, the gates | `(consumed decision)` | [3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone). |
 | The glance's words and layout | `(consumed decision)` | [design 2a](../../design/v0.2.4/browser-ui-screens.md) draws the pane's new glance. |
 
 ## Decision log
@@ -131,16 +131,17 @@ Hermetic: every test runs over `tests/support/machine.ts` (the engine's test dou
 | 2026-12-05 | Python found by a ladder: the `python` option, `/opt/homebrew/bin/python3`, `/usr/bin/python3`. | default |
 | 2026-12-05 | An Open button running the platform's opener, beside Copy link and a Markdown link, since an `http:` link is plain text on the desktop surface (W4, W7). | the spike |
 | 2026-12-05 | The mod reads the server's heartbeat through `$.fs`, never HTTP (W6). | the spike |
+| 2026-12-07 | What 3a shipped, for this build: `main.py start` prints the state as one JSON line **without the token** (and `"reused"`), so the launcher reads the token from `web.json` through `$.fs`; the state file stays `web.json` in `CLAUDE_PLUGIN_DATA`, which Claude Code keys by plugin id (`apogee@inline` and an installed `apogee` get different folders); exit 5 means a live server for another binary or channel in that folder. | 3a's build |
 
 ## Out of scope
 
-- The server, its security, the state file and the packaging ([3a](web-server.md)); the page ([3b](web-ui-at-parity.md), [3c](web-actions-and-live-training.md), [3e](web-richer-views.md)).
+- The server, its security, the state file and the packaging ([3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone)); the page ([3b](web-ui-at-parity.md), [3c](web-actions-and-live-training.md), [3e](web-richer-views.md)).
 - Removing the detailed pane (a later release, the user's call 3).
 - The Claude Code plugin of static files (`claude-code/`): it registers the MCP server only and is unchanged.
 - Windows support for the browser UI.
 
 ## Links
 
-- **Blocked by:** [3a](web-server.md)
+- **Blocked by:** — ([3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone) shipped 2026-12-07)
 - **Relates to:** [3b](web-ui-at-parity.md) · [design 2a](../../design/v0.2.4/browser-ui-screens.md) · [ADR 0001](../../../adrs/mod/layer-enforcement.md) · [mod SPEC](../../../assistant/mod/SPEC.md) · [CLI SPEC](../../../assistant/cli/SPEC.md)
 - **Follows from:** the browser-UI spike (2026-12-05)

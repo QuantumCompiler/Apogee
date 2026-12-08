@@ -153,7 +153,7 @@ No **[user]** call blocks this item.
 | How is the embedded graph drawn? | `[default]` | The captured `graph export html -o -` page in an `iframe` with `srcdoc` and `sandbox="allow-scripts"` (no same origin), as mod 3e serves it; inlined by the build, so the built file still opens from disk with no request. |
 | What does the live chart plot? | `[default]` | Loss against iteration, one line per stage, from `iteration` events only; `lr` and `throughput` as the latest values beside it. No smoothing, no estimate of time left. |
 | Which recordings are captured and which hand-made? | `[default]` | Captured (mock trainer, scratch home): `graph list`, the graph page, a two-version GGUF ledger, `version` on the dev channel. Hand-made in the CLI items' exact specs, named `*-handmade*`: 65a–65d's documents, replaced by captures once each ships. |
-| The words, the security of the page and the server's state | `(consumed decision)` | The command table, token and cookie: mod [3a](../../mod/v0.2.4/web-server.md). The words the build uses come from these boards (mod 3b, 3c, 3d, 3e). |
+| The words, the security of the page and the server's state | `(consumed decision)` | The command table, token and cookie: mod [3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone). The words the build uses come from these boards (mod 3b, 3c, 3d, 3e). |
 
 ## Decision log
 
@@ -173,7 +173,7 @@ No **[user]** call blocks this item.
 
 - **Blocked by:** — · **Blocks:** [mod 3b](../../mod/v0.2.4/web-ui-at-parity.md), the browser UI at parity, built from these boards.
 - **Relates to:**
-  - mod [3a](../../mod/v0.2.4/web-server.md): the server, its token and its command table.
+  - mod [3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone): the server, its token and its command table.
   - mod [3c](../../mod/v0.2.4/web-actions-and-live-training.md): the dialog and the live training view.
   - mod [3d](../../mod/v0.2.4/web-launched-from-the-mod.md): the pane's new glance and the old pane's setting.
   - mod [3e](../../mod/v0.2.4/web-richer-views.md): the loss chart, the ledger timeline, the embedded graph and knowledge search.

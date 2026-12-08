@@ -57,6 +57,19 @@ lib/src/mod/
   src/presentation/status/            the status line's words
   src/presentation/pane/              the pane: opened and looked at (open.ts), its words (words.ts), its drawing
                                       and its presses (pane.tsx)
+  web/                                the browser UI's server (3a), Python outside the layers: run as
+                                      python3 -E -s web/server/main.py, never loaded by the engine (below)
+    server/main.py                    the entry: the Python 3.9 floor checked first, then start | stop | status
+    server/daemon.py                  start (verify the binary, the lock, reuse, the double fork), stop, status,
+                                      the server's life (heartbeat, idle stop, SIGTERM)
+    server/state.py                   web.json: written atomically 0600, read tolerantly, alive = pid + heartbeat
+    server/httpd.py                   the ThreadingHTTPServer on 127.0.0.1:0: gate, cookie, header, routes,
+                                      security headers, the API and the static page
+    server/gate.py                    the CLI's request_refusal (mux.cpp), rule for rule
+    server/commands.py                the command table, its patterns, the reads (run_read) and the jobs
+    server/events.py                  /events: the tabs, the keep-alive, publish
+    static/                           the page: index.html, app.js, style.css (a placeholder until 3b)
+    tests/                            the unittest suite (npm run test:python) and fake_apogee.py; never zipped
   tests/support/                      machine.ts (the scripted machine: commands, answers, the panes, the mocked
                                       clock), state.ts (the state, watched), apogee.ts (/apogee and the tools
                                       driven), pane.ts (the pane mounted on each surface, its words and buttons),
@@ -203,6 +216,31 @@ A live pass installs the dev variant, which runs `apogee-dev` over `~/.apogee-de
 
 Install one of the two at a time: the release plugin and the dev variant are both named `apogee`, with a server `apogee` and a skill `apogee:apogee` each.
 
+## The web server (3a)
+
+`web/` is the browser UI's server ([MILESTONES](MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone)): a small Python package, standard library only, Python 3.9 or newer (macOS's own `/usr/bin/python3` is 3.9.6), outside the four layers. The engine never loads it; the mod's 3d runs it. It is the SPEC's one port (the user's narrowing of 2026-12-05): `127.0.0.1` only, token-gated, a fixed table of commands, `apogee` still driven over pipes, and the mod's TypeScript still opening none.
+
+```
+python3 -E -s web/server/main.py start --binary <path> --channel <release|dev> --data <dir>
+    [--idle-seconds 1800] [--heartbeat-seconds 10] [--foreground]
+python3 -E -s web/server/main.py stop --data <dir>
+python3 -E -s web/server/main.py status --data <dir>
+```
+
+Exit statuses: 0 done, 1 failed (its words on stderr), 2 usage, 3 Python older than 3.9 (the version found said, before anything else is imported), 4 the binary refused (`<path> version` must answer `apogee …` first, and a `channel:` line, when it says one, must be `--channel`), 5 a live server for another binary or channel. `start` verifies the binary, takes `<data>/web.lock` (`flock`), reuses a live server for the same path and channel (`"reused": true`), clears a dead one's state, or detaches a new one (fork, `setsid`, fork; `/`, umask 077, its streams `/dev/null`, every other inherited descriptor closed), waits up to 10 s for its word through a pipe, and prints the state as one JSON line **without the token**. `--foreground` serves in the calling process (the tests' and a developer's form). `stop` sends SIGTERM and waits 5 s; a live pid whose heartbeat is stale is another process the system gave the number to, never signalled, its state removed. `status` prints the state without the token and `alive`.
+
+**The state file**, `<data>/web.json` (mode 0600, written whole through a temp file and `os.replace`; the folder made 0700 when `start` makes it): `shape` (`web-1`), `host` (`127.0.0.1`), `port`, `token`, `pid`, `binary` (`path`, `channel`, `version`: the first line `version` answered), `python` (`path`, `version`), `started_at`, `heartbeat_at` (UTC to the second, rewritten every heartbeat and when a tab opens or closes or a job ends), `tabs`, `jobs`, `idle_stop_seconds`. Alive is the pid running and the heartbeat at most 30 s old. The launch URL is `http://127.0.0.1:<port>/open?token=<token>`, derived, never stored. `<data>/web.log` (1 MiB, one rotation) logs starts, stops, refusals (the echo only), opens, plans and each command's name and exit, never the token, the session secret or a request line.
+
+**Every request**, in order: the gate (`gate.py`: the CLI's Host and Origin rules from `mux.cpp`, 403 `{"error": <the CLI's words>}`, the refused value echoed to 200 bytes mended to UTF-8; every value of a repeated header held to the rule); GET and POST only (anything else 405, and no `Access-Control-*` header is ever sent); `GET /open?token=<t>` (compared with `hmac.compare_digest`; 303 to `/` with `Set-Cookie: apogee_web_<port>=<session secret>; HttpOnly; SameSite=Strict; Path=/`, or 403 setting nothing); the cookie on every other path (403 without it: JSON on `/api/` and `/events`, a short page elsewhere, saying `open it from Claude: /apogee web`); `X-Apogee-Web: 1` on every `/api/` request. Every answer carries the CSP (`default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store` and `Server: apogee-web`.
+
+**The API.** `GET /api/state` (the state but the token); `GET /api/read/<name>?<param>=…` (`{name, command, exit_code, document, text, stderr, ms, at}`: the document parsed whatever the exit status, `null` when not JSON; `text` for `version` and `graph-html`; stderr's last 64 KiB; a read bounded at 30 s, then 504 with `error`; one that cannot start, 502); `POST /api/plan/<action>` with a JSON object of its parameters (`{plan, command}`, the command as `shownCommand` writes it); `POST /api/run/<plan>` (`{job}`; 409 for no plan, a used one, one older than 120 s, or while another action runs, naming it); `GET /api/jobs` (each job's command, state, exit code and its last 200 lines of each stream); `GET /events` (`hello` with the public state, then `job` events: `started`, `line` with its stream, `ended` with its exit code; a `: keep-alive` comment every 15 s). An unknown name is 404, a parameter outside its pattern 400, and in neither case does anything run.
+
+**The command table** (`commands.py`), the only argv ever run, after the binary's path, with no shell: `version`; `roles` (`models status`), `models` (`models list`), `training` (`train status`), `ledger` (`train versions`), `graphs` (`graph list`), `knowledge` (`knowledge list`), each `--output-format json`; `pipeline?id=` (`train pipeline status <id>`), `graph-report?graph=`, `graph-stats?graph=`, `graph-html?graph=` (`graph export html --graph <g> -o -`), `knowledge-query?question=` (`knowledge query --top-k 5 --rerank off --output-format json -- <q>`); the actions `promote` (`run`, `backend`: `train promote <run> --as <backend>`) and `rollback` (`backend`). A name or id matches `[A-Za-z0-9_][A-Za-z0-9._:@/-]{0,127}` whole; a question is 1 to 1,000 characters with no NUL or line break. A row is added only by the item that needs it, with its argv test.
+
+**The lifetime.** One server per data folder (the mod's data folder is per plugin id, so a `--plugin-dir` load and an installed mod keep their own), reused by every session, outliving Claude Code. It stops itself when no `/events` stream has been open for `--idle-seconds`, counted from its start and again from a tab's close or a job's end, never while a job runs; on SIGTERM or SIGINT it ends, and either way removes its state file. The environment it was started with is passed to `apogee` unchanged.
+
+**The tests** (`web/tests/`, `npm run test:python`, about 20 s): `test_gate.py` (the Host and Origin matrices, the echo), `test_session.py` (the token, the cookie, the header, 405, the security headers, the static root), `test_commands.py` (each row's argv from the fake's log, the patterns, the bound), `test_actions.py` (plans, jobs, `/events`), `test_daemon.py` (`main.py` run as the mod runs it: the state file, the detach, reuse, the heartbeat, the idle stop, `stop`, `status`, exits 2 to 5, the log, the version gate). `fake_apogee.py` is copied into each test's temp folder as `apogee` and logs every argv; every socket is loopback and every wait has a deadline. Run the floor too where it is at hand: `/usr/bin/python3 -m unittest discover -s web/tests`.
+
 ## The contracts the mod builds against
 
 - The `--output-format json` documents (models list|status, train status, train versions, check, …) — measured live by the mod spike (2026-10-21); `train versions` is the ledger shape http-api.md's `GET /v1/admin/training/versions` documents, read by the pane since 1c; the tests read the recordings (`lib/src/darwin/tests/business/reads/Fixtures/`, copied into `tests/support/recorded.ts`).
@@ -217,10 +255,11 @@ From `lib/src/mod/`, with node 26 and npm (Homebrew's, at `/opt/homebrew/bin`):
 
 ```sh
 npm ci                                   # TypeScript 6.0.3 into node_modules/, from the lock file
-npm run check                            # the six below, in order; exit 0 when the mod is sound
+npm run check                            # the seven below, in order; exit 0 when the mod is sound
 npm run typecheck                        # tsc -p . (against vendor/claude-code, no engine needed)
 npm run layering                         # the layering check over the tree: "layering: N files and M imports hold ADR 0001"
 npm run test:node                        # node --test "tests/**/*.test.mjs": the check's planted violations, the pipeline's proofs, the Claude Code plugin's check
+npm run test:python                      # python3 -m unittest discover -s web/tests: the web server's suite (3a), Python 3.9 or newer
 npm run validate                         # claude plugin validate --strict .
 npm run validate:claude-code             # the same over claude-code/, claude-code/dev and the root marketplace
 npm run test:plugin                      # claude plugin test .: every tests/**/*.test.ts(x), hermetic
@@ -232,9 +271,9 @@ npm run validate:package                 # that zip, unpacked, through claude pl
 
 Adding a package to the toolchain: `npm install --save-exact <name>` (only what the mod's checks need; the plugin itself imports nothing from npm). Moving the engine floor: replace `vendor/claude-code/index.d.ts` whole with the new build's `claude-code.d.ts` (its first line names the build), raise `engines` in plugin.json, and run `npm run check`.
 
-`check` is the dev-host gate and stays the six above; `package` and `validate:package` are the pipeline's last two steps, and a developer can run them too.
+`check` is the dev-host gate and stays the seven above; `package` and `validate:package` are the pipeline's last two steps, and a developer can run them too.
 
-**The zip** (`scripts/package.mjs`): `.claude-plugin/plugin.json`, `hooks/`, `src/` and `types/`, at its top, as the engine's own plugin files have `.claude-plugin/` at theirs, so the folder it unzips into is the plugin (`claude --plugin-dir <folder>`). Left out: what the engine lays beside a loaded mod (`.claude-plugin/types/`), the checks' own files (`tests/`, `vendor/`, `scripts/`, `package.json` and its lock, `tsconfig.json`, `node_modules/`), and what editors and hosts leave behind (a name starting with a dot, `*~`, `*.swp`, `*.log`); a symbolic link is refused by name, a top folder that is one included. The same tree packs to the same bytes (path order, every entry dated 1980-01-01, `rw-r--r--`, deflated by node's zlib, so no zip tool is needed). `--root` and `--out` pack another tree or write elsewhere.
+**The zip** (`scripts/package.mjs`): `.claude-plugin/plugin.json`, `hooks/`, `src/`, `types/` and (since 3a) `web/server/` and `web/static/`, at its top, as the engine's own plugin files have `.claude-plugin/` at theirs, so the folder it unzips into is the plugin (`claude --plugin-dir <folder>`). Left out: what the engine lays beside a loaded mod (`.claude-plugin/types/`), the checks' own files (`tests/`, `vendor/`, `scripts/`, `package.json` and its lock, `tsconfig.json`, `node_modules/`, and `web/tests/` with anything else under `web/` but its two folders), what editors and hosts leave behind (a name starting with a dot, `*~`, `*.swp`, `*.log`) and what Python leaves behind (`__pycache__/`, `*.pyc`); a symbolic link is refused by name, a top folder that is one included. The same tree packs to the same bytes (path order, every entry dated 1980-01-01, `rw-r--r--`, deflated by node's zlib, so no zip tool is needed). `--root` and `--out` pack another tree or write elsewhere.
 
 **`validate:package`** (`scripts/validate-package.mjs`) unpacks the zip into a folder under `$TMPDIR`, reads the floor from the zipped manifest (`engines["claude-code"]`, `>=2.1.326`), asks `$CLAUDE --version` (or `claude`'s on PATH), and runs `$CLAUDE plugin validate --strict` on the folder only at the floor or newer, its exit status the step's. Otherwise it prints the skip in fixed words and exits 0:
 
@@ -252,9 +291,9 @@ validate: the zipped plugin is not validated on this host; claude plugin validat
 | Job | Runs |
 |---|---|
 | `what changed (mod)` | `ubuntu-24.04`, the whole history: `lib/scripts/latest-release.sh`'s commit, then `lib/scripts/changed.sh mod "$commit" HEAD` on the test merge (`lib/src/mod/`, `.claude-plugin/marketplace.json` and `lib/release/VERSION` since 2a, `lib/scripts/changed.sh`, `.github/workflows/mod.yml`); on request, `mod=true` |
-| `build mod` | `ubuntu-24.04` either way, no job-level `if:`: when the mod changed, node from `package.json`'s `engines` (`actions/setup-node`), then in `lib/src/mod` `npm ci`, `npm run typecheck`, `npm run layering`, `npm run test:node`, `npm run package`; the `claude` CLI installed headlessly (`npm install --prefix "$RUNNER_TEMP/claude-code" @anthropic-ai/claude-code@latest`, never into the mod's toolchain, a failed install said and never a failure); `npm run validate:package` with `CLAUDE` that binary; the zip kept as the artifact `apogee-mod`. When it did not, every step is skipped but `Unchanged`, and the job passes under its name |
+| `build mod` | `ubuntu-24.04` either way, no job-level `if:`: when the mod changed, node from `package.json`'s `engines` (`actions/setup-node`), then in `lib/src/mod` `npm ci`, `npm run typecheck`, `npm run layering`, `npm run test:node`, `npm run test:python` (since 3a, the runner's own `python3`, no setup step), `npm run package`; the `claude` CLI installed headlessly (`npm install --prefix "$RUNNER_TEMP/claude-code" @anthropic-ai/claude-code@latest`, never into the mod's toolchain, a failed install said and never a failure); `npm run validate:package` with `CLAUDE` that binary; the zip kept as the artifact `apogee-mod`. When it did not, every step is skipped but `Unchanged`, and the job passes under its name |
 
-So `tsc`, the layering check and the node tests gate on every runner; `claude plugin validate` gates where the CLI installs at the floor, the skip said wherever it does not; and **`claude plugin test` is a dev-host gate always**, as is validate wherever the runner skipped it (the dev-host gates, [CLAUDE.md](CLAUDE.md#release-and-install-infrastructure)). `tests/pipeline/workflow.test.mjs` holds the file's shape (its triggers, the two names, no job-level `if:`, every step the gate's but `Unchanged`, the npm scripts in order, the artifact) and runs its gate step over throwaway commits and its install step over a stand-in npm, so a change to the workflow changes that test with it. The release pull request's run is the first on GitHub; its two jobs join the required checks by the user's `required-checks.py --pr <N> --apply` after it passes. No release carries the zip yet.
+So `tsc`, the layering check, the node tests and the web server's Python tests gate on every runner; `claude plugin validate` gates where the CLI installs at the floor, the skip said wherever it does not; and **`claude plugin test` is a dev-host gate always**, as is validate wherever the runner skipped it (the dev-host gates, [CLAUDE.md](CLAUDE.md#release-and-install-infrastructure)). `tests/pipeline/workflow.test.mjs` holds the file's shape (its triggers, the two names, no job-level `if:`, every step the gate's but `Unchanged`, the npm scripts in order, the artifact) and runs its gate step over throwaway commits and its install step over a stand-in npm, so a change to the workflow changes that test with it. The release pull request's run is the first on GitHub; its two jobs join the required checks by the user's `required-checks.py --pr <N> --apply` after it passes. No release carries the zip yet.
 
 ### A development load drives apogee-dev
 

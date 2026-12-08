@@ -55,7 +55,7 @@ Measured, not guessed (2026-12-05, sandboxed probe, branch build `apogee 0.2.3 (
 
 ## Constraints
 
-- **The security design is consumed** ([3a](web-server.md)): `promote` and `rollback` are the command table's action rows; the page asks `POST /api/plan/<action>` for the command, shows the server's answer verbatim, and runs it with `POST /api/run/<plan id>`. It never builds a command, and never passes `--yes` (the CLI has none).
+- **The security design is consumed** ([3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone)): `promote` and `rollback` are the command table's action rows; the page asks `POST /api/plan/<action>` for the command, shows the server's answer verbatim, and runs it with `POST /api/run/<plan id>`. It never builds a command, and never passes `--yes` (the CLI has none).
 - **A command that changes the store runs only on the person's yes, the exact command shown** (mod CLAUDE.md → Code Style, since 1b).
 - **A command that changes the store is read back by every surface showing it** (since 1c): the page re-reads; a session's pane and status line are re-read by the mod only when that session ran it.
 - **No training is started from the browser** (scope, 2026-12-05).
@@ -80,7 +80,7 @@ Paths under `lib/src/mod/web/`.
 
 ## Testing
 
-Hermetic: [3a](web-server.md)'s fake binary, temp folders, no real training; the fake writes `events.jsonl` lines on the test's clock.
+Hermetic: [3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone)'s fake binary, temp folders, no real training; the fake writes `events.jsonl` lines on the test's clock.
 
 - **The stream decoder (Python).** The recorded 65-line mock run (stored as a fixture) decoded in order; unknown event types and fields passed over; a truncated last line held until its newline.
 - **The watch (Python).** With `events.jsonl`: lines appended by the test reach an `/events` client in order; a late client receives the buffer first. Without it: polls every 5 s (the clock shortened) while a client is connected and none when it disconnects; a run leaving `running` publishes its end and a re-read.
@@ -95,7 +95,7 @@ Hermetic: [3a](web-server.md)'s fake binary, temp folders, no real training; the
 | Do the action rows use `--output-format json` once CLI 65d ships? | `[default]` | Yes, when 65d has shipped before this item is built: the rows take the flag and a `*_SINCE` release constant (the 2b precedent, `GRAPH_AND_KNOWLEDGE_READS_SINCE`, `plan.ts:39`) says which binaries get it; an older one runs the text form and the ledger is re-read. If 65d ships later, its own follow-on switches the rows. |
 | Is a live view built for runs the server itself starts? | `[default]` | Only the shared decoder (`stream.py`): starting runs is a later item, and `events.jsonl` mirrors the stream, so that item adds a source, not a second parser. |
 | Can the person cancel an action from the page? | `[default]` | No, as in the pane: promote and rollback are short and the CLI offers no safe stop mid-write. |
-| The gates, the plan ids and the command table | `(consumed decision)` | [3a](web-server.md). |
+| The gates, the plan ids and the command table | `(consumed decision)` | [3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone). |
 | The dialog's and live view's words and layout | `(consumed decision)` | [design 2a](../../design/v0.2.4/browser-ui-screens.md). |
 
 ## Decision log
@@ -118,5 +118,5 @@ Hermetic: [3a](web-server.md)'s fake binary, temp folders, no real training; the
 
 - **Blocked by:** [3b](web-ui-at-parity.md)
 - **Sibling:** [CLI 65c](../../../assistant/cli/MILESTONES.md#2026-12-05--pipeline-events-file-backlog-item-65c-a-pipeline-writes-its-events-beside-its-manifest) · [CLI 65d](../../../assistant/cli/MILESTONES.md#2026-12-05--promote-and-rollback-answer-in-json-backlog-item-65d-promote-and-rollback-answer-in-json)
-- **Relates to:** [3a](web-server.md) · [3e](web-richer-views.md)
+- **Relates to:** [3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone) · [3e](web-richer-views.md)
 - **Follows from:** the browser-UI spike (2026-12-05)

@@ -9,7 +9,7 @@
 | **Component** | `lib/src/mod/web/static/` (the page), `web/server/` (its reads' routes as consumed) |
 | **Labels** | `web-ui` `parity` `rendering` |
 | **Epic** | Track 3 · Apogee in the browser |
-| **Blocked by** | [3a](web-server.md), [design 2a](../../design/v0.2.4/browser-ui-screens.md) |
+| **Blocked by** | [design 2a](../../design/v0.2.4/browser-ui-screens.md) ([3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone) shipped 2026-12-07) |
 | **Blocks** | [3c](web-actions-and-live-training.md), [3e](web-richer-views.md) |
 | **Reporter** | The browser-UI spike, 2026-12-05 (the user's request) |
 | **Created** | 2026-12-05 |
@@ -18,7 +18,7 @@
 
 ## Summary
 
-The server ([3a](web-server.md)) serves a placeholder; nothing in a browser shows what the pane shows. This item builds the page at parity with the pane: the header (binary version · channel, Read again), jobs, roles, models, training, the version ledger, graphs and knowledge, each read from the CLI's JSON through the server's command table and drawn as [design 2a](../../design/v0.2.4/browser-ui-screens.md) draws them, in plain HTML, CSS and JavaScript with no build step. The pane's rendering (~560 lines of TypeScript) is ported to JavaScript over the same documents.
+The server ([3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone)) serves a placeholder; nothing in a browser shows what the pane shows. This item builds the page at parity with the pane: the header (binary version · channel, Read again), jobs, roles, models, training, the version ledger, graphs and knowledge, each read from the CLI's JSON through the server's command table and drawn as [design 2a](../../design/v0.2.4/browser-ui-screens.md) draws them, in plain HTML, CSS and JavaScript with no build step. The pane's rendering (~560 lines of TypeScript) is ported to JavaScript over the same documents.
 
 ## Description
 
@@ -56,7 +56,7 @@ Measured, not guessed (2026-12-05, sandboxed probe, branch build `apogee 0.2.3 (
 
 ## Constraints
 
-- **The security design is consumed, not re-owned** ([3a](web-server.md)): every read goes through `/api/read/<name>` with the `X-Apogee-Web` header; the page builds no argv and names no command.
+- **The security design is consumed, not re-owned** ([3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone)): every read goes through `/api/read/<name>` with the `X-Apogee-Web` header; the page builds no argv and names no command.
 - **Tolerant reads** (the CLI's ADR 0006, the mod's client invariant): unknown fields ignored, never fatal; a document read whatever the exit status.
 - **No build step, no CDN, strict CSP** (default, 2026-12-05): plain ES modules, CSS and SVG, served from `web/static/`.
 - **The design draws it first** (the user's call 4): words, layout and states come from design 2a's screens; a state the design lacks goes back to the design queue, not invented here.
@@ -87,7 +87,7 @@ Paths under `lib/src/mod/web/`.
 
 ## Testing
 
-Hermetic: the server runs against [3a](web-server.md)'s fake binary in temp folders; node tests read fixtures only.
+Hermetic: the server runs against [3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone)'s fake binary in temp folders; node tests read fixtures only.
 
 - **Decoders and words (node).** Each section over its recorded document, an empty list, an unknown field, a missing field, and the too-old exits (106, 109); the knowledge-store stderr read as "no records yet"; `models status` as display text and as structured fields; the age words of a kept reading.
 - **The server's half (Python unittest).** `/`, `app.js` and the modules served with `text/html` / `text/javascript` and 3a's CSP; each section's `/api/read/<name>` reaching the fake with the exact argv; a read the fake fails returning its stderr and exit code.
@@ -99,7 +99,7 @@ Hermetic: the server runs against [3a](web-server.md)'s fake binary in temp fold
 |---|---|---|
 | What the Jobs section shows, since the server cannot see a session's `$.state` | `[default]` | The server's own jobs and `train status`'s running runs. A session's jobs stay in that session's pane or glance. |
 | Poll cadence for the training view | `[default]` | 15 s while visible, the pane's `PANE_POLL_MS`; [3c](web-actions-and-live-training.md) raises it to 5 s for its live view while a run is active. |
-| How the page is reached and gated | `(consumed decision)` | [3a](web-server.md)'s token, cookie, header and command table. |
+| How the page is reached and gated | `(consumed decision)` | [3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone)'s token, cookie, header and command table. |
 | Where the words and layout come from | `(consumed decision)` | [design 2a](../../design/v0.2.4/browser-ui-screens.md). |
 
 ## Decision log
@@ -117,11 +117,11 @@ Hermetic: the server runs against [3a](web-server.md)'s fake binary in temp fold
 ## Out of scope
 
 - Promote, rollback and live training ([3c](web-actions-and-live-training.md)); charts, the embedded graph, the graph report and knowledge search ([3e](web-richer-views.md)).
-- The server, its security and its packaging ([3a](web-server.md)); the launcher and the pane's glance ([3d](web-launched-from-the-mod.md)).
+- The server, its security and its packaging ([3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone)); the launcher and the pane's glance ([3d](web-launched-from-the-mod.md)).
 - Machine schemas for the read documents.
 
 ## Links
 
-- **Blocked by:** [3a](web-server.md) · [design 2a](../../design/v0.2.4/browser-ui-screens.md) · **Blocks:** [3c](web-actions-and-live-training.md) · [3e](web-richer-views.md)
+- **Blocked by:** [design 2a](../../design/v0.2.4/browser-ui-screens.md) ([3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone) shipped 2026-12-07) · **Blocks:** [3c](web-actions-and-live-training.md) · [3e](web-richer-views.md)
 - **Sibling:** [CLI 65a](../../../assistant/cli/MILESTONES.md#2026-12-05--empty-stores-are-documents-backlog-item-65a-an-empty-store-is-a-document) · [CLI 65b](../../../assistant/cli/MILESTONES.md#2026-12-05--models-status-roles-as-data-backlog-item-65b-models-status-states-its-roles-as-data)
 - **Follows from:** the browser-UI spike (2026-12-05)

@@ -53,7 +53,7 @@ Measured, not guessed (2026-12-05, sandboxed probe, branch build `apogee 0.2.3 (
 
 ## Constraints
 
-- **The security design is consumed** ([3a](web-server.md)): the reads are the table's `graph-report`, `graph-stats`, `graph-html` and `knowledge-query` rows, their names and the question validated by 3a's patterns. The embedded graph's route is the one place a different policy applies, and only inside a sandbox with an opaque origin.
+- **The security design is consumed** ([3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone)): the reads are the table's `graph-report`, `graph-stats`, `graph-html` and `knowledge-query` rows, their names and the question validated by 3a's patterns. The embedded graph's route is the one place a different policy applies, and only inside a sandbox with an opaque origin.
 - **No library, no CDN, no build step** (default): SVG drawn by hand.
 - **Tolerant reads**: unknown fields ignored, a missing one said.
 
@@ -75,7 +75,7 @@ Paths under `lib/src/mod/web/`.
 
 ## Testing
 
-Hermetic: [3a](web-server.md)'s fake binary answers the four rows from recorded fixtures; no real graph store, no real model.
+Hermetic: [3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone)'s fake binary answers the four rows from recorded fixtures; no real graph store, no real model.
 
 - **Charts (node).** Loss: points per stage, axes from the data's range, an empty and a one-point series; timeline: order by `promoted_at`, the active marker, a missing date.
 - **The graph route (Python).** 200 with the fixture's bytes and the sandbox policy; 403 without the cookie; the name validated (a leading dash → 400, the fake never run).
@@ -88,7 +88,7 @@ Hermetic: [3a](web-server.md)'s fake binary answers the four rows from recorded 
 |---|---|---|
 | The embedded graph: iframe with its own policy, or redrawn from `graph-report`? | `[default]` | The CLI's own export in a sandboxed iframe: no reimplementation (the mod's client invariant), and the sandbox keeps its inline script away from the API. |
 | How many knowledge results | `[default]` | 5, the mod's `KNOWLEDGE_TOP_K` (`plan.ts:42`), never reranked. |
-| The reads' rows and their validation | `(consumed decision)` | [3a](web-server.md)'s command table. |
+| The reads' rows and their validation | `(consumed decision)` | [3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone)'s command table. |
 | The iteration events and their buffer | `(consumed decision)` | [3c](web-actions-and-live-training.md). |
 | The views' words and layout | `(consumed decision)` | [design 2a](../../design/v0.2.4/browser-ui-screens.md). |
 
@@ -110,5 +110,5 @@ Hermetic: [3a](web-server.md)'s fake binary answers the four rows from recorded 
 ## Links
 
 - **Blocked by:** [3b](web-ui-at-parity.md)
-- **Relates to:** [3a](web-server.md) · [3c](web-actions-and-live-training.md) · [design 2a](../../design/v0.2.4/browser-ui-screens.md) · [CLI 65c](../../../assistant/cli/MILESTONES.md#2026-12-05--pipeline-events-file-backlog-item-65c-a-pipeline-writes-its-events-beside-its-manifest)
+- **Relates to:** [3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone) · [3c](web-actions-and-live-training.md) · [design 2a](../../design/v0.2.4/browser-ui-screens.md) · [CLI 65c](../../../assistant/cli/MILESTONES.md#2026-12-05--pipeline-events-file-backlog-item-65c-a-pipeline-writes-its-events-beside-its-manifest)
 - **Follows from:** the browser-UI spike (2026-12-05)

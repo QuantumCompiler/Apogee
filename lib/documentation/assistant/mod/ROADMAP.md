@@ -30,10 +30,10 @@ Opened 2026-11-07 from that day's spike (the CLI's track 58 carries the walls an
 
 From the 2026-12-05 spike (the user's request): the pane's UI is poor, so the mod launches a browser UI, its own small stdlib Python web server on `127.0.0.1`, token-gated, driving the binary over pipes. The SPEC's no-ports rule was revised narrowly the same day (the user's call). The screens are drawn first in the design app (design 2a), and the CLI's track 65 closes four document gaps the UI works around until then.
 
-- [ ] **The web server** *(3a — [backlog](../../backlog/mod/v0.2.4/web-server.md))* — stdlib Python at `lib/src/mod/web/`, `127.0.0.1` only, the CLI's loopback rules, a per-launch token for a cookie, an allowlist of commands, a daemon that outlives Claude Code and stops after 30 idle minutes.
-- [ ] **The browser UI at parity** *(3b — [backlog](../../backlog/mod/v0.2.4/web-ui-at-parity.md), gated on 3a and design 2a)* — everything the pane shows, read from the CLI's JSON.
+- [x] **The web server** *(3a — shipped 2026-12-07, [MILESTONES](MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone))* — stdlib Python at `lib/src/mod/web/`, `127.0.0.1` only, the CLI's loopback rules, a per-launch token for a cookie, an allowlist of commands, a daemon that outlives Claude Code and stops after 30 idle minutes.
+- [ ] **The browser UI at parity** *(3b — [backlog](../../backlog/mod/v0.2.4/web-ui-at-parity.md), gated on design 2a)* — everything the pane shows, read from the CLI's JSON.
 - [ ] **Actions and live training** *(3c — [backlog](../../backlog/mod/v0.2.4/web-actions-and-live-training.md), gated on 3b)* — promote and rollback behind a shown-command confirmation; live training over SSE.
-- [ ] **The mod launches it** *(3d — [backlog](../../backlog/mod/v0.2.4/web-launched-from-the-mod.md), gated on 3a)* — `/apogee web`, the pane a glance with Open and Copy link, the old pane behind a setting.
+- [ ] **The mod launches it** *(3d — [backlog](../../backlog/mod/v0.2.4/web-launched-from-the-mod.md))* — `/apogee web`, the pane a glance with Open and Copy link, the old pane behind a setting.
 - [ ] **The richer views** *(3e — [backlog](../../backlog/mod/v0.2.4/web-richer-views.md), gated on 3b)* — a loss chart, a ledger timeline, the embedded graph, knowledge search.
 
 ---
