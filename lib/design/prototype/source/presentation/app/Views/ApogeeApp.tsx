@@ -37,6 +37,9 @@ import { TrainingScreen } from '../../training/Views/TrainingScreen'
 import { PromoteSheet, PullSheet } from '../../training/Views/TrainingSheets'
 import { ConfirmHost, SheetHost } from '../../shell/Views/Hosts'
 import { PlaceholderScreen } from '../../shell/Views/PlaceholderScreen'
+import { modStarts } from '../../mod/Previews/ModWorlds'
+import { PaneGlance } from '../../mod/Views/PaneGlance'
+import { WebPage } from '../../mod/Views/WebPage'
 import { ApogeeMenu } from '../../server/Views/ApogeeMenu'
 import { ServerWindow } from '../../server/Views/ServerWindow'
 import { serverKeyLines } from '../../server/ViewModels/ServerKeys'
@@ -111,6 +114,8 @@ export function ApogeeApp({ model, frame }: { readonly model: AppViewModel; read
   useObserved(model.tasks)
   useObserved(model.settings.connections)
   useObserved(model.server)
+  useObserved(model.page)
+  useObserved(model.glance)
   useEffect(() => {
     void model.start()
     return () => model.stop()
@@ -125,6 +130,10 @@ export function ApogeeApp({ model, frame }: { readonly model: AppViewModel; read
   const route = model.preset.route
   // The Apogee Server window (APP-10a): a second window, drawn in place of the harness window on its presets.
   if (route.split(':')[0] === 'server' && route !== 'server:menu') return <ServerWindow model={model.server} theme={model.theme} frame={frame} />
+  // The mod's two surfaces (design 2a): the browser page in a browser tab, the glance in a Claude Code pane, each in place of the harness window.
+  const mod = modStarts[route]
+  if (mod?.surface === 'page') return <WebPage model={model.page} theme={model.theme} frame={frame} />
+  if (mod?.surface === 'glance') return <PaneGlance model={model.glance} theme={model.theme} frame={frame} />
   const harness = (
     <ShellView
       model={shell}

@@ -91,6 +91,21 @@ describe('the board table', () => {
       'server:people',
       'server:member',
       'server:older',
+      'web',
+      'web:fresh',
+      'web:stale',
+      'web:older',
+      'web:training-live',
+      'web:training-elsewhere',
+      'web:ledger',
+      'web:confirm-promote',
+      'web:confirm-rollback',
+      'web:rolled-back',
+      'web:graph',
+      'web:knowledge-search',
+      'pane:glance',
+      'pane:glance-starting',
+      'pane:classic',
     ])
     for (const entry of boardless) {
       expect(entry.title, entry.id).toMatch(/^[A-Z][a-z]+ · \S/)

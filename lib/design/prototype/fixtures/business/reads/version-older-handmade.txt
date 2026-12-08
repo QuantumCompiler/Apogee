@@ -1,0 +1,3 @@
+apogee 0.2.1 (48fd6778, 2026-11-26, macos-arm64)
+channel: release
+root: /Users/someone/.apogee (the release channel's own root, baked into this build)

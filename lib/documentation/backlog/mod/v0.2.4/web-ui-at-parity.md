@@ -4,12 +4,12 @@
 |---|---|
 | **Type** | ✨ Feature |
 | **Project** | Claude plugin (mod) |
-| **Status** | 🔒 Blocked |
+| **Status** | 🟢 Ready |
 | **Fix version** | v0.2.4 |
 | **Component** | `lib/src/mod/web/static/` (the page), `web/server/` (its reads' routes as consumed) |
 | **Labels** | `web-ui` `parity` `rendering` |
 | **Epic** | Track 3 · Apogee in the browser |
-| **Blocked by** | [design 2a](../../design/v0.2.4/browser-ui-screens.md) ([3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone) shipped 2026-12-07) |
+| **Blocked by** | — ([3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone) and [design 2a](../../../assistant/design/MILESTONES.md#2026-12-07--browser-ui-screens-backlog-item-2a-the-browser-uis-screens-drawn-before-the-mod-builds-them) shipped 2026-12-07) |
 | **Blocks** | [3c](web-actions-and-live-training.md), [3e](web-richer-views.md) |
 | **Reporter** | The browser-UI spike, 2026-12-05 (the user's request) |
 | **Created** | 2026-12-05 |
@@ -18,7 +18,7 @@
 
 ## Summary
 
-The server ([3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone)) serves a placeholder; nothing in a browser shows what the pane shows. This item builds the page at parity with the pane: the header (binary version · channel, Read again), jobs, roles, models, training, the version ledger, graphs and knowledge, each read from the CLI's JSON through the server's command table and drawn as [design 2a](../../design/v0.2.4/browser-ui-screens.md) draws them, in plain HTML, CSS and JavaScript with no build step. The pane's rendering (~560 lines of TypeScript) is ported to JavaScript over the same documents.
+The server ([3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone)) serves a placeholder; nothing in a browser shows what the pane shows. This item builds the page at parity with the pane: the header (binary version · channel, Read again), jobs, roles, models, training, the version ledger, graphs and knowledge, each read from the CLI's JSON through the server's command table and drawn as [design 2a](../../../assistant/design/MILESTONES.md#2026-12-07--browser-ui-screens-backlog-item-2a-the-browser-uis-screens-drawn-before-the-mod-builds-them) draws them, in plain HTML, CSS and JavaScript with no build step. The pane's rendering (~560 lines of TypeScript) is ported to JavaScript over the same documents.
 
 ## Description
 
@@ -30,7 +30,7 @@ The server ([3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-bac
 
 ### Background
 
-The user's calls (2026-12-05): the browser UI replaces the pane (the pane kept behind a setting for v0.2.4, [3d](web-launched-from-the-mod.md)); design first, so this item waits on [design 2a](../../design/v0.2.4/browser-ui-screens.md); scope parity plus watching, the watching and actions being [3c](web-actions-and-live-training.md)'s, the richer views [3e](web-richer-views.md)'s. This item is the parity half: the same sections, the same reads, the same honesty about failures, in a page.
+The user's calls (2026-12-05): the browser UI replaces the pane (the pane kept behind a setting for v0.2.4, [3d](web-launched-from-the-mod.md)); design first, so this item waits on [design 2a](../../../assistant/design/MILESTONES.md#2026-12-07--browser-ui-screens-backlog-item-2a-the-browser-uis-screens-drawn-before-the-mod-builds-them); scope parity plus watching, the watching and actions being [3c](web-actions-and-live-training.md)'s, the richer views [3e](web-richer-views.md)'s. This item is the parity half: the same sections, the same reads, the same honesty about failures, in a page.
 
 ### Evidence
 
@@ -44,7 +44,7 @@ Measured, not guessed (2026-12-05, sandboxed probe, branch build `apogee 0.2.3 (
 
 ## Acceptance criteria
 
-- [ ] **Given** the server and a fake binary answering each read, **when** the page opens, **then** it shows the header, jobs, roles, models (local, cloud, other), training, ledger, graphs and knowledge (5 newest, "N more"), in the order and words [design 2a](../../design/v0.2.4/browser-ui-screens.md) draws.
+- [ ] **Given** the server and a fake binary answering each read, **when** the page opens, **then** it shows the header, jobs, roles, models (local, cloud, other), training, ledger, graphs and knowledge (5 newest, "N more"), in the order and words [design 2a](../../../assistant/design/MILESTONES.md#2026-12-07--browser-ui-screens-backlog-item-2a-the-browser-uis-screens-drawn-before-the-mod-builds-them) draws.
 - [ ] **Given** the page open and visible, **then** the training read repeats every 15 s; **given** the tab hidden (`document.visibilityState`), **then** no read is made until it is visible again.
 - [ ] **Given** Read again, **then** every section is read again, one read at a time.
 - [ ] **Given** a read that fails after one that succeeded, **then** the last good reading stays with its age and the CLI's words for the failure beside it.
@@ -100,7 +100,7 @@ Hermetic: the server runs against [3a](../../../assistant/mod/MILESTONES.md#2026
 | What the Jobs section shows, since the server cannot see a session's `$.state` | `[default]` | The server's own jobs and `train status`'s running runs. A session's jobs stay in that session's pane or glance. |
 | Poll cadence for the training view | `[default]` | 15 s while visible, the pane's `PANE_POLL_MS`; [3c](web-actions-and-live-training.md) raises it to 5 s for its live view while a run is active. |
 | How the page is reached and gated | `(consumed decision)` | [3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone)'s token, cookie, header and command table. |
-| Where the words and layout come from | `(consumed decision)` | [design 2a](../../design/v0.2.4/browser-ui-screens.md). |
+| Where the words and layout come from | `(consumed decision)` | [design 2a](../../../assistant/design/MILESTONES.md#2026-12-07--browser-ui-screens-backlog-item-2a-the-browser-uis-screens-drawn-before-the-mod-builds-them). |
 
 ## Decision log
 
@@ -122,6 +122,6 @@ Hermetic: the server runs against [3a](../../../assistant/mod/MILESTONES.md#2026
 
 ## Links
 
-- **Blocked by:** [design 2a](../../design/v0.2.4/browser-ui-screens.md) ([3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone) shipped 2026-12-07) · **Blocks:** [3c](web-actions-and-live-training.md) · [3e](web-richer-views.md)
+- **Blocked by:** — ([3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone) and [design 2a](../../../assistant/design/MILESTONES.md#2026-12-07--browser-ui-screens-backlog-item-2a-the-browser-uis-screens-drawn-before-the-mod-builds-them) shipped 2026-12-07) · **Blocks:** [3c](web-actions-and-live-training.md) · [3e](web-richer-views.md)
 - **Sibling:** [CLI 65a](../../../assistant/cli/MILESTONES.md#2026-12-05--empty-stores-are-documents-backlog-item-65a-an-empty-store-is-a-document) · [CLI 65b](../../../assistant/cli/MILESTONES.md#2026-12-05--models-status-roles-as-data-backlog-item-65b-models-status-states-its-roles-as-data)
 - **Follows from:** the browser-UI spike (2026-12-05)

@@ -376,6 +376,21 @@ describe('the presets', () => {
       'server:people',
       'server:member',
       'server:older',
+      'web',
+      'web:fresh',
+      'web:stale',
+      'web:older',
+      'web:training-live',
+      'web:training-elsewhere',
+      'web:ledger',
+      'web:confirm-promote',
+      'web:confirm-rollback',
+      'web:rolled-back',
+      'web:graph',
+      'web:knowledge-search',
+      'pane:glance',
+      'pane:glance-starting',
+      'pane:classic',
     ])
   })
 
@@ -383,7 +398,7 @@ describe('the presets', () => {
     const baseline = JSON.parse(readFileSync(join(prototype, 'parity/baseline.json'), 'utf8')) as Pick<Baseline, 'presets' | 'modes'>
     const pairs = pairsOf(baseline, newPresets())
     const screens = pairs.filter((pair) => pair.kind === 'screen')
-    // 1c's 97, then the presets the new app adds: 1j's and 1i's five, GUI M22's three runs that left a note, and the Apple apps' APP-7a's three the old prototype can open -- its seven Connections presets and APP-10a's thirteen have no old side.
+    // 1c's 97, then the presets the new app adds: 1j's and 1i's five, GUI M22's three runs that left a note, and the Apple apps' APP-7a's three the old prototype can open -- its seven Connections presets, APP-10a's thirteen and design 2a's fifteen have no old side.
     expect(screens).toHaveLength(97 + 11)
     for (const preset of noOldSide) expect(screens.some((pair) => pair.preset === preset), preset).toBe(false)
     expect(noOldSide.filter((preset) => !newPresets().includes(preset))).toEqual([])

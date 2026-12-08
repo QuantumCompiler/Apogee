@@ -7,6 +7,8 @@ import { knowledgeNotedRules, knowledgePlaceRules } from '../../knowledge/Previe
 import { libraryPlaceRules, playTicks, withLibraryFolders, withLibraryWorld } from '../../library/Previews/LibraryWorlds'
 import type { LibraryPreset } from '../../library/Previews/LibraryWorlds'
 import { saveTicks } from '../../library/ViewModels/DefinitionEditor'
+import { modNow } from '../../mod/Previews/ModPreview'
+import { modRules, modStarts } from '../../mod/Previews/ModWorlds'
 import { modelsPlaceRules, withModelsWorld } from '../../models/Previews/ModelsWorlds'
 import type { ModelsWorld } from '../../models/Previews/ModelsWorlds'
 import { monitorPreset } from '../../monitor/Previews/MonitorPreset'
@@ -200,6 +202,30 @@ function serverPreset(route: string): (options: PresetOptions) => Preset {
     const behind = streamingRules('start')
     const world = serverRules(serverWorldOf(route) ?? 'running')
     return { rules: { ...behind, reads: [...behind.reads, ...world.reads], commands: [...(behind.commands ?? []), ...world.commands] }, route, clock: { start: 1, still }, apogee }
+  }
+}
+
+/**
+ * A preset of the mod's (design 2a), `web…` and `pane…`: the browser page or
+ * the pane's glance over its world's answers -- the populated home, a fresh
+ * one, a read gone stale, an older binary, a pipeline followed live -- with
+ * the Streaming session's answers behind it, since the app starts its
+ * library on every preset (composed here, since `mod` may not import
+ * `session`). The app root draws the page or the pane in place of the
+ * harness window. Its "now" is the recorded world's, so its times read as
+ * today; its start ticks played at once.
+ */
+function modPreset(route: string): (options: PresetOptions) => Preset {
+  return ({ still, apogee }) => {
+    const start = modStarts[route]!
+    const behind = streamingRules('start')
+    const world = modRules(start.world)
+    return {
+      rules: { ...behind, reads: [...behind.reads, ...world.reads], commands: [...(behind.commands ?? []), ...world.commands], jobs: world.jobs },
+      route,
+      clock: { start: start.ticks, still, now: modNow },
+      apogee,
+    }
   }
 }
 
@@ -447,6 +473,21 @@ export const presets: Readonly<Record<string, (options: PresetOptions) => Preset
   'server:people': listing(serverPreset('server:people')),
   'server:member': listing(serverPreset('server:member')),
   'server:older': listing(serverPreset('server:older')),
+  web: listing(modPreset('web')),
+  'web:fresh': listing(modPreset('web:fresh')),
+  'web:stale': listing(modPreset('web:stale')),
+  'web:older': listing(modPreset('web:older')),
+  'web:training-live': listing(modPreset('web:training-live')),
+  'web:training-elsewhere': listing(modPreset('web:training-elsewhere')),
+  'web:ledger': listing(modPreset('web:ledger')),
+  'web:confirm-promote': listing(modPreset('web:confirm-promote')),
+  'web:confirm-rollback': listing(modPreset('web:confirm-rollback')),
+  'web:rolled-back': listing(modPreset('web:rolled-back')),
+  'web:graph': listing(modPreset('web:graph')),
+  'web:knowledge-search': listing(modPreset('web:knowledge-search')),
+  'pane:glance': listing(modPreset('pane:glance')),
+  'pane:glance-starting': listing(modPreset('pane:glance-starting')),
+  'pane:classic': listing(modPreset('pane:classic')),
 }
 
 /** The preset opened with no `start`, or an unknown one: `chat`, the old `data-props` default (1v; 1e's interim default was the monitor). */

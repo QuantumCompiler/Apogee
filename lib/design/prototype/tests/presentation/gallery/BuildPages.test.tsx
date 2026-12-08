@@ -68,8 +68,8 @@ describe('the contract page, drawn (design 1r)', () => {
     expect(markup).toMatch(/<span class="mono"[^>]*>chats list --output-format json<\/span>/)
   })
 
-  test('the stat cards show the counts: 106, 16, 16 and 0', () => {
-    expect(markup.match(/data-card="[a-z]+"[^>]*>[^<]*<span[^>]*>\d+<\/span>/g)?.map((card) => /data-card="([a-z]+)"/.exec(card)?.[1] + ' ' + />(\d+)<\/span>$/.exec(card)?.[1])).toEqual(['ready 106', 'app 16', 'gap 16', 'verify 0'])
+  test('the stat cards show the counts: 115, 21, 16 and 0', () => {
+    expect(markup.match(/data-card="[a-z]+"[^>]*>[^<]*<span[^>]*>\d+<\/span>/g)?.map((card) => /data-card="([a-z]+)"/.exec(card)?.[1] + ' ' + />(\d+)<\/span>$/.exec(card)?.[1])).toEqual(['ready 115', 'app 21', 'gap 16', 'verify 0'])
     expect(words).toContain('16gaps open, each an additive CLI change')
   })
 
@@ -80,7 +80,7 @@ describe('the contract page, drawn (design 1r)', () => {
   })
 
   test('the parts under their labels, the three headers, and a closed gap dimmed', () => {
-    for (const part of ['SESSIONS', 'MODELS', 'SETTINGS AND SYSTEM', 'SERVER WINDOW']) expect(markup).toContain(`>${part}</h3>`)
+    for (const part of ['SESSIONS', 'MODELS', 'SETTINGS AND SYSTEM', 'SERVER WINDOW', 'BROWSER UI']) expect(markup).toContain(`>${part}</h3>`)
     expect(words).toContain('THE DESIGN SHOWSHOW THE APP GETS ITSTATUS')
     expect(markup).toMatch(/id="contract-gap-G1"[^>]*opacity:0.6/)
     expect(markup).not.toMatch(/id="contract-gap-G18"[^>]*opacity/)
@@ -128,8 +128,8 @@ describe('the processes page, drawn (design 1r)', () => {
     expect(words).toContain('a protocol client generated from machine-schema.json')
   })
 
-  test('its eleven connectors (the board’s ten and APP-10a’s launchd to its server) and six arrowheads, in the connector token; no hex anywhere', () => {
-    expect(markup.match(/<line /g)).toHaveLength(11)
+  test('its fourteen connectors (the board’s ten, APP-10a’s launchd to its server, and 2a’s three to and from the mod’s server) and six arrowheads, in the connector token; no hex anywhere', () => {
+    expect(markup.match(/<line /g)).toHaveLength(14)
     expect(markup.match(/<path /g)).toHaveLength(6)
     expect(markup).toContain('stroke-dasharray="6 6"')
     expect(markup).toContain('color:var(--text-tertiary)')

@@ -1,0 +1,3 @@
+apogee 0.2.4 (1ddeb899, 2026-12-08, macos-arm64)
+channel: dev
+root: /Users/someone/.apogee-dev (the dev channel's own root, baked into this build)

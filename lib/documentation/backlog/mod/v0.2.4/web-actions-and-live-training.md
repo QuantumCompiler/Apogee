@@ -96,7 +96,7 @@ Hermetic: [3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backl
 | Is a live view built for runs the server itself starts? | `[default]` | Only the shared decoder (`stream.py`): starting runs is a later item, and `events.jsonl` mirrors the stream, so that item adds a source, not a second parser. |
 | Can the person cancel an action from the page? | `[default]` | No, as in the pane: promote and rollback are short and the CLI offers no safe stop mid-write. |
 | The gates, the plan ids and the command table | `(consumed decision)` | [3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone). |
-| The dialog's and live view's words and layout | `(consumed decision)` | [design 2a](../../design/v0.2.4/browser-ui-screens.md). |
+| The dialog's and live view's words and layout | `(consumed decision)` | [design 2a](../../../assistant/design/MILESTONES.md#2026-12-07--browser-ui-screens-backlog-item-2a-the-browser-uis-screens-drawn-before-the-mod-builds-them). |
 
 ## Decision log
 

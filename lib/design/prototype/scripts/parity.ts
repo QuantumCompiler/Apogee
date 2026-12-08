@@ -753,7 +753,9 @@ export const reachedByClick: Readonly<Record<string, { start: string; click: str
  * their sub (`main.html:2843` at `b375fac9`), a pane it has none of, and
  * support.js draws its error box -- and APP-10a's server window, a second
  * window the old prototype never drew, whose start it ignores and opens the
- * chat. Each is held instead by its own tests and previews (10a's call,
+ * chat -- and design 2a's Claude mod surfaces, the browser page and the
+ * pane's glance, another app's the old prototype never drew. Each is held
+ * instead by its own tests and previews (10a's call, which 2a follows,
  * recorded in the design's MILESTONES).
  */
 export const noOldSide: readonly string[] = [
@@ -777,6 +779,21 @@ export const noOldSide: readonly string[] = [
   'server:people',
   'server:member',
   'server:older',
+  'web',
+  'web:fresh',
+  'web:stale',
+  'web:older',
+  'web:training-live',
+  'web:training-elsewhere',
+  'web:ledger',
+  'web:confirm-promote',
+  'web:confirm-rollback',
+  'web:rolled-back',
+  'web:graph',
+  'web:knowledge-search',
+  'pane:glance',
+  'pane:glance-starting',
+  'pane:classic',
 ]
 
 /** The 10 boards rebuilt in the gallery (1q's foundations, 1r's Build pages): Exploration's five have no new side. */

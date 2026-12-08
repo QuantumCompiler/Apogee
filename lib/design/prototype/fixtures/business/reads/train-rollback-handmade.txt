@@ -1,0 +1,3 @@
+rolled back tuned: v2 -> v1
+  gguf: /Users/someone/.apogee/models/tiny/gguf/ee07d8c41e2a/tuned-v1.gguf
+  nothing was deleted; v2 stays on disk

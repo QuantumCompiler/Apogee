@@ -315,7 +315,9 @@ export interface CommandRecipe {
  * it, set to the old prototype's address and on a fresh config (unset), and
  * recall's flag on a fresh config; and the server window's (APP-10a): a
  * fresh home's `serve` section, `serve status` with no server, and the empty
- * device and app registries.
+ * device and app registries; and the browser page's (design 2a): a fresh
+ * home's models, training, ledger, graphs and knowledge, and `models
+ * status` with its roles as data over one mock backend set as the default.
  */
 export const commandRecipes: Readonly<Record<string, CommandRecipe>> = {
   'config-get-search-url': {
@@ -354,6 +356,46 @@ export const commandRecipes: Readonly<Record<string, CommandRecipe>> = {
     name: 'apps-list-none',
     output: 'business/reads/apps-list-none.json',
     command: ['apps', 'list', '--output-format', 'json'],
+  },
+  // Design 2a, the browser page: a fresh home's every section (65a's empty knowledge store a document), and the roles as data over one mock backend (65b).
+  'models-list-fresh': {
+    name: 'models-list-fresh',
+    output: 'business/reads/models-list-fresh.json',
+    command: ['models', 'list', '--output-format', 'json'],
+  },
+  'models-status-fresh': {
+    name: 'models-status-fresh',
+    output: 'business/reads/models-status-fresh.json',
+    command: ['models', 'status', '--output-format', 'json'],
+  },
+  'models-status-roles': {
+    name: 'models-status-roles',
+    output: 'business/reads/models-status-roles.json',
+    setup: [
+      ['config', 'add-backend', 'clerk', '--type', 'mock'],
+      ['config', 'set-default', 'clerk'],
+    ],
+    command: ['models', 'status', '--output-format', 'json'],
+  },
+  'train-status-fresh': {
+    name: 'train-status-fresh',
+    output: 'business/reads/train-status-fresh.json',
+    command: ['train', 'status', '--output-format', 'json'],
+  },
+  'train-versions-none': {
+    name: 'train-versions-none',
+    output: 'business/reads/train-versions-none.json',
+    command: ['train', 'versions', '--output-format', 'json'],
+  },
+  'graph-list-none': {
+    name: 'graph-list-none',
+    output: 'business/reads/graph-list-none.json',
+    command: ['graph', 'list', '--output-format', 'json'],
+  },
+  'knowledge-list-empty': {
+    name: 'knowledge-list-empty',
+    output: 'business/reads/knowledge-list-empty.json',
+    command: ['knowledge', 'list', '--output-format', 'json'],
   },
 }
 

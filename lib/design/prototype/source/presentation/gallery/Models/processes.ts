@@ -7,7 +7,12 @@
  * follows the theme. Inline code is written in backticks. Under the board's
  * boxes, the Apple apps' APP-10a added the Apogee Server window, in the app's
  * own process, and launchd's `apogee serve` beside it, outside the app's
- * children: the one listener, which the app never connects to.
+ * children: the one listener, which the app never connects to. Under that,
+ * design 2a added the Claude mod's browser UI, another app's: Claude Code
+ * with the mod, the mod's server outliving the session with its state file
+ * beside it, the browser tab reaching only that server on 127.0.0.1, and
+ * the server's `apogee` children over pipes -- nothing reaching an `apogee`
+ * port.
  */
 
 /** A line in a box: a command or a path in the code face, a note in the secondary text, plain words, or an empty line. */
@@ -42,7 +47,7 @@ export interface ProcessFan {
 /** The page's size, title and words. */
 export const processesPage = {
   width: 1440,
-  height: 1232,
+  height: 1848,
   title: 'How the app runs Apogee',
   intro: 'One app process starting `apogee` children and speaking to them over their pipes. It never links Apogee and never opens a port: only `apogee serve` owns one, and that is for server deployments.',
 } as const
@@ -200,13 +205,72 @@ export const processBoxes: readonly ProcessBox[] = [
       { kind: 'note', text: 'its port is for paired devices and apps; the app never connects to it, even on this Mac' },
     ],
   },
+  {
+    id: 'claudeCode',
+    x: 64,
+    y: 1296,
+    width: 300,
+    height: 120,
+    title: 'Claude Code, with the Apogee mod',
+    lines: [
+      { kind: 'code', text: '/apogee web' },
+      { kind: 'note', text: 'the pane’s glance: Open, Copy link, Stop' },
+      { kind: 'note', text: 'the mod’s own code opens no port' },
+    ],
+  },
+  {
+    id: 'browserTab',
+    x: 64,
+    y: 1480,
+    width: 300,
+    height: 120,
+    title: 'The browser tab',
+    lines: [
+      { kind: 'code', text: 'http://127.0.0.1:‹port›/' },
+      { kind: 'note', text: 'talks only to the mod’s server, with its session' },
+    ],
+  },
+  {
+    id: 'webServer',
+    x: 700,
+    y: 1296,
+    width: 676,
+    height: 304,
+    title: 'The mod’s server: outlives the session, never Claude Code’s child',
+    lines: [
+      { kind: 'code', text: 'python3 -E -s web/server/main.py start --binary ‹path› --channel ‹channel›' },
+      { kind: 'space' },
+      { kind: 'plain', text: 'one per machine and channel, reused by every session' },
+      { kind: 'plain', text: 'listens on 127.0.0.1 only, behind a per-launch token' },
+      { kind: 'plain', text: 'stops by itself after 30 minutes with no tab' },
+      { kind: 'space' },
+      { kind: 'code', text: 'web.json' },
+      { kind: 'note', text: 'its state beside it: port, binary, tabs, jobs, heartbeat' },
+    ],
+  },
+  {
+    id: 'webApogee',
+    x: 700,
+    y: 1664,
+    width: 676,
+    height: 120,
+    title: 'The server’s apogee children, over pipes',
+    lines: [
+      { kind: 'code', text: 'version · models list | status · train status | versions | pipeline attach · graph … · knowledge list | query' },
+      { kind: 'note', text: 'and train promote | rollback once the page’s dialog is answered' },
+      { kind: 'note', text: 'the browser never talks to apogee, and nothing reaches an apogee port' },
+    ],
+  },
 ]
 
-/** The app's own files and the media's records, each joined to the app by a dashed line; and launchd to the server it keeps running (APP-10a). */
+/** The app's own files and the media's records, each joined to the app by a dashed line; launchd to the server it keeps running (APP-10a); and the mod's: Claude Code and the browser tab to the mod's server, and the server to its `apogee` children (design 2a). */
 export const processLinks: readonly ProcessLink[] = [
   { from: 'files', to: 'app', label: 'writes' },
   { from: 'app', to: 'records', label: 'reads' },
   { from: 'launchd', to: 'serve', label: 'starts and keeps running' },
+  { from: 'claudeCode', to: 'webServer', label: 'starts once, then reuses' },
+  { from: 'browserTab', to: 'webServer', label: 'reads and asks, on 127.0.0.1' },
+  { from: 'webServer', to: 'webApogee', label: 'starts, over pipes' },
 ]
 
 /** The app starting its children. */

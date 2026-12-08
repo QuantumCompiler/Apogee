@@ -252,3 +252,15 @@ describe("the layout page's introduction (design 1t)", () => {
     expect(intro).not.toContain('canvas')
   })
 })
+
+describe('the mod’s surfaces on the layout page (design 2a)', () => {
+  test('the browser page’s and the pane’s regions, their sizes read from the tokens, and the states they draw', () => {
+    const real = layoutTokens()
+    const px = (name: string) => real.layout.find((size) => size.name === name)?.px
+    const browser = layout().face().browser
+    expect(browser.regions.map((region) => region.name)).toEqual(['Tab', 'Header', 'Sections', 'Dialog', 'Pane'])
+    expect(browser.regions.find((region) => region.name === 'Dialog')?.size).toBe(String(px('dialog.download')))
+    expect(browser.regions.find((region) => region.name === 'Pane')?.size).toBe(String(px('inspector')))
+    expect(browser.states.map((state) => state.name)).toEqual(['A read gone stale', 'An older apogee', 'Followed live', 'Asked first', 'The glance'])
+  })
+})

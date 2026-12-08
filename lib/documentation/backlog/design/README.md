@@ -33,8 +33,4 @@ Build order: the topmost item whose gate is satisfied is the next one to build.
 
 ### v0.2.4
 
-**Track 2, the browser UI's screens** (2a), opened 2026-12-05 from the mod's browser-UI spike ([the mod's track 3](../mod/README.md#v024)). The user's call that day: the browser UI the mod launches is drawn in the design app before the mod builds it, as every GUI screen is, so the mod's 3b waits on 2a.
-
-| # | Item | Version | File | Status |
-|---|---|---|---|---|
-| 2a | The browser UI's screens — the pages the mod's 3b and 3e build (header, jobs, models, training with its live chart, ledger timeline, graphs with the embedded graph, knowledge with search), the confirmation dialog and the pane's new glance, drawn over the CLI's recorded documents | v0.2.4 | [`browser-ui-screens.md`](v0.2.4/browser-ui-screens.md) | 🟢 |
+**Track 2, the browser UI's screens** (2a) has shipped, complete in v0.2.4's development. Opened 2026-12-05 from the mod's browser-UI spike ([the mod's track 3](../mod/README.md#v024)), the user's call that day: the browser UI the mod launches is drawn in the design app before the mod builds it, as every GUI screen is. 2a drew it on 2026-12-07 ([its record](../../assistant/design/MILESTONES.md#2026-12-07--browser-ui-screens-backlog-item-2a-the-browser-uis-screens-drawn-before-the-mod-builds-them)), which released the mod's 3b. No item is pending in this table.

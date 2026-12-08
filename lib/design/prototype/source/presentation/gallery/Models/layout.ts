@@ -49,6 +49,10 @@ export const layoutWords = {
   serverIntro:
     'On the Mac that serves only, from the Apogee menu’s Apogee Server… ({key:Apogee Server window, on the Mac that serves}): its own window beside the harness window, never inside its sidebar. It drives the local apogee over pipes, never the port. Its place keys are its own, taken only while it is focused, so they never meet the harness window’s.',
   serverStates: 'States the server window draws',
+  browser: 'Another app’s surfaces: the mod’s browser page and pane',
+  browserIntro:
+    'The Claude mod’s, not an Apogee app’s: a page in a browser tab, served by the mod’s own server on loopback, and a pane in Claude Code. No window chrome of ours, no sidebar, none of the Mac’s keys: the page’s own are single letters, taken only when no field has focus -- r to read again, a digit for each section, / for search, Esc to cancel the dialog. Plain HTML, CSS and SVG, its stylesheet a copy of the tokens.',
+  browserStates: 'States the page and the pane draw',
 } as const
 
 /** A region of the window: its name, its size and what it is for. */
@@ -115,6 +119,24 @@ export const serverStates: readonly ScreenState[] = [
   { name: 'An older apogee', words: 'Each place’s one line naming the release that brings it; never an empty place.' },
   { name: 'Nothing paired', words: 'One sentence, and Pair….' },
   { name: 'Metadata only', words: 'Activity, Audit and People say what ran, never what was said, and that whoever controls this Mac can still read its disk.' },
+]
+
+/** The mod's surfaces' regions (design 2a): a browser page and a Claude Code pane, their sizes read from the same tokens. */
+export const browserRegions: readonly Region[] = [
+  { name: 'Tab', size: 'the browser’s', words: 'Titled Apogee; the loopback address and its port, the launch URL’s token already dropped by its redirect.' },
+  { name: 'Header', size: 'up to {layout:conversationMax}', words: 'Apogee, the binary’s version and channel, and Read again (r).' },
+  { name: 'Sections', size: 'one column, up to {layout:conversationMax}', words: 'The pane’s seven, in its order, each with its key and the read it draws: running now, roles, models, training, the ledger, graphs, knowledge.' },
+  { name: 'Dialog', size: '{layout:dialog.download}', words: 'A real modal: what the command does, then the exact command, Run it and Cancel, focus on Cancel.' },
+  { name: 'Pane', size: '{layout:inspector}', words: 'Beside the conversation in Claude Code: the glance, or behind the pane option the old detailed pane.' },
+]
+
+/** States the page and the pane draw, beyond every screen's (design 2a). */
+export const browserStates: readonly ScreenState[] = [
+  { name: 'A read gone stale', words: 'The CLI’s sentence beside the last good read and its age; the good read stays.' },
+  { name: 'An older apogee', words: 'Each section’s line naming the release that brings what it lacks, and the channel’s install line; never an empty section.' },
+  { name: 'Followed live', words: 'The stages moving and a point per iteration the stream sent; against an apogee that cannot attach, the stages every 5 s and no chart.' },
+  { name: 'Asked first', words: 'Promote and Roll back show the exact command before it runs; the toast after is the CLI’s first line.' },
+  { name: 'The glance', words: 'Running or not, since when, tabs and jobs; Open, Copy link and Stop, or Start; why it could not start, place by place.' },
 ]
 
 /** A state every screen draws: its name and what it shows. */

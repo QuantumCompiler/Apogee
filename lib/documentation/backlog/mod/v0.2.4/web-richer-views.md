@@ -30,7 +30,7 @@ A browser has room the pane never had. This item adds what only a full page can 
 
 ### Background
 
-The user's scope call (default, 2026-12-05) is parity plus watching; these views are the watching's richer half, drawn by [design 2a](../../design/v0.2.4/browser-ui-screens.md) (training with a live chart, a ledger timeline, graphs with the embedded graph, knowledge with search). Charts are SVG drawn by the page's own JavaScript, no library and no build step (default).
+The user's scope call (default, 2026-12-05) is parity plus watching; these views are the watching's richer half, drawn by [design 2a](../../../assistant/design/MILESTONES.md#2026-12-07--browser-ui-screens-backlog-item-2a-the-browser-uis-screens-drawn-before-the-mod-builds-them) (training with a live chart, a ledger timeline, graphs with the embedded graph, knowledge with search). Charts are SVG drawn by the page's own JavaScript, no library and no build step (default).
 
 ### Evidence
 
@@ -90,7 +90,7 @@ Hermetic: [3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backl
 | How many knowledge results | `[default]` | 5, the mod's `KNOWLEDGE_TOP_K` (`plan.ts:42`), never reranked. |
 | The reads' rows and their validation | `(consumed decision)` | [3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone)'s command table. |
 | The iteration events and their buffer | `(consumed decision)` | [3c](web-actions-and-live-training.md). |
-| The views' words and layout | `(consumed decision)` | [design 2a](../../design/v0.2.4/browser-ui-screens.md). |
+| The views' words and layout | `(consumed decision)` | [design 2a](../../../assistant/design/MILESTONES.md#2026-12-07--browser-ui-screens-backlog-item-2a-the-browser-uis-screens-drawn-before-the-mod-builds-them). |
 
 ## Decision log
 
@@ -110,5 +110,5 @@ Hermetic: [3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backl
 ## Links
 
 - **Blocked by:** [3b](web-ui-at-parity.md)
-- **Relates to:** [3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone) · [3c](web-actions-and-live-training.md) · [design 2a](../../design/v0.2.4/browser-ui-screens.md) · [CLI 65c](../../../assistant/cli/MILESTONES.md#2026-12-05--pipeline-events-file-backlog-item-65c-a-pipeline-writes-its-events-beside-its-manifest)
+- **Relates to:** [3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone) · [3c](web-actions-and-live-training.md) · [design 2a](../../../assistant/design/MILESTONES.md#2026-12-07--browser-ui-screens-backlog-item-2a-the-browser-uis-screens-drawn-before-the-mod-builds-them) · [CLI 65c](../../../assistant/cli/MILESTONES.md#2026-12-05--pipeline-events-file-backlog-item-65c-a-pipeline-writes-its-events-beside-its-manifest)
 - **Follows from:** the browser-UI spike (2026-12-05)

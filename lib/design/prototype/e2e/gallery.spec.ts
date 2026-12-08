@@ -35,6 +35,7 @@ test('?gallery opens from disk on the Build page: the canvas’s five headings o
     'Screens — video and voice',
     'Screens — settings',
     'Screens — the server window, on the Mac that serves',
+    "Screens — Apogee in the browser, and the mod's pane",
   ]) {
     await expect(heading(page, text)).toBeAttached()
   }

@@ -45,7 +45,7 @@ export interface BoardEntry {
   /** The canvas's title: its curated one, not the file's `<title>`. */
   readonly title: string
   readonly page: GalleryPage
-  /** Its row on its page, from the top: the canvas's rows at y 0, 1400, 2720, 4040 and 5360 on Build -- and 10a's sixth, the server window, below them -- and 0 on Foundations. */
+  /** Its row on its page, from the top: the canvas's rows at y 0, 1400, 2720, 4040 and 5360 on Build -- and 10a's sixth, the server window, and 2a's seventh, the mod's browser page and pane, below them -- and 0 on Foundations. */
   readonly row: number
   /** Its height on the canvas, in px; every board is `boardWidth` wide. */
   readonly height: number
@@ -185,6 +185,21 @@ export const boards: readonly BoardEntry[] = [
   { id: 'server:people', start: 'server:people', title: 'Server · people', page: 'build', row: 5, height: 900, draws: 'screen', noOldBoard: true },
   { id: 'server:member', start: 'server:member', title: 'Server · a member', page: 'build', row: 5, height: 900, draws: 'screen', noOldBoard: true },
   { id: 'server:older', start: 'server:older', title: 'Server · an older apogee', page: 'build', row: 5, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'web', start: 'web', title: 'Browser · the page at parity', page: 'build', row: 6, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'web:fresh', start: 'web:fresh', title: 'Browser · a fresh install', page: 'build', row: 6, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'web:stale', start: 'web:stale', title: 'Browser · a read gone stale', page: 'build', row: 6, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'web:older', start: 'web:older', title: 'Browser · an older apogee', page: 'build', row: 6, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'web:training-live', start: 'web:training-live', title: 'Browser · a pipeline followed live', page: 'build', row: 6, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'web:training-elsewhere', start: 'web:training-elsewhere', title: 'Browser · a pipeline an older apogee cannot follow', page: 'build', row: 6, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'web:ledger', start: 'web:ledger', title: 'Browser · the version ledger', page: 'build', row: 6, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'web:confirm-promote', start: 'web:confirm-promote', title: 'Browser · Promote asked', page: 'build', row: 6, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'web:confirm-rollback', start: 'web:confirm-rollback', title: 'Browser · Roll back asked', page: 'build', row: 6, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'web:rolled-back', start: 'web:rolled-back', title: 'Browser · rolled back, the ledger read again', page: 'build', row: 6, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'web:graph', start: 'web:graph', title: 'Browser · a graph opened', page: 'build', row: 6, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'web:knowledge-search', start: 'web:knowledge-search', title: 'Browser · knowledge searched', page: 'build', row: 6, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'pane:glance', start: 'pane:glance', title: 'Pane · the glance', page: 'build', row: 6, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'pane:glance-starting', start: 'pane:glance-starting', title: 'Pane · the page could not start', page: 'build', row: 6, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'pane:classic', start: 'pane:classic', title: 'Pane · the old pane behind its setting', page: 'build', row: 6, height: 900, draws: 'screen', noOldBoard: true },
   { id: 'ColorTokens', title: 'Foundations · Color tokens', page: 'foundations', row: 0, height: 1520, draws: 'colors', props: { chrome: ['dark', 'light'] } },
   { id: 'TypeSpace', title: 'Foundations · Type, space, shape', page: 'foundations', row: 0, height: 2850, draws: 'type', props: { theme: ['dark', 'light'] } },
   { id: 'ComponentsModel', title: 'Components · Model, context, sources', page: 'foundations', row: 0, height: 2400, draws: 'components', section: 'model', item: '1u', props: { theme: ['dark', 'light', 'contrast'] } },
@@ -194,7 +209,7 @@ export const boards: readonly BoardEntry[] = [
   { id: 'Logo', title: 'Foundations · The logo', page: 'foundations', row: 0, height: 760, draws: 'logo', props: { theme: ['dark', 'light'] } },
 ]
 
-/** The headings: Build's six and Foundations' one (Exploration's two are left out with its boards). */
+/** The headings: Build's seven and Foundations' one (Exploration's two are left out with its boards). */
 export const boardHeadings: readonly BoardHeading[] = [
   { text: 'Build — the contract, the measurements, and the app itself', page: 'build', row: 0 },
   { text: 'Screens — sessions, the system monitor and the console', page: 'build', row: 1 },
@@ -202,5 +217,6 @@ export const boardHeadings: readonly BoardHeading[] = [
   { text: 'Screens — video and voice', page: 'build', row: 3 },
   { text: 'Screens — settings', page: 'build', row: 4 },
   { text: 'Screens — the server window, on the Mac that serves', page: 'build', row: 5 },
+  { text: 'Screens — Apogee in the browser, and the mod\'s pane', page: 'build', row: 6 },
   { text: 'Foundations — color, type, space and components', page: 'foundations', row: 0 },
 ]

@@ -1,0 +1,9 @@
+updated backend tuned -> v3
+  gguf:   /Users/someone/.apogee/models/tiny/gguf/30d9dde8bc9e/tuned-v2.gguf
+  config: /Users/someone/.apogee/config/config.json
+  eval:   100% (1/1)
+
+Chat with it:
+  apogee chat -m tuned
+Roll back if needed:
+  apogee train rollback tuned

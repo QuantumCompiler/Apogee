@@ -326,3 +326,33 @@ export const RoleAssignment = {
     return name === '' ? undefined : name
   },
 }
+
+/**
+ * A role as `models status --output-format json`'s `roles` states it (the
+ * CLI's 65b): the backend it resolves to -- none when nothing does -- the
+ * rung it came from (`default`, `suite`, `override` …, the resolver's own
+ * word), whether that backend is configured, and whether it is a helper that
+ * runs on the chat's backend when unnamed.
+ */
+export interface RoleEntry {
+  readonly role: string
+  readonly backend: string | undefined
+  readonly from: string
+  readonly configured: boolean
+  readonly helper: boolean
+}
+
+export const RoleEntry = {
+  /** The document's `roles`, in its order; `undefined` when it has none -- an apogee before 0.2.4, whose roles are only `fields`' text. */
+  list(document: ReadDocument): RoleEntry[] | undefined {
+    const roles = JSONValue.array(document.value.roles)
+    if (roles === undefined) return undefined
+    return roles.flatMap((entry) => {
+      const row = JSONValue.object(entry)
+      const role = JSONValue.string(row?.role)
+      if (!row || role === undefined || role === '') return []
+      const backend = JSONValue.string(row.backend)
+      return [{ role, backend: backend === undefined || backend === '' ? undefined : backend, from: JSONValue.string(row.from) ?? '', configured: JSONValue.bool(row.configured) ?? false, helper: JSONValue.bool(row.helper) ?? false }]
+    })
+  },
+}

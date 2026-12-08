@@ -118,7 +118,7 @@ Hermetic: every test runs over `tests/support/machine.ts` (the engine's test dou
 | Is the Python ladder's answer kept across sessions? | `[default]` | No: probed once a session (about 30 ms a probe), kept in `$.state`; `$.store` only if the live look finds it slow. |
 | A live server for another binary | `[default]` | Never replaced silently: said, with `/apogee web stop` as the way. |
 | The state file's name and fields, the URL, the gates | `(consumed decision)` | [3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone). |
-| The glance's words and layout | `(consumed decision)` | [design 2a](../../design/v0.2.4/browser-ui-screens.md) draws the pane's new glance. |
+| The glance's words and layout | `(consumed decision)` | [design 2a](../../../assistant/design/MILESTONES.md#2026-12-07--browser-ui-screens-backlog-item-2a-the-browser-uis-screens-drawn-before-the-mod-builds-them) draws the pane's new glance. |
 
 ## Decision log
 
@@ -143,5 +143,5 @@ Hermetic: every test runs over `tests/support/machine.ts` (the engine's test dou
 ## Links
 
 - **Blocked by:** — ([3a](../../../assistant/mod/MILESTONES.md#2026-12-07--web-server-backlog-item-3a-the-browser-uis-server-on-loopback-alone) shipped 2026-12-07)
-- **Relates to:** [3b](web-ui-at-parity.md) · [design 2a](../../design/v0.2.4/browser-ui-screens.md) · [ADR 0001](../../../adrs/mod/layer-enforcement.md) · [mod SPEC](../../../assistant/mod/SPEC.md) · [CLI SPEC](../../../assistant/cli/SPEC.md)
+- **Relates to:** [3b](web-ui-at-parity.md) · [design 2a](../../../assistant/design/MILESTONES.md#2026-12-07--browser-ui-screens-backlog-item-2a-the-browser-uis-screens-drawn-before-the-mod-builds-them) · [ADR 0001](../../../adrs/mod/layer-enforcement.md) · [mod SPEC](../../../assistant/mod/SPEC.md) · [CLI SPEC](../../../assistant/cli/SPEC.md)
 - **Follows from:** the browser-UI spike (2026-12-05)

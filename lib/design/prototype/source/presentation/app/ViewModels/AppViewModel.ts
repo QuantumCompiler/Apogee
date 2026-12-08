@@ -31,6 +31,10 @@ import { ReviewViewModel } from '../../review/ViewModels/ReviewViewModel'
 import { connectionsIn, connectionsPresetOf, presetWorld, setUpConnections } from '../../settings/Previews/ConnectionsWorlds'
 import { settingsPreferences } from '../../settings/Previews/SettingsWorlds'
 import { SettingsViewModel } from '../../settings/ViewModels/SettingsViewModel'
+import { modViewModels, setUpMod } from '../../mod/Previews/ModPreview'
+import { modStarts } from '../../mod/Previews/ModWorlds'
+import type { PaneGlanceViewModel } from '../../mod/ViewModels/PaneGlanceViewModel'
+import type { WebPageViewModel } from '../../mod/ViewModels/WebPageViewModel'
 import { setUpServer } from '../../server/Previews/ServerPreview'
 import { serverStarts } from '../../server/Previews/ServerWorlds'
 import { ServerWindowViewModel } from '../../server/ViewModels/ServerWindowViewModel'
@@ -184,6 +188,9 @@ export class AppViewModel extends Observable {
   readonly tasks: TasksViewModel
   /** The Apogee Server window (APP-10a): a second window on the Mac that serves, over the same reads; drawn in place of the harness window on a `server…` preset. */
   readonly server: ServerWindowViewModel
+  /** The mod's browser page and the pane's glance (design 2a): the mod's two surfaces, over the same reads and jobs; drawn in place of the harness window on a `web…` or `pane…` preset. */
+  readonly page: WebPageViewModel
+  readonly glance: PaneGlanceViewModel
   /** Every key the window binds: the shell's and the places' (Sessions'), what Settings › Keyboard lists. */
   readonly boundKeys: readonly BoundKey[] = windowKeys
 
@@ -225,6 +232,7 @@ export class AppViewModel extends Observable {
     this.settings = new SettingsViewModel(this.reads, this.jobs, this.theme, () => this.boundKeys, settingsPreferences, this.media, connectionsIn(connectionsPreset === undefined ? 'release' : presetWorld(connectionsPreset)))
     this.training = new TrainingViewModel(this.reads, this.jobs)
     this.server = new ServerWindowViewModel(this.reads, this.clock)
+    ;({ page: this.page, glance: this.glance } = modViewModels(this.reads, this.jobs, this.clock, modStarts[preset.route]))
     // The folders the CLI writes into are the stand-in's (1k), which its jobs write as they run (1l): Video and Compose read the same.
     this.video = new VideoViewModel(this.reads, this.jobs, this.child.folders, this.clock)
     this.compose = new ComposeViewModel(this.reads, this.jobs, this.child.folders, this.clock, this.video.playback, this.media)
@@ -734,6 +742,7 @@ export class AppViewModel extends Observable {
     this.suites.connect(binary)
     this.tasks.connect(binary)
     this.server.connect(binary)
+    this.page.connect(binary)
     // The console's child shares the preset's mode, so it finds the binary where `child` does.
     this.console.connect(binary)
     // Settings, with the override this launch's discovery passed over, as the app's preferences hold it.
@@ -784,6 +793,13 @@ export class AppViewModel extends Observable {
       const start = serverStarts[route]
       if (start === undefined) await this.server.open()
       else await setUpServer(this.server, start)
+      return
+    }
+    const mod = modStarts[route]
+    if (mod !== undefined) {
+      // The mod's page or glance (design 2a), in place of the harness window: the page opened, its act taken; a stale read's Read again once its start ticks have played.
+      const { afterTicks } = await setUpMod(this.page, mod)
+      this.afterStart = afterTicks
       return
     }
     if (where === 'settings') {

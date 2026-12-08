@@ -2086,6 +2086,36 @@
       "class": "fix",
       "item": "10a",
       "reason": "Settings › Keyboard lists the way into the server window, ⌥⌘S, on the Mac that serves: the key map’s added line (10a’s record)."
+    },
+    {
+      "presets": [
+        "BuildContract"
+      ],
+      "lines": [
+        "+ heading \"BROWSER UI\" [level=3]",
+        "+ listitem: \"The browser page is the mod’s surface, not an app’s window. Apogee in the browser is the Claude mod’s page, served by the mod’s own server and opened from its pane; no Apogee app draws it, and it carries none of the Mac’s chrome or keys.\"",
+        "+ listitem: \"The command is shown before it runs. Promote and Roll back show what they do and the exact command, Run it and Cancel, focus on Cancel; the page never builds a command, it names one of the server’s rows.\"",
+        "+ listitem: \"The glance replaces the detailed pane. The pane shows the glance with Open, Copy link and Stop; the old detailed pane stays behind the pane option for v0.2.4 only.\"",
+        "+ listitem: \"The page talks only to the mod’s server. The page reaches the mod’s server on 127.0.0.1 with its per-launch token, and the server drives apogee over pipes; nothing reaches an apogee port (the SPECs’ narrow revision of 2026-12-05).\""
+      ],
+      "class": "fix",
+      "item": "2a",
+      "reason": "The contract page's BROWSER UI part and its four decisions: the Claude mod's browser page and pane, drawn before mod 3b–3e build them (2a's record)."
+    },
+    {
+      "presets": [
+        "BuildLayout"
+      ],
+      "lines": [
+        "+ heading \"Another app’s surfaces: the mod’s browser page and pane\" [level=2]",
+        "+ heading \"States the page and the pane draw\" [level=2]",
+        "+ paragraph: \"The Claude mod’s, not an Apogee app’s: a page in a browser tab, served by the mod’s own server on loopback, and a pane in Claude Code. No window chrome of ours, no sidebar, none of the Mac’s keys: the page’s own are single letters, taken only when no field has focus -- r to read again, a digit for each section, / for search, Esc to cancel the dialog. Plain HTML, CSS and SVG, its stylesheet a copy of the tokens.\"",
+        "+ text: \"A read gone stale The CLI’s sentence beside the last good read and its age; the good read stays. An older apogee Each section’s line naming the release that brings what it lacks, and the channel’s install line; never an empty section. Followed live The stages moving and a point per iteration the stream sent; against an apogee that cannot attach, the stages every 5 s and no chart. Asked first Promote and Roll back show the exact command before it runs; the toast after is the CLI’s first line. The glance Running or not, since when, tabs and jobs; Open, Copy link and Stop, or Start; why it could not start, place by place.\"",
+        "+ text: \"Tab the browser’s Titled Apogee; the loopback address and its port, the launch URL’s token already dropped by its redirect. Header up to 860 Apogee, the binary’s version and channel, and Read again (r). Sections one column, up to 860 The pane’s seven, in its order, each with its key and the read it draws: running now, roles, models, training, the ledger, graphs, knowledge. Dialog 580 A real modal: what the command does, then the exact command, Run it and Cancel, focus on Cancel. Pane 360 Beside the conversation in Claude Code: the glance, or behind the pane option the old detailed pane.\""
+      ],
+      "class": "fix",
+      "item": "2a",
+      "reason": "The layout page's browser section: the mod's page and pane, their regions and the states they draw (2a's record)."
     }
   ]
 }

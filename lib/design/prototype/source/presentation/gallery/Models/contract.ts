@@ -13,11 +13,13 @@
  * the app's connection to a paired server, at the end of Settings and system;
  * and the Apple apps' APP-10a's SERVER WINDOW part, the Apogee Server window
  * on the Mac that serves, with its gaps G33 to G42, each closed by the CLI
- * item that shipped its word, and its five decisions).
+ * item that shipped its word, and its five decisions; and design 2a's
+ * BROWSER UI part, the Claude mod's browser page and pane, with its gaps
+ * G43 to G46, each closed by the CLI's track 65, and its four decisions).
  */
 
-/** The map's parts, its `SESSIONS` … `SETTINGS AND SYSTEM` labels, in the board's order, then the Apple apps' APP-10a's `SERVER WINDOW`. */
-export const contractParts = ['SESSIONS', 'MODELS', 'SUITES', 'TASKS', 'CODE GRAPH', 'KNOWLEDGE', 'TRAINING', 'LIBRARY', 'REVIEW', 'VIDEO AND VOICE', 'SETTINGS AND SYSTEM', 'SERVER WINDOW'] as const
+/** The map's parts, its `SESSIONS` … `SETTINGS AND SYSTEM` labels, in the board's order, then the Apple apps' APP-10a's `SERVER WINDOW` and design 2a's `BROWSER UI`. */
+export const contractParts = ['SESSIONS', 'MODELS', 'SUITES', 'TASKS', 'CODE GRAPH', 'KNOWLEDGE', 'TRAINING', 'LIBRARY', 'REVIEW', 'VIDEO AND VOICE', 'SETTINGS AND SYSTEM', 'SERVER WINDOW', 'BROWSER UI'] as const
 
 export type ContractPart = (typeof contractParts)[number]
 
@@ -242,6 +244,20 @@ export const contractRows: readonly ContractRow[] = [
   { part: 'SERVER WINDOW', shows: 'People: the owner, the members, their access, devices, apps and use against a limit; Remove', how: '`people list --output-format json`: the owner first, each member’s preset, `kept`, `cloud` and `limit`; `usage --output-format json` beside it; `people remove <name> --yes`, asked first naming their devices and apps (63a, 63c, G42)', status: 'ready' },
   { part: 'SERVER WINDOW', shows: 'Against an older apogee: each place’s one line, naming the release that brings it', how: 'a word an older apogee lacks exits 109, “The following arguments were not expected”: the place says its fallback, never an empty place', status: 'app' },
   { part: 'SERVER WINDOW', shows: 'Metadata only: what ran, never what was said', how: 'the window reads no transcript, prompt or answer; Activity and People say so, and that whoever controls this Mac can still read its disk', status: 'app' },
+  { part: 'BROWSER UI', shows: 'The page’s header: the binary’s version and channel, Read again (r)', how: '`version`, as text, the mod server’s `version` row (mod 3a): its first line and its `channel:` line; Read again reads every document again, in the pane’s order', status: 'ready' },
+  { part: 'BROWSER UI', shows: 'Running now: the commands the page’s server runs, and the pipeline it follows', how: 'the mod server’s own job list (mod 3a): each action it runs for the page, by its argv', status: 'app' },
+  { part: 'BROWSER UI', shows: 'Roles: each role’s backend and where it comes from', how: '`models status --output-format json`’s `roles`: `role`, `backend` (null when unset), `from`, `helper` (65b, G44)', status: 'ready' },
+  { part: 'BROWSER UI', shows: 'Backends and models: local, cloud and other', how: '`models list --output-format json`: each row’s `backend`, `backend_type`, `section`, `group`, `state` and `note`', status: 'ready' },
+  { part: 'BROWSER UI', shows: 'Training: the runs, the latest pipeline, the cycle, the recent runs with Promote on a complete one', how: '`train status --output-format json`: `runs`, `pipelines`, `running`, `latest_pipeline`, `cycle` and `recent_runs`; Promote’s backends the configured `llamacpp` and `mlx` rows of `models list`', status: 'ready' },
+  { part: 'BROWSER UI', shows: 'Live training: the stages moving, the latest iteration, the loss chart a point per iteration', how: '`train pipeline attach <id> --output-format stream-json` for `train status`’s `active_pipeline`: `pipeline_attached`, then the run’s `stage` and `iteration` events with their `seq`, to its `document` (65c, G45); then training and the ledger read again', status: 'ready' },
+  { part: 'BROWSER UI', shows: 'The version ledger as a timeline: each version, promoted when, its eval, the active one marked, the pruned dimmed; Roll back', how: '`train versions --output-format json`: `active_version` and each version’s `run_id`, `promoted_at`, `eval_score`, `eval_passed` and `pruned_at`; Roll back where a kept version is below the active one', status: 'ready' },
+  { part: 'BROWSER UI', shows: 'Promote and Roll back, asked first: what it does, then the exact command, Run it and Cancel', how: '`train promote <run> --as <backend>` and `train rollback <backend>`, the argv the mod server’s action rows run (mod 3a); the toast the CLI’s first line, then every document read again (65d’s document is there to read, G46)', status: 'ready' },
+  { part: 'BROWSER UI', shows: 'Graphs, and one opened: its report, its stats and the interactive graph in a sandboxed frame', how: '`graph list --output-format json`; `graph report --graph <g>` and `graph stats <g>` with `--output-format json`; `graph export html --graph <g> -o -`, the CLI’s own page in an `iframe` with `srcdoc` and `sandbox="allow-scripts"`', status: 'ready' },
+  { part: 'BROWSER UI', shows: 'Knowledge: the five newest records and how many more, and search', how: '`knowledge list --output-format json` (an empty store a document, 65a, G43); `knowledge query --top-k 5 --rerank off --output-format json -- <question>`: the records best first, each score, the retriever that ran', status: 'ready' },
+  { part: 'BROWSER UI', shows: 'A read that failed after a good one: the CLI’s sentence beside the last good read and its age', how: 'the page keeps each document’s last good read and when; a failed read shows its stderr’s last line and exit beside it, as the pane does', status: 'app' },
+  { part: 'BROWSER UI', shows: 'Against an older apogee: what it lacks, naming the release that brings it, and how to update', how: 'a word an older apogee lacks exits 106 or 109 (the mod’s `REFUSED_WORDS_EXIT_CODES`): the section says its fallback and the channel’s install line, never an empty section', status: 'app' },
+  { part: 'BROWSER UI', shows: 'The pane’s glance: running or not, since when, its tabs and jobs, the binary and channel it drives; Open, Copy link, Stop', how: 'the mod server’s state file, `web.json` (`web-1`, mod 3a), read by the mod; the link drawn as `http://127.0.0.1:<port>/open?token=…`, its token never shown', status: 'app' },
+  { part: 'BROWSER UI', shows: 'The old detailed pane behind the `pane` option, for v0.2.4', how: 'the same documents the page reads, as the pane draws them today', status: 'app' },
 ]
 
 /**
@@ -251,7 +267,9 @@ export const contractRows: readonly ContractRow[] = [
  * CLI's words with its fallback, Later, as no call for you marks it before v1;
  * then G33 to G42, the Apogee Server window's (APP-10a), each closed by the
  * CLI item that shipped its word, its note naming that item and what the
- * window draws against an older apogee.
+ * window draws against an older apogee; then G43 to G46, the browser UI's
+ * (design 2a), each closed by the CLI's track 65 (65a to 65d), its note
+ * naming the board that draws its fallback.
  */
 export const contractGaps: readonly Gap[] = [
   { id: 'G1', title: 'Permission questions don’t carry the change', change: 'Add `detail` to the `write_file` and `edit_file` permission questions: a unified diff, as `fetch_url` already carries its URL.', when: 'Closed', note: 'it shipped with the CLI’s 52a, and the app draws it: the card’s line counts and Show changes, from the diff; checked by probe.' },
@@ -296,6 +314,10 @@ export const contractGaps: readonly Gap[] = [
   { id: 'G40', title: 'No devices or apps to pair', change: '`devices pair | list | revoke` and `apps pair | list | scope | revoke`, each app held to its `AppScope` -- additive.', when: 'Closed', note: 'it shipped with the CLI’s 59a and 59f in apogee 0.2.3, and the window draws it. Against an older apogee: Devices and Apps say this apogee doesn’t pair yet.' },
   { id: 'G41', title: 'A local admin screen can’t read what it needs', change: 'pending pairings listed with their expiry, an app’s requested scope beside its own, rename, the pairing offer’s QR payload, and policy reads in JSON -- additive.', when: 'Closed', note: 'it shipped with the CLI’s 62h in apogee 0.2.4, and the window draws it. Against an older apogee: the sheet shows the typed code only, with no QR, no pending row and no Rename.' },
   { id: 'G42', title: 'One server has one person', change: '`people` with presets and allowances, and `usage`: whose keys pay, each person’s limit and what they used -- additive.', when: 'Closed', note: 'it shipped with the CLI’s 63a and 63c in apogee 0.2.4, and the window draws it. Against an older apogee: People shows the owner alone and says members arrive with a later apogee.' },
+  { id: 'G43', title: 'A fresh install’s knowledge store and cycle answer with a sentence', change: '`knowledge list` and `train cycle status` answer the empty document, exit 0 (`data: []`; the cycle’s `recorded: false`) -- additive.', when: 'Closed', note: 'it shipped with the CLI’s 65a in apogee 0.2.4, and the page draws it (Browser · a fresh install). Against an older apogee: the knowledge section’s empty state is the CLI’s sentence, word for word (Browser · an older apogee).' },
+  { id: 'G44', title: 'A role’s backend is display text', change: '`models status --output-format json` gains `roles` beside `fields`: each role’s `backend`, `from`, `configured` and `helper` -- additive.', when: 'Closed', note: 'it shipped with the CLI’s 65b in apogee 0.2.4, and the page draws it. Against an older apogee: each role’s `fields` value printed as the CLI says it, under a line saying roles arrive as data with apogee 0.2.4 (Browser · an older apogee).' },
+  { id: 'G45', title: 'Only the process that started a run sees its progress', change: 'every pipeline keeps its stream in `events.jsonl` beside its manifest, and `train pipeline attach [id] --output-format stream-json` replays and follows it -- additive.', when: 'Closed', note: 'it shipped with the CLI’s 65c in apogee 0.2.4, and the page draws it (Browser · a pipeline followed live). Against an older apogee: attach is refused (exit 106), so the stages come from `train status` every 5 s while a tab is open, and there is no chart (Browser · a pipeline an older apogee cannot follow).' },
+  { id: 'G46', title: 'Promote and rollback answer in text', change: '`train promote` and `train rollback` take `--output-format json`: the backend, the version now active, the one before, and the new version’s ledger row -- additive.', when: 'Closed', note: 'it shipped with the CLI’s 65d in apogee 0.2.4; reading its document is mod 3c’s to take. The page runs the argv the mod server’s action rows hold, so its toast is the CLI’s first line and the ledger is read again (Browser · rolled back). Against an older apogee: the same, from the text it prints.' },
 ]
 
 /** The decisions the design makes, each one vetoable. */
@@ -315,6 +337,10 @@ export const contractDecisions: readonly Lead[] = [
   { lead: 'The service outside the app’s children.', text: 'launchd runs `apogee serve` as the person’s LaunchAgent: it outlives the app, which installs, starts, stops and removes it with `serve service`, and never holds it as a child.' },
   { lead: 'Metadata, never contents.', text: 'Activity, Audit and People say who, what ran, when and how much, never a prompt, an answer or a file’s name, and say that whoever controls this Mac can still read its disk.' },
   { lead: 'People and access, never roles.', text: 'A member is a person, what they may use is their access, set by a preset (Full, Family, Limited); the owner is this Mac’s account, never removable.' },
+  { lead: 'The browser page is the mod’s surface, not an app’s window.', text: 'Apogee in the browser is the Claude mod’s page, served by the mod’s own server and opened from its pane; no Apogee app draws it, and it carries none of the Mac’s chrome or keys.' },
+  { lead: 'The page talks only to the mod’s server.', text: 'The page reaches the mod’s server on `127.0.0.1` with its per-launch token, and the server drives `apogee` over pipes; nothing reaches an `apogee` port (the SPECs’ narrow revision of 2026-12-05).' },
+  { lead: 'The command is shown before it runs.', text: 'Promote and Roll back show what they do and the exact command, Run it and Cancel, focus on Cancel; the page never builds a command, it names one of the server’s rows.' },
+  { lead: 'The glance replaces the detailed pane.', text: 'The pane shows the glance with Open, Copy link and Stop; the old detailed pane stays behind the `pane` option for v0.2.4 only.' },
 ]
 
 /** The calls for you, each answered or recommended. */
