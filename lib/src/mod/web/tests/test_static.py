@@ -2,10 +2,14 @@
 and 3a's CSP; every module it imports served; no inline script or style and
 nothing loaded from outside the server; each read the page makes reaching
 the fake binary with its row's argv; a failed read's stderr and exit code
-answered as they were."""
+answered as they were. Since 3e: the richer views' reads are the table's
+rows, the question reaching the binary after `--` as the page encodes it,
+an empty one running nothing, and the one frame sandboxed to scripts alone,
+pointing at the server's own /graph/<name>."""
 import os
 import re
 import unittest
+from urllib.parse import urlencode
 
 from support import STATIC, InProcess, request
 
@@ -14,7 +18,7 @@ import commands
 #: The page's files, by the type the server must answer each with.
 TYPES = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
          '.svg': 'image/svg+xml'}
-CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
+CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src 'self'; "
        "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 IMPORT = re.compile(r'''^\s*(?:import|export)\b[^'"]*?\bfrom\s*['"]([^'"]+)['"]|^\s*import\s*['"]([^'"]+)['"]''', re.M)
 
@@ -46,7 +50,8 @@ class ThePage(unittest.TestCase):
     def test_every_file_is_served_with_its_type_and_the_csp(self):
         files = static_files()
         for wanted in ['/index.html', '/app.js', '/api.js', '/page.js', '/styles.css', '/icon.svg', '/actions.js',
-                       '/live.js', '/words/live.js', '/draw/dialog.js']:
+                       '/live.js', '/words/live.js', '/draw/dialog.js', '/charts/loss.js', '/charts/timeline.js',
+                       '/draw/svg.js', '/documents/graph.js', '/documents/query.js']:
             self.assertIn(wanted, files)
         for path in ['/'] + files:
             answer = self.get(path)
@@ -100,10 +105,29 @@ class ThePage(unittest.TestCase):
                     self.assertNotRegex(text, r'\bfetch\(|XMLHttpRequest|EventSource|WebSocket', path)
         api = text_of('/api.js')
         self.assertEqual(re.findall(r"fetch\(\s*[`']([^`']*)[`']", api),
-                         ['/api/read/${encodeURIComponent(name)}', '/api/jobs', '/api/plan/${encodeURIComponent(action)}',
+                         ['/api/read/${encodeURIComponent(name)}${queryOf(params)}', '/api/jobs', '/api/plan/${encodeURIComponent(action)}',
                           '/api/run/${encodeURIComponent(planId)}'])
         self.assertEqual(re.findall(r"new EventSource\(\s*'([^']*)'", api), ['/events'])
         self.assertNotRegex(api, r'WebSocket|XMLHttpRequest')
+
+    def test_the_one_frame_is_sandboxed_to_scripts_and_points_at_the_servers_graph_route(self):
+        frames = {}
+        for path in static_files():
+            text = text_of(path)
+            self.assertNotIn('allow-same-origin', text, path)
+            self.assertNotIn('srcdoc', text, path)
+            if "h('iframe'" in text or 'createElement(\'iframe' in text:
+                frames[path] = re.findall(r"h\('iframe', \{([^}]*)\}", text)
+        self.assertEqual(list(frames), ['/draw/page.js'])
+        self.assertEqual(len(frames['/draw/page.js']), 1)
+        attributes = frames['/draw/page.js'][0]
+        self.assertIn("sandbox: 'allow-scripts'", attributes)
+        self.assertIn('src: graphPage(', attributes)
+        api = text_of('/api.js')
+        self.assertEqual(re.findall(r'`(/graph/\$\{[^`]*)`', api), ['/graph/${encodeURIComponent(name)}'])
+        for path in static_files():
+            if path != '/api.js':
+                self.assertNotRegex(text_of(path), r"[`'\"]/graph/", path)
 
     def test_the_svg_runs_nothing(self):
         self.assertNotRegex(text_of('/icon.svg'), r'<script|\son[a-z]+=|href=')
@@ -129,6 +153,33 @@ class TheReads(unittest.TestCase):
             answer = self.running.api('GET', '/api/read/' + name, cookie=self.cookie)
             self.assertEqual(answer.status, 200, name)
             self.assertEqual(self.running.fake.runs(), [commands.READS[name].argv({})[0]], name)
+
+    def test_the_richer_views_reads_are_rows_of_the_table_and_run_their_argv(self):
+        page = text_of('/page.js')
+        self.assertEqual(sorted(set(re.findall(r"\['(?:report|stats)', '([a-z-]+)'\]", page)) |
+                                set(re.findall(r"this\.server\.read\('([a-z-]+)'", page))),
+                         ['graph-report', 'graph-stats', 'knowledge-query'])
+        for name, params in [('graph-report', {'graph': 'ingest'}), ('graph-stats', {'graph': 'ingest'})]:
+            self.running.fake.forget()
+            answer = self.running.api('GET', '/api/read/%s?%s' % (name, urlencode(params)), cookie=self.cookie)
+            self.assertEqual(answer.status, 200, name)
+            self.assertEqual(self.running.fake.runs(), [commands.READS[name].argv(params)[0]], name)
+
+    def test_a_question_reaches_the_binary_after_the_double_dash_as_the_page_encodes_it(self):
+        # URLSearchParams writes a space as '+', which the server's parse_qs reads back.
+        question = '-x? what "is" a run & how long'
+        self.running.fake.forget()
+        answer = self.running.api('GET', '/api/read/knowledge-query?' + urlencode({'question': question}), cookie=self.cookie)
+        self.assertEqual(answer.status, 200)
+        self.assertEqual(self.running.fake.runs(),
+                         [['knowledge', 'query', '--top-k', '5', '--rerank', 'off', '--output-format', 'json', '--', question]])
+
+    def test_an_empty_question_runs_nothing(self):
+        self.running.fake.forget()
+        for query in ['question=', 'question=%0A', '']:
+            answer = self.running.api('GET', '/api/read/knowledge-query?' + query, cookie=self.cookie)
+            self.assertEqual(answer.status, 400, query)
+        self.assertEqual(self.running.fake.runs(), [])
 
     def test_the_actions_the_page_plans_are_the_tables_and_a_plan_runs_nothing(self):
         planned = set(re.findall(r"this\.ask\('([a-z]+)'", text_of('/actions.js')))

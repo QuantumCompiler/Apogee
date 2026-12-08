@@ -1,0 +1,9 @@
+{
+ "command": "apogee knowledge query --top-k 5 --rerank off --output-format json -- 'what is it'",
+ "document": null,
+ "exit_code": 1,
+ "name": "knowledge-query",
+ "source": "recorded: the branch build (apogee 0.2.4 (303214fd, 2026-12-08, macos-arm64)) after config init in a throwaway home, 2026-12-08",
+ "stderr": "apogee knowledge: no knowledge collection named 'knowledge' -- capture a record first with 'apogee knowledge capture'\n",
+ "text": null
+}

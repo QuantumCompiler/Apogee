@@ -247,3 +247,64 @@ html, body {
 .toast-failed, .toast-refused { border-color: var(--status-warning); }
 .toast-words { flex: 1 1 auto; min-width: 0; }
 .toast-lines { margin: 4px 0 0; font-size: var(--t-small); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; }
+
+/* 3e: the loss chart, the ledger timeline, the graph view and its frame, knowledge search. The charts' colours are classes over the tokens (SVG presentation from CSS: no inline style). */
+.chart { display: block; width: 100%; height: auto; font-family: var(--font-ui); }
+.chart-wrap { max-width: 560px; }
+.chart-axis { stroke: var(--line-border); }
+.chart-label { fill: var(--text-tertiary); font-size: var(--t-meta); }
+.chart-line { fill: none; stroke-width: 2; }
+.chart-line.series-0 { stroke: var(--status-accent); }
+.chart-line.series-1 { stroke: var(--text-secondary); }
+.chart-series.series-0 .chart-point { fill: var(--status-accent); }
+.chart-series.series-1 .chart-point { fill: var(--text-secondary); }
+.chart-latest { fill: var(--text-primary); font-size: var(--t-meta); font-weight: 600; }
+.chart-latest-point { fill: none; stroke: var(--text-primary); stroke-width: 1.5; }
+
+.timeline-wrap { overflow-x: auto; }
+.timeline { width: auto; max-width: none; }
+.timeline-line { stroke: var(--line-border); stroke-width: 2; }
+.timeline-dot { fill: var(--surface-card); stroke: var(--text-tertiary); stroke-width: 2; }
+.timeline-version.active .timeline-dot { fill: var(--status-accent); stroke: var(--status-accent); }
+.timeline-version.pruned { opacity: 0.45; }
+.timeline-version.pruned .timeline-dot { stroke-dasharray: 3 2; }
+.timeline-name { fill: var(--text-primary); font-size: var(--t-small); }
+.timeline-version.active .timeline-name { font-weight: 600; }
+.timeline-when { fill: var(--text-secondary); font-size: var(--t-meta); }
+.timeline-run { fill: var(--text-tertiary); font-size: var(--t-meta); font-family: var(--font-mono); }
+.timeline-eval { fill: var(--text-tertiary); font-size: var(--t-meta); }
+
+.btn-quiet { background: transparent; }
+.graph-open { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 14px; align-items: start; }
+.graph-frame {
+  display: block;
+  width: 100%;
+  height: 420px;
+  box-sizing: border-box;
+  border: 1px solid var(--line-border);
+  border-radius: var(--radius-card);
+  background: var(--surface-card);
+}
+.summary { margin: 0; font-size: var(--t-body); overflow-wrap: anywhere; }
+.facts { margin: 0; padding-left: 18px; overflow-wrap: anywhere; }
+
+.search { display: flex; align-items: center; gap: 8px; }
+.search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: var(--control-button);
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface-control);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--t-small);
+}
+.search-input:focus-visible { outline: 2px solid var(--status-accent); outline-offset: 1px; }
+.cell-score { flex: 0 0 56px; }
+
+@media (max-width: 760px) {
+  .graph-open { grid-template-columns: minmax(0, 1fr); }
+  .search { flex-wrap: wrap; }
+}

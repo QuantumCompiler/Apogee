@@ -34,7 +34,7 @@ From the 2026-12-05 spike (the user's request): the pane's UI is poor, so the mo
 - [x] **The browser UI at parity** *(3b — shipped 2026-12-08, [MILESTONES](MILESTONES.md#2026-12-08--web-ui-at-parity-backlog-item-3b-the-browser-page-at-parity-with-the-pane))* — everything the pane shows, read from the CLI's JSON.
 - [x] **Actions and live training** *(3c — shipped 2026-12-08, [MILESTONES](MILESTONES.md#2026-12-08--web-actions-and-live-training-backlog-item-3c-promote-roll-back-and-live-training-in-the-browser))* — promote and rollback behind a shown-command confirmation; live training over SSE.
 - [x] **The mod launches it** *(3d — shipped 2026-12-08, [MILESTONES](MILESTONES.md#2026-12-08--web-launched-from-the-mod-backlog-item-3d-the-mod-launches-its-browser-ui))* — `/apogee web`, the pane a glance with Open and Copy link, the old pane behind a setting.
-- [ ] **The richer views** *(3e — [backlog](../../backlog/mod/v0.2.4/web-richer-views.md))* — a loss chart, a ledger timeline, the embedded graph, knowledge search.
+- [x] **The richer views** *(3e — shipped 2026-12-08, [MILESTONES](MILESTONES.md#2026-12-08--web-richer-views-backlog-item-3e-the-loss-chart-the-ledger-timeline-the-embedded-graph-and-knowledge-search))* — a loss chart, a ledger timeline, the embedded graph, knowledge search.
 
 ---
 

@@ -18,6 +18,11 @@ Every request, in order:
 5. Every `/api/` request needs `X-Apogee-Web: 1`, which a page on another
    site cannot send without a preflight; `/events` (an EventSource, which
    sets no header) is a read-only GET that runs nothing.
+6. `GET /graph/<name>` (3e; a frame sets no header either): the
+   `graph-html` row's page, under GRAPH_HEADERS' policy in place of the
+   page's -- sandboxed to scripts with an opaque origin, so its inline
+   script runs and reaches no cookie, no `/api/` and nothing else, and
+   framed only by the page.
 """
 import hmac
 import json
@@ -30,7 +35,7 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, unquote
 
 import commands
 import gate
@@ -41,11 +46,26 @@ from state import utc_now
 
 SECURITY_HEADERS = [
     ('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
-                                "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"),
+                                "connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
+                                "form-action 'none'"),
     ('X-Content-Type-Options', 'nosniff'),
     ('Referrer-Policy', 'no-referrer'),
     ('Cache-Control', 'no-store'),
 ]
+
+#: The embedded graph's headers (3e): the CLI's exported page runs its own
+#: inline script and style, so it gets a policy of its own -- in a sandbox
+#: with scripts alone (no allow-same-origin: an opaque origin, which sends no
+#: cookie and reads nothing of the page's), reaching nothing (the export has
+#: no URL to allow), and framed only by the page.
+GRAPH_HEADERS = [
+    ('Content-Security-Policy', "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; "
+                                "style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-ancestors 'self'; "
+                                "base-uri 'none'; form-action 'none'"),
+] + SECURITY_HEADERS[1:]
+
+#: The exits with which the binary's parser refuses words it lacks (the mod's REFUSED_WORDS_EXIT_CODES).
+REFUSED_WORDS_EXIT_CODES = (106, 109)
 
 OPEN_IT = 'open it from Claude: /apogee web'
 CLOSED_PAGE = ('<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>Apogee</title></head>\n'
@@ -169,8 +189,11 @@ class Handler(BaseHTTPRequestHandler):
         # The request line can hold the launch token (/open?token=...): never logged.
         pass
 
+    #: This answer's security headers: the page's, or the graph route's in their place.
+    security_headers = SECURITY_HEADERS
+
     def end_headers(self):
-        for name, value in SECURITY_HEADERS:
+        for name, value in self.security_headers:
             self.send_header(name, value)
         BaseHTTPRequestHandler.end_headers(self)
 
@@ -234,6 +257,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.app.log('refused: an API request without its header')
                 return self._json(403, {'error': 'request refused: an API request carries the header X-Apogee-Web: 1'})
             return self._api(path[len('/api/'):], query)
+        if path.startswith('/graph/') and self.command == 'GET':
+            return self._graph(path[len('/graph/'):])
         if self.command == 'GET':
             return self._static(path)
         return self._json(404, {'error': 'no such page'})
@@ -283,6 +308,23 @@ class Handler(BaseHTTPRequestHandler):
         with open(full, 'rb') as file:
             body = file.read()
         return self._send(200, body, TYPES.get(os.path.splitext(full)[1], 'application/octet-stream'))
+
+    def _graph(self, quoted):
+        """The `graph-html` row's page for one graph, under GRAPH_HEADERS; or why
+        not, as plain text under the same policy (the frame shows it)."""
+        name = unquote(quoted, errors='replace')  # a bad escape becomes U+FFFD, which no name holds
+        row = commands.READS['graph-html']
+        argv, refusal = row.argv({'graph': name}) if commands.is_name(name) else (None, None)
+        if argv is None:
+            self.app.log('refused: a graph name outside the pattern')
+            return self._json(400, {'error': refusal or 'graph-html: graph is not one name takes'})
+        self.security_headers = GRAPH_HEADERS
+        code, answer = commands.run_read(self.app.binary, row, argv, timeout=self.app.read_timeout)
+        self.app.log('graph page: %s' % ('exit %s' % answer['exit_code'] if code == 200 else answer.get('error')))
+        page = answer.get('text') or ''
+        if code == 200 and answer['exit_code'] == 0 and page.strip():
+            return self._send(200, page.encode('utf-8'), TYPES['.html'])
+        return self._send(502, (_graph_failure(code, answer) + '\n').encode('utf-8'), TYPES['.txt'])
 
     # --- the API -----------------------------------------------------------
 
@@ -338,6 +380,19 @@ class Handler(BaseHTTPRequestHandler):
         plan_id = self.app.plan(row, argv)
         self.app.log('planned: %s' % name)
         return self._json(200, {'plan': plan_id, 'command': commands.shown_command(self.app.binary, argv)})
+
+
+def _graph_failure(code, answer):
+    """Why the export gave no page, as the page says a failed read: an older
+    binary, the CLI's last line and how it exited, or the server's words."""
+    if code != 200:
+        return answer.get('error') or 'the export did not run'
+    exit_code = answer['exit_code']
+    if exit_code in REFUSED_WORDS_EXIT_CODES:
+        return 'This apogee is too old to export a graph as a page: it refused graph export html.'
+    lines = [line.strip() for line in (answer.get('stderr') or '').splitlines() if line.strip()]
+    how = 'ended by signal %d' % -exit_code if exit_code < 0 else 'exited with status %d' % exit_code
+    return '%s (%s)' % (lines[-1] if lines else 'apogee printed no page', how)
 
 
 def _logger(data):

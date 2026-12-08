@@ -1,0 +1,9 @@
+{
+ "command": "apogee graph stats nope --output-format json",
+ "document": null,
+ "exit_code": 1,
+ "name": "graph-stats",
+ "source": "recorded: the branch build (apogee 0.2.4 (303214fd, 2026-12-08, macos-arm64)) after config init in a throwaway home, 2026-12-08",
+ "stderr": "apogee graph: no graph or collection named 'nope' -- ingest documents first with 'apogee embed ingest', or add a graph with 'apogee config add-graph'\n",
+ "text": null
+}
