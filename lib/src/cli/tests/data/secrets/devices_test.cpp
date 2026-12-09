@@ -498,7 +498,9 @@ TEST_CASE("a device's admin mark round-trips, is written 0600 and is read fresh 
     CHECK(on.device.name == "dev");
     CHECK(on.device.admin);
     CHECK_FALSE(on.device.admin_since.empty());
-    CHECK(private_file(fixture.registry.path()));
+    if (apogee::harness::supports_private_modes()) {
+        CHECK(private_file(fixture.registry.path()));
+    }
     const nlohmann::json stored = nlohmann::json::parse(bytes(fixture.registry.path()));
     CHECK(stored["devices"][0]["admin"] == true);
     CHECK(stored["devices"][0]["admin_since"].is_string());
@@ -515,7 +517,9 @@ TEST_CASE("a device's admin mark round-trips, is written 0600 and is read fresh 
     CHECK_FALSE(off.device.admin);
     CHECK(off.device.admin_since.empty());
     CHECK_FALSE(server.authenticate(kToken)->admin);
-    CHECK(private_file(fixture.registry.path()));
+    if (apogee::harness::supports_private_modes()) {
+        CHECK(private_file(fixture.registry.path()));
+    }
 }
 
 TEST_CASE("an app is never marked, an unknown name is refused, and each says which",

@@ -156,6 +156,8 @@ TEST_CASE(
     // Never acted through: the control here is a fake, and nothing runs.
     Fixture fixture;
     const apogee::testing::EnvGuard home{"HOME", fixture.dir.path().string()};
+    // Windows reads the user's home from USERPROFILE before HOME.
+    const apogee::testing::EnvGuard profile{"USERPROFILE", fixture.dir.path().string()};
     const apogee::testing::EnvGuard root{"APOGEE_HOME", fixture.root.string()};
     apogee::commands::RootContext context;
     const ServiceContext service = apogee::commands::service_context(context, fixture.launchd);

@@ -10,6 +10,7 @@
 #include <random>
 #include <string>
 
+#include "contracts/layout.h"
 #include "support/env_guard.h"
 
 /// The usage ledger (63c): one private month file per local calendar month,
@@ -94,12 +95,14 @@ TEST_CASE("usage::Ledger merges a row's counts and reads a half-open day range",
     CHECK(both.rows.size() == 3);
     CHECK(ledger.earliest_day() == std::optional<std::string>{"2026-12-06"});
 
-    // Private: the month 0600, the folder 0700.
-    const auto file = std::filesystem::status(ledger.month_path("2026-12")).permissions();
-    CHECK((file & std::filesystem::perms::group_all) == std::filesystem::perms::none);
-    CHECK((file & std::filesystem::perms::others_all) == std::filesystem::perms::none);
-    const auto folder = std::filesystem::status(dir.path() / "usage").permissions();
-    CHECK((folder & std::filesystem::perms::others_all) == std::filesystem::perms::none);
+    // Private: the month 0600, the folder 0700 -- where the platform has those modes.
+    if (apogee::harness::supports_private_modes()) {
+        const auto file = std::filesystem::status(ledger.month_path("2026-12")).permissions();
+        CHECK((file & std::filesystem::perms::group_all) == std::filesystem::perms::none);
+        CHECK((file & std::filesystem::perms::others_all) == std::filesystem::perms::none);
+        const auto folder = std::filesystem::status(dir.path() / "usage").permissions();
+        CHECK((folder & std::filesystem::perms::others_all) == std::filesystem::perms::none);
+    }
 }
 
 TEST_CASE("usage::Ledger never overwrites a month that does not parse, and says it failed",

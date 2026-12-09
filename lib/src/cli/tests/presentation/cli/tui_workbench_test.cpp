@@ -123,6 +123,11 @@ void save_chat(const std::string& id, const std::string& title) {
     session.started_at = "2026-10-09T10:00:00Z";
     session.updated_at = "2026-10-09T10:05:00Z";
     apogee::logger::save(session);
+    // `save` stamps the clock's second, so two chats saved across a second's
+    // turn listed in the other order; the fixed stamp leaves the order to the
+    // ids, the same on every run.
+    std::ofstream{apogee::logger::session_path(id), std::ios::binary | std::ios::trunc}
+        << apogee::logger::serialize(session);
 }
 
 }  // namespace

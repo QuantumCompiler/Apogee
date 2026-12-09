@@ -62,7 +62,7 @@ TEST_CASE("the observer is told once per landed edit, with the text before and a
           "[contracts][config_edit][62f]") {
     const apogee::testing::TempDir root{"observer-" + std::to_string(std::random_device{}())};
     const std::filesystem::path path = root.path() / "config.json";
-    std::ofstream{path} << kConfig;
+    std::ofstream{path, std::ios::binary} << kConfig;
     const Watch watch;
     apogee::harness::edit_config_file(path, [](std::string_view text) {
         return apogee::harness::set_permission(text, "write_file", "allow");
@@ -78,7 +78,7 @@ TEST_CASE("the observer is told once when an edit is refused, with the reason's 
           "[contracts][config_edit][62f]") {
     const apogee::testing::TempDir root{"observer-" + std::to_string(std::random_device{}())};
     const std::filesystem::path path = root.path() / "config.json";
-    std::ofstream{path} << kConfig;
+    std::ofstream{path, std::ios::binary} << kConfig;
     const Watch watch;
     CHECK_THROWS(apogee::harness::edit_config_file(path, [](std::string_view) -> std::string {
         throw apogee::harness::ConfigEditError("refused for the test");
@@ -100,7 +100,7 @@ TEST_CASE("the observer is told once when an edit is refused, with the reason's 
 TEST_CASE("with no observer an edit lands exactly as before", "[contracts][config_edit][62f]") {
     const apogee::testing::TempDir root{"observer-" + std::to_string(std::random_device{}())};
     const std::filesystem::path path = root.path() / "config.json";
-    std::ofstream{path} << kConfig;
+    std::ofstream{path, std::ios::binary} << kConfig;
     const apogee::harness::ConfigEditObserver previous =
         apogee::harness::set_config_edit_observer({});
     apogee::harness::edit_config_file(path, [](std::string_view text) {
@@ -115,7 +115,7 @@ TEST_CASE("with no observer an edit lands exactly as before", "[contracts][confi
 TEST_CASE("an observer that throws never fails the edit", "[contracts][config_edit][62f]") {
     const apogee::testing::TempDir root{"observer-" + std::to_string(std::random_device{}())};
     const std::filesystem::path path = root.path() / "config.json";
-    std::ofstream{path} << kConfig;
+    std::ofstream{path, std::ios::binary} << kConfig;
     const apogee::harness::ConfigEditObserver previous = apogee::harness::set_config_edit_observer(
         [](const apogee::harness::ConfigEditEvent&) { throw std::runtime_error("boom"); });
     CHECK_NOTHROW(apogee::harness::edit_config_file(path, [](std::string_view text) {

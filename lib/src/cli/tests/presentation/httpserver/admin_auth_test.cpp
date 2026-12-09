@@ -123,7 +123,7 @@ TEST_CASE("the token is generated once, beside the config, and private", "[https
 
     // An empty file is regenerated rather than served as a plane nobody can
     // enter.
-    std::ofstream{admin_token_path(config), std::ios::trunc} << "\n";
+    std::ofstream{admin_token_path(config), std::ios::binary | std::ios::trunc} << "\n";
     const std::string regenerated = load_or_create_admin_token(config);
     CHECK(regenerated.size() == 64);
     CHECK(regenerated != first);
@@ -143,7 +143,7 @@ TEST_CASE("the token's temporary file is never readable beyond its owner, not ev
     (void)load_or_create_admin_token(config);
     apogee::testing::TempModeWatch watch{admin_token_path(config).parent_path()};
     for (int i = 0; i < 20000 && watch.seen() < 3; ++i) {
-        std::ofstream{admin_token_path(config), std::ios::trunc} << "\n";
+        std::ofstream{admin_token_path(config), std::ios::binary | std::ios::trunc} << "\n";
         (void)load_or_create_admin_token(config);
     }
     watch.stop();
@@ -166,7 +166,7 @@ TEST_CASE("the read-only token load creates nothing, and reads what is there",
     const std::string token = load_or_create_admin_token(config);
     CHECK(read_admin_token(config) == token);
     // An empty file is no token, and is left as it is.
-    std::ofstream{admin_token_path(config), std::ios::trunc} << "\n";
+    std::ofstream{admin_token_path(config), std::ios::binary | std::ios::trunc} << "\n";
     CHECK_FALSE(read_admin_token(config).has_value());
     CHECK(std::filesystem::file_size(admin_token_path(config)) == 1);
 }
