@@ -76,7 +76,9 @@ class FakeBinary(object):
         with open(os.path.join(TESTS, 'fake_apogee.py')) as source:
             body = source.read()
         with open(self.path, 'w') as out:
-            out.write('#!' + sys.executable + ' -E -s\n' + body)
+            # One argument after the interpreter: Linux hands everything after it to
+            # Python as a single word, so `-E -s` would be refused there (exit 2).
+            out.write('#!' + sys.executable + ' -Es\n' + body)
         os.chmod(self.path, stat.S_IRWXU)
         self.configure(config or {})
 
