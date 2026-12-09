@@ -2,7 +2,7 @@
 
 How we work: features get discussed in chat, written up here (and in [SPEC.md](SPEC.md)), given their own document in [`backlog/`](../../backlog/cli/README.md) when they're specced, written as a ticket, then an agent takes the backlog item and builds it straight from that document (there is no separate TODO file — the backlog is the queue). When work ships it's recorded in detail in [MILESTONES.md](MILESTONES.md); this file stays high-level — the running board of themes per release, plus what's next.
 
-**Version scheme:** feature releases are `v0.x.0`, patch releases are `v0.x.y`; development happens on a branch named for the release being built (currently `v0.2.4`) and merges into `stable` — **and that merge is the release** (decided 2026-09-22): the pipeline publishes the version `lib/release/VERSION` names, if it hasn't shipped already (since 2026-09-25; the CLI's own version in `lib/src/cli/CMakeLists.txt` moves only when the CLI changes, and then to the same number). Checked boxes are shipped; the detailed write-up of each is in MILESTONES.md.
+**Version scheme:** feature releases are `v0.x.0`, patch releases are `v0.x.y`; development happens on a branch named for the release being built (currently `v0.2.5`) and merges into `stable` — **and that merge is the release** (decided 2026-09-22): the pipeline publishes the version `lib/release/VERSION` names, if it hasn't shipped already (since 2026-09-25; the CLI's own version in `lib/src/cli/CMakeLists.txt` moves only when the CLI changes, and then to the same number). Checked boxes are shipped; the detailed write-up of each is in MILESTONES.md.
 
 ---
 
@@ -353,11 +353,7 @@ Opened 2026-11-07 from the Apple-platforms brainstorm (the user's vision: a priv
 - [x] **What may I use: capability discovery** *(59g, shipped 2026-11-30 — [Milestone AU](MILESTONES.md#2026-11-30--capability-discovery-backlog-item-59g-an-app-asks-once-what-its-scope-lets-it-use))* — a paired app or device asks once what its scope lets it use: the backends (kind, generate/embed/see), collections, graphs, tools, recipes, agents and command families. It is served on the harness plane and as a local stdio verb, and the OpenAI door's /v1/models is filtered to the same backends. It grows only by addition, and a local caller with no scope sees everything the config has.
 - [x] **Structured output on every door** *(59h, shipped 2026-11-30 — [Milestone AU](MILESTONES.md#2026-11-30--structured-output-on-every-door-backlog-item-59h-every-door-holds-an-answer-to-a-schema-and-refuses-one-it-cannot))* — A JSON Schema can go with any single request: `complete --json-schema` (plus a one-document `--output-format json`), an optional `schema` on a machine-mode `user` line, and `response_format` on `/v1/chat/completions`. Every door runs the agents' existing checker (`agentloop/structured`), which uses the backend's native mode where it has one and the prompt elsewhere, validates every answer, allows one correction and then fails clearly. Today serve silently ignores `response_format`; after this it honors it or refuses it with a 400.
 
----
-
-## In progress
-
-### v0.2.4 — One tool definition and device tools (track 60), the server console (track 62), people and access (track 63), and the browser UI's CLI siblings (track 65)
+### v0.2.4 — One tool definition and device tools (track 60), the server console (track 62), people and access (track 63), and the browser UI's CLI siblings (track 65) *(released 2026-12-09 · [release notes](https://github.com/QuantumCompiler/Apogee/releases/tag/v0.2.4))*
 
 Merged 2026-11-18 (the user's call): v0.2.4 took in v0.2.6 (track 62) and v0.2.7 (track 63), and v0.3.1 (track 61) became v0.2.6. The items kept their ids; nothing had shipped under those versions.
 
@@ -405,6 +401,19 @@ From the mod's browser-UI spike, 2026-12-05: four gaps in the documents the mod'
 - [x] **`models status` states its roles as data** *(65b, shipped 2026-12-05 — [Milestone AV](MILESTONES.md#2026-12-05--models-status-roles-as-data-backlog-item-65b-models-status-states-its-roles-as-data))* — `models status --output-format json` gains `roles` (each role's backend, its rung's word, configured, helper) and `suite` beside the unchanged `fields`; one builder with `GET /v1/admin/backends`' `roles`.
 - [x] **A pipeline writes its events beside its manifest** *(65c, shipped 2026-12-05 — [Milestone AV](MILESTONES.md#2026-12-05--pipeline-events-file-backlog-item-65c-a-pipeline-writes-its-events-beside-its-manifest))* — every pipeline run keeps its stream in `training/pipelines/<id>/events.jsonl`, and `train pipeline attach` (and `GET /v1/admin/training/pipelines/{id}/events`) replays it from a cursor and follows a live run, so a run started elsewhere can be watched.
 - [x] **Promote and rollback answer in JSON** *(65d, shipped 2026-12-05 — [Milestone AV](MILESTONES.md#2026-12-05--promote-and-rollback-answer-in-json-backlog-item-65d-promote-and-rollback-answer-in-json))* — `train promote` and `train rollback` take `--output-format json` and answer one document: the backend, the version now active, the one before it, what the backend runs, and the new version's ledger row as `train versions` prints it; the progress stays on stderr and the text is unchanged.
+
+---
+
+## In progress
+
+### v0.2.5 — Apogee-tuned training (track 61)
+
+The release in progress (the user's call; it was v0.2.6, after the Apple platforms, until 2026-12-09, when it moved ahead of them: their v0.2.5 became v0.3.0, and one executable's v0.2.7 became v0.2.6): Apogee's own sessions, opt-in, train a local model to work better inside Apogee.
+
+- [ ] **Apogee's own sessions as training data** *(61a — [backlog](../../backlog/cli/v0.2.5/sessions-as-training-data.md))* — each turn keeps a record (the tool definitions offered, each call's permission outcome and error), and `datasets export` turns named sessions or a collection into scrubbed step records and preference pairs, staged until `datasets review --accept`; the shared miner stops taking `/private` chats, so `datasets create --from sessions` and the cycle stop too.
+- [ ] **An Apogee-tuning regime and its eval** *(61b — [backlog](../../backlog/cli/v0.2.5/apogee-tuning-regime.md), gated on 61a)* — a local model tuned on the person's own sessions to work inside Apogee, measured by a deterministic protocol eval: calls the provider actually parsed, checked against the offered definitions, with denials respected and ask_user used. Only a candidate that beats its untuned base, without regressing the guard suites or the served version, is promoted.
+
+*v0.2.6, one executable, follows; the Apple apps' iPad, iPhone and three platforms whole are v0.3.0.*
 
 ---
 
@@ -489,26 +498,17 @@ The standing upkeep queue *(created 2026-10-03, the user's call)* — release-ag
 
 ## Up next
 
-### v0.2.6 — Apogee-tuned training (track 61)
-
-After v0.2.5 (the user's call): Apogee's own sessions, opt-in, train a local model to work better inside Apogee.
-
-- [ ] **Apogee's own sessions as training data** *(61a — [backlog](../../backlog/cli/v0.2.6/sessions-as-training-data.md))* — each turn keeps a record (the tool definitions offered, each call's permission outcome and error), and `datasets export` turns named sessions or a collection into scrubbed step records and preference pairs, staged until `datasets review --accept`; the shared miner stops taking `/private` chats, so `datasets create --from sessions` and the cycle stop too.
-- [ ] **An Apogee-tuning regime and its eval** *(61b — [backlog](../../backlog/cli/v0.2.6/apogee-tuning-regime.md), gated on 61a)* — a local model tuned on the person's own sessions to work inside Apogee, measured by a deterministic protocol eval: calls the provider actually parsed, checked against the offered definitions, with denials respected and ask_user used. Only a candidate that beats its untuned base, without regressing the guard suites or the served version, is promoted.
-
-*v0.2.7, one executable, follows.*
-
-### v0.2.7 — One executable (track 66)
+### v0.2.6 — One executable (track 66)
 
 From the 2026-12-05 spike (the user's request): every dependency bundled into the one executable. The core already ships alone; the user's calls take every feature in, relicense Apogee to GPLv3 for the GPL links, and link curl statically on Linux. The vendor CLIs, the person's own forge logins, Xcode, the shell and the person's MCP servers stay outside.
 
-- [ ] **Apogee relicensed to GPLv3** *(66a — [backlog](../../backlog/cli/v0.2.7/relicense-to-gplv3.md))* — the licence, a notices file built in and printed by `apogee licenses`, the source offer in every release.
-- [ ] **Linux ships alone too** *(66b — [backlog](../../backlog/cli/v0.2.7/linux-ships-alone.md))* — curl over the built-in mbedTLS, the C++ runtime static.
-- [ ] **ffmpeg linked in** *(66c — [backlog](../../backlog/cli/v0.2.7/ffmpeg-in-process.md), gated on 66a, split first)* — media decoded and encoded in-process, no Homebrew step.
-- [ ] **PDFs read in-process** *(66d — [backlog](../../backlog/cli/v0.2.7/pdfs-in-process.md), gated on 66a)*.
-- [ ] **git in-process** *(66e — [backlog](../../backlog/cli/v0.2.7/git-in-process.md), split first)* — libgit2, every hardening kept.
-- [ ] **The Python runtime comes with Apogee** *(66f — [backlog](../../backlog/cli/v0.2.7/bundled-python-runtime.md))* — no system python3.
-- [ ] **The Python packages come with Apogee** *(66g — [backlog](../../backlog/cli/v0.2.7/bundled-python-packages.md), gated on 66f, split first)* — never pip from the internet; one open question for the user: how they ship.
+- [ ] **Apogee relicensed to GPLv3** *(66a — [backlog](../../backlog/cli/v0.2.6/relicense-to-gplv3.md))* — the licence, a notices file built in and printed by `apogee licenses`, the source offer in every release.
+- [ ] **Linux ships alone too** *(66b — [backlog](../../backlog/cli/v0.2.6/linux-ships-alone.md))* — curl over the built-in mbedTLS, the C++ runtime static.
+- [ ] **ffmpeg linked in** *(66c — [backlog](../../backlog/cli/v0.2.6/ffmpeg-in-process.md), gated on 66a, split first)* — media decoded and encoded in-process, no Homebrew step.
+- [ ] **PDFs read in-process** *(66d — [backlog](../../backlog/cli/v0.2.6/pdfs-in-process.md), gated on 66a)*.
+- [ ] **git in-process** *(66e — [backlog](../../backlog/cli/v0.2.6/git-in-process.md), split first)* — libgit2, every hardening kept.
+- [ ] **The Python runtime comes with Apogee** *(66f — [backlog](../../backlog/cli/v0.2.6/bundled-python-runtime.md))* — no system python3.
+- [ ] **The Python packages come with Apogee** *(66g — [backlog](../../backlog/cli/v0.2.6/bundled-python-packages.md), gated on 66f, split first)* — never pip from the internet; one open question for the user: how they ship.
 
 ## Unspecced ideas
 

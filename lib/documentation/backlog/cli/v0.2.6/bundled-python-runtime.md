@@ -5,7 +5,7 @@
 | **Type** | ✨ Feature |
 | **Project** | CLI |
 | **Status** | 🟢 Ready |
-| **Fix version** | v0.2.7 |
+| **Fix version** | v0.2.6 |
 | **Component** | `training/python_env` (the environment's base Python), `train setup`, `bootstrap`, the code-execution server's registration, `check`'s Training rows, the home layout |
 | **Labels** | `one-executable` `python-runtime` `training` |
 | **Epic** | Track 66 · one executable |
@@ -30,7 +30,7 @@ The Python environment Apogee owns (`training/venv`) is made today from whicheve
 
 ### Background
 
-The user asked on 2026-12-05 to bundle every dependency into Apogee as one executable, and called it (Decision log): every feature ships inside Apogee, v0.2.7, track 66. The Python boundary itself is unchanged: [SPEC.md](../../../assistant/cli/SPEC.md):9 keeps "every heavy runtime a captured child", and SPEC.md:22 (Revised 2026-12-05) says the Python runtime comes from Apogee "still run as a captured child". What changes is where the interpreter comes from: Apogee, never the system.
+The user asked on 2026-12-05 to bundle every dependency into Apogee as one executable, and called it (Decision log): every feature ships inside Apogee, v0.2.6, track 66. The Python boundary itself is unchanged: [SPEC.md](../../../assistant/cli/SPEC.md):9 keeps "every heavy runtime a captured child", and SPEC.md:22 (Revised 2026-12-05) says the Python runtime comes from Apogee "still run as a captured child". What changes is where the interpreter comes from: Apogee, never the system.
 
 The shape: the release build embeds one python-build-standalone archive for its target (a relocatable CPython that runs from any directory), with its SHA-256 compiled in. The first thing that needs Python (`train setup`, `bootstrap`, the mlx backend, the code-execution server's registration, `check --fix`) unpacks it under `APOGEE_HOME`, verifies it, and names it as the base Python. `python -m venv` then runs on it exactly as today, so the environment's layout, record and every reader of `training/venv` stay as they are.
 
@@ -125,10 +125,11 @@ No **[user]** call blocks this item.
 | Date | Decision | Whose call |
 |---|---|---|
 | 2026-12-05 | Scope: every feature ships inside Apogee, not only the everyday ones. | the user |
-| 2026-12-05 | Placement: a new later release, v0.2.7, CLI track 66. | the user |
+| 2026-12-05 | Placement: a new later release, v0.2.6, CLI track 66. | the user |
 | 2026-12-05 | Apogee is relicensed from MIT to GPLv3 ([66a](relicense-to-gplv3.md)); recorded in [SPEC.md](../../../assistant/cli/SPEC.md) (Revised 2026-12-05). CPython's PSF licence needs no change, so this item is not gated on it. | the user |
 | 2026-12-05 | CPython 3.12: the newest version inside every set's range (3.11–3.12). | the spike |
 | 2026-12-05 | python-build-standalone: relocatable, published per target, the interpreter uv and others install. | the spike |
+| 2026-12-09 | **Re-targeted from v0.2.7 to v0.2.6** (the user's call), when track 61 moved from v0.2.6 to v0.2.5 and the Apple platforms from v0.2.5 to v0.3.0. The id and the gates are unchanged. | the user |
 
 ## Out of scope
 

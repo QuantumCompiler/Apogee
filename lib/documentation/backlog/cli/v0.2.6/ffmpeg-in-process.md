@@ -5,7 +5,7 @@
 | **Type** | ✨ Feature |
 | **Project** | CLI |
 | **Status** | 🔒 Blocked |
-| **Fix version** | v0.2.7 |
+| **Fix version** | v0.2.6 |
 | **Component** | `platform/ffmpeg` and its callers: attachments (`agentloop/media`), `video generate`, `video compose`, voice, burned-in captions; `check`'s ffmpeg rows and `bootstrap`'s Homebrew step |
 | **Labels** | `split-first` `one-executable` `media` `gpl` |
 | **Epic** | Track 66 · one executable |
@@ -168,8 +168,9 @@ No **[user]** call blocks this item.
 |---|---|---|
 | 2026-12-05 | Every feature ships inside Apogee; media decoding, video encoding and captions link ffmpeg in-process (SPEC.md → Background, revised 2026-12-05). | the user |
 | 2026-12-05 | Apogee is relicensed from MIT to GPLv3 so ffmpeg can be linked; this item waits on 66a. | the user |
-| 2026-12-05 | Placement: v0.2.7, CLI track 66, item 66c, gated on 66a, split first into the build, the decode and the encode with the child's retirement. | the user |
+| 2026-12-05 | Placement: v0.2.6, CLI track 66, item 66c, gated on 66a, split first into the build, the decode and the encode with the child's retirement. | the user |
 | 2026-12-05 | The `check` rows keep their names and turn `ok … built in` rather than leaving, because the Mac app reads `ffmpeg captions` by name. | the spike |
+| 2026-12-09 | **Re-targeted from v0.2.7 to v0.2.6** (the user's call), when track 61 moved from v0.2.6 to v0.2.5 and the Apple platforms from v0.2.5 to v0.3.0. The id and the gates are unchanged. | the user |
 
 ## Out of scope
 

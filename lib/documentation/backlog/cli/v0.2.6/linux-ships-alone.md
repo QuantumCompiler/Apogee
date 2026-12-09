@@ -5,7 +5,7 @@
 | **Type** | 🛠️ Task |
 | **Project** | CLI |
 | **Status** | 🟢 Ready |
-| **Fix version** | v0.2.7 |
+| **Fix version** | v0.2.6 |
 | **Component** | The Linux build: curl and zlib fetched and linked statically, the C++ runtime static, the HTTP transport's certificate bundle, and a packaging check on the Linux archives |
 | **Labels** | `one-executable` `linux` `tls` `release-packaging` |
 | **Epic** | Track 66 · one executable |
@@ -132,8 +132,9 @@ No **[user]** call blocks this item.
 |---|---|---|
 | 2026-12-05 | Every feature ships inside Apogee; the spike's W1 (Linux's system curl, zlib and C++ runtime) is in scope. | the user |
 | 2026-12-05 | Linux TLS: Linux only, curl links statically over the mbedTLS already in the binary and reads the system's certificate bundle; revises CLAUDE.md `:30`'s 2026-08-25 "platform's own TLS stack" decision for Linux; macOS keeps the system curl, Windows its static Schannel curl. Recorded in SPEC.md → Background (revised 2026-12-05). | the user |
-| 2026-12-05 | Placement: v0.2.7, CLI track 66, item 66b, gated on nothing (curl, zlib and mbedTLS are not GPL). | the user |
+| 2026-12-05 | Placement: v0.2.6, CLI track 66, item 66b, gated on nothing (curl, zlib and mbedTLS are not GPL). | the user |
 | 2026-12-05 | glibc and its loader stay dynamic: static glibc breaks NSS name resolution, and every Linux has them. | the spike |
+| 2026-12-09 | **Re-targeted from v0.2.7 to v0.2.6** (the user's call), when track 61 moved from v0.2.6 to v0.2.5 and the Apple platforms from v0.2.5 to v0.3.0. The id and the gates are unchanged. | the user |
 
 ## Out of scope
 

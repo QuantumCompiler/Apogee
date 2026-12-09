@@ -5,7 +5,7 @@
 | **Type** | ✨ Feature |
 | **Project** | CLI |
 | **Status** | 🔒 Blocked |
-| **Fix version** | v0.2.7 |
+| **Fix version** | v0.2.6 |
 | **Component** | `embedstore` ingestion's PDF reader, and through it `embed ingest`, knowledge capture and chat attachments; `check`'s `pdftotext` row |
 | **Labels** | `one-executable` `pdf` `gpl` |
 | **Epic** | Track 66 · one executable |
@@ -125,8 +125,9 @@ No **[user]** call blocks this item.
 |---|---|---|
 | 2026-12-05 | Every feature ships inside Apogee; PDFs are read in-process (SPEC.md → Background, revised 2026-12-05). | the user |
 | 2026-12-05 | Apogee is relicensed from MIT to GPLv3 so poppler can be linked; this item waits on 66a. | the user |
-| 2026-12-05 | Placement: v0.2.7, CLI track 66, item 66d, gated on 66a. | the user |
+| 2026-12-05 | Placement: v0.2.6, CLI track 66, item 66d, gated on 66a. | the user |
 | 2026-12-05 | poppler over pdfium, for output parity with today's `pdftotext`. | the spike |
+| 2026-12-09 | **Re-targeted from v0.2.7 to v0.2.6** (the user's call), when track 61 moved from v0.2.6 to v0.2.5 and the Apple platforms from v0.2.5 to v0.3.0. The id and the gates are unchanged. | the user |
 
 ## Out of scope
 

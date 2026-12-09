@@ -5,7 +5,7 @@
 | **Type** | 🛠️ Task |
 | **Project** | CLI |
 | **Status** | 🟢 Ready |
-| **Fix version** | v0.2.7 |
+| **Fix version** | v0.2.6 |
 | **Component** | The repository's licence (LICENSE, README, the mod's manifests), a notices asset compiled into the binary, a new `apogee licenses` verb, and the release packaging (`package.sh`, the package action, the release script, the Mac app's and the mod's zips) |
 | **Labels** | `licence` `one-executable` `release-packaging` |
 | **Epic** | Track 66 · one executable |
@@ -152,8 +152,9 @@ No **[user]** call blocks this item.
 |---|---|---|
 | 2026-12-05 | The spike's question: "take all of the dependencies for this project and make them not a dependency — bundle everything together in the application as one executable instead of relying on third-party dependencies." Every feature ships inside Apogee, not only the everyday ones. | the user |
 | 2026-12-05 | Apogee is relicensed from MIT to GPLv3, so ffmpeg, git and poppler-class GPL code can be linked in; recorded in SPEC.md → Background (revised 2026-12-05). | the user |
-| 2026-12-05 | Placement: a new later release, v0.2.7, CLI track 66. This item is 66a, the enabler, gating 66c and 66d. | the user |
+| 2026-12-05 | Placement: a new later release, v0.2.6, CLI track 66. This item is 66a, the enabler, gating 66c and 66d. | the user |
 | 2026-12-05 | The notices are generated from the pinned sources' own licence files and drift-checked, never hand-kept; Windows' static curl closure is read at configure time because it is whatever MSYS2's pkg-config answers. | the spike |
+| 2026-12-09 | **Re-targeted from v0.2.7 to v0.2.6** (the user's call), when track 61 moved from v0.2.6 to v0.2.5 and the Apple platforms from v0.2.5 to v0.3.0. The id and the gates are unchanged. | the user |
 
 ## Out of scope
 

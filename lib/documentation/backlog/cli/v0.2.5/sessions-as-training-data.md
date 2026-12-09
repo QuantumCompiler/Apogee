@@ -5,7 +5,7 @@
 | **Type** | ✨ Feature |
 | **Project** | CLI |
 | **Status** | 🟢 Ready |
-| **Fix version** | v0.2.6 |
+| **Fix version** | v0.2.5 |
 | **Component** | `datasets` (export, review) and the session record |
 | **Labels** | `training-data` `sessions` `privacy` `secrets-scrub` |
 | **Epic** | Track 61 · Apogee-tuned training |
@@ -134,7 +134,7 @@ Re-measured 2026-11-07 at HEAD `4f92316d`: the source, and the branch binary (`a
   - [60a](../../../assistant/cli/MILESTONES.md#2026-12-05--one-tool-definition-backlog-item-60a-one-definition-for-every-tool) supplies the definitions the record keeps. Its scope hands this item the training kit's copied declarations and any training use of the permission class.
   - [60b](../../../assistant/cli/MILESTONES.md#2026-12-05--device-tools-backlog-item-60b-a-connected-device-offers-its-own-files-and-shell) is why a step's definitions may say `runs: device`: a call into the Mac's own files, recorded on the server.
   - [61b](apogee-tuning-regime.md) trains on the accepted dataset and cuts its held-out suite from it, by session.
-  - The Apple platforms land whole in [GUI 9c](../../darwin/v0.2.5/three-apple-platforms-whole.md) first, so the sessions this item exports include the phones'.
+  - The Apple platforms land whole in [GUI 9c](../../darwin/v0.3.0/three-apple-platforms-whole.md) after this item (v0.3.0, since 2026-12-09): until then the sessions it exports are the CLI's, the Mac's and the server's devices'; the phones' join once they ship, with nothing in the record to change.
 - External prior art: none checked for this document. The pair's field names (`prompt`, `chosen`, `rejected`) are Apogee's choice. Whether a trainer reads them as they are is 61b's to settle.
 
 **Docs when it ships:** `reference/training.md` gains a "Sessions as training data" section: the record, the two shapes, the scrub, staging and review, the private rule, and the carve-out under "Over HTTP". The `datasets create` paragraph says private chats are skipped. `assistant/DEVELOPER.md`'s session-file paragraph (`:581`) names the `record` fields.
@@ -183,12 +183,13 @@ Hermetic: a temp `APOGEE_HOME`, the mock backend scripting `tool_calls` (`data/b
 | 2026-11-07 | **Where the work happens is C.** Server tools by default, and a connected desktop offers its own files and shell. A step keeps its definitions' `runs`, so a call into the Mac's files is recorded as one. | the user |
 | 2026-11-07 | **Remote is an add-on**, never the only way Apogee runs. Hence the anti-goal: the export works the same on a standalone install. | the user |
 | 2026-11-07 | **iPhone and iPad are clients of the person's server only**; the Mac and the CLI stay standalone. So a phone's or a tablet's sessions are chat files on the server and are exported there, and a Mac's are exported where they ran: on the Mac when it ran alone, on the server when it pointed at one. No device sends its sessions anywhere for this item. | the user |
-| 2026-11-07 | **Placement.** The common tool definition lands before v0.2.5, and Apogee-tuned training after it. Track 61 sits in v0.2.6, the first version after the three Apple platforms are whole. | the user |
+| 2026-11-07 | **Placement.** The common tool definition lands before the Apple platforms' release, and Apogee-tuned training after it: track 61 sat in the first version after the three Apple platforms were whole, until 2026-12-09 (below). | the user |
 | 2026-11-07 | The item's terms, from the plan: opt-in, per session or collection; tool calls and their results, permission outcomes and the person's corrections; the train track's shapes (SFT, and preference pairs); private chats never; secrets and paths scrubbed; reviewed before use. | the spec |
 | 2026-11-07 | Ungated and first in track 61; 61b is gated on it. It builds on 60a's `ToolDefinition`, which is earmarked for v0.2.4 and so ships first by release order. If 60a has not shipped when this is taken, the record keeps the IR projection the registry gives today (`definitions()`: name, description, schema), and the classes follow when 60a lands. | the spec |
 | 2026-11-07 | W12 is restated from measurement. The miner exists, and the wall is everything but text pairs: calls, outcomes, corrections, the private flag, the scrub and the review. | the spec |
 | 2026-11-07 | The record is kept from when this item ships, not reconstructed. A denial's words are not a reliable outcome (W12.2), so an older session's tool turns are never guessed into step records or pairs. | the spec |
 | 2026-11-18 | Moved here from v0.3.1, when the releases were merged; the id is unchanged. | the user |
+| 2026-12-09 | **Re-targeted from v0.2.6 to v0.2.5** (the user's call): track 61 now ships before the Apple platforms, which moved from v0.2.5 to v0.3.0, and track 66 moved from v0.2.7 to v0.2.6. The id is unchanged and nothing had shipped under these versions. The sessions this item exports are the CLI's, the Mac's and the server's devices' until the iPhone and iPad apps ship in v0.3.0; nothing in it depends on them. | the user |
 
 ## Out of scope
 
@@ -204,5 +205,5 @@ Hermetic: a temp `APOGEE_HOME`, the mock backend scripting `tool_calls` (`data/b
 ## Links
 
 - **Blocked by:** — · **Blocks:** [61b](apogee-tuning-regime.md) (🔒 61a)
-- **Relates to:** [60a](../../../assistant/cli/MILESTONES.md#2026-12-05--one-tool-definition-backlog-item-60a-one-definition-for-every-tool) (the definitions the record keeps), [60b](../../../assistant/cli/MILESTONES.md#2026-12-05--device-tools-backlog-item-60b-a-connected-device-offers-its-own-files-and-shell) (device definitions, `runs: device`), [59c](../../../assistant/cli/MILESTONES.md#2026-11-29--many-sessions-at-once-backlog-item-59c-the-server-runs-many-sessions-at-once) (served sessions), [59d](../../../assistant/cli/MILESTONES.md#2026-11-30--reads-and-commands-over-the-network-backlog-item-59d-a-paired-device-runs-the-servers-own-commands) (paired-device commands), [GUI 9c](../../darwin/v0.2.5/three-apple-platforms-whole.md) (the Apple platforms whole), 56a (`ToolCallReport`), 26l (`/private`), 52d (`chat --private`), [ADR 0001](../../../adrs/cli/layer-enforcement.md), [ADR 0002](../../../adrs/cli/mode-parity.md), [ADR 0006](../../../adrs/cli/backwards-compatibility.md), [ADR 0007](../../../adrs/cli/tab-completion.md), [CLI CLAUDE.md → Development runs on the dev channel](../../../assistant/cli/CLAUDE.md#development-runs-on-the-dev-channel)
+- **Relates to:** [60a](../../../assistant/cli/MILESTONES.md#2026-12-05--one-tool-definition-backlog-item-60a-one-definition-for-every-tool) (the definitions the record keeps), [60b](../../../assistant/cli/MILESTONES.md#2026-12-05--device-tools-backlog-item-60b-a-connected-device-offers-its-own-files-and-shell) (device definitions, `runs: device`), [59c](../../../assistant/cli/MILESTONES.md#2026-11-29--many-sessions-at-once-backlog-item-59c-the-server-runs-many-sessions-at-once) (served sessions), [59d](../../../assistant/cli/MILESTONES.md#2026-11-30--reads-and-commands-over-the-network-backlog-item-59d-a-paired-device-runs-the-servers-own-commands) (paired-device commands), [GUI 9c](../../darwin/v0.3.0/three-apple-platforms-whole.md) (the Apple platforms whole), 56a (`ToolCallReport`), 26l (`/private`), 52d (`chat --private`), [ADR 0001](../../../adrs/cli/layer-enforcement.md), [ADR 0002](../../../adrs/cli/mode-parity.md), [ADR 0006](../../../adrs/cli/backwards-compatibility.md), [ADR 0007](../../../adrs/cli/tab-completion.md), [CLI CLAUDE.md → Development runs on the dev channel](../../../assistant/cli/CLAUDE.md#development-runs-on-the-dev-channel)
 - **Follows from:** the Apple-platforms spike and brainstorm (2026-11-07), tracks 59, 60 and 61

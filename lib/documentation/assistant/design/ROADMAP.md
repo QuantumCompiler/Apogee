@@ -34,13 +34,15 @@ Opened 2026-11-14 (the user's idea): the design rebuilt in React and TypeScript 
 - [x] **The parity proof: the React app against the old prototype, preset by preset** *(1s, shipped 2026-11-21 — [Milestone A](MILESTONES.md#milestone-a--the-design-prototype-in-react), [DEVELOPER.md](DEVELOPER.md#the-parity-proof))* — Prove the React app draws everything the old prototype drew, preset by preset, judged on regions, states, controls and wording, with every defect fixed and the report seen by the user before anything is retired. `npm run parity` passes on 123 pairs; after its report was presented, the user wrote "Go ahead and continue" (2026-11-21).
 - [x] **Retire the old prototype and rewrite the law** *(1t, shipped 2026-11-21 — [Milestone A](MILESTONES.md#milestone-a--the-design-prototype-in-react), [the design's guide](CLAUDE.md))* — Once the parity proof is green, the old one-file prototype and its boards are deleted (kept in git history), the canvas gets a last note pointing to lib/design/main.html, and every guide, comment and pending item that cited the old files points to the React design app instead. Track 1 is complete in development.
 
+### v0.2.4 — Track 2, the browser UI's screens *(released 2026-12-09 · [release notes](https://github.com/QuantumCompiler/Apogee/releases/tag/v0.2.4))*
+
+- [x] **The browser UI's screens** *(2a, shipped 2026-12-07 — [its record](MILESTONES.md#2026-12-07--browser-ui-screens-backlog-item-2a-the-browser-uis-screens-drawn-before-the-mod-builds-them), [DEVELOPER.md](DEVELOPER.md#the-mods-browser-page-and-pane))* — the mod's browser UI (its track 3, from the 2026-12-05 spike) drawn here first, the user's call: every page it builds, the confirmation dialog and the pane's new glance, over the CLI's recorded documents. The mod's 3b, which waited on it, can start.
+
 ---
 
 ## In progress
 
-### v0.2.4 — Track 2, the browser UI's screens
-
-- [x] **The browser UI's screens** *(2a, shipped 2026-12-07 — [its record](MILESTONES.md#2026-12-07--browser-ui-screens-backlog-item-2a-the-browser-uis-screens-drawn-before-the-mod-builds-them), [DEVELOPER.md](DEVELOPER.md#the-mods-browser-page-and-pane))* — the mod's browser UI (its track 3, from the 2026-12-05 spike) drawn here first, the user's call: every page it builds, the confirmation dialog and the pane's new glance, over the CLI's recorded documents. The mod's 3b, which waited on it, can start.
+*(Nothing planned for the design in v0.2.5 yet.)*
 
 ## Up next
 

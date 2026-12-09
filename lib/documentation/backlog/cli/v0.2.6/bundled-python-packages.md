@@ -5,7 +5,7 @@
 | **Type** | ✨ Feature |
 | **Project** | CLI |
 | **Status** | 🔒 Blocked |
-| **Fix version** | v0.2.7 |
+| **Fix version** | v0.2.6 |
 | **Component** | `training/python_env` (`PythonEnv::install`), `train setup`, `bootstrap`, the release pipeline's per-target builds, `check`'s Training rows |
 | **Labels** | `one-executable` `python-runtime` `offline-install` `split-first` |
 | **Epic** | Track 66 · one executable |
@@ -30,7 +30,7 @@ Every requirement set (`prepare`, `mlx`, `peft`, `convert`, `mlx-vlm`, `video`, 
 
 ### Background
 
-The user asked on 2026-12-05 to bundle every dependency into Apogee, and called it (Decision log): every feature ships inside Apogee; v0.2.7, track 66. [SPEC.md](../../../assistant/cli/SPEC.md):22 (Revised 2026-12-05): "the Python runtime and its requirement sets come from Apogee itself instead of the system Python and pip, still run as a captured child".
+The user asked on 2026-12-05 to bundle every dependency into Apogee, and called it (Decision log): every feature ships inside Apogee; v0.2.6, track 66. [SPEC.md](../../../assistant/cli/SPEC.md):22 (Revised 2026-12-05): "the Python runtime and its requirement sets come from Apogee itself instead of the system Python and pip, still run as a captured child".
 
 The shape: CI resolves each set per target into an exact lock (every package and transitive dependency, by version and hash), downloads or builds the wheels, and publishes them as one wheelhouse per target (and per accelerator on Linux). `PythonEnv::install` stops naming floors to the index and runs `pip install --no-index --find-links <wheelhouse> --require-hashes -r <set's lock>`. The floors stay in the source as the minimum the lock must meet; the lock is the release's.
 
@@ -125,10 +125,11 @@ Hermetic: a temporary `APOGEE_HOME`, a tiny fake wheelhouse (one pure-Python whe
 | Date | Decision | Whose call |
 |---|---|---|
 | 2026-12-05 | Scope: every feature ships inside Apogee, not only the everyday ones. | the user |
-| 2026-12-05 | Placement: a new later release, v0.2.7, CLI track 66. | the user |
+| 2026-12-05 | Placement: a new later release, v0.2.6, CLI track 66. | the user |
 | 2026-12-05 | Apogee is relicensed from MIT to GPLv3 ([66a](relicense-to-gplv3.md)); recorded in [SPEC.md](../../../assistant/cli/SPEC.md) (Revised 2026-12-05). | the user |
 | 2026-12-05 | Blocked by 66f: the locks resolve and install on the interpreter Apogee carries. | the spike |
 | 2026-12-05 | Split first, one sub-item per set family. | the spike |
+| 2026-12-09 | **Re-targeted from v0.2.7 to v0.2.6** (the user's call), when track 61 moved from v0.2.6 to v0.2.5 and the Apple platforms from v0.2.5 to v0.3.0. The id and the gates are unchanged. | the user |
 
 ## Out of scope
 

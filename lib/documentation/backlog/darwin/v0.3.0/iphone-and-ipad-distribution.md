@@ -5,7 +5,7 @@
 | **Type** | ✨ Feature |
 | **Project** | Apple apps |
 | **Status** | 🔒 Blocked |
-| **Fix version** | v0.2.5 |
+| **Fix version** | v0.3.0 |
 | **Component** | The app's build and pipeline: `build.sh`, `cicd.sh`, `darwin.yml`, the iOS target's signing settings |
 | **Labels** | `ios` `ipados` `ci` `code-signing` |
 | **Epic** | Track 8 · the iPad and getting the app onto iPhone and iPad |
@@ -32,7 +32,7 @@ An ad-hoc-signed app cannot be installed on iPhone or iPad, and CI builds no iOS
 
 The vision (the user's call, 2026-11-07): Apogee is a private, self-hosted harness that feels like Claude on every device the person owns, with a strong machine of theirs serving their own desktops and phones. On iPhone and iPad the app is a client of that server only.
 
-[8a](app-builds-for-ios-and-ipados.md) makes the app's code compile for those devices, and [8b](../ipados/v0.2.5/ipad-app.md) and [9a](../ios/v0.2.5/iphone-app.md) give it their layouts. This item gets the built app **onto the person's iPhone and iPad**, and makes the pipeline build and test it on every pull request. It closes wall **W10**.
+[8a](app-builds-for-ios-and-ipados.md) makes the app's code compile for those devices, and [8b](../ipados/v0.3.0/ipad-app.md) and [9a](../ios/v0.3.0/iphone-app.md) give it their layouts. This item gets the built app **onto the person's iPhone and iPad**, and makes the pipeline build and test it on every pull request. It closes wall **W10**.
 
 It delivers three things:
 - **An iOS build and test in CI on every pull request**, for iPhone and iPad simulators, with no secret, so forks keep working.
@@ -88,7 +88,7 @@ It delivers three things:
 | `lib/src/cli/tests/scripts/` | A pipeline check that fails any `secrets.` reference in a job a pull request runs (Testing). |
 
 **Reference.**
-- Siblings: [8a](app-builds-for-ios-and-ipados.md), the code building for iOS, this item's gate. [8b](../ipados/v0.2.5/ipad-app.md), the iPad app. [9a](../ios/v0.2.5/iphone-app.md) and [9b](../ios/v0.2.5/foldable-iphone.md), the iPhone and the foldable, which reach the person's devices by this item's path. [9c](three-apple-platforms-whole.md), v0.2.5 whole, gated on this item. [7a](../../../assistant/darwin/MILESTONES.md#2026-12-07--app-connection-local-or-server-backlog-item-7a-the-app-reaches-its-cli-over-its-pipes-or-your-own-server), the connection screen a freshly installed app opens on. [CLI 59a](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices), the pairing that admits the device.
+- Siblings: [8a](app-builds-for-ios-and-ipados.md), the code building for iOS, this item's gate. [8b](../ipados/v0.3.0/ipad-app.md), the iPad app. [9a](../ios/v0.3.0/iphone-app.md) and [9b](../ios/v0.3.0/foldable-iphone.md), the iPhone and the foldable, which reach the person's devices by this item's path. [9c](three-apple-platforms-whole.md), v0.3.0 whole, gated on this item. [7a](../../../assistant/darwin/MILESTONES.md#2026-12-07--app-connection-local-or-server-backlog-item-7a-the-app-reaches-its-cli-over-its-pipes-or-your-own-server), the connection screen a freshly installed app opens on. [CLI 59a](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices), the pairing that admits the device.
 - Precedents: GUI 1a and 1d (the ad-hoc build and its pipeline, the 2026-10-20 calls), M17 (the release carries the Mac app), M18 (the dev channel's identifier), and the required-names pattern (`darwin.yml:2-11`: a required job never gets a job-level `if:`).
 - Apple's terms as checked in Evidence item 7.
 
@@ -125,9 +125,10 @@ All hermetic: no device, no account, no network, no binary.
 | Date | Decision | Whose call |
 |---|---|---|
 | 2026-10-20 | The Mac app is signed ad hoc, with no team (GUI 1a and 1d, the ad-hoc build and its pipeline; recorded at `scripts/build.sh:36-42`, `darwin.yml:25-35`). Recalled here, not made by this item. | the user |
-| 2026-11-07 | Specced from the Apple-platforms spike and brainstorm. The user's calls that shape this item: iPhone and iPad are clients of the person's Apogee server only, with no core on the device; the server is an add-on: the CLI and the Mac app stay standalone and the default, and anything that makes them need a server, a network or an account is a failure; v0.2.5 is the target where macOS, iPadOS and iOS (the iPhone and the foldable iPhone) fully work; no customer accounts, billing or metering: the server admits only the person and their devices, so distribution reaches the person's own devices, not the public. | the user |
+| 2026-11-07 | Specced from the Apple-platforms spike and brainstorm. The user's calls that shape this item: iPhone and iPad are clients of the person's Apogee server only, with no core on the device; the server is an add-on: the CLI and the Mac app stay standalone and the default, and anything that makes them need a server, a network or an account is a failure; v0.3.0 is the target where macOS, iPadOS and iOS (the iPhone and the foldable iPhone) fully work; no customer accounts, billing or metering: the server admits only the person and their devices, so distribution reaches the person's own devices, not the public. | the user |
 | 2026-11-07 | The Mac app's ad-hoc signing stays (the user's 2026-10-20 call) unless the user's call in Open questions changes it, and that would be its own item. | the user |
-| 2026-11-07 | Placed in v0.2.5 (track 8), gated on 8a. A device can only take a build once the code builds for iOS. 9c, the v0.2.5 whole, is gated on this item, because "fully working on iPhone and iPad" means installed on them. It sits beside 8b, not after it: the path onto a device is independent of the iPad's layout, and 8b's live checks need a device build. | the spec |
+| 2026-11-07 | Placed in v0.3.0 (track 8), gated on 8a. A device can only take a build once the code builds for iOS. 9c, the v0.3.0 whole, is gated on this item, because "fully working on iPhone and iPad" means installed on them. It sits beside 8b, not after it: the path onto a device is independent of the iPad's layout, and 8b's live checks need a device build. | the spec |
+| 2026-12-09 | **Re-targeted from v0.2.5 to v0.3.0** (the user's call): the CLI's Apogee-tuned training (track 61) moved ahead to v0.2.5, and track 66 to v0.2.6. The id and the gates are unchanged, and nothing had shipped under these versions. | the user |
 
 ## Out of scope
 
@@ -135,9 +136,9 @@ All hermetic: no device, no account, no network, no binary.
 - App Store submission and review for the public (the server admits only the person; paid features are a someday).
 - The iPad and iPhone layouts (8b, 9a, 9b).
 - The connection and pairing (7a, CLI 59a).
-- Android and Windows, which follow v0.2.5.
+- Android and Windows, which follow v0.3.0.
 
 ## Links
 
 - **Blocked by:** [8a](app-builds-for-ios-and-ipados.md), and the `[user]` call in Open questions · **Blocks:** [9c](three-apple-platforms-whole.md)
-- **Relates to:** [8b](../ipados/v0.2.5/ipad-app.md), [9a](../ios/v0.2.5/iphone-app.md), [9b](../ios/v0.2.5/foldable-iphone.md), [7a](../../../assistant/darwin/MILESTONES.md#2026-12-07--app-connection-local-or-server-backlog-item-7a-the-app-reaches-its-cli-over-its-pipes-or-your-own-server), [CLI 59a](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices), [M18](../../../assistant/darwin/MILESTONES.md#2026-11-21--app-dev-channel-maintenance-item-m18-a-development-build-of-the-app-runs-on-the-dev-channel), GUI 1a and 1d, M17, CLI [ADR 0006](../../../adrs/cli/backwards-compatibility.md), CLI [ADR 0002](../../../adrs/cli/mode-parity.md), GUI [ADR 0003](../../../adrs/gui/parity.md), GUI [ADR 0001](../../../adrs/gui/layer-enforcement.md)
+- **Relates to:** [8b](../ipados/v0.3.0/ipad-app.md), [9a](../ios/v0.3.0/iphone-app.md), [9b](../ios/v0.3.0/foldable-iphone.md), [7a](../../../assistant/darwin/MILESTONES.md#2026-12-07--app-connection-local-or-server-backlog-item-7a-the-app-reaches-its-cli-over-its-pipes-or-your-own-server), [CLI 59a](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices), [M18](../../../assistant/darwin/MILESTONES.md#2026-11-21--app-dev-channel-maintenance-item-m18-a-development-build-of-the-app-runs-on-the-dev-channel), GUI 1a and 1d, M17, CLI [ADR 0006](../../../adrs/cli/backwards-compatibility.md), CLI [ADR 0002](../../../adrs/cli/mode-parity.md), GUI [ADR 0003](../../../adrs/gui/parity.md), GUI [ADR 0001](../../../adrs/gui/layer-enforcement.md)

@@ -5,7 +5,7 @@
 | **Type** | ✨ Feature |
 | **Project** | CLI |
 | **Status** | 🟢 Ready |
-| **Fix version** | v0.2.7 |
+| **Fix version** | v0.2.6 |
 | **Component** | The git toolset (`git_status`, `git_log`, `git_diff`, `git_show` and the review fetch), the folder listing's `.gitignore`, branch and remote completions, `check`'s git rows |
 | **Labels** | `one-executable` `libgit2` `git-tools` `split-first` |
 | **Epic** | Track 66 · one executable |
@@ -30,7 +30,7 @@ Every git read Apogee makes today starts the `git` found on `PATH`: the git tool
 
 ### Background
 
-The user asked on 2026-12-05 to "take all of the dependencies for this project and make them not a dependency — bundle everything together in the application as one executable". The spike found the binary already ships alone for everything but a handful of external programs, and git is one of them. The user's calls (Decision log): every feature ships inside Apogee; the work is v0.2.7, track 66.
+The user asked on 2026-12-05 to "take all of the dependencies for this project and make them not a dependency — bundle everything together in the application as one executable". The spike found the binary already ships alone for everything but a handful of external programs, and git is one of them. The user's calls (Decision log): every feature ships inside Apogee; the work is v0.2.6, track 66.
 
 libgit2's linking exception means this item needs no licence change, so it is not gated on [66a](relicense-to-gplv3.md).
 
@@ -141,10 +141,11 @@ No **[user]** call blocks this item.
 | Date | Decision | Whose call |
 |---|---|---|
 | 2026-12-05 | Scope: every feature ships inside Apogee, not only the everyday ones. | the user |
-| 2026-12-05 | Placement: a new later release, v0.2.7, CLI track 66. | the user |
+| 2026-12-05 | Placement: a new later release, v0.2.6, CLI track 66. | the user |
 | 2026-12-05 | Apogee is relicensed from MIT to GPLv3 ([66a](relicense-to-gplv3.md)); recorded in [SPEC.md](../../../assistant/cli/SPEC.md) (Revised 2026-12-05). This item does not wait on it: libgit2's linking exception needs no licence change. | the user |
 | 2026-12-05 | libgit2 rather than linking git itself: git has no supported library form, and libgit2's exception keeps this item ungated. | the spike |
 | 2026-12-05 | Split first: the toolset (66e1), then the listing and completions (66e2). | the spike |
+| 2026-12-09 | **Re-targeted from v0.2.7 to v0.2.6** (the user's call), when track 61 moved from v0.2.6 to v0.2.5 and the Apple platforms from v0.2.5 to v0.3.0. The id and the gates are unchanged. | the user |
 
 ## Out of scope
 
