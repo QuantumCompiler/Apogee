@@ -59,6 +59,9 @@ nlohmann::json eval_results_to_json(const EvalResults& results) {
     if (!results.suite.empty()) {
         out["suite"] = results.suite;
     }
+    if (results.protocol.has_value()) {
+        out["protocol"] = protocol_block_to_json(*results.protocol);
+    }
     return out;
 }
 
@@ -75,6 +78,10 @@ EvalResults eval_results_from_json(const nlohmann::json& json) {
     results.judge_backend = json.value("judge_backend", std::string{});
     results.suite = json.value("suite", std::string{});
     results.run_at = json.value("run_at", std::string{});
+    if (const auto protocol = json.find("protocol");
+        protocol != json.end() && !protocol->is_null()) {
+        results.protocol = protocol_block_from_json(*protocol);
+    }
     if (const auto items = json.find("items"); items != json.end() && items->is_array()) {
         for (const nlohmann::json& row : *items) {
             if (!row.is_object()) {
@@ -238,6 +245,19 @@ EvalRun run_eval(const std::vector<EvalItem>& items, CandidateRunner& candidate,
     run.results.passed = run.results.num_passed == run.results.total;
     run.ok = true;
     return run;
+}
+
+EvalResults protocol_eval_results(ProtocolBlock block, std::string suite) {
+    EvalResults results;
+    const ProtocolScore all = combined(block.suites);
+    results.total = all.steps;
+    results.num_passed = all.all_passed;
+    results.score = all.share();
+    results.passed = block.gated && block.passed;
+    results.suite = std::move(suite);
+    results.run_at = rfc3339_now();
+    results.protocol = std::move(block);
+    return results;
 }
 
 std::string rfc3339_now() {

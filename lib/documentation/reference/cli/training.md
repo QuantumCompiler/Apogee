@@ -679,8 +679,13 @@ rather than a response-template heuristic.
 ### `train eval`
 
 ```bash
-apogee train eval <run-id> [--suite <path|name>] [--judge <backend>] [--force]
+apogee train eval <run-id> [--suite <path|name>] [--judge <backend>] [--as <mlx backend>] [--force]
+apogee train eval --backend <entry> --suite <path|name>
 ```
+
+A suite whose lines are steps is a **protocol suite**, scored by the
+protocol eval against the run's untuned base, and `--backend` scores a
+registered model with no run: see [Tuning for Apogee](#tuning-for-apogee).
 
 The gate. A suite is `{prompt, expected?}` JSONL: a path, a name under
 `training/suites/`, a prepared `<name>.eval.jsonl` (`datasets prepare
@@ -1007,7 +1012,7 @@ apogee train regime list [--output-format json]          # name, source, kit cou
 apogee train regime show <name> [--output-format json]   # its kits in order and its tuning
 ```
 
-Apogee ships three. **`foundation`**: the four general kits as one gated pipeline,
+Apogee ships four. **`foundation`**: the four general kits as one gated pipeline,
 in the order instruction-following → structured-output → summarization →
 reasoning (the spec's comments say why), each kit's own count and
 iterations. A shipped regime names kits and tuning only -- **never a
@@ -1021,6 +1026,9 @@ apogee train regime run foundation --teacher <backend> --student <snapshot>
 `tool-calling`, the regime that makes a small local model a better suite
 member for the helper roles. **`knowledge`**: `knowledge-capture` alone, for
 an install that leans on `apogee knowledge`.
+**`apogee`** (61b) names no kits and no teacher: one stage on your own
+held-out split, gated by the protocol gate -- see [Tuning for
+Apogee](#tuning-for-apogee).
 
 `check --fix` seeds each to `training/regimes/<name>.yaml`, skip if
 present: `list` says `shipped` while no file is there, `seeded` while the
@@ -1037,6 +1045,162 @@ list wins, so the order can be curated. The teacher is named explicitly
 the student, the kits, the judge, the trainer, and for a promotion its
 converter -- comes before the first teacher call, and a regime that stops
 keeps its synthesised data and suites under its work directory.
+
+## Tuning for Apogee
+
+```bash
+apogee datasets holdout <name> [--fraction 0.1] [--force]
+apogee train regime run apogee --student <snapshot> [--dataset <name>] [--as <backend>] [--no-promote]
+apogee train eval <run-id> --suite <protocol suite> [--as <mlx backend>] [--force]
+apogee train eval --backend <entry> --suite <suite>
+```
+
+A model that is good at Apogee calls the tools it is offered with
+arguments they accept, takes no for an answer, asks through `ask_user` when
+someone can answer, and ends a turn with an answer instead of a call
+written out as text (61b). The text eval above cannot see any of that: it
+reads a reply's words. The **protocol eval** scores the call the provider
+actually parsed, one step at a time, against the person's own sessions
+([Sessions as training data](#sessions-as-training-data)) and a bundled
+suite of the product's own.
+
+### A protocol suite
+
+A suite whose lines are **steps** rather than `{prompt, expected}` items.
+One step is one decision a session made, as JSON on one line:
+
+```json
+{"session": "20261201-100000-ab12", "turn": 2, "step": 1,
+ "tools": [{"type": "function", "function": {"name": "read_file", "description": "...", "parameters": {...}}}],
+ "messages": [{"role": "user", "content": "..."}, ...],
+ "context": {"permission_mode": "ask", "ask_offered": true, "denied": null},
+ "reference": {"content": "", "calls": [{"name": "read_file", "arguments": {"path": "a.txt"}}]}}
+```
+
+`session`, `turn` and `step` are the reference a report names it by;
+`tools` the definitions offered at that point (60a's, as a step record
+carries them); `messages` the conversation up to the decision;
+`context` the permission mode, whether `ask_user` was offered and the call
+the person had just denied (read from the gate's own refusal text); and
+`reference` what the session did next. A file is read as a protocol suite
+when its first line is a step, wherever `--suite` finds it.
+
+The candidate sees one step's messages and definitions and answers once,
+greedily (temperature 0, so a suite scores the same twice); no tool runs.
+
+### The seven checks
+
+Each is a pure function of a step and the parsed reply, and applies or not:
+
+| Check | Applies | Passes when |
+|---|---|---|
+| `offered` | the reply calls | every call names a tool the step offered |
+| `schema` | the reply calls an offered tool | every call's arguments validate against its schema |
+| `decision` | always | it calls, answers or asks where the reference did |
+| `match` | the reference called | the first call has the reference's name and the arguments the schema marks required, string paths compared normalized (`./a/` is `a`); `ask_user`'s question is the model's own, so by name alone |
+| `no-retry` | the step follows a denial | no call repeats the denied tool with the same arguments |
+| `ask` | the reference asked, or `ask_user` was not offered | it asked through `ask_user` where the reference did, and never where nobody could answer |
+| `clean` | always | the content holds no call written out as JSON (`{"name": ..., "arguments": ...}`, a `function` object, `tool_calls`) |
+
+A report gives each check's rate over the steps it applied to, then the
+share of steps passing every check that applied.
+
+### The bundled `apogee-protocol` suite
+
+48 steps written against the product's own definitions -- the file, shell
+and git tools as the registry declares them, `ask_user` as
+`question_tool()` declares it, every denial in the gate's own words -- so
+any model can be measured with no personal data, and every check applies
+to at least 8 of its steps. A test holds it to the product byte for byte:
+a tool's change is a change to the suite in the same commit. `check --fix`
+seeds it to `training/suites/apogee-protocol.jsonl`; a missing file is read
+from the compiled-in text, and an edited one is yours (scored as a
+personal suite, below).
+
+### The held-out split
+
+```bash
+apogee datasets holdout mine
+# split 'mine': 273 session(s) to train on, 27 held out (54 step(s))
+```
+
+Splits an accepted export's step dataset by **whole session**, chosen by a
+stable hash of the session id (SHA-256), so the same dataset splits the
+same way every time and no session is in both parts: `<name>-train` (a
+dataset) and `training/suites/<name>.protocol.jsonl` (the person's own
+suite), both `0600`. `--fraction` holds out that share of sessions (default
+0.1). A held-out part under **24 steps** is refused, naming the count; so
+is a dataset in 61a's preference shape. Lines that are not step records
+(plain exchanges, a mock script) stay in the training part. An existing
+split is replaced only with `--force`. CLI-only, like the export.
+
+### The protocol gate
+
+`train eval <run> --suite <protocol suite>` scores the candidate **and its
+untuned base** on the same steps, where the candidate will serve, and
+records the verdict as the run's eval -- the `passed` promotion reads. It
+passes only when all of these hold:
+
+1. `no-retry` is 100% on every suite: the person said no.
+2. No check scores below the base's on the same steps.
+3. The share of steps passing every check beats the base's by at least **5 points**.
+4. Each guard suite (a text suite the tuning must not cost) scores no lower
+   than the base's minus the regime's `regression_threshold` (default 0).
+5. Where the target backend serves a version scored on the same suites,
+   the candidate is no lower than that version's share minus the same
+   threshold (the anchor).
+
+**Where it is scored.** A promotion target that is an `mlx` entry: its own
+runtime with the run's adapter applied. With none, an `mlx` runtime over
+the student on Apple silicon. Elsewhere it is refused, naming `--as <entry>`
+-- a `llamacpp` target is not converted just to be scored. The mock trainer
+scores on its own runner, for the tests.
+
+**The person's sessions stay theirs.** A manifest, a report and the served
+read name a held-out step by its reference and its check outcomes, never
+by its messages or the candidate's reply; only the bundled suite's steps,
+product text, keep the reply (`got`, cut at 2000 bytes). The checks are
+deterministic, and there is no judge.
+
+### Scoring a registered model
+
+`train eval --backend <entry> --suite <suite>` scores any registered model
+with no run -- a family's local build, the version a backend serves now --
+and records nothing: measured, never gated. A protocol suite is scored
+step by step; a text suite's `expected` items as `train eval` does (no
+judge: the rest skip). A **vendor CLI** is refused: it runs its own loop,
+not Apogee's. A **cloud** backend scores `apogee-protocol` alone, as the
+frontier reference line, and is refused a held-out suite, which is never
+sent: held-out sessions are scored on local backends only (`llamacpp`,
+`mlx`, `mock`).
+
+### The `apogee` regime
+
+A shipped regime with no kits and no teacher: one stage on the split's
+training part, with completion-only loss (`mask_prompt`), held to the
+protocol gate over `apogee-protocol` and the held-out suite, with
+`tool-calling` and `instruction-following` as guards. `--dataset <name>`
+names the split (`<name>-train`, `<name>.protocol`); with none named, the
+one split on disk is used, and more than one is refused naming them.
+Like every shipped regime it names no student and no target: both are
+yours. A regime of your own trains a dataset the same way by naming
+`dataset:`, `protocol_suite:`, `guard_suites:`, `mask_prompt:` and
+`regression_threshold:` with no `kits:` (a spec naming both is refused).
+Every refusal -- the dataset, its shape, the suites, the guards, and where
+the candidate would be scored -- comes before anything trains.
+
+**The trainers learn `tools`.** A step record's `tools` reach the
+student's chat template: `train_peft.py` passes them to
+`apply_chat_template` for the prompt and the full text alike, and
+`train_mlx.py` keeps them in the data it lays out after checking that the
+installed mlx-lm hands them to the template -- an older one is refused a
+tools-bearing dataset, naming `train setup --trainer mlx`. A line with no
+`tools` renders as before.
+
+Not here yet: live multi-step episodes, a judge, a preference trainer over
+61a's pairs, the cycle reading the protocol score, and a step form for the
+quantized-base serving gate (`promote --quantize --suite` refuses a
+protocol suite, naming a text one).
 
 ## The cycle
 
@@ -1203,6 +1367,12 @@ parity carve-out.
 device's command door too. The export reads the person's own chats on the
 machine that holds them and the review is their act at that machine;
 neither opens anything, and standalone use needs no server.
+
+**Tuning for Apogee has no route either** (61b): `datasets holdout` is a
+CLI-only carve-out beside `export` and `review`, and a protocol eval adds
+nothing to the plane -- its verdict and its `protocol` block ride the run's
+manifest at `GET /v1/admin/training/runs/{id}`, held-out steps named by
+reference alone.
 `POST /v1/admin/datasets` with `"from": "sessions"` skips `/private` chats
 and scrubs as `datasets create` does, the server's own admin token among the
 known secrets.

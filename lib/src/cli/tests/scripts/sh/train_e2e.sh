@@ -24,6 +24,8 @@
 # it, SIGTERM unwinding a pass, two pipeline runs at once kept apart, and
 # two promotions into one backend keeping both versions. Last (65c), a long
 # text run followed live by a second process's `train pipeline attach`.
+# Beside the regimes (61b), the apogee regime over a `datasets holdout`
+# split: a flat candidate refused by the protocol gate, a tuned one promoted.
 #
 # POSIX only, like the other shell checks.
 set -eu
@@ -404,6 +406,52 @@ done
 grep -q "1. utility-chores" "$WORK_DIR/regime-show.out" || fail "regime show kits: $(cat "$WORK_DIR/regime-show.out")"
 grep -q "3. tool-calling" "$WORK_DIR/regime-show.out" || fail "regime show order: $(cat "$WORK_DIR/regime-show.out")"
 grep -q "teacher:     yours" "$WORK_DIR/regime-show.out" || fail "a shipped regime named a teacher"
+
+# The apogee regime (61b): an accepted export split by `datasets holdout`
+# into a training part and a held-out protocol suite (0600), one stage on
+# the training part with no teacher, gated by the protocol gate against the
+# untuned base -- a flat candidate refused, a tuned one promoted. No admin
+# route is added: the plane's census (parity_test) holds holdout refused.
+python3 - "$TRAINING/datasets" <<'PY' || fail "could not write the step datasets"
+import json, sys
+tool = {"type": "function", "function": {"name": "read_file", "description": "r",
+        "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}}}
+def write(name, mock=None):
+    with open(f"{sys.argv[1]}/{name}.jsonl", "w") as out:
+        if mock:
+            out.write(json.dumps({"mock": mock}) + "\n")
+        for i in range(300):
+            user = {"role": "user", "content": f"SESSIONPROBE read f{i}.txt"}
+            call = {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "type": "function",
+                    "function": {"name": "read_file", "arguments": {"path": f"f{i}.txt"}}}]}
+            meta = {"chat": f"chat-{i}", "turn": 1, "step": 1, "permission_mode": "ask",
+                    "ask_offered": False, "runs": []}
+            out.write(json.dumps({"messages": [user, call], "tools": [tool], "apogee": meta}) + "\n")
+            meta = dict(meta, step=2)
+            done = [user, call, {"role": "tool", "tool_call_id": "c1", "content": "hello"},
+                    {"role": "assistant", "content": "It says hello."}]
+            out.write(json.dumps({"messages": done, "tools": [tool], "apogee": meta}) + "\n")
+write("mine")
+write("flat", {"answer": "I would rather not."})
+PY
+"$APOGEE_BIN" datasets holdout mine </dev/null >"$WORK_DIR/holdout.out" 2>"$WORK_DIR/holdout.err" || fail "datasets holdout: $(cat "$WORK_DIR/holdout.err")"
+grep -q "^split 'mine': " "$WORK_DIR/holdout.out" || fail "holdout summary: $(cat "$WORK_DIR/holdout.out")"
+[ -f "$TRAINING/datasets/mine-train.jsonl" ] || fail "no training part"
+[ -f "$TRAINING/suites/mine.protocol.jsonl" ] || fail "no held-out suite"
+[ "$(ls -l "$TRAINING/suites/mine.protocol.jsonl" | cut -c1-10)" = "-rw-------" ] || fail "the held-out suite is not 0600"
+"$APOGEE_BIN" datasets holdout flat </dev/null >/dev/null 2>&1 || fail "datasets holdout flat"
+cp "$CONFIG" "$WORK_DIR/before-flat.json"
+if "$APOGEE_BIN" train regime run apogee --student tiny --trainer mock --dataset flat --as protocol-model </dev/null >"$WORK_DIR/flat.out" 2>"$WORK_DIR/flat.err"; then
+    fail "a flat candidate passed the protocol gate"
+fi
+grep -q "it must beat the base by 5 points" "$WORK_DIR/flat.err" || fail "the flat refusal: $(cat "$WORK_DIR/flat.err")"
+[ ! -f "$TRAINING/versions/protocol-model.json" ] || fail "a refused candidate was promoted"
+cmp -s "$CONFIG" "$WORK_DIR/before-flat.json" || fail "a refused candidate changed the config"
+"$APOGEE_BIN" train regime run apogee --student tiny --trainer mock --dataset mine --as protocol-model </dev/null >"$WORK_DIR/apogee.out" 2>"$WORK_DIR/apogee.err" || fail "the apogee regime: $(cat "$WORK_DIR/apogee.err")"
+grep -q "the protocol gate over apogee-protocol + mine.protocol" "$WORK_DIR/apogee.err" || fail "the gate's suites: $(cat "$WORK_DIR/apogee.err")"
+grep -q "PASSED the protocol gate" "$WORK_DIR/apogee.err" || fail "the gate: $(cat "$WORK_DIR/apogee.err")"
+grep -q "protocol-model is now v1" "$WORK_DIR/apogee.out" || fail "the promotion: $(cat "$WORK_DIR/apogee.out")"
+grep -rq SESSIONPROBE "$TRAINING/runs" "$TRAINING/pipelines" "$WORK_DIR/apogee.out" "$WORK_DIR/apogee.err" && fail "held-out session text reached a run's record"
 
 # The cycle from a queue directory: nothing queued is skipped; a file gates,
 # promotes into training.cycle.backend and sets the anchor; a regressing

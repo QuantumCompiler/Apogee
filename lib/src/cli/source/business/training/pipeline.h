@@ -207,6 +207,15 @@ struct PipelineRequest {
     /// Go on past a failed gate under a hard gate.
     bool continue_on_fail = false;
     std::function<void(const PipelineProgress&)> on_progress;
+    /// A stage's gate in place of the cumulative eval (61b): told the
+    /// stage's index, its base and its adapter, it scores the candidate --
+    /// the `apogee` regime's protocol gate -- and its results' `passed` is
+    /// the stage's verdict, read as the cumulative eval's is. Unset for every
+    /// other pipeline.
+    std::function<EvalRun(std::size_t stage, const std::filesystem::path& base,
+                          const std::filesystem::path& adapter,
+                          const harness::CancellationToken& cancellation)>
+        stage_gate{};
     /// Told every manifest the run writes, once it is on disk (55h): the
     /// run's transitions, for a surface that relays them. Nothing else is
     /// told it -- a write that failed is not a transition.

@@ -4,11 +4,13 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <map>
 #include <memory>
 #include <optional>
+#include <random>
 #include <span>
 #include <sstream>
 #include <system_error>
@@ -39,6 +41,7 @@
 #include "platform/platform.h"
 #include "secrets/people.h"
 #include "training/datasets.h"
+#include "training/protocol_suite.h"
 #include "training/python_env.h"
 #include "training/script_runner.h"
 #include "transport/http_client.h"
@@ -793,6 +796,107 @@ void DatasetsCommand::bind(CLI::App& root, const RootContext& context) {
         } catch (const std::runtime_error& e) {
             fail_user(e.what());
         }
+    });
+
+    // ---- holdout (61b) -----------------------------------------------------
+    // Whole sessions held out of an accepted export by a hash of their id:
+    // the rest a dataset to train on, the held-out part a protocol suite the
+    // `apogee` regime gates on. Both private to the owner (0600).
+    auto holdout_name = std::make_shared<std::string>();
+    auto holdout_fraction = std::make_shared<double>(training::kDefaultHoldoutFraction);
+    auto holdout_force = std::make_shared<bool>(false);
+    CLI::App* holdout = cmd->add_subcommand(
+        "holdout",
+        "Split an accepted export: <name>-train to train on, and the held-out sessions as the "
+        "protocol suite <name>.protocol");
+    holdout->add_option("name", *holdout_name, "An accepted export's step dataset")
+        ->type_name(kDatasetNameValue)
+        ->required();
+    holdout->add_option("--fraction", *holdout_fraction,
+                        "The share of sessions held out, between 0 and 1 (default 0.1)");
+    holdout->add_flag("--force", *holdout_force, "Overwrite an earlier split of the same name");
+    holdout->callback([holdout_name, holdout_fraction, holdout_force]() {
+        if (!harness::process_person().empty()) {
+            fail_user("holdout splits the owner's own sessions, so a member's run cannot run it");
+        }
+        const std::string& name = *holdout_name;
+        if (const std::string refused = training::dataset_read_error(name); !refused.empty()) {
+            fail_user(refused);
+        }
+        const training::DatasetStore store{harness::training_datasets_dir()};
+        if (!store.exists(name)) {
+            fail_user("no dataset named '" + name + "' in " + store.dir().string());
+        }
+        const std::string train_name = name + std::string{training::kTrainPartSuffix};
+        const std::filesystem::path suite_path =
+            harness::training_suites_dir() /
+            (name + std::string{training::kProtocolSuiteSuffix} + ".jsonl");
+        std::error_code code;
+        if (!*holdout_force &&
+            (store.exists(train_name) || std::filesystem::exists(suite_path, code))) {
+            fail_user("'" + name + "' is already split (" + train_name + ", " +
+                      suite_path.string() + ") -- pass --force to split it again");
+        }
+        std::vector<std::string> lines;
+        {
+            std::ifstream in{store.path_for(name), std::ios::binary};
+            for (std::string line; std::getline(in, line);) {
+                if (!line.empty() && line.back() == '\r') {
+                    line.pop_back();
+                }
+                if (!line.empty()) {
+                    lines.push_back(std::move(line));
+                }
+            }
+        }
+        const training::HoldoutResult split = training::holdout(lines, *holdout_fraction);
+        if (!split.error.empty()) {
+            fail_user("'" + name + "': " + split.error);
+        }
+        std::filesystem::path train_path;
+        if (const std::string error = store.write(train_name, split.training, true, &train_path);
+            !error.empty()) {
+            fail_user(error);
+        }
+        std::filesystem::permissions(
+            train_path, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
+            std::filesystem::perm_options::replace, code);
+        std::filesystem::create_directories(suite_path.parent_path(), code);
+        std::filesystem::path temp = suite_path;
+        temp += ".tmp-" + std::to_string(std::random_device{}());
+        {
+            std::ofstream out{temp, std::ios::binary};
+            if (!out) {
+                fail_user("could not write " + temp.string());
+            }
+            std::filesystem::permissions(
+                temp, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
+                std::filesystem::perm_options::replace, code);
+            out << training::protocol_suite_text(split.held);
+            out.close();
+            if (!out) {
+                std::filesystem::remove(temp, code);
+                fail_user("could not write " + temp.string());
+            }
+        }
+        std::filesystem::rename(temp, suite_path, code);
+        if (code) {
+            std::filesystem::remove(temp, code);
+            fail_user("could not write " + suite_path.string() + ": " + code.message());
+        }
+        std::cout << "split '" << name << "': " << split.training_sessions
+                  << " session(s) to train on, " << split.held_sessions << " held out ("
+                  << split.held.size() << " step(s))\n"
+                  << "  " << train_name << "  " << train_path.string() << "\n"
+                  << "  " << name << training::kProtocolSuiteSuffix << "  " << suite_path.string()
+                  << "\n";
+        say_note(
+            "datasets",
+            "tune a student on it with: " +
+                harness::render({.verbs = {"train", "regime", "run"},
+                                 .parts = {harness::operand("apogee"),
+                                           harness::option_placeholder("--student", "<model dir>"),
+                                           harness::option("--dataset", name)}}));
     });
 
     // ---- consent -----------------------------------------------------------

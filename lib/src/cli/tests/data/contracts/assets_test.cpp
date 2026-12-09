@@ -82,14 +82,13 @@ TEST_CASE("seeding writes absent files only: an edit survives a re-seed",
     const apogee::testing::TempDir root{"assets-seed-" + std::to_string(std::random_device{}())};
     const apogee::harness::AssetSeedResult first = seed_bundled_assets(root.path());
     REQUIRE(first.ok());
-    // Fourteen agent files (40a), eight kits (42b), three training regimes
-    // (42a, 42b), seven symphony starters (27q, 40b), three task recipes
-    // (40c), three training drivers, the three mlx drivers (27a, 27b, 53h),
-    // the code-execution server (47b), the video, MLX video, voice and MLX
-    // voice drivers (49b, 53l, 50a, 53m), seven review skills (48b), the
-    // vendored converter.
+    // Fourteen agent files (40a), eight kits (42b), four training regimes
+    // (42a, 42b, 61b), the apogee-protocol suite (61b), seven symphony starters (27q, 40b), three
+    // task recipes (40c), three training drivers, the three mlx drivers (27a, 27b, 53h), the
+    // code-execution server (47b), the video, MLX video, voice and MLX voice drivers (49b, 53l,
+    // 50a, 53m), seven review skills (48b), the vendored converter.
     CHECK(first.created.size() == apogee::harness::bundled_files().size());
-    CHECK(first.created.size() == 14 + 8 + 3 + 7 + 3 + 3 + 3 + 1 + 4 + 7 + 1 +
+    CHECK(first.created.size() == 14 + 8 + 4 + 1 + 7 + 3 + 3 + 3 + 1 + 4 + 7 + 1 +
                                       apogee::harness::bundled_converter_files().size());
     for (const apogee::harness::BundledSymphony& starter : apogee::harness::bundled_symphonies()) {
         CHECK(read(root.path() / "symphonies" / (std::string{starter.name} + ".yaml")) ==
@@ -266,10 +265,11 @@ TEST_CASE(
         files.insert(entry.path().filename().string());
     }
     std::set<std::string> compiled;
-    REQUIRE(apogee::harness::bundled_regimes().size() == 3);
-    CHECK(apogee::harness::bundled_regimes()[0].name == "foundation");
-    CHECK(apogee::harness::bundled_regimes()[1].name == "harness-helpers");
-    CHECK(apogee::harness::bundled_regimes()[2].name == "knowledge");
+    REQUIRE(apogee::harness::bundled_regimes().size() == 4);
+    CHECK(apogee::harness::bundled_regimes()[0].name == "apogee");
+    CHECK(apogee::harness::bundled_regimes()[1].name == "foundation");
+    CHECK(apogee::harness::bundled_regimes()[2].name == "harness-helpers");
+    CHECK(apogee::harness::bundled_regimes()[3].name == "knowledge");
     for (const apogee::harness::BundledRegime& regime : apogee::harness::bundled_regimes()) {
         INFO(regime.name);
         compiled.insert(std::string{regime.name} + ".yaml");
@@ -286,8 +286,14 @@ TEST_CASE(
         CHECK(spec.teacher.empty());
         CHECK(spec.student.empty());
         CHECK(spec.promote_as.empty());
-        REQUIRE_FALSE(spec.kits.empty());
-        for (const std::string& kit : spec.kits) {
+        // The apogee regime (61b) trains the person's own split, no kits:
+        // its guards are bundled kits, and the dataset is theirs too.
+        CHECK(spec.dataset.empty());
+        CHECK(spec.kits.empty() == (regime.name == "apogee"));
+        std::vector<std::string> named = spec.kits;
+        named.insert(named.end(), spec.guard_suites.begin(), spec.guard_suites.end());
+        REQUIRE_FALSE(named.empty());
+        for (const std::string& kit : named) {
             INFO(kit);
             CHECK(std::ranges::any_of(apogee::harness::bundled_kits(),
                                       [&kit](const apogee::harness::BundledKit& bundled) {
@@ -340,8 +346,35 @@ TEST_CASE("the compiled-in kits and scripts byte-match the shipped files",
     CHECK(apogee::harness::bundled_script_relative_path(script.name) ==
           "training/scripts/prepare_dataset.py");
     CHECK(apogee::harness::bundled_files().size() ==
-          14 + 8 + 3 + 7 + 3 + 3 + 3 + 1 + 4 + 7 + 1 +
+          14 + 8 + 4 + 1 + 7 + 3 + 3 + 3 + 1 + 4 + 7 + 1 +
               apogee::harness::bundled_converter_files().size());
+}
+
+TEST_CASE("the compiled-in protocol suites byte-match the shipped files and seed beside the kits",
+          "[harness][assets][training]") {
+    const std::filesystem::path dir =
+        std::filesystem::path{APOGEE_ASSETS_DIR} / "training" / "suites";
+    std::set<std::string> files;
+    for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator{dir}) {
+        files.insert(entry.path().filename().string());
+    }
+    std::set<std::string> compiled;
+    REQUIRE(apogee::harness::bundled_protocol_suites().size() == 1);
+    CHECK(apogee::harness::bundled_protocol_suites()[0].name == "apogee-protocol");
+    for (const apogee::harness::BundledSuite& suite : apogee::harness::bundled_protocol_suites()) {
+        INFO(suite.name);
+        compiled.insert(std::string{suite.name} + ".jsonl");
+        CHECK(read(dir / (std::string{suite.name} + ".jsonl")) == suite.text);
+        CHECK(apogee::harness::find_bundled_protocol_suite(suite.name) == &suite);
+        CHECK(apogee::harness::bundled_suite_relative_path(suite.name) ==
+              "training/suites/" + std::string{suite.name} + ".jsonl");
+    }
+    CHECK(files == compiled);
+    CHECK(apogee::harness::find_bundled_protocol_suite("nope") == nullptr);
+    const apogee::testing::TempDir root{"assets-suites-" + std::to_string(std::random_device{}())};
+    REQUIRE(seed_bundled_assets(root.path()).ok());
+    CHECK(read(root.path() / "training" / "suites" / "apogee-protocol.jsonl") ==
+          apogee::harness::bundled_protocol_suites()[0].text);
 }
 
 TEST_CASE("the compiled-in mlx drivers byte-match the shipped files and seed beside the trainers",

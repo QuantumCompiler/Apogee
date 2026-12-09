@@ -1,0 +1,32 @@
+# A shipped regime (61b): a student tuned to Apogee's own protocol on your own
+# sessions -- calling the tools it is offered with arguments they accept,
+# taking no for an answer, asking through ask_user when someone can answer,
+# and ending a turn with an answer instead of a call written out as text.
+# It names no teacher, no student and no promotion target: the data and the
+# models are always yours.
+#
+#   apogee datasets export mine --all && apogee datasets review mine --accept
+#   apogee datasets holdout mine
+#   apogee train regime run apogee --student <model dir> [--dataset mine] [--as <backend>]
+#
+# One stage on the training part of the split (`mine-train`), with
+# completion-only loss: the student learns the steps, not the prompts. No
+# kits and no teacher: the dataset is the person's own sessions, scrubbed and
+# reviewed when they were exported.
+#
+# The gate is the protocol gate (`train eval`'s, see reference/training.md ->
+# "Tuning for Apogee"): the candidate against its untuned base on the bundled
+# apogee-protocol suite and the held-out suite (`mine.protocol`), with the
+# tool-calling and instruction-following kits as guards. A candidate that
+# retries a denied call, scores any check under the base, does not beat the
+# base by 5 points, or costs a guard is never promoted.
+#
+# The dataset and the held-out suite are named by --dataset, or found when
+# 'datasets holdout' has made exactly one split.
+name: apogee
+description: Apogee's own protocol, tuned on your own sessions -- one stage on the training part of a held-out split, gated by the protocol eval against the untuned base.
+guard_suites:
+  - tool-calling
+  - instruction-following
+mask_prompt: true
+iters: 0

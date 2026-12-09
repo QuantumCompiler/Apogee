@@ -239,6 +239,10 @@ const std::map<std::string, Classification>& table() {
          carve_out("training control is CLI-only (61a): the owner reads their staged chats and "
                    "decides at their own machine")
              .apps(door_refused)},
+        {"datasets holdout",
+         carve_out("training control is CLI-only (61b): the owner's own sessions split into a "
+                   "training part and a held-out suite at their own machine")
+             .apps(door_refused)},
         {"datasets delete", twin("DELETE", "/v1/admin/datasets/{id}").apps(by_command)},
         // --- backfills: owned by the area that owns the CLI action ----------
         {"embed ingest",

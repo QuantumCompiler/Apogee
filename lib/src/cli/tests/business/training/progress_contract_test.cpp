@@ -451,6 +451,31 @@ TEST_CASE(
         CHECK(read(exported.output_dir / "data" / "train.jsonl") ==
               "{\"messages\": [], \"tools\": []}\n");
     }
+
+    // A line offering tools (61b) trains when this mlx-lm hands them to the
+    // template, and is refused, naming the upgrade, when it does not.
+    {
+        TrainRequest tooled = req;
+        tooled.dataset = root.path() / "tooled.jsonl";
+        tooled.output_dir = root.path() / "runs" / "r3";
+        write(tooled.dataset,
+              "{\"messages\": [], \"tools\": [{\"type\": \"function\", \"function\": "
+              "{\"name\": \"read_file\"}}]}\n");
+        const DriverRun renders =
+            run_driver(kAssets / "train_mlx.py", apogee::training::train_arguments(tooled), stubs,
+                       {{"STUB_LORA_OUTPUT", (root.path() / "lora.txt").string()}});
+        INFO(renders.outcome.describe());
+        CHECK(renders.outcome.ok);
+        tooled.output_dir = root.path() / "runs" / "r4";
+        const DriverRun drops =
+            run_driver(kAssets / "train_mlx.py", apogee::training::train_arguments(tooled), stubs,
+                       {{"STUB_LORA_OUTPUT", (root.path() / "lora.txt").string()},
+                        {"STUB_MLX_NO_TOOLS", "1"}});
+        CHECK_FALSE(drops.outcome.ok);
+        CHECK(drops.outcome.error.find("does not pass them to the chat template") !=
+              std::string::npos);
+        CHECK(drops.outcome.error.find("apogee train setup --trainer mlx") != std::string::npos);
+    }
     const std::string recorded = read(record);
     CHECK(recorded.find("lora: --model " + (root.path() / "snap").string() + " --train --data " +
                         (run_dir / "data").string() + " --adapter-path " +
@@ -609,6 +634,30 @@ TEST_CASE(
         kAssets / "train_peft.py", apogee::training::train_arguments(unmasked), stubs, stub_env);
     REQUIRE(plain.outcome.ok);
     CHECK(read(record).find("\"labels\": [[6, 3, 5, 11, 5, 4, 5]]") != std::string::npos);
+
+    // A step record's tools (61b) go to the template, prompt and full text
+    // alike, so the mask still starts where the completion does.
+    {
+        TrainRequest tooled = req;
+        tooled.dataset = root.path() / "tooled.jsonl";
+        tooled.output_dir = root.path() / "runs" / "r3";
+        write(tooled.dataset,
+              "{\"messages\": [{\"role\": \"user\", \"content\": \"two words\"}, "
+              "{\"role\": \"assistant\", \"content\": \"three more words\"}], \"tools\": "
+              "[{\"type\": \"function\", \"function\": {\"name\": \"read_file\"}}], "
+              "\"apogee\": {\"chat\": \"c\"}}\n");
+        std::filesystem::remove(record);
+        const DriverRun with_tools = run_driver(
+            kAssets / "train_peft.py", apogee::training::train_arguments(tooled), stubs, stub_env);
+        INFO(with_tools.outcome.describe());
+        REQUIRE(with_tools.outcome.ok);
+        const std::string seen = read(record);
+        CHECK(seen.find("template: tools=read_file") != std::string::npos);
+        // "<tools> read_file" is two words more on both sides: six masked,
+        // the completion's three kept.
+        CHECK(seen.find("\"labels\": [[-100, -100, -100, -100, -100, -100, 5, 4, 5]]") !=
+              std::string::npos);
+    }
 
     // fuse: merge_and_unload, the fused tree, the record.
     const std::filesystem::path fused = run_dir / "fused";

@@ -3,9 +3,11 @@
 #include <algorithm>
 #include <stdexcept>
 #include <system_error>
+#include <utility>
 
 #include "contracts/suggested_command.h"
 #include "training/datasets.h"
+#include "training/protocol_suite.h"
 
 namespace apogee::training {
 
@@ -35,14 +37,30 @@ harness::RegimeSpec apply_regime_flags(harness::RegimeSpec base, const RegimeFla
     if (flags.temperature > 0.0) {
         base.temperature = flags.temperature;
     }
+    if (!flags.dataset.empty()) {
+        base.dataset = flags.dataset + std::string{kTrainPartSuffix};
+        base.protocol_suite = flags.dataset + std::string{kProtocolSuiteSuffix};
+    }
     if (base.name.empty()) {
         base.name = "regime";
     }
     return base;
 }
 
+bool trains_dataset(const harness::RegimeSpec& spec) noexcept {
+    return !spec.dataset.empty() && spec.kits.empty();
+}
+
 std::string validate_regime_kits(const harness::RegimeSpec& spec,
                                  const std::filesystem::path& kits_dir) {
+    if (!spec.dataset.empty() && !spec.kits.empty()) {
+        return "regime " + spec.name +
+               " names both kits and a dataset -- a regime distils kits through a teacher, or "
+               "trains a dataset with none";
+    }
+    if (trains_dataset(spec)) {
+        return {};
+    }
     if (spec.kits.empty()) {
         return "no kits -- pass --kit <name> (repeatable), --all-kits, or set regime.kits; "
                "'" +
@@ -79,7 +97,71 @@ harness::PipelineStageSpec regime_stage(const harness::RegimeSpec& spec, const K
     return stage;
 }
 
+namespace {
+
+/// A regime that trains a dataset (61b): one stage on it, held to the
+/// protocol gate, no teacher.
+RegimeOutcome run_dataset_regime(const RegimeRequest& request) {
+    RegimeOutcome outcome;
+    if (request.trainer == nullptr || !request.protocol_gate || request.dataset.empty()) {
+        outcome.error = request.trainer == nullptr ? "no trainer"
+                        : request.dataset.empty()  ? "no dataset"
+                                                   : "no protocol gate";
+        return outcome;
+    }
+    harness::PipelineSpec pipeline;
+    pipeline.name = request.spec.name;
+    pipeline.student = request.spec.student;
+    harness::PipelineStageSpec stage;
+    stage.name = request.spec.name;
+    stage.dataset = request.dataset.string();
+    stage.eval_suite = request.spec.protocol_suite;
+    stage.iters = request.spec.iters;
+    stage.mask_prompt = request.spec.mask_prompt;
+    pipeline.stages.push_back(stage);
+
+    PipelineRequest run;
+    run.spec = &pipeline;
+    ResolvedStage resolved;
+    resolved.dataset = request.dataset;
+    resolved.suite_label = "protocol";
+    run.stages.push_back(std::move(resolved));
+    run.pipeline_run_id = request.regime_run_id + std::string{kRegimePipelineSuffix};
+    run.base_model = request.base_model;
+    run.training_dir = request.training_dir;
+    run.trainer = request.trainer;
+    run.gate_mode = request.gate_mode;
+    run.on_progress = request.on_progress;
+    run.on_manifest = request.on_manifest;
+    run.on_locked = request.on_locked;
+    run.on_finished = request.on_finished;
+    run.cancellation = request.cancellation;
+    run.stage_gate = [&request](std::size_t, const std::filesystem::path& base,
+                                const std::filesystem::path& adapter,
+                                const harness::CancellationToken& cancellation) {
+        return request.protocol_gate(base, adapter, cancellation);
+    };
+    if (request.on_message) {
+        request.on_message("[regime] pipeline " + run.pipeline_run_id + ": one stage on " +
+                           request.dataset.filename().string() + ", held to the protocol gate");
+    }
+    outcome.pipeline = run_pipeline(run);
+    outcome.cancelled = outcome.pipeline->cancelled;
+    outcome.promote_run_id = outcome.pipeline->manifest.promote_run_id();
+    if (!outcome.pipeline->ok) {
+        outcome.error = outcome.pipeline->error;
+        return outcome;
+    }
+    outcome.ok = true;
+    return outcome;
+}
+
+}  // namespace
+
 RegimeOutcome run_regime(const RegimeRequest& request) {
+    if (trains_dataset(request.spec)) {
+        return run_dataset_regime(request);
+    }
     RegimeOutcome outcome;
     if (request.trainer == nullptr || !request.generate) {
         outcome.error = request.trainer == nullptr ? "no trainer" : "no teacher";

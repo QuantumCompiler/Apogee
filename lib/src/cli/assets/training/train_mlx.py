@@ -80,6 +80,15 @@ def check_mlx():
         )
 
 
+def _has_tools(line):
+    """Whether a chat line offers tools (a 61a step record does)."""
+    try:
+        parsed = json.loads(line)
+    except ValueError:
+        return False
+    return isinstance(parsed, dict) and bool(parsed.get("tools"))
+
+
 def without_provenance(line):
     """The line without an exported step record's `apogee` key (61a)."""
     try:
@@ -90,6 +99,25 @@ def without_provenance(line):
         return line
     del parsed["apogee"]
     return json.dumps(parsed, ensure_ascii=False)
+
+
+def renders_tools():
+    """Whether this mlx-lm hands a chat line's `tools` to the template.
+
+    mlx_lm.lora's ChatDataset passes them on in the versions that know
+    them; an older one drops them without a word, and a step record
+    trained without the definitions it was offered teaches calls against
+    nothing (61b)."""
+    try:
+        from mlx_lm.tuner.datasets import ChatDataset
+    except ImportError:
+        return False
+    import inspect
+
+    try:
+        return "tools" in inspect.getsource(ChatDataset)
+    except (OSError, TypeError):
+        return False
 
 
 def lay_out_data_dir(dataset, data_dir):
@@ -111,6 +139,11 @@ def lay_out_data_dir(dataset, data_dir):
     ]
     if not lines:
         fail(f"the dataset is empty: {dataset}")
+    if any(_has_tools(line) for line in lines) and not renders_tools():
+        fail(
+            "the dataset's lines carry tool definitions, and this mlx-lm does not pass them "
+            "to the chat template -- upgrade it: apogee train setup --trainer mlx"
+        )
     data_dir.mkdir(parents=True, exist_ok=True)
     (data_dir / "train.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
     valid = lines[: max(1, len(lines) // 10)]

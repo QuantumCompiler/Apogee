@@ -123,17 +123,20 @@ def split_example(tokenizer, record):
 
     Chat lines go through the tokenizer's template -- the prompt is every
     message but the last assistant turn WITH the generation prompt appended,
-    so its token count is exactly where the completion starts. Flat lines
-    are `prompt` + `completion`.
+    so its token count is exactly where the completion starts. A step
+    record's `tools` (61a) go to the template too, so the model learns its
+    calls against the definitions it was offered. Flat lines are `prompt` +
+    `completion`.
     """
     if "messages" in record:
         messages = record["messages"]
         if not messages or messages[-1].get("role") != "assistant":
             return None
+        extra = {"tools": record["tools"]} if record.get("tools") else {}
         prompt = tokenizer.apply_chat_template(
-            messages[:-1], add_generation_prompt=True, tokenize=False
+            messages[:-1], add_generation_prompt=True, tokenize=False, **extra
         )
-        full = tokenizer.apply_chat_template(messages, tokenize=False)
+        full = tokenizer.apply_chat_template(messages, tokenize=False, **extra)
         return prompt, full
     if "prompt" in record and "completion" in record:
         return record["prompt"], record["prompt"] + record["completion"]

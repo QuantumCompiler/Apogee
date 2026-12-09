@@ -116,6 +116,16 @@ inline constexpr std::string_view kPermissionUnasked = "unasked";
 /// text the model reads is never changed by it.
 void say_confirm_answer(std::string_view word) noexcept;
 
+/// The words a model reads when the person -- or a gate that answers for
+/// them -- refused its call to `tool` (61b names it so the bundled
+/// `apogee-protocol` suite is held to it): one sentence for every refusing
+/// rung, ending in `kRefusalTail`.
+[[nodiscard]] std::string denial_text(std::string_view tool);
+
+/// How every refusal a model reads ends: "Do not retry it; ...".
+inline constexpr std::string_view kRefusalTail =
+    "Do not retry it; continue without it or ask what to do instead.";
+
 /// Consulted before a gated tool runs -- one that `writes`, or is `outbound`.
 ///
 /// Returns the decision for one operation on one target. Injected rather than

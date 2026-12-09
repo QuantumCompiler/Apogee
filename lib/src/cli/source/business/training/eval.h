@@ -5,12 +5,14 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "contracts/cancellation.h"
 #include "training/kit.h"
+#include "training/protocol_eval.h"
 #include "training/trainer.h"
 
 /// The eval gate: a suite of `{prompt, expected?}` items scored against a
@@ -70,7 +72,18 @@ struct EvalResults {
     /// Where the items came from, for the record.
     std::string suite;
     std::string run_at;
+    /// The protocol eval's block (61b), for a suite whose lines are steps:
+    /// per-check scores, the base's and the anchor's, the thresholds and the
+    /// steps by reference. Absent for every other suite, so a manifest
+    /// written before 61b reads as it did.
+    std::optional<ProtocolBlock> protocol{};
 };
+
+/// A protocol gate's block as a run's eval (61b): `total` the steps,
+/// `num_passed` those passing every check that applies, `score` their share,
+/// `passed` the gate's verdict -- the one field promotion reads -- and no
+/// `items`, so no step's text is kept.
+[[nodiscard]] EvalResults protocol_eval_results(ProtocolBlock block, std::string suite);
 
 [[nodiscard]] nlohmann::json eval_results_to_json(const EvalResults& results);
 /// Throws std::runtime_error on a wrong shape.

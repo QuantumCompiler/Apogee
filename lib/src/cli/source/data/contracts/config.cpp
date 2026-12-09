@@ -670,6 +670,17 @@ RegimeSpec parse_regime_node(const YAML::Node& node, std::string_view origin,
     spec.promote_as = scalar(node["promote_as"], origin, where + ".promote_as");
     spec.iters = non_negative(node["iters"], origin, where + ".iters", 0);
     spec.temperature = bounded(node["temperature"], origin, where + ".temperature", 0.0, 2.0, 0.0);
+    spec.dataset = scalar(node["dataset"], origin, where + ".dataset");
+    spec.protocol_suite = scalar(node["protocol_suite"], origin, where + ".protocol_suite");
+    spec.guard_suites = string_list(node["guard_suites"], origin, where + ".guard_suites", false);
+    for (const std::string& guard : spec.guard_suites) {
+        if (guard.empty()) {
+            fail(origin, where + ".guard_suites: an empty suite name");
+        }
+    }
+    spec.mask_prompt = boolean(node["mask_prompt"], origin, where + ".mask_prompt", false);
+    spec.regression_threshold = bounded(node["regression_threshold"], origin,
+                                        where + ".regression_threshold", 0.0, 1.0, 0.0);
     return spec;
 }
 

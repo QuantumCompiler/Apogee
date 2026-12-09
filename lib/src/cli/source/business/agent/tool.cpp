@@ -267,6 +267,11 @@ std::string refusal_reason(const Tool& tool, std::string_view target, std::strin
 
 }  // namespace
 
+std::string denial_text(std::string_view tool) {
+    return "Error: the user denied permission to run '" + std::string{tool} + "'. " +
+           std::string{kRefusalTail};
+}
+
 void say_confirm_answer(std::string_view word) noexcept {
     // The constant itself, never the caller's view: it outlives the call.
     for (const std::string_view known : {kPermissionYes, kPermissionSession, kPermissionAlways}) {
@@ -376,8 +381,7 @@ ToolOutcome dispatch(const ToolRegistry& registry, const harness::ToolCall& call
             return ToolOutcome{"Error: permission to reach " + target +
                                    " was not given, so nothing was sent to it. " +
                                    refusal_reason(*tool, target, detail, context) +
-                                   "Do not retry it; continue without it or ask what to do "
-                                   "instead.",
+                                   std::string{kRefusalTail},
                                true};
         }
     } else {
@@ -389,12 +393,10 @@ ToolOutcome dispatch(const ToolRegistry& registry, const harness::ToolCall& call
             const std::string reason = refusal_reason(*tool, named, {}, context);
             // The words the model reads are the same for every refusing rung
             // (61a): which rung it was is the record's, never the model's.
-            return ToolOutcome{
-                (reason.empty() ? "Error: the user denied permission to run '" + call.name + "'. "
-                                : "Error: '" + call.name + "' was not run: " + reason) +
-                    "Do not retry it; continue without it or ask what to do "
-                    "instead.",
-                true};
+            return ToolOutcome{reason.empty() ? denial_text(call.name)
+                                              : "Error: '" + call.name + "' was not run: " +
+                                                    reason + std::string{kRefusalTail},
+                               true};
         }
     }
 

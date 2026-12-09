@@ -1149,6 +1149,21 @@ struct RegimeSpec {
     int iters = 0;
     /// The teacher's sampling temperature; 0 means each kit's.
     double temperature = 0.0;
+    /// 61b: a dataset to train on with no teacher -- 61a's training part, the
+    /// `<name>-train` that `datasets holdout <name>` wrote. A regime naming
+    /// one and no kits is one stage on it, gated by the protocol gate.
+    std::string dataset{};
+    /// 61b: the held-out protocol suite (`<name>.protocol`), scored beside
+    /// the bundled `apogee-protocol`.
+    std::string protocol_suite{};
+    /// 61b: suites that guard what the tuning must not cost -- each scored
+    /// no lower than the base's minus `regression_threshold`.
+    std::vector<std::string> guard_suites{};
+    /// 61b: completion-only loss for the dataset's stage.
+    bool mask_prompt = false;
+    /// 61b: how far a guard may fall under the base's score (default 0.0,
+    /// the cycle's default).
+    double regression_threshold = 0.0;
 };
 
 /// One source the cycle collects from.

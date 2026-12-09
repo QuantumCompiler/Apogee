@@ -35,6 +35,7 @@
 #include "cli/models_pull.h"
 #include "cli/people_cmd.h"
 #include "cli/train_stream.h"
+#include "contracts/assets.h"
 #include "contracts/backend_door.h"
 #include "contracts/config_edit.h"
 #include "contracts/errors.h"
@@ -62,6 +63,8 @@
 #include "training/peft_trainer.h"
 #include "training/pipeline.h"
 #include "training/promote.h"
+#include "training/protocol_eval.h"
+#include "training/protocol_suite.h"
 #include "training/regime.h"
 #include "training/regime_specs.h"
 #include "training/script_runner.h"
@@ -463,9 +466,20 @@ struct PromoteChecks {
         from = "training.eval_suite_path";
     }
     if (!suite.empty()) {
-        const SuiteResolution resolved = resolve_suite(harness::training_dir(), suite);
+        SuiteResolution compound;
+        compound.protocol = true;
+        const SuiteResolution resolved = suite.find(" + ") != std::string::npos
+                                             ? compound
+                                             : resolve_suite(harness::training_dir(), suite);
         if (!resolved.error.empty()) {
             return from + ": " + resolved.error;
+        }
+        if (resolved.protocol) {
+            // 61b: a protocol gate scored the candidate where it serves
+            // already; the text gate on a quantized base has no step form.
+            return from + ": '" + suite +
+                   "' is a protocol suite, which the gate on a quantized base does not score -- "
+                   "name a text suite with --suite";
         }
         checks.serving.items = resolved.items;
         checks.serving.suite = resolved.label;
@@ -1357,6 +1371,497 @@ private:
     };
 }
 
+/// One protocol step answered by an entry's own provider (61b): the step's
+/// messages and offered definitions sent as the loop sends them, greedy, at
+/// the trainer's answer budget, a side request -- and the reply as the
+/// provider parsed it, calls and all, so the checks read the call the
+/// provider actually parsed. No tool is run.
+class ServedStepRunner final : public training::ProtocolRunner {
+public:
+    explicit ServedStepRunner(std::shared_ptr<harness::LLMProvider> provider)
+        : provider_{std::move(provider)} {}
+
+    [[nodiscard]] training::ProtocolReply run(
+        const training::ProtocolStep& step,
+        const harness::CancellationToken& cancellation) override {
+        training::ProtocolReply reply;
+        training::StepRequest built = training::step_request(step);
+        harness::ChatRequest request;
+        request.messages = std::move(built.messages);
+        request.tools = std::move(built.tools);
+        request.temperature = 0.0;
+        request.max_tokens = training::kCandidateMaxTokens;
+        request.transient.side_request = true;
+        try {
+            reply.message = provider_->chat(request, cancellation).message;
+            reply.ok = true;
+        } catch (const std::exception& e) {
+            reply.error = e.what();
+        }
+        return reply;
+    }
+
+private:
+    std::shared_ptr<harness::LLMProvider> provider_;
+};
+
+/// Whether an entry may score the person's held-out sessions (61b): a local
+/// backend -- llamacpp, mlx, mock. A cloud backend scores the bundled suite
+/// alone; a vendor CLI scores nothing.
+[[nodiscard]] bool scores_held_out(harness::BackendType type) noexcept {
+    return type == harness::BackendType::LlamaCpp || type == harness::BackendType::Mlx ||
+           type == harness::BackendType::Mock;
+}
+
+/// Where a run's candidate is scored on a protocol suite (61b), and the
+/// runners built there.
+struct StepRunners {
+    training::ProtocolRunnerFactory protocol{};
+    training::GuardRunnerFactory guards{};
+    /// Where, as a sentence names it.
+    std::string where{};
+    /// Why it cannot be scored, or empty.
+    std::string error{};
+};
+
+/// The candidate where it will serve (61b, 53c's rule): the mock's runners
+/// for a mock run; else an `mlx` target entry's own runtime, or with no such
+/// target an `mlx` runtime over the student snapshot on Apple silicon, the
+/// run's adapter pinned and applied -- the untuned base the same runtime with
+/// none. Elsewhere refused, naming `--as <entry>`.
+[[nodiscard]] StepRunners step_runners(const harness::Config& config,
+                                       const std::filesystem::path& config_path,
+                                       const std::filesystem::path& base,
+                                       const std::filesystem::path& adapter,
+                                       std::string_view trainer_name, const std::string& target) {
+    StepRunners runners;
+    if (trainer_name == "mock") {
+        runners.where = "the mock trainer";
+        runners.protocol = [base, adapter](bool tuned, std::string&) {
+            const training::MockTrainer mock;
+            return mock.protocol_runner(base, tuned ? adapter : std::filesystem::path{});
+        };
+        runners.guards = [base, adapter](
+                             bool tuned,
+                             std::string&) -> std::unique_ptr<training::CandidateRunner> {
+            training::MockTrainer mock;
+            return mock.candidate_runner(base, tuned ? adapter : std::filesystem::path{});
+        };
+        return runners;
+    }
+    harness::BackendConfig served;
+    std::string key = target.empty() ? std::string{} : configured_backend_key(config, target);
+    const harness::BackendConfig* entry = key.empty() ? nullptr : config.find_backend(key);
+    if (entry != nullptr && entry->type == harness::BackendType::Mlx) {
+        served = harness::backend_as_run(config, key);
+        runners.where = "'" + key + "' (mlx)";
+    } else if (training::detect_host().apple_silicon) {
+        key = "protocol-eval";
+        served.type = harness::BackendType::Mlx;
+        served.model_path = base.string();
+        runners.where = "an mlx runtime over " + base.filename().string();
+    } else {
+        runners.error =
+            "the protocol eval scores a run where it will serve -- an mlx entry's runtime, or an "
+            "mlx runtime over the student on Apple silicon; name one with --as <entry>";
+        return runners;
+    }
+    auto build = [&config, config_path, key, served, adapter](
+                     bool tuned, std::string& error) -> std::shared_ptr<harness::LLMProvider> {
+        (void)config;
+        harness::BackendConfig run = served;
+        run.adapters.clear();
+        if (tuned) {
+            std::vector<harness::AdapterConfig> adapters{
+                harness::AdapterConfig{.path = adapter.string()}};
+            if (const std::string refused = backends::pin_adapters(
+                    adapters,
+                    {.backend = key,
+                     .base = std::filesystem::path{harness::expand_env_and_home(run.model_path)},
+                     .directories = true,
+                     .hashing = {.memo = harness::weight_hash_cache_path()}});
+                !refused.empty()) {
+                error = refused;
+                return nullptr;
+            }
+            run.adapters = std::move(adapters);
+        }
+        backends::BuildOptions options;
+        options.config_path = config_path;
+        return backends::make_provider(key, run, error, options);
+    };
+    runners.protocol = [build](bool tuned,
+                               std::string& error) -> std::unique_ptr<training::ProtocolRunner> {
+        std::shared_ptr<harness::LLMProvider> provider = build(tuned, error);
+        if (provider == nullptr) {
+            return nullptr;
+        }
+        return std::make_unique<ServedStepRunner>(std::move(provider));
+    };
+    runners.guards = [build](bool tuned,
+                             std::string& error) -> std::unique_ptr<training::CandidateRunner> {
+        std::shared_ptr<harness::LLMProvider> provider = build(tuned, error);
+        if (provider == nullptr) {
+            return nullptr;
+        }
+        return std::make_unique<ServedCandidate>(std::move(provider));
+    };
+    return runners;
+}
+
+/// The version `target` serves now, as its run's recorded protocol block
+/// scored it on the same suites (61b's anchor), or nothing.
+[[nodiscard]] std::optional<training::ProtocolAnchor> protocol_anchor(
+    const training::TrainingStore& store, const harness::Config& config, const std::string& target,
+    const std::vector<training::ProtocolSuiteInput>& suites) {
+    if (target.empty()) {
+        return std::nullopt;
+    }
+    const std::string key = configured_backend_key(config, target);
+    const std::optional<training::VersionLedger> ledger =
+        store.list_versions(key.empty() ? target : key);
+    if (!ledger.has_value() || ledger->active() == nullptr) {
+        return std::nullopt;
+    }
+    const training::VersionEntry& active = *ledger->active();
+    std::string error;
+    const std::optional<training::RunManifest> run =
+        training::read_manifest(store.run_dir(active.run_id), error);
+    if (!run.has_value() || !run->eval.has_value() || !run->eval->protocol.has_value()) {
+        return std::nullopt;
+    }
+    const training::ProtocolBlock& block = *run->eval->protocol;
+    std::vector<std::string> theirs;
+    for (const training::ProtocolScore& score : block.suites) {
+        theirs.push_back(score.suite);
+    }
+    std::vector<std::string> ours;
+    for (const training::ProtocolSuiteInput& suite : suites) {
+        ours.push_back(suite.label);
+    }
+    std::ranges::sort(theirs);
+    std::ranges::sort(ours);
+    if (theirs != ours) {
+        return std::nullopt;
+    }
+    return training::ProtocolAnchor{
+        .label = ledger->backend + " v" + std::to_string(active.version),
+        .share = training::combined(block.suites).share(),
+        .guards = block.guards};
+}
+
+/// `train eval --backend <entry>` (61b): a registered model scored with no
+/// run -- a protocol suite through the entry's own provider, or a text
+/// suite's items through it -- measured and printed, never gated, recorded
+/// nowhere. A vendor CLI is refused: it runs its own loop, not Apogee's. A
+/// cloud backend scores the bundled suite alone, as the frontier reference
+/// line; the person's held-out sessions are never sent to it.
+void eval_registered_backend(const harness::Config& config,
+                             const std::filesystem::path& config_path, const std::string& name,
+                             const std::string& suite_name) {
+    const std::string key = configured_backend_key(config, name);
+    const harness::BackendConfig* entry = key.empty() ? nullptr : config.find_backend(key);
+    if (entry == nullptr) {
+        fail_user("no backend named '" + name + "' -- '" + harness::printed_program() +
+                  " models list' shows them");
+    }
+    const std::string type{harness::to_string(entry->type)};
+    if (harness::is_vendor_cli(entry->type)) {
+        fail_user("'" + key + "' is a " + type +
+                  " backend -- a vendor CLI runs its own loop, not Apogee's, so nothing here "
+                  "can score it");
+    }
+    const SuiteResolution suite = resolve_suite(harness::training_dir(), suite_name);
+    if (!suite.error.empty()) {
+        fail_user(suite.error);
+    }
+    const bool local = scores_held_out(entry->type);
+    if (suite.protocol && !suite.bundled && !local) {
+        fail_user("'" + key + "' is a " + type + " backend: a cloud backend scores " +
+                  std::string{training::kBundledProtocolSuite} +
+                  " alone, and the held-out suite '" + suite.label +
+                  "' was not sent -- held-out sessions are scored on local backends "
+                  "only (llamacpp, mlx, mock)");
+    }
+    std::string error;
+    backends::BuildOptions options;
+    options.config_path = config_path;
+    const std::shared_ptr<harness::LLMProvider> provider =
+        backends::make_provider(key, harness::backend_as_run(config, key), error, options);
+    if (provider == nullptr) {
+        fail_user("'" + key + "' could not be built: " + error);
+    }
+    const InterruptScope interrupt;
+    const bool tty = platform::is_terminal(platform::StandardStream::Err);
+    if (!suite.protocol) {
+        ServedCandidate candidate{provider};
+        training::EvalOptions eval_options;
+        eval_options.cancellation = InterruptScope::token();
+        std::cerr << "[eval] " << key << " (" << type << "), suite " << suite.label << " ("
+                  << suite.items.size() << " item(s)); no judge: unmatched items skip\n";
+        const training::EvalRun result = training::run_eval(suite.items, candidate, eval_options);
+        if (result.cancelled) {
+            throw CLI::RuntimeError(kCancelled);
+        }
+        if (!result.ok) {
+            std::cerr << "apogee train: eval failed: " << result.error << "\n";
+            throw CLI::RuntimeError(kBackendError);
+        }
+        std::cout << "eval of " << key << " on " << suite.label << ": "
+                  << percent(result.results.score) << " (" << result.results.num_passed << "/"
+                  << result.results.total << ")";
+        if (result.results.num_skipped > 0) {
+            std::cout << "; " << result.results.num_skipped
+                      << " item(s) with no `expected` skipped and auto-passed";
+        }
+        std::cout << " -- measured, not gated: no run is recorded\n";
+        return;
+    }
+    ServedStepRunner runner{provider};
+    training::ProtocolEvalOptions eval_options;
+    eval_options.cancellation = InterruptScope::token();
+    eval_options.on_progress = [tty](int done, int total) {
+        if (tty) {
+            std::cerr << "\r[eval] " << done << "/" << total << " step(s)" << std::flush;
+        }
+    };
+    std::cerr << "[eval] " << key << " (" << type << "), protocol suite " << suite.label << " ("
+              << suite.steps.size() << " step(s)), greedy, one answer per step\n";
+    const training::ProtocolRun result = training::run_protocol_eval(
+        {training::ProtocolSuiteInput{
+            .label = suite.label, .bundled = suite.bundled, .steps = suite.steps}},
+        runner, eval_options);
+    if (tty) {
+        std::cerr << "\n";
+    }
+    if (result.cancelled) {
+        throw CLI::RuntimeError(kCancelled);
+    }
+    if (!result.ok) {
+        std::cerr << "apogee train: eval failed: " << result.error << "\n";
+        throw CLI::RuntimeError(kBackendError);
+    }
+    training::ProtocolBlock block;
+    block.suites = result.scores;
+    std::cout << "protocol eval of " << key << " on " << suite.label << "\n";
+    for (const std::string& line : training::protocol_report(block)) {
+        std::cout << line << "\n";
+    }
+    if (!local) {
+        std::cout << "  a cloud backend: scored as the frontier reference line; no held-out "
+                     "suite is sent to it\n";
+    }
+    std::cout << "measured, not gated: no run is recorded\n";
+}
+
+/// `train eval <run> --suite <protocol suite>` (61b): the candidate and the
+/// untuned base scored where the candidate will serve, the protocol gate
+/// over the scores, and the verdict recorded as the run's eval -- the
+/// `passed` promotion reads.
+void eval_run_protocol(const harness::Config& config, const std::filesystem::path& config_path,
+                       const training::TrainingStore& store, training::RunManifest& manifest,
+                       const SuiteResolution& suite, const std::string& trainer_name,
+                       const std::string& target, const std::string& suite_name) {
+    const StepRunners runners = step_runners(config, config_path, manifest.base_model,
+                                             manifest.adapter_dir, trainer_name, target);
+    if (!runners.error.empty()) {
+        fail_user(runners.error);
+    }
+    training::ProtocolGateRequest request;
+    request.suites.push_back(training::ProtocolSuiteInput{
+        .label = suite.label, .bundled = suite.bundled, .steps = suite.steps});
+    request.runners = runners.protocol;
+    request.guard_runners = runners.guards;
+    request.anchor = protocol_anchor(store, config, target, request.suites);
+    request.on_message = [](std::string_view text) { std::cerr << text << "\n"; };
+    const InterruptScope interrupt;
+    request.cancellation = InterruptScope::token();
+    std::cerr << "[eval] run " << manifest.run_id << ", protocol suite " << suite.label << " ("
+              << suite.steps.size() << " step(s)), scored on " << runners.where
+              << " against the untuned base\n";
+    training::ProtocolGateRun gated = training::run_protocol_gate(request);
+    if (gated.cancelled) {
+        throw CLI::RuntimeError(kCancelled);
+    }
+    if (!gated.ok) {
+        std::cerr << "apogee train: eval failed: " << gated.error << "\n";
+        throw CLI::RuntimeError(kBackendError);
+    }
+    for (const std::string& line : training::protocol_report(gated.block)) {
+        std::cout << line << "\n";
+    }
+    std::cout << "\n" << (gated.block.passed ? "protocol gate PASSED" : "protocol gate FAILED");
+    std::cout << "\n";
+    for (const std::string& reason : gated.block.reasons) {
+        std::cout << "  " << reason << "\n";
+    }
+    manifest.eval = training::protocol_eval_results(std::move(gated.block), suite.label);
+    if (const std::string failure =
+            training::write_manifest(store.run_dir(manifest.run_id), manifest);
+        !failure.empty()) {
+        fail_user(failure);
+    }
+    std::cout << "  recorded in "
+              << training::manifest_path(store.run_dir(manifest.run_id)).string() << "\n";
+    if (manifest.eval->passed) {
+        std::cout << "\nReady to promote:\n  " << promote_as_backend(manifest.run_id) << "\n";
+    } else {
+        std::cout << "\nRe-train or adjust the suite, then re-run:\n  "
+                  << harness::render({.verbs = {"train", "eval"},
+                                      .parts = {harness::operand(manifest.run_id),
+                                                harness::option("--suite", suite_name),
+                                                harness::option("--force")}})
+                  << "\n";
+    }
+}
+
+/// `items` joined with `separator`.
+[[nodiscard]] std::string join(const std::vector<std::string>& items, std::string_view separator) {
+    std::string out;
+    for (const std::string& item : items) {
+        out += (out.empty() ? std::string{} : std::string{separator}) + item;
+    }
+    return out;
+}
+
+/// Every split `datasets holdout` left (61b): a `<name>.protocol` suite under
+/// `training/suites/` beside its `<name>-train` dataset, by name.
+[[nodiscard]] std::vector<std::string> holdout_splits() {
+    std::vector<std::string> out;
+    std::error_code code;
+    const training::DatasetStore datasets{harness::training_datasets_dir()};
+    for (const auto& file :
+         std::filesystem::directory_iterator(harness::training_suites_dir(), code)) {
+        const std::string name = file.path().filename().string();
+        const std::string tail = std::string{training::kProtocolSuiteSuffix} + ".jsonl";
+        if (name.size() <= tail.size() || !name.ends_with(tail)) {
+            continue;
+        }
+        const std::string source = name.substr(0, name.size() - tail.size());
+        if (datasets.exists(source + std::string{training::kTrainPartSuffix})) {
+            out.push_back(source);
+        }
+    }
+    std::ranges::sort(out);
+    return out;
+}
+
+/// What a regime that trains a dataset is gated with (61b), resolved before
+/// anything is trained.
+struct DatasetRegimeInputs {
+    std::filesystem::path dataset{};
+    std::vector<training::ProtocolSuiteInput> suites{};
+    std::vector<std::string> suite_labels{};
+    std::vector<training::ProtocolGuard> guards{};
+    std::vector<std::string> guard_labels{};
+    std::optional<training::ProtocolAnchor> anchor{};
+};
+
+[[nodiscard]] DatasetRegimeInputs dataset_regime_inputs(const harness::Config& config,
+                                                        const std::filesystem::path& config_path,
+                                                        const harness::RegimeSpec& spec,
+                                                        const std::string& trainer_name) {
+    DatasetRegimeInputs inputs;
+    std::string error;
+    inputs.dataset = resolve_dataset(harness::training_datasets_dir(), spec.dataset, error);
+    if (inputs.dataset.empty()) {
+        fail_user("dataset: " + error);
+    }
+    int lines = 0;
+    if (const std::string shape = training::dataset_shape(inputs.dataset, lines);
+        shape == "preference") {
+        fail_user("dataset " + spec.dataset +
+                  " is in 61a's preference shape (prompt, chosen, rejected) -- an SFT stage "
+                  "trains step records; a preference trainer is a later item");
+    }
+    if (spec.protocol_suite.empty()) {
+        fail_user("regime " + spec.name + " names no held-out suite -- pass --dataset <name>");
+    }
+    for (const std::string& name :
+         {std::string{training::kBundledProtocolSuite}, spec.protocol_suite}) {
+        const SuiteResolution suite = resolve_suite(harness::training_dir(), name);
+        if (!suite.error.empty()) {
+            fail_user("protocol suite " + name + ": " + suite.error);
+        }
+        if (!suite.protocol) {
+            fail_user("'" + name + "' is not a protocol suite -- its lines are not steps");
+        }
+        inputs.suites.push_back(training::ProtocolSuiteInput{
+            .label = suite.label, .bundled = suite.bundled, .steps = suite.steps});
+        inputs.suite_labels.push_back(suite.label);
+    }
+    for (const std::string& name : spec.guard_suites) {
+        const SuiteResolution suite = resolve_suite(harness::training_dir(), name);
+        if (!suite.error.empty()) {
+            fail_user("guard suite " + name + ": " + suite.error);
+        }
+        if (suite.protocol) {
+            fail_user("guard suite '" + name +
+                      "' is a protocol suite -- a guard is a text suite the tuning must not cost");
+        }
+        inputs.guards.push_back(
+            training::ProtocolGuard{.label = suite.label, .items = suite.items});
+        inputs.guard_labels.push_back(suite.label);
+    }
+    // Where the candidate will be scored, refused now rather than after the
+    // training it would gate.
+    if (const StepRunners runners =
+            step_runners(config, config_path, {}, {}, trainer_name, spec.promote_as);
+        !runners.error.empty()) {
+        fail_user(runners.error);
+    }
+    return inputs;
+}
+
+/// The `apogee` regime's stage gate (61b): the candidate and the untuned
+/// base on the bundled and held-out suites and the guards, the protocol
+/// gate's report said, and its verdict as the stage's eval.
+[[nodiscard]] training::EvalRun regime_protocol_gate(
+    const harness::Config& config, const std::filesystem::path& config_path,
+    const harness::RegimeSpec& spec, const DatasetRegimeInputs& inputs,
+    const std::string& trainer_name, const std::filesystem::path& base,
+    const std::filesystem::path& adapter, const harness::CancellationToken& cancellation) {
+    training::EvalRun out;
+    const StepRunners runners =
+        step_runners(config, config_path, base, adapter, trainer_name, spec.promote_as);
+    if (!runners.error.empty()) {
+        out.error = runners.error;
+        return out;
+    }
+    training::ProtocolGateRequest request;
+    request.suites = inputs.suites;
+    request.guards = inputs.guards;
+    request.runners = runners.protocol;
+    request.guard_runners = runners.guards;
+    request.anchor = inputs.anchor;
+    request.regression_threshold = spec.regression_threshold;
+    request.on_message = [](std::string_view text) { std::cerr << text << "\n"; };
+    request.cancellation = cancellation;
+    std::cerr << "[eval] the protocol gate, scored on " << runners.where
+              << " against the untuned base\n";
+    training::ProtocolGateRun gated = training::run_protocol_gate(request);
+    if (gated.cancelled) {
+        out.cancelled = true;
+        out.error = "cancelled";
+        return out;
+    }
+    if (!gated.ok) {
+        out.error = gated.error;
+        return out;
+    }
+    std::cerr << "[gate] the protocol gate against the base:\n";
+    for (const std::string& line : training::protocol_report(gated.block)) {
+        std::cerr << line << "\n";
+    }
+    for (const std::string& reason : gated.block.reasons) {
+        std::cerr << "  refused: " << reason << "\n";
+    }
+    out.ok = true;
+    out.results =
+        training::protocol_eval_results(std::move(gated.block), join(inputs.suite_labels, " + "));
+    return out;
+}
+
 /// What a version is, in a document's `target` (65d): `adapter` for an
 /// adapter version, else the target its weights were made for.
 [[nodiscard]] std::string version_target_word(bool adapter, training::PromoteTarget target) {
@@ -1806,6 +2311,11 @@ struct PipelineInputs {
         if (!suite.error.empty()) {
             fail_user("stage '" + stage.name + "': " + suite.error);
         }
+        if (suite.protocol) {
+            fail_user("stage '" + stage.name + "': '" + stage.eval_suite +
+                      "' is a protocol suite -- a pipeline's cumulative gate scores text suites; "
+                      "a regime over a held-out split holds its stage to the protocol gate");
+        }
         resolved.suite = suite.items;
         resolved.suite_label = suite.label;
         inputs.stages.push_back(std::move(resolved));
@@ -2076,13 +2586,26 @@ SuiteResolution resolve_suite(const std::filesystem::path& training_dir,
                               std::string_view name_or_path) {
     SuiteResolution resolution;
     std::error_code code;
-    auto load = [&resolution](const std::filesystem::path& path) {
+    auto load = [&resolution](const std::filesystem::path& path, std::string label) {
+        resolution.label = std::move(label);
+        // 61b: a suite whose lines are steps is a protocol suite.
+        if (training::looks_like_protocol_suite(path)) {
+            resolution.protocol = true;
+            resolution.steps = training::read_protocol_suite(path, resolution.error);
+            std::ifstream in{path, std::ios::binary};
+            std::ostringstream bytes;
+            bytes << in.rdbuf();
+            const harness::BundledSuite* shipped =
+                harness::find_bundled_protocol_suite(path.stem().string());
+            resolution.bundled = shipped != nullptr && shipped->text == bytes.str();
+            return;
+        }
         resolution.items = training::load_eval_suite(path, resolution.error);
-        resolution.label = path.string();
     };
     const std::filesystem::path given{std::string{name_or_path}};
     if (std::filesystem::is_regular_file(given, code)) {
-        load(std::filesystem::absolute(given, code));
+        const std::filesystem::path absolute = std::filesystem::absolute(given, code);
+        load(absolute, absolute.string());
         return resolution;
     }
     const std::string name{name_or_path};
@@ -2091,9 +2614,23 @@ SuiteResolution resolve_suite(const std::filesystem::path& training_dir,
              {training_dir / "suites" / (name + ".jsonl"),
               training_dir / "datasets" / (name + ".eval.jsonl")}) {
             if (std::filesystem::is_regular_file(candidate, code)) {
-                load(candidate);
+                load(candidate, candidate.string());
+                if (resolution.protocol) {
+                    // A protocol suite is named by its name: a report and a
+                    // served block carry no path of the person's home.
+                    resolution.label = name;
+                }
                 return resolution;
             }
+        }
+        if (const harness::BundledSuite* shipped = harness::find_bundled_protocol_suite(name);
+            shipped != nullptr) {
+            resolution.protocol = true;
+            resolution.bundled = true;
+            resolution.label = name;
+            resolution.steps =
+                training::parse_protocol_suite(shipped->text, name, resolution.error);
+            return resolution;
         }
         if (const std::optional<std::filesystem::path> kit_path =
                 training::find_kit(training_dir / "kits", name);
@@ -2731,8 +3268,19 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
     auto eval_judge = std::make_shared<std::string>();
     auto eval_force = std::make_shared<bool>(false);
     auto eval_trainer = std::make_shared<std::string>();
-    CLI::App* eval = cmd->add_subcommand("eval", "Gate a run: substring and pairwise-judge items");
-    eval->add_option("run", *eval_run, "The run id")->type_name(kRunValue)->required();
+    auto eval_backend = std::make_shared<std::string>();
+    auto eval_as = std::make_shared<std::string>();
+    CLI::App* eval = cmd->add_subcommand(
+        "eval", "Gate a run: substring and pairwise-judge items, or a protocol suite's steps");
+    eval->add_option("run", *eval_run, "The run id (or --backend to score a registered model)")
+        ->type_name(kRunValue);
+    eval->add_option("--backend", *eval_backend,
+                     "Score a registered model with no run: measured, never gated or recorded")
+        ->type_name(kBackendValue);
+    eval->add_option("--as", *eval_as,
+                     "A protocol suite scores a run where it will serve: the mlx entry it will "
+                     "serve on (default: an mlx runtime over the student on Apple silicon)")
+        ->type_name(kBackendValue);
     eval->add_option("--suite", *eval_suite,
                      "A .jsonl path, a suite under training/suites, a prepared <name>.eval, or "
                      "a kit (default: training.eval_suite_path)")
@@ -2744,9 +3292,25 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
     eval->add_flag("-f,--force", *eval_force, "Re-run when results already exist");
     eval->add_option("--trainer", *eval_trainer, "Override the run's recorded trainer")
         ->type_name(words_value(training::trainer_names()));
-    eval->callback([&context, eval_run, eval_suite, eval_judge, eval_force, eval_trainer]() {
+    eval->callback([&context, eval_run, eval_suite, eval_judge, eval_force, eval_trainer,
+                    eval_backend, eval_as]() {
         std::filesystem::path config_path;
         const harness::Config config = load_config_strict(context, config_path);
+        if (eval_run->empty() == eval_backend->empty()) {
+            fail_user(eval_run->empty()
+                          ? "name a run to gate, or --backend <entry> to score a registered model"
+                          : "name a run or --backend <entry>, not both");
+        }
+        if (!eval_backend->empty()) {
+            const std::string suite_name =
+                eval_suite->empty() ? config.training.eval_suite_path : *eval_suite;
+            if (suite_name.empty()) {
+                fail_user(
+                    "no eval suite: pass --suite <path|name> or set training.eval_suite_path");
+            }
+            eval_registered_backend(config, config_path, *eval_backend, suite_name);
+            return;
+        }
         const training::TrainingStore store{harness::training_dir()};
         training::RunManifest manifest = require_manifest(store, *eval_run);
         if (!manifest.complete()) {
@@ -2769,6 +3333,12 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
         const SuiteResolution suite = resolve_suite(harness::training_dir(), suite_name);
         if (!suite.error.empty()) {
             fail_user(suite.error);
+        }
+        if (suite.protocol) {
+            eval_run_protocol(config, config_path, store, manifest, suite,
+                              choose_trainer(config, *eval_trainer, manifest.trainer), *eval_as,
+                              suite_name);
+            return;
         }
         const std::string judge_name =
             eval_judge->empty() ? config.training.judge_backend : *eval_judge;
@@ -3744,6 +4314,7 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
     auto regime_judge = std::make_shared<std::string>();
     auto regime_no_promote = std::make_shared<bool>(false);
     auto regime_trainer = std::make_shared<std::string>();
+    auto regime_dataset = std::make_shared<std::string>();
     // ---- regime list / show (42a) ---------------------------------------------
     auto regimes_format = std::make_shared<ReadFormat>(ReadFormat::Text);
     CLI::App* regime_list = regime->add_subcommand(
@@ -3816,6 +4387,36 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
         if (!spec.description.empty()) {
             std::cout << spec.description << "\n";
         }
+        if (spec.kits.empty() &&
+            (!spec.guard_suites.empty() || !spec.protocol_suite.empty() || !spec.dataset.empty())) {
+            // A regime that trains the person's own split (61b): no kits,
+            // no teacher, the protocol gate.
+            std::cout << "\ndataset:     "
+                      << (spec.dataset.empty()
+                              ? std::string{"yours: --dataset <name>, a 'datasets holdout' split"}
+                              : spec.dataset)
+                      << "\ngate:        the protocol gate over " << training::kBundledProtocolSuite
+                      << " and "
+                      << (spec.protocol_suite.empty() ? std::string{"the split's held-out suite"}
+                                                      : spec.protocol_suite)
+                      << ", against the untuned base\n";
+            if (!spec.guard_suites.empty()) {
+                std::cout << "guards:      " << join(spec.guard_suites, ", ") << "\n";
+            }
+            std::cout << "loss:        "
+                      << (spec.mask_prompt ? "the completions only (the prompt masked)"
+                                           : "the whole text")
+                      << "\n"
+                      << "iters:       "
+                      << (spec.iters == 0 ? std::string{"the trainer's default"}
+                                          : std::to_string(spec.iters))
+                      << "\n"
+                      << "student:     "
+                      << (spec.student.empty() ? std::string{"yours: --student <snapshot>"}
+                                               : spec.student)
+                      << "\n";
+            return;
+        }
         std::cout << "\nkits, in order:\n";
         for (std::size_t i = 0; i < spec.kits.size(); ++i) {
             std::cout << "  " << i + 1 << ". " << spec.kits.at(i) << "\n";
@@ -3876,10 +4477,15 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
                          "Stop after the gated pipeline; promote by hand");
     regime_run->add_option("--trainer", *regime_trainer, "auto (default), mlx, peft, or mock")
         ->type_name(words_value(training::trainer_names()));
+    regime_run
+        ->add_option("--dataset", *regime_dataset,
+                     "Train the split 'datasets holdout <name>' wrote, with no teacher: "
+                     "<name>-train, gated on <name>.protocol and apogee-protocol")
+        ->type_name(kDatasetNameValue);
     regime_run->callback([&context, regime_named, regime_file, regime_teacher, regime_student,
                           regime_kits, regime_all, regime_as, regime_count, regime_iters,
                           regime_temperature, regime_max_tokens, regime_judge, regime_no_promote,
-                          regime_trainer]() {
+                          regime_trainer, regime_dataset]() {
         std::filesystem::path config_path;
         const harness::Config config = load_config_strict(context, config_path);
         if (*regime_max_tokens <= 0) {
@@ -3900,17 +4506,37 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
                 installed.push_back(kit.name);
             }
         }
-        const harness::RegimeSpec spec = training::apply_regime_flags(
+        flags.dataset = *regime_dataset;
+        harness::RegimeSpec spec = training::apply_regime_flags(
             resolve_regime_spec(config, *regime_file, *regime_named), flags, installed);
+        // 61b: a regime with no kits that names a protocol suite or guards
+        // trains a dataset -- the split `datasets holdout` wrote, found when
+        // there is exactly one and none is named.
+        if (spec.kits.empty() && spec.dataset.empty() &&
+            (!spec.protocol_suite.empty() || !spec.guard_suites.empty())) {
+            const std::vector<std::string> splits = holdout_splits();
+            if (splits.size() != 1) {
+                fail_user(std::string{splits.empty() ? "no held-out split"
+                                                     : "more than one held-out split"} +
+                          " -- pass --dataset <name>, the dataset 'datasets holdout' split (" +
+                          (splits.empty() ? std::string{"none yet"} : join(splits, ", ")) + ")");
+            }
+            spec.dataset = splits.front() + std::string{training::kTrainPartSuffix};
+            spec.protocol_suite = splits.front() + std::string{training::kProtocolSuiteSuffix};
+        }
+        const bool dataset_regime = training::trains_dataset(spec);
 
         // Every refusal before a teacher call: the teacher, the student, the
         // kits, the judge, the trainer, and for a promotion its converter.
-        if (spec.teacher.empty()) {
-            fail_user("no teacher -- pass --teacher <backend>, or set regime.teacher");
-        }
-        const TeacherResolution teacher = resolve_teacher(config, spec.teacher);
-        if (teacher.key.empty()) {
-            fail_user("teacher: " + teacher.error);
+        TeacherResolution teacher;
+        if (!dataset_regime) {
+            if (spec.teacher.empty()) {
+                fail_user("no teacher -- pass --teacher <backend>, or set regime.teacher");
+            }
+            teacher = resolve_teacher(config, spec.teacher);
+            if (teacher.key.empty()) {
+                fail_user("teacher: " + teacher.error);
+            }
         }
         if (spec.student.empty()) {
             fail_user("no student -- pass --student <snapshot>, or set regime.student");
@@ -3947,12 +4573,28 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
         }
         const Providers providers{config, config_path};
         const std::vector<std::string> built = providers.harness.provider_names();
-        if (std::find(built.begin(), built.end(), teacher.key) == built.end()) {
+        if (!dataset_regime && std::ranges::find(built, teacher.key) == built.end()) {
             fail_user("teacher '" + teacher.key +
                       "' could not be built: " + providers.built.skipped_summary());
         }
 
         training::RegimeRequest request;
+        // 61b: the dataset, the suites, the guards and where the candidate
+        // is scored, each refused before anything is trained.
+        DatasetRegimeInputs inputs;
+        if (dataset_regime) {
+            inputs = dataset_regime_inputs(config, config_path, spec, trainer_name);
+            request.dataset = inputs.dataset;
+            const training::TrainingStore anchor_store{harness::training_dir()};
+            inputs.anchor = protocol_anchor(anchor_store, config, spec.promote_as, inputs.suites);
+            request.protocol_gate = [&config, config_path, &spec, &inputs, trainer_name](
+                                        const std::filesystem::path& base,
+                                        const std::filesystem::path& adapter,
+                                        const harness::CancellationToken& cancellation) {
+                return regime_protocol_gate(config, config_path, spec, inputs, trainer_name, base,
+                                            adapter, cancellation);
+            };
+        }
         request.spec = spec;
         request.kits_dir = harness::training_kits_dir();
         request.training_dir = harness::training_dir();
@@ -3965,7 +4607,9 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
         }
         request.work_dir = harness::training_regime_dir() / request.regime_run_id;
         request.base_model = student.path;
-        request.generate = make_teacher(providers.harness, teacher.key);
+        if (!dataset_regime) {
+            request.generate = make_teacher(providers.harness, teacher.key);
+        }
         request.max_tokens = *regime_max_tokens;
         request.parallel = effective_parallel(teacher, 4);
         request.trainer = trainer.get();
@@ -3974,7 +4618,7 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
             request.judge = make_judge(providers.harness, judge.key);
         }
         request.gate_mode = training::gate_mode_from_string(config.training.effective_gate_mode());
-        PipelineConsole console{spec.kits.size()};
+        PipelineConsole console{dataset_regime ? std::size_t{1} : spec.kits.size()};
         // The regime's pipeline's event log (65c): the stream a log-only
         // reporter writes beside the console, as a text pipeline run's is.
         PipelineEventLog log{"train regime run"};
@@ -4006,9 +4650,18 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
             kits += (kits.empty() ? "" : " -> ") + kit;
         }
         const std::string header =
-            "[regime] " + spec.name + " as " + request.regime_run_id + ": teacher " + teacher.key +
-            " -> student " + student.path.filename().string() + " (" + trainer_name + "); kits " +
-            kits + (promoting ? "; promote as " + spec.promote_as : std::string{});
+            dataset_regime
+                ? "[regime] " + spec.name + " as " + request.regime_run_id + ": dataset " +
+                      spec.dataset + " -> student " + student.path.filename().string() + " (" +
+                      trainer_name + "); gate: the protocol gate over " +
+                      join(inputs.suite_labels, " + ") +
+                      (inputs.guards.empty() ? std::string{}
+                                             : ", guards " + join(inputs.guard_labels, ", ")) +
+                      (promoting ? "; promote as " + spec.promote_as : std::string{})
+                : "[regime] " + spec.name + " as " + request.regime_run_id + ": teacher " +
+                      teacher.key + " -> student " + student.path.filename().string() + " (" +
+                      trainer_name + "); kits " + kits +
+                      (promoting ? "; promote as " + spec.promote_as : std::string{});
         std::cerr << header << "\n";
         log.events().on_notice(header);
         const training::RegimeOutcome outcome = training::run_regime(request);
@@ -4026,9 +4679,11 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
             print_pipeline_summary(outcome.pipeline->manifest, nullptr);
         }
         if (!outcome.ok) {
-            std::cerr << "apogee train: regime " << spec.name << ": " << outcome.error
-                      << "\n  the synthesised data and suites are kept at "
-                      << request.work_dir.string() << "\n";
+            std::cerr << "apogee train: regime " << spec.name << ": " << outcome.error << "\n";
+            if (!dataset_regime) {
+                std::cerr << "  the synthesised data and suites are kept at "
+                          << request.work_dir.string() << "\n";
+            }
             throw CLI::RuntimeError(kBackendError);
         }
         if (!promoting) {

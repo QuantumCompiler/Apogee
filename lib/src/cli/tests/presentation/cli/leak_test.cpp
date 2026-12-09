@@ -58,6 +58,7 @@
 #include "httpserver/admin_devices.h"
 #include "httpserver/admin_people.h"
 #include "httpserver/admin_tasks.h"
+#include "httpserver/admin_training.h"
 #include "httpserver/capabilities_route.h"
 #include "httpserver/command_door.h"
 #include "httpserver/device_auth.h"
@@ -2211,4 +2212,135 @@ TEST_CASE("a key in every rung and in a tool result reaches no staged file, data
     for (const std::string& line : result.steps) {
         expect_clean("env-only export", line);
     }
+}
+
+TEST_CASE(
+    "a held-out session's text and a key reach no run manifest, regime output, log or admin read "
+    "(61b)",
+    "[secrets][leak][datasets][61b]") {
+    // 61b: the held-out part of the person's own sessions is scored and
+    // reported by reference -- session, turn, step -- never by its text; the
+    // suite file of their own (0600) is the one place it lives.
+    const World world;
+    {
+        std::ofstream config{world.config_path, std::ios::app};
+        config << "training:\n  trainer: mock\n";
+    }
+    apogee::logger::set_enabled(true);
+
+    struct Restore {
+        Restore() = default;
+
+        ~Restore() {
+            apogee::logger::set_enabled(false);
+        }
+
+        Restore(const Restore&) = delete;
+        Restore& operator=(const Restore&) = delete;
+        Restore(Restore&&) = delete;
+        Restore& operator=(Restore&&) = delete;
+    } restore;
+
+    REQUIRE(apogee::harness::seed_data_directory(world.home.path()).ok());  // the guards' kits
+    constexpr std::string_view kPlanted = "HELDOUTPROBE-7d1e93c0a5b2";
+    const std::filesystem::path training = world.home.path() / "training";
+    const std::filesystem::path student =
+        world.home.path() / "models" / "tiny" / "safetensors" / "aaaaaaaaaaaa";
+    std::filesystem::create_directories(student);
+    std::filesystem::create_directories(training / "datasets");
+    std::ofstream{student / "config.json"}
+        << R"({"architectures": ["LlamaForCausalLM"], "model_type": "llama"})";
+    std::ofstream{student / "model.safetensors"} << "w";
+    {
+        const nlohmann::json tool = {{"type", "function"},
+                                     {"function",
+                                      {{"name", "read_file"},
+                                       {"description", "r"},
+                                       {"parameters",
+                                        {{"type", "object"},
+                                         {"properties", {{"path", {{"type", "string"}}}}},
+                                         {"required", {"path"}}}}}}};
+        std::ofstream out{training / "datasets" / "mine.jsonl"};
+        for (int i = 0; i < 300; ++i) {
+            const std::string text =
+                std::string{kPlanted} + " " + std::string{kKey} + " " + std::to_string(i);
+            out << nlohmann::json{{"messages",
+                                   {{{"role", "user"}, {"content", text}},
+                                    {{"role", "assistant"},
+                                     {"content", ""},
+                                     {"tool_calls",
+                                      {{{"id", "c1"},
+                                        {"type", "function"},
+                                        {"function",
+                                         {{"name", "read_file"},
+                                          {"arguments", {{"path", text}}}}}}}}}}},
+                                  {"tools", {tool}},
+                                  {"apogee",
+                                   {{"chat", "chat-" + std::to_string(i)},
+                                    {"turn", 1},
+                                    {"step", 1},
+                                    {"permission_mode", "ask"},
+                                    {"ask_offered", false},
+                                    {"runs", nlohmann::json::array()}}}}
+                       .dump()
+                << "\n";
+        }
+    }
+
+    std::string said;
+    const auto run = [&world, &said](std::vector<std::string> args) {
+        std::ostringstream out;
+        std::ostringstream err;
+        std::istringstream in{std::string{}};
+        std::streambuf* old_out = std::cout.rdbuf(out.rdbuf());
+        std::streambuf* old_err = std::cerr.rdbuf(err.rdbuf());
+        std::streambuf* old_in = std::cin.rdbuf(in.rdbuf());
+        apogee::commands::RootCommand root{apogee::commands::default_registry()};
+        args.insert(args.begin(), {"--config", world.config_path.string()});
+        std::vector<const char*> argv{"apogee"};
+        for (const std::string& arg : args) {
+            argv.push_back(arg.c_str());
+        }
+        const int code = root.run(static_cast<int>(argv.size()), argv.data());
+        std::cout.rdbuf(old_out);
+        std::cerr.rdbuf(old_err);
+        std::cin.rdbuf(old_in);
+        said += out.str() + err.str();
+        return code;
+    };
+    REQUIRE(run({"datasets", "holdout", "mine"}) == 0);
+    const int regime =
+        run({"train", "regime", "run", "apogee", "--student", "tiny", "--no-promote"});
+    INFO(said);
+    REQUIRE(regime == 0);
+    std::string run_id;
+    for (const std::string_view dir : {"runs", "pipelines", "regime"}) {
+        for (const auto& entry : std::filesystem::recursive_directory_iterator{training / dir}) {
+            if (!entry.is_regular_file()) {
+                continue;
+            }
+            if (entry.path().filename() == "manifest.json" && dir == "runs") {
+                run_id = entry.path().parent_path().filename().string();
+            }
+            std::ifstream in{entry.path()};
+            const std::string text{std::istreambuf_iterator<char>{in}, {}};
+            INFO(entry.path());
+            CHECK(text.find(kPlanted) == std::string::npos);
+            expect_clean(std::string{dir} + " " + entry.path().filename().string(), text);
+        }
+    }
+    CHECK(said.find(kPlanted) == std::string::npos);
+    expect_clean("holdout and regime output", said);
+    const std::string logs = logs_under(world.home.path() / "logs");
+    CHECK(logs.find(kPlanted) == std::string::npos);
+    expect_clean("operational log", logs);
+    REQUIRE_FALSE(run_id.empty());
+    const apogee::httpserver::HttpResponse read = apogee::httpserver::admin_get_training_run(
+        apogee::httpserver::AdminConfigContext{.config_path = world.config_path,
+                                               .startup = &world.config},
+        run_id);
+    CHECK(read.status == 200);
+    CHECK(read.body.find("\"protocol\"") != std::string::npos);
+    CHECK(read.body.find(kPlanted) == std::string::npos);
+    expect_clean("admin training run", read.body);
 }

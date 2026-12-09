@@ -120,6 +120,19 @@ std::string bundled_regime_relative_path(std::string_view name) {
     return "training/regimes/" + std::string{name} + ".yaml";
 }
 
+const BundledSuite* find_bundled_protocol_suite(std::string_view name) noexcept {
+    for (const BundledSuite& suite : bundled_protocol_suites()) {
+        if (suite.name == name) {
+            return &suite;
+        }
+    }
+    return nullptr;
+}
+
+std::string bundled_suite_relative_path(std::string_view name) {
+    return "training/suites/" + std::string{name} + ".jsonl";
+}
+
 const BundledSymphony* find_bundled_symphony(std::string_view name) noexcept {
     for (const BundledSymphony& starter : bundled_symphonies()) {
         if (starter.name == name) {
@@ -393,6 +406,9 @@ std::vector<BundledFile> bundled_files() {
     }
     for (const BundledRegime& regime : bundled_regimes()) {
         files.push_back({bundled_regime_relative_path(regime.name), regime.text});
+    }
+    for (const BundledSuite& suite : bundled_protocol_suites()) {
+        files.push_back({bundled_suite_relative_path(suite.name), suite.text});
     }
     for (const BundledSymphony& starter : bundled_symphonies()) {
         files.push_back({bundled_symphony_relative_path(starter.name), starter.text});

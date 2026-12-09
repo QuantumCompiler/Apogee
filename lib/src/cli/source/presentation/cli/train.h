@@ -14,6 +14,7 @@
 #include "modelstore/store.h"
 #include "training/eval.h"
 #include "training/promote.h"
+#include "training/protocol_suite.h"
 #include "training/python_env.h"
 #include "training/store.h"
 #include "training/trainer.h"
@@ -137,10 +138,19 @@ struct StudentResolution {
 /// `training/suites/<name>.jsonl`, then `training/datasets/
 /// <name>.eval.jsonl` (what `datasets prepare --as-eval` writes), then a
 /// kit's inline eval. `label` records what was found.
+///
+/// A file whose lines are protocol steps (61b) is a protocol suite: `steps`
+/// holds them and `protocol` is set. `apogee-protocol` with no file under
+/// `training/suites/` is the compiled-in text; it is `bundled` -- product
+/// text, whose steps keep what a candidate said -- only while its bytes are
+/// exactly the shipped ones.
 struct SuiteResolution {
     std::vector<training::EvalItem> items;
     std::string label;
     std::string error;
+    std::vector<training::ProtocolStep> steps{};
+    bool protocol = false;
+    bool bundled = false;
 };
 
 [[nodiscard]] SuiteResolution resolve_suite(const std::filesystem::path& training_dir,

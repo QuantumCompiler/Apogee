@@ -87,6 +87,7 @@
 #include "tools/toolsets.h"
 #include "training/cycle.h"
 #include "training/kit.h"
+#include "training/protocol_suite.h"
 #include "training/python_env.h"
 #include "training/store.h"
 #include "training/trainer.h"
@@ -3391,6 +3392,32 @@ void check_training(CheckReport& report, const CheckInputs& inputs) {
         add(report, Status::Ok, "Training", label,
             std::to_string(kit.eval_items) + " eval item(s)" +
                 (kit.description.empty() ? std::string{} : " -- " + kit.description));
+    }
+
+    // Every protocol suite under training/suites (61b) -- the bundled one
+    // seeded there and a held-out split's -- parses step by step; a text
+    // suite there is `train eval`'s to read, not this row's.
+    {
+        std::vector<std::filesystem::path> suites;
+        for (const auto& file : std::filesystem::directory_iterator(training / "suites", code)) {
+            if (file.path().extension() == ".jsonl" &&
+                training::looks_like_protocol_suite(file.path())) {
+                suites.push_back(file.path());
+            }
+        }
+        std::ranges::sort(suites);
+        for (const std::filesystem::path& path : suites) {
+            const std::string label = "protocol suite: " + path.stem().string();
+            std::string error;
+            const std::vector<training::ProtocolStep> steps =
+                training::read_protocol_suite(path, error);
+            if (!error.empty()) {
+                add(report, Status::Fail, "Training", label, error,
+                    "fix " + path.string() + ", or delete it");
+                continue;
+            }
+            add(report, Status::Ok, "Training", label, std::to_string(steps.size()) + " step(s)");
+        }
     }
 
     if (inputs.config_missing || !inputs.config_error.empty()) {

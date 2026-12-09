@@ -2908,7 +2908,9 @@ One run's full manifest: `200 {"kind": "run", "run": {run_id, trainer,
 base_model, dataset, dataset_hash, method, iters, batch_size, num_layers,
 grad_checkpoint, mask_prompt, final_loss, iterations, adapter_dir, status,
 started_at[, finished_at, error, eval_results, parent_run,
-pipeline_run_id]}}` -- a pipeline's stage run carries the last two -- or one
+pipeline_run_id]}}` -- a pipeline's stage run carries the last two;
+since 61b a run gated on a protocol suite carries `eval_results.protocol`,
+below -- or one
 pipeline run's: `200 {"kind": "pipeline", "pipeline": {pipeline_run_id,
 spec_name, student, base_model, status, started_at[, completed_at], stages:
 [{index, name, run_id, base_model, dataset, adapter_dir, fused_dir, status,
@@ -2933,6 +2935,36 @@ neither, `400` for an id that is not a plain name, and since 57h `500` --
 manifest is there and cannot be read (the list skips it). Since 55h `apogee train
 pipeline status <id> --output-format json` prints a pipeline run's body byte for
 byte, from the same builder.
+
+**The `protocol` block** (61b, additive: an older manifest has none, and its
+`eval_results` read as before). A run gated by the protocol eval
+([training.md](training.md#tuning-for-apogee)) carries, under
+`eval_results`, beside `passed` (the protocol gate's verdict), `score` (the
+share of steps passing every check that applied), `total` (the steps) and an
+empty `items`:
+
+```json
+"protocol": {
+  "suites": [{"suite": "apogee-protocol", "bundled": true, "steps": 48, "all_passed": 40, "share": 0.83,
+              "checks": {"offered": {"applied": 26, "passed": 26, "rate": 1.0}, "schema": {...},
+                         "decision": {...}, "match": {...}, "no-retry": {...}, "ask": {...}, "clean": {...}}}],
+  "base": [ /* the untuned base on the same suites, the same shape */ ],
+  "guards": [{"suite": "kit:tool-calling", "score": 0.5, "base": 0.5}],
+  "anchor": {"label": "<backend> v1", "share": 0.8, "guards": [...]},
+  "improvement": 0.05, "regression_threshold": 0.0,
+  "gated": true, "passed": true, "reasons": [],
+  "not_sent": [],
+  "steps": [{"suite": "mine.protocol", "session": "20261201-100000-ab12", "turn": 2, "step": 1,
+             "passed": true, "checks": {"offered": "pass", "match": "n/a", ...}}]
+}
+```
+
+A step is named by its reference (`session`, `turn`, `step`) and its check
+outcomes (`pass`, `fail`, `n/a`), never by its messages or the candidate's
+reply: only a step of the bundled suite, which is product text, carries
+`got`, the reply cut at 2000 bytes. `anchor` is present only when the target
+serves a version scored on the same suites; a check that applied to no step
+has a `rate` of 1. No route is added for it.
 
 ### `GET /v1/admin/training/versions`
 

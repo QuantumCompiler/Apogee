@@ -256,3 +256,81 @@ TEST_CASE("a teacher that produces nothing fails naming the kit, and the refusal
     CHECK(outcome.cancelled);
     CHECK_FALSE(outcome.ok);
 }
+
+TEST_CASE("a regime's --dataset names the split: the training part, and its held-out suite",
+          "[training][regime][flags][61b]") {
+    RegimeFlags flags;
+    flags.dataset = "mine";
+    const RegimeSpec spec = apogee::training::apply_regime_flags({}, flags, {});
+    CHECK(spec.dataset == "mine-train");
+    CHECK(spec.protocol_suite == "mine.protocol");
+    CHECK(apogee::training::trains_dataset(spec));
+    RegimeSpec kits = spec;
+    kits.kits = {"alpha"};
+    CHECK_FALSE(apogee::training::trains_dataset(kits));
+    const Fixture fixture;
+    CHECK(apogee::training::validate_regime_kits(kits, fixture.kits)
+              .find("names both kits and a dataset") != std::string::npos);
+    CHECK(apogee::training::validate_regime_kits(spec, fixture.kits).empty());
+}
+
+TEST_CASE(
+    "a dataset regime runs one stage on the dataset with no teacher, masked as the spec says, "
+    "held to the protocol gate it is handed",
+    "[training][regime][run][61b]") {
+    Fixture fixture;
+    RegimeSpec spec;
+    spec.name = "apogee";
+    spec.dataset = "mine-train";
+    spec.protocol_suite = "mine.protocol";
+    spec.mask_prompt = true;
+    spec.iters = 2;
+    apogee::training::RegimeRequest request = fixture.request(spec);
+    request.generate = nullptr;  // no teacher is asked for
+    request.dataset = fixture.root.path() / "mine-train.jsonl";
+    write(request.dataset,
+          "{\"messages\": [{\"role\": \"user\", \"content\": \"a\"}, {\"role\": \"assistant\", "
+          "\"content\": \"b\"}]}\n");
+    int gated = 0;
+    bool verdict = true;
+    request.protocol_gate = [&gated, &verdict](const std::filesystem::path&,
+                                               const std::filesystem::path& adapter,
+                                               const apogee::harness::CancellationToken&) {
+        ++gated;
+        CHECK_FALSE(adapter.empty());
+        apogee::training::EvalRun run;
+        run.ok = true;
+        run.results.passed = verdict;
+        run.results.score = verdict ? 1.0 : 0.0;
+        run.results.suite = "apogee-protocol + mine.protocol";
+        return run;
+    };
+    const apogee::training::RegimeOutcome outcome = apogee::training::run_regime(request);
+    INFO(outcome.error);
+    REQUIRE(outcome.ok);
+    CHECK(gated == 1);
+    CHECK(outcome.kits.empty());
+    REQUIRE(outcome.pipeline.has_value());
+    REQUIRE(outcome.pipeline->manifest.stages.size() == 1);
+    CHECK(outcome.pipeline->manifest.stages[0].name == "apogee");
+    CHECK(outcome.promote_run_id == "regime-1-pipe-s0");
+    std::string error;
+    const auto run =
+        apogee::training::read_manifest(request.training_dir / "runs" / "regime-1-pipe-s0", error);
+    REQUIRE(run.has_value());
+    CHECK(run->mask_prompt);
+    CHECK(run->iters == 2);
+    CHECK(run->dataset == request.dataset.string());
+
+    // A refused candidate aborts the pipeline under the hard gate.
+    Fixture refusing;
+    verdict = false;
+    apogee::training::RegimeRequest refused = refusing.request(spec);
+    refused.generate = nullptr;
+    refused.dataset = request.dataset;
+    refused.protocol_gate = request.protocol_gate;
+    const apogee::training::RegimeOutcome aborted = apogee::training::run_regime(refused);
+    CHECK_FALSE(aborted.ok);
+    CHECK(aborted.error.find("protocol gate") != std::string::npos);
+    CHECK(aborted.promote_run_id.empty());
+}
