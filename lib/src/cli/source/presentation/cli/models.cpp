@@ -39,6 +39,7 @@
 #include "modelstore/store.h"
 #include "modelstore/voice_info.h"
 #include "operations/backend_names.h"
+#include "operations/read_views.h"
 #include "secrets/resolve.h"
 #include "secrets/store.h"
 #include "views/download_progress.h"
@@ -2329,10 +2330,14 @@ nlohmann::json model_info_document(const harness::Config& config, std::string_vi
 namespace {
 
 /// `models status`'s record, and the suite's footprint when one is active --
-/// priced once, so the text and the typed document (M31) say one reading.
+/// priced once, so the text and the typed document (M31) say one reading --
+/// and each role as data (65b), from the very resolution its line was
+/// written from, so the resolver runs once per role.
 struct RoleStatus {
     std::string body{};
     std::optional<models::SuiteFootprint> footprint{};
+    nlohmann::json roles = nlohmann::json::array();
+    std::string suite{};
 };
 
 [[nodiscard]] RoleStatus role_status(const harness::Config& config, const BusyProgress& progress,
@@ -2349,6 +2354,7 @@ struct RoleStatus {
         }
     }
     if (suite != nullptr) {
+        status.suite = suite_name;
         out << "suite: " << suite_name
             << (suite->description.empty() ? "" : "   (" + suite->description + ")") << "\n";
     }
@@ -2361,6 +2367,7 @@ struct RoleStatus {
         const harness::Resolution resolved =
             harness::resolve_backend(config, harness::RoleRequest{.role = role});
         const std::string& key = resolved.key;
+        status.roles.push_back(operations::role_entry(config, role, resolved));
 
         out << label << ": ";
         // A helper with no pointer of its own runs on whatever the chat is
@@ -2487,10 +2494,16 @@ std::string render_role_status(const harness::Config& config, const BusyProgress
 nlohmann::json role_status_document(const harness::Config& config, const BusyProgress& progress,
                                     const MachineBudgetSource& machine) {
     // The record's fields as the text makes them -- the footprint's among
-    // them, word for word, which the macOS app reads -- and the footprint
-    // typed beside them (M31).
+    // them, word for word, which the macOS app reads -- with the roles and,
+    // under a suite, the footprint typed beside them (65b, M31).
     const RoleStatus status = role_status(config, progress, machine);
     nlohmann::json document = render_record_document(status.body);
+    // Each role as data beside the text's fields (65b), and the suite they
+    // resolved under when one is active.
+    document["roles"] = status.roles;
+    if (!status.suite.empty()) {
+        document["suite"] = status.suite;
+    }
     if (status.footprint.has_value()) {
         document["footprint"] = footprint_document(*status.footprint);
     }

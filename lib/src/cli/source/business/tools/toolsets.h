@@ -96,13 +96,47 @@ inline constexpr std::string_view kGraphToolset = "graph";
     std::string_view tool, bool child_processes = platform::supports_child_processes());
 
 /// The tools that declare `writes` -- the `permissions:` keys a config may
-/// carry, and what the shipped template lists.
+/// carry, and what the shipped template lists: read off the native
+/// definitions whose class is `edit` or `write` (60a), in the order the
+/// tools are made, so no list of names is kept beside the tools.
 [[nodiscard]] std::span<const std::string_view> destructive_tool_names() noexcept;
+
+/// Registers every native tool into `registry` (60a), for its definitions
+/// alone: the native toolsets, the shell and git ones whatever this host can
+/// run, and the loop's own -- `fetch_url`, `web_search`, `todo_write`,
+/// `consult` and `delegate` -- each over inert parts. Never dispatched.
+void register_every_native_tool(agent::ToolRegistry& registry);
+
+/// Every native tool's definition (60a), in name order: the one table ACP's
+/// kinds, `check`'s writers and the machine schema's conformance read.
+[[nodiscard]] std::vector<agent::ToolDefinition> native_tool_definitions();
 
 /// The names of the tools a set of options would register, in registry order,
 /// without registering them -- what `check` and a listing use.
 [[nodiscard]] std::vector<std::string> native_tool_names(const ToolsetOptions& options);
 
 void register_native_toolsets(agent::ToolRegistry& registry, const ToolsetOptions& options);
+
+/// A member's own folders for the tools that work in one (63f).
+struct PersonFolders {
+    /// Where the file tools are sandboxed and the shell and git start:
+    /// `people/<id>/files/`.
+    std::filesystem::path files{};
+    /// Their `notes/`.
+    std::filesystem::path notes{};
+    /// Whether anything of theirs is kept: a guest's (false) is offered none
+    /// of these tools at all.
+    bool keeps = true;
+};
+
+/// `registry` with its file, shell, git and notes tools bound to a member's
+/// own folders (63f): each such tool it holds replaced by the same tool
+/// registered over `folders` (with `base`'s limits and switches), every other
+/// tool as it was, and the environment note naming their folder. One served
+/// registry so serves every person, as the todo board does. A guest's copy
+/// holds none of them.
+[[nodiscard]] agent::ToolRegistry with_person_folders(const agent::ToolRegistry& registry,
+                                                      const PersonFolders& folders,
+                                                      ToolsetOptions base);
 
 }  // namespace apogee::tools

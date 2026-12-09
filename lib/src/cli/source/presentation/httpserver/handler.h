@@ -21,6 +21,7 @@
 #include "httpserver/http_types.h"
 #include "httpserver/session.h"
 #include "operations/retrieval.h"
+#include "scope/meter.h"
 
 /// The OpenAI-compatible inference plane, one handler per route.
 ///
@@ -56,7 +57,9 @@ enum class ToolMode : std::uint8_t {
 /// `content_filter`. A turn that ended with tool calls the loop could not run
 /// (the iteration limit) still produced an answer, and a cancelled or otherwise
 /// ended one has nothing better to say than `stop` -- the two words a client
-/// acts on are `length` (cut short) and `content_filter`.
+/// acts on are `length` (cut short) and `content_filter`. `tool_calls` is
+/// said by the handler alone, and only when an app's calls are handed back
+/// (60c), never from a reason a provider reported.
 [[nodiscard]] std::string_view openai_finish_reason(harness::FinishReason reason) noexcept;
 
 /// Whether `type` is a vendor-CLI backend -- a personal subscription login
@@ -67,6 +70,8 @@ enum class ToolMode : std::uint8_t {
 [[nodiscard]] bool is_vendor_cli(harness::BackendType type) noexcept;
 
 class SseReporter;
+class SnapshotHolder;
+struct ServedSnapshot;
 
 struct HandlerOptions {
     /// Backend keys a request may name. Computed by the serve command: the
@@ -121,9 +126,21 @@ struct HandlerOptions {
 class Handler {
 public:
     /// `tools` may be null: no tool is ever advertised, whatever a request's
-    /// `tool_mode` says. Non-owning; both outlive the handler.
+    /// `tool_mode` says. Non-owning; both outlive the handler. A plane made
+    /// this way serves one set for its life and never reloads.
     Handler(const harness::Harness& harness, HandlerOptions options,
             const agent::ToolRegistry* tools);
+
+    /// A plane over a server's holder (62b): each request runs under the
+    /// snapshot current at its start, and a reload serves the next one.
+    /// Non-owning; the holder outlives the handler.
+    explicit Handler(SnapshotHolder& holder);
+
+    ~Handler();
+    Handler(const Handler&) = delete;
+    Handler& operator=(const Handler&) = delete;
+    Handler(Handler&&) = delete;
+    Handler& operator=(Handler&&) = delete;
 
     [[nodiscard]] HttpResponse chat_completions(const HttpRequest& request);
     [[nodiscard]] HttpResponse completions(const HttpRequest& request);
@@ -138,14 +155,15 @@ public:
         return sessions_;
     }
 
-    [[nodiscard]] const HandlerOptions& options() const noexcept {
-        return options_;
-    }
+    /// The set a request starting now runs under (62b): its Harness, its
+    /// options, its tools. The admin plane's knowledge, graph and dataset
+    /// routes run their clerk on its Harness -- one set of providers per
+    /// server -- and an async job holds it to its end, as a turn does.
+    [[nodiscard]] std::shared_ptr<const ServedSnapshot> snapshot() const;
 
-    /// The harness this plane dispatches to. The admin plane's knowledge
-    /// routes run their clerk on it: one set of providers per server.
-    [[nodiscard]] const harness::Harness& harness() const noexcept {
-        return *harness_;
+    /// The holder this plane reads.
+    [[nodiscard]] SnapshotHolder& holder() noexcept {
+        return *holder_;
     }
 
     /// Resolves a request's `model` to a served backend key, or throws the
@@ -154,6 +172,12 @@ public:
     /// configured but unbuilt → 503 with the backend's own reason.
     [[nodiscard]] std::string resolve_served(std::string_view model) const;
 
+    /// `resolve_served` against `snap`, the set a caller already holds
+    /// (62b): what the admin plane's clerk routes resolve against, so the
+    /// backend they name is one the Harness they run on serves.
+    [[nodiscard]] std::string resolve_served(const ServedSnapshot& snap,
+                                             std::string_view model) const;
+
     /// `resolve_served` for `caller` (59f): an app names only its scope's
     /// backends -- anything else, whether or not it exists, is `403
     /// scope_refused` naming the `apps scope` line -- and a request naming
@@ -161,6 +185,25 @@ public:
     /// the default is outside it. Anyone else resolves as before.
     [[nodiscard]] std::string resolve_for(std::string_view model,
                                           const std::optional<secrets::DeviceView>& caller) const;
+
+    /// Meters every request from now on (63c): what each person used goes to
+    /// the ledger `meters` holds, and a member's metered calls are held to
+    /// their allowance. Null (a plane made for a test, or before `serve`
+    /// sets it) meters nothing, byte for byte as before. Set before serving.
+    void set_meters(std::shared_ptr<const scope::MeterShared> meters);
+
+    /// The config whose people's grants answer (63d, `secrets::grants_path`:
+    /// a member's in `people/<id>/`, the owner's beside the config): a
+    /// device's request -- a member's or the owner's -- has that person's
+    /// `always` answers answer its asks. Empty (a test's plane, or before
+    /// `serve` sets it) reads none. Set before serving.
+    void set_grants_config(std::filesystem::path config_path);
+
+    /// The meter a request by `caller` runs under, or null with none set:
+    /// the person's (a member's `p_` id, `owner` for the owner's
+    /// credentials, `anonymous` for none), held to a member's allowance.
+    [[nodiscard]] std::shared_ptr<scope::PersonMeter> meter_for(
+        const std::optional<secrets::DeviceView>& caller, const ServedSnapshot& snap) const;
 
 private:
     struct ChatCall;
@@ -173,19 +216,43 @@ private:
                                        const harness::CancellationToken& cancellation);
     void stream_turn(TurnPlan& plan, const WriteFn& write);
 
-    const harness::Harness* harness_;
-    HandlerOptions options_;
-    const agent::ToolRegistry* tools_;
+    [[nodiscard]] std::string resolve_for(const ServedSnapshot& snap, std::string_view model,
+                                          const std::optional<secrets::DeviceView>& caller) const;
+    /// The checker a turn's tool calls ask: the holder's current one at each
+    /// call (62b), so a reload's levels and hosts reach a turn mid-way.
+    [[nodiscard]] agent::PermissionChecker live_permission(const ServedSnapshot& snap) const;
+
+    /// Set when the plane was made over a harness of the caller's.
+    std::unique_ptr<SnapshotHolder> owned_holder_;
+    SnapshotHolder* holder_;
     /// The lock one session's turns take, by its id (59c): held weakly, so a
     /// lock goes with the last turn through it.
     [[nodiscard]] std::shared_ptr<std::mutex> session_lock(const std::string& id);
 
     /// `running` and `waiting` on a model status entry, from its lane.
-    void add_lane_load(nlohmann::json& entry, const std::string& backend) const;
+    void add_lane_load(const ServedSnapshot& snap, nlohmann::json& entry,
+                       const std::string& backend) const;
 
+    std::shared_ptr<const scope::MeterShared> meters_;
+    std::filesystem::path grants_config_;
     SessionStore sessions_;
     std::mutex session_locks_mutex_;
     std::map<std::string, std::weak_ptr<std::mutex>, std::less<>> session_locks_;
+
+    /// A session's turn paused on an app's own calls (60c), by session id:
+    /// the whole history so far -- the assistant message and the server's
+    /// results -- kept in memory and never persisted until the turn
+    /// completes. The next request on the session must answer every pending
+    /// call first. A session that ends drops its paused turn with it.
+    [[nodiscard]] std::optional<std::vector<harness::ChatMessage>> take_paused(
+        const std::string& id);
+    void pause(const std::string& id, std::vector<harness::ChatMessage> history);
+    /// The pending call ids a paused session waits on; empty when it waits
+    /// on none.
+    [[nodiscard]] std::vector<std::string> waiting_on(const std::string& id);
+
+    std::mutex paused_mutex_;
+    std::map<std::string, std::vector<harness::ChatMessage>, std::less<>> paused_;
 };
 
 }  // namespace apogee::httpserver

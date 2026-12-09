@@ -26,6 +26,8 @@
 /// served.
 namespace apogee::httpserver {
 
+class SnapshotHolder;
+
 /// A folder a tool's description may name, and the placeholder said in its
 /// place: the document carries no path into the machine.
 struct NamedFolder {
@@ -47,6 +49,12 @@ struct CapabilityRouteOptions {
     std::string version{};
     /// The folders a tool's description may name (`tool_folders`).
     std::vector<NamedFolder> folders{};
+    /// Set, the document reads the running server's current snapshot (62b)
+    /// -- its config, Harness, served set, default and tools -- in place of
+    /// the five above, and the folders from its config under `working`, so
+    /// a reload changes what the next caller is told. Non-owning.
+    const SnapshotHolder* snapshots = nullptr;
+    std::filesystem::path working{};
 };
 
 class CapabilityRoute {

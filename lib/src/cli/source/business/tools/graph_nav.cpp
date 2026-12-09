@@ -230,6 +230,10 @@ void register_graph_tools(agent::ToolRegistry& registry, const GraphToolsOptions
     context->scope_note = options.scope_note;
 
     agent::Tool query;
+
+    // Its ACP kind (60a).
+
+    query.kind = "search";
     query.name = std::string{kGraphQueryToolName};
     query.description = described(
         *context,
@@ -255,6 +259,10 @@ void register_graph_tools(agent::ToolRegistry& registry, const GraphToolsOptions
     registry.add(std::move(query));
 
     agent::Tool path;
+
+    // Its ACP kind (60a).
+
+    path.kind = "search";
     path.name = std::string{kGraphPathToolName};
     path.description = described(
         *context,
@@ -285,6 +293,10 @@ void register_graph_tools(agent::ToolRegistry& registry, const GraphToolsOptions
     registry.add(std::move(path));
 
     agent::Tool explain;
+
+    // Its ACP kind (60a).
+
+    explain.kind = "read";
     explain.name = std::string{kGraphExplainToolName};
     explain.description = described(
         *context,
@@ -311,6 +323,10 @@ void register_graph_tools(agent::ToolRegistry& registry, const GraphToolsOptions
     registry.add(std::move(explain));
 
     agent::Tool neighbors;
+
+    // Its ACP kind (60a).
+
+    neighbors.kind = "read";
     neighbors.name = std::string{kGraphNeighborsToolName};
     neighbors.description = described(
         *context,

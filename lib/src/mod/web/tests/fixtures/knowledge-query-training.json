@@ -1,0 +1,33 @@
+{
+ "command": "apogee knowledge query --top-k 5 --rerank off --output-format json -- 'how long may a training run take?'",
+ "document": {
+  "db": "knowledge",
+  "object": "knowledge.query",
+  "records": [
+   {
+    "record": {
+     "decision": "Cap a local training run at 20 iterations per stage by default.",
+     "discipline": "eng",
+     "downstream_link": "",
+     "id": "kr-20261208T055940Z-a58a68",
+     "intent": "Training runs on a laptop must not wake the fans for an hour.",
+     "provenance": {
+      "attribution": "Ada Lovelace",
+      "source": "chat"
+     },
+     "raw_ref": "/Users/someone/.apogee/knowledge/raw/kr-20261208T055940Z-a58a68.md",
+     "status": "shipped",
+     "timestamp": "2026-12-08T05:59:40.208767Z"
+    },
+    "score": 0.8280818028218665
+   }
+  ],
+  "reranked": false,
+  "retriever": "lexical"
+ },
+ "exit_code": 0,
+ "name": "knowledge-query",
+ "source": "design 2a's lib/design/prototype/fixtures/business/reads/knowledge-query-training-handmade.json: apogee 0.2.4's output under a mock trainer and backends, its paths rewritten (hand-made)",
+ "stderr": "",
+ "text": null
+}

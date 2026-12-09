@@ -15,6 +15,8 @@ import type { BoundKey, KeyReference } from '../../shell/ViewModels/KeyMap'
 import type { ThemeService } from '../../styles/Appearance/ThemeService'
 import { MediaPreferences } from '../../styles/Media/MediaPreferences'
 import { Observable } from '../../styles/Observation/Observable'
+import { ConnectionsSettings, MemoryKeychain, noServer } from './ConnectionsSettings'
+import type { ConnectionsFace } from './ConnectionsSettings'
 import { ThemeSettings } from './ThemeSettings'
 import type { AppearanceFace, Choice } from './ThemeSettings'
 import { XcodeSettings } from './XcodeSettings'
@@ -27,10 +29,11 @@ import type { ConfirmWords, Said, XcodeFace } from './XcodeSettings'
  * the Keyboard list in General, the allowed hosts and recall in Permissions,
  * and the roles in Models: the prototype is the source of truth (1i).
  */
-export type SettingsPane = 'general' | 'appearance' | 'roles' | 'media' | 'backends' | 'permissions' | 'web' | 'memory' | 'keyboard' | 'xcode'
+export type SettingsPane = 'general' | 'connections' | 'appearance' | 'roles' | 'media' | 'backends' | 'permissions' | 'web' | 'memory' | 'keyboard' | 'xcode'
 
 export const settingsPanes: ReadonlyArray<readonly [SettingsPane, string]> = [
   ['general', 'General'],
+  ['connections', 'Connections'],
   ['appearance', 'Appearance'],
   ['roles', 'Models & roles'],
   ['media', 'Video & voice'],
@@ -86,10 +89,10 @@ export interface PassedOver {
 }
 
 /** The confirms the panes raise, by kind: Memory's forget (`settingsForget`, apart from the inspector's `forget`), and Xcode's remove. */
-export type SettingsConfirm = 'settingsForget' | 'xcodeRemove'
+export type SettingsConfirm = 'settingsForget' | 'xcodeRemove' | 'connectionsForget'
 
 /** The sheet the panes raise: Register… on a scanned provider. */
-export type SettingsSheet = 'registerProvider'
+export type SettingsSheet = 'registerProvider' | 'pair'
 
 /** A button of a row: its words, the old prototype's class, and what it does. */
 export interface RowAction {
@@ -115,6 +118,8 @@ export interface BackendRowFace {
 export interface KeyRowFace extends BackendRowFace {
   readonly provider: string
   readonly editing: boolean
+  /** While a server is in use (APP-7a): a key is added at the server itself, said in place of the row's buttons; empty on This Mac. */
+  readonly remote: string
   readonly placeholder: string
 }
 
@@ -191,6 +196,7 @@ export interface SettingsFace {
   readonly memory: { readonly recall: boolean; readonly recallLabel: string; readonly holds: string; readonly canForget: boolean }
   readonly keyboard: readonly KeyReference[]
   readonly xcode: XcodeFace
+  readonly connections: ConnectionsFace
 }
 
 /** The old pane's four tools, its words for each (the Permissions pane at `b375fac9`); any other the config lists follows, with none. */
@@ -246,6 +252,8 @@ export class SettingsViewModel extends Observable {
   pane: SettingsPane = 'general'
   readonly theme: ThemeSettings
   readonly xcode: XcodeSettings
+  /** Connections (the Apple apps' APP-7a, drawn here first): This Mac or a paired server, the pair sheet, Forget…. */
+  readonly connections: ConnectionsSettings
 
   /** The window's doors, as closures the composition wires: the toast, the shell's sheet and confirm hosts, Models' Backends. */
   say: ((text: string) => void) | undefined = undefined
@@ -305,6 +313,8 @@ export class SettingsViewModel extends Observable {
     preferences: SettingsPreferences,
     /** The voice new speech and compositions start from, and whether new compositions are captioned, shared with Compose and Voice (design 1l): the composition root's, else one of its own from `preferences.voice` and `.captions`. */
     private readonly media: MediaPreferences = new MediaPreferences(preferences.voice, preferences.captions),
+    /** Connections over the server the composition hands in; none answers by default. */
+    connections: ConnectionsSettings = new ConnectionsSettings(noServer, new MemoryKeychain(), { channel: 'release', deviceName: 'this Mac', ownNames: [] }),
   ) {
     super()
     this.preferences = preferences
@@ -318,6 +328,12 @@ export class SettingsViewModel extends Observable {
     this.xcode.rereadCheck = () => this.readCheck()
     this.xcode.say = (text) => this.say?.(text)
     this.xcode.ask = (kind) => this.ask?.(kind)
+    this.connections = connections
+    this.connections.subscribe(() => this.changed())
+    this.connections.say = (text) => this.say?.(text)
+    this.connections.present = () => this.present?.('pair')
+    this.connections.dismissSheet = () => this.dismissSheet?.()
+    this.connections.ask = () => this.ask?.('connectionsForget')
   }
 
   /** The binary this launch found, and the override its discovery passed over, if it did. */
@@ -734,6 +750,7 @@ export class SettingsViewModel extends Observable {
   /** What a confirm says: the old prototype's words (`forget`, `xcodeRemove` at `b375fac9`). */
   confirmWords(kind: SettingsConfirm): ConfirmWords | undefined {
     if (kind === 'xcodeRemove') return this.xcode.confirmWords
+    if (kind === 'connectionsForget') return this.connections.confirmWords
     if (!this.forgetting) return undefined
     const now = this.recallUnread !== undefined ? `Recall could not be read: ${this.recallUnread}. ` : this.recallListing ? `Now: ${this.recallListing.countLine}. ` : ''
     return { title: 'Forget what recall holds?', body: `${now}apogee chats recall --forget --yes -- every chat's summary goes, so no later session recalls them; every transcript stays.`, confirm: 'Forget every summary' }
@@ -745,6 +762,10 @@ export class SettingsViewModel extends Observable {
       await this.xcode.remove()
       return
     }
+    if (kind === 'connectionsForget') {
+      this.connections.forget()
+      return
+    }
     if (!this.forgetting) return
     this.forgetting = false
     await this.change(['chats', 'recall', '--forget', '--yes'])
@@ -753,6 +774,7 @@ export class SettingsViewModel extends Observable {
   /** A confirm's Cancel: nothing asked stays pending. */
   dismissPending(kind: SettingsConfirm): void {
     if (kind === 'settingsForget') this.forgetting = false
+    if (kind === 'connectionsForget') this.connections.dismissForget()
     this.changed()
   }
 
@@ -878,6 +900,7 @@ export class SettingsViewModel extends Observable {
       },
       keyboard: keyboardLines(KeyMap.reference, this.keys()),
       xcode: this.xcode.face(),
+      connections: this.connections.face(),
     }
   }
 
@@ -937,6 +960,7 @@ export class SettingsViewModel extends Observable {
 
   private keyFace(provider: string): KeyRowFace {
     const set = this.keyed.includes(provider)
+    const remote = this.connections.active !== undefined
     const words = keyWords[provider] ?? { name: provider, placeholder: '' }
     const scanned = this.providers.find((candidate) => candidate.provider === provider)
     const backends = this.backendRows().filter((row) => row.backendType === provider)
@@ -959,14 +983,17 @@ export class SettingsViewModel extends Observable {
       detail: backends.map((row) => [row.backend, row.model].filter((part) => part !== '').join(' · ')).join(', '),
       consent,
       consentColor: consented ? 'var(--model-api)' : 'var(--text-tertiary)',
-      actions: set
+      actions: remote
+        ? []
+        : set
         ? [
             { label: 'Replace key…', kind: 'btn', act: { case: 'editKey', provider } },
             { label: 'Remove', kind: 'btn-g', act: { case: 'removeKey', provider } },
           ]
         : [{ label: 'Add key…', kind: 'btn', act: { case: 'editKey', provider } }],
-      editing: this.keyFor === provider,
+      editing: !remote && this.keyFor === provider,
       placeholder: words.placeholder,
+      remote: remote ? 'On this Mac only for now: add a key at the server itself (apogee auth add there).' : '',
     }
   }
 }

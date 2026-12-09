@@ -78,8 +78,10 @@ using Kind = NavigationError::Kind;
     return !harness::name_leaves_folder(name);
 }
 
+/// A collection's store, by the one read rule (63f): a member's own first,
+/// then a shared one handed out to them.
 [[nodiscard]] std::filesystem::path collection_db(std::string_view name) {
-    return harness::embeddings_dir() / (std::string{name} + ".db");
+    return harness::collection_store_path(name);
 }
 
 [[nodiscard]] std::string join(const std::vector<std::string>& items) {
@@ -609,19 +611,9 @@ std::vector<std::string> built_graph_names(const harness::Config& config) {
             out.push_back(name);
         }
     }
-    // Collections on disk -- a database file directly under embeddings/ --
-    // holding a graph of their own.
-    std::vector<std::string> collections;
-    std::error_code code;
-    const std::filesystem::path dir = harness::embeddings_dir();
-    if (std::filesystem::is_directory(dir, code)) {
-        for (const auto& entry : std::filesystem::directory_iterator{dir, code}) {
-            if (entry.is_regular_file(code) && entry.path().extension() == ".db") {
-                collections.push_back(entry.path().stem().string());
-            }
-        }
-    }
-    std::ranges::sort(collections);
+    // Collections on disk the run reaches (63f) -- a database file directly
+    // under embeddings/ -- holding a graph of their own.
+    const std::vector<std::string> collections = harness::reachable_collection_names();
     for (const std::string& collection : collections) {
         if (config.find_graph(collection) != nullptr) {
             continue;

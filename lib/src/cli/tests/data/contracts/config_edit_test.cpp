@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "contracts/config.h"
+#include "contracts/config_migrate.h"
 #include "contracts/config_yaml.h"
 #include "contracts/layout.h"
 #include "support/env_guard.h"
@@ -2451,7 +2452,8 @@ TEST_CASE("the editable fields are the loader's, and every one add-backend write
                                                           {"mcp_serve", "complete"},
                                                           {"adapters", "/a.gguf"},
                                                           {"draft", "/drafter"},
-                                                          {"draft_block_size", "4"}};
+                                                          {"draft_block_size", "4"},
+                                                          {"price", "3/15"}};
     // Only a vendor API runs server-side tools (47a): that field is set on an
     // anthropic entry, alone, since the chain below turns its entry local.
     constexpr std::string_view kVendorBase = "backends:\n  all:\n    type: anthropic\n";
@@ -2489,7 +2491,7 @@ TEST_CASE("the editable fields are the loader's, and every one add-backend write
         // writes, checked by name below.
         const bool hand_written = field == "binary" || field == "mode" || field == "host" ||
                                   field == "idle_unload_seconds" || field == "adapters" ||
-                                  field == "mcp_serve";
+                                  field == "mcp_serve" || field == "price";
         const bool read = apogee::harness::append_backend("", "all", *config.find_backend("all"),
                                                           false) != base_json;
         CHECK((read || hand_written));
@@ -2515,6 +2517,7 @@ TEST_CASE("the editable fields are the loader's, and every one add-backend write
     // The eight the writer never writes are read by the loader all the same.
     const apogee::harness::BackendConfig& entry = *config.find_backend("all");
     CHECK(entry.binary == "/bin/x");
+    CHECK(entry.price.has_value());  // 63c: the owner's own price, set by set-backend alone
     CHECK(entry.mode == "m");
     CHECK(entry.host == "h");
     CHECK(entry.idle_unload_seconds == 30);
@@ -3351,6 +3354,42 @@ TEST_CASE("an edit keeps the file's mode, and a write never sits wider than it e
     }
 }
 
+TEST_CASE("config.json is written 0600 by the editor, by config init and by migrate",
+          "[config_edit][63g][modes]") {
+    // 63g: a config may carry an inline key, so the one editor and the
+    // template writer leave it its owner's whatever the umask or the mode it
+    // had -- and a private write makes any folder it needs owner-only too.
+    if (!apogee::harness::supports_private_modes()) {
+        SKIP("no file modes on this platform");
+    }
+    const apogee::testing::UmaskGuard umask;
+    const EditFixture fixture;
+    const std::filesystem::path made = fixture.dir.path() / "fresh" / "config" / "config.json";
+    apogee::harness::save_config_template(made, /*force=*/false);
+    CHECK(mode_of(made) == kOwnerOnly);
+    CHECK(mode_of(made.parent_path()) == std::filesystem::perms::owner_all);
+    CHECK(mode_of(made.parent_path().parent_path()) == std::filesystem::perms::owner_all);
+    apogee::harness::save_config_template(made, /*force=*/true);
+    CHECK(mode_of(made) == kOwnerOnly);
+
+    // A config left readable by its group and everyone is narrowed by the
+    // next edit.
+    apogee::harness::write_file_atomically(fixture.path, kCommented);
+    REQUIRE(mode_of(fixture.path) == (kOwnerOnly | std::filesystem::perms::group_read |
+                                      std::filesystem::perms::others_read));
+    apogee::harness::edit_config_file(
+        fixture.path, [](std::string_view c) { return set_models_role(c, "default", "local"); });
+    CHECK(mode_of(fixture.path) == kOwnerOnly);
+
+    // `config migrate`: the JSONC written and the original kept, both 0600.
+    const std::filesystem::path yaml = fixture.dir.path() / "migrate" / "config.yaml";
+    apogee::harness::write_file_atomically(yaml, "models:\n  default: local\n");
+    REQUIRE(mode_of(yaml) != kOwnerOnly);
+    const apogee::harness::MigrationReport report = apogee::harness::migrate_config_file(yaml);
+    CHECK(mode_of(report.to) == kOwnerOnly);
+    CHECK(mode_of(report.backup) == kOwnerOnly);
+}
+
 // --- CLI-M44: the YAML editor refuses, by name, the layouts it does not write
 
 namespace {
@@ -4140,4 +4179,75 @@ TEST_CASE("an edit whose result would not load says it was not applied, and why"
     CHECK_THROWS_AS(apogee::harness::edit_config_file(
                         fixture.path, [](std::string_view c) { return std::string{c}; }),
                     apogee::harness::ConfigError);
+}
+
+TEST_CASE("every serve key lands through set_scalar in both formats, comments kept",
+          "[config_edit][config-set][serve][62c]") {
+    // How clients connect (62c): one table row each, the one writer, YAML
+    // and the shipped JSONC template alike -- the starter's commented block
+    // kept and a live section written beside it, as ui.markdown is.
+    using apogee::harness::set_scalar;
+    const std::vector<std::pair<std::string, std::string>> writes{
+        {"serve.bind", "0.0.0.0"},      {"serve.port", "0"},
+        {"serve.allow_remote", "true"}, {"serve.tls", "off"},
+        {"serve.tls_cert", "/c.pem"},   {"serve.tls_key", "/k.pem"},
+        {"serve.devices_only", "true"}, {"serve.openai_door", "false"},
+        {"serve.tools", "true"},        {"serve.session_ttl", "5"}};
+    const std::string jsonc{apogee::harness::config_template()};
+    for (const std::string& start : {std::string{kCommented}, jsonc}) {
+        std::string text = start;
+        for (const auto& [key, value] : writes) {
+            INFO(key);
+            text = set_scalar(text, key, value);
+        }
+        const apogee::harness::Config read = apogee::harness::parse_config(text, "<test>");
+        CHECK(read.serve.problems.empty());
+        CHECK(read.serve.bind == "0.0.0.0");
+        CHECK(read.serve.port == 0);
+        CHECK(read.serve.allow_remote == true);
+        CHECK(read.serve.tls == "off");
+        CHECK(read.serve.tls_cert == "/c.pem");
+        CHECK(read.serve.tls_key == "/k.pem");
+        CHECK(read.serve.devices_only == true);
+        CHECK(read.serve.openai_door == false);
+        CHECK(read.serve.tools == true);
+        CHECK(read.serve.session_ttl == 5);
+        // Every comment of the start is still there, the commented block too.
+        for (const std::string_view line :
+             {std::string_view{"# the cloud one"}, std::string_view{"// \"serve\": {"}}) {
+            if (start.find(line) != std::string::npos) {
+                CHECK(text.find(line) != std::string::npos);
+            }
+        }
+        // Set again: one token moves, the rest byte for byte.
+        const std::string again = set_scalar(text, "serve.session_ttl", "30");
+        std::string expected = text;
+        const std::size_t at = expected.find("session_ttl\": 5");
+        expected.replace(at == std::string::npos ? expected.find("session_ttl: 5") + 13 : at + 14,
+                         1, "30");
+        CHECK(apogee::harness::parse_config(again, "<test>").serve.session_ttl == 30);
+        CHECK(again == expected);
+    }
+}
+
+TEST_CASE("a serve value its key does not take is refused, naming what it takes",
+          "[config_edit][config-set][serve][62c]") {
+    using apogee::harness::set_scalar;
+    CHECK_THROWS_WITH(set_scalar(kCommented, "serve.port", "70000"),
+                      "serve.port takes a whole number from 0 to 65535, not '70000'");
+    CHECK_THROWS_WITH(set_scalar(kCommented, "serve.tls", "sometimes"),
+                      "serve.tls takes auto on off, not 'sometimes'");
+    CHECK_THROWS_WITH(set_scalar(kCommented, "serve.tools", "yes"),
+                      "serve.tools takes true or false, not 'yes'");
+    CHECK_THROWS_AS(set_scalar(kCommented, "serve.session_ttl", "-1"), ConfigEditError);
+    CHECK_THROWS_AS(set_scalar(kCommented, "serve.frobnicate", "1"), ConfigEditError);
+    // The listener's keys are marked, the rest not.
+    for (const apogee::harness::SettableScalar& scalar : apogee::harness::settable_scalars()) {
+        const std::string key{scalar.key};
+        INFO(key);
+        const bool listener = key == "serve.bind" || key == "serve.port" ||
+                              key == "serve.allow_remote" || key == "serve.tls" ||
+                              key == "serve.tls_cert" || key == "serve.tls_key";
+        CHECK(scalar.listener == listener);
+    }
 }

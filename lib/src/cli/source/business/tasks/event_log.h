@@ -20,11 +20,11 @@
 /// run of the task. The numbering is the file's own and no field is added to
 /// a line here; `task attach` adds `seq` as it serves one.
 ///
-/// **One writer.** The log is written only by the process holding the task
-/// lock (`ledger.h`'s `TaskLock`), so it has one writer and needs no lock of
-/// its own. A line is written whole, with its newline, and a reader serves
-/// only lines that end in one: a `kill -9` mid-write leaves a torn last line
-/// that is never served, and the next writer cuts it off before it appends.
+/// **One writer.** The log is written only by the process holding the
+/// task's writer lock (`ledger.h`'s `WriterLock`, 63e; the one task lock
+/// before it), so it has one writer and needs no lock of its own. A line is written whole, with its
+/// newline, and a reader serves only lines that end in one: a `kill -9` mid-write leaves a torn
+/// last line that is never served, and the next writer cuts it off before it appends.
 ///
 /// The log keeps exactly what the stream carries. A declared answer is in
 /// no event, so it is in no line here.
@@ -35,6 +35,13 @@ inline constexpr std::string_view kEventLogFileName = "events.jsonl";
 /// `tasks/<id>/events.jsonl`.
 [[nodiscard]] std::filesystem::path event_log_path(const std::filesystem::path& root,
                                                    std::string_view id);
+
+/// `<dir>/events.jsonl`: the log kept in a directory of its own -- a
+/// pipeline's, `training/pipelines/<id>/` (65c), under the same rules: one
+/// writer (the pipeline lock's holder), a whole line per write, a torn last
+/// line cut off by the next writer and never served, a line's `seq` its
+/// place in the file.
+[[nodiscard]] std::filesystem::path event_log_path(const std::filesystem::path& dir);
 
 /// One line of the log and its number.
 struct LoggedLine {
@@ -51,6 +58,11 @@ public:
     /// cannot be opened.
     [[nodiscard]] static std::optional<EventLogWriter> open(const std::filesystem::path& root,
                                                             std::string_view id,
+                                                            std::string& error);
+
+    /// The same for the log in `dir` (65c), which must exist: a pipeline's
+    /// directory, made by its run before its lock is taken.
+    [[nodiscard]] static std::optional<EventLogWriter> open(const std::filesystem::path& dir,
                                                             std::string& error);
 
     /// Appends `line` (no newline in it; one is added) as one write, and
@@ -90,12 +102,21 @@ struct LogRead {
 [[nodiscard]] LogRead read_after(const std::filesystem::path& root, std::string_view id,
                                  std::int64_t after);
 
+/// The same for the log in `dir` (65c).
+[[nodiscard]] LogRead read_after(const std::filesystem::path& dir, std::int64_t after);
+
+/// A logged line as a reader serves it (59e): `"seq":N` added last to the
+/// line's own bytes, never re-serialised; a line that is not an object is
+/// served as it is.
+[[nodiscard]] std::string with_seq(std::string_view line, std::int64_t seq);
+
 /// Whether a log line is a task's last event, `task_finished`.
 [[nodiscard]] bool is_task_finished(std::string_view line);
 
 /// How a follow ended.
 enum class FollowEnd : std::uint8_t {
-    /// The stream reached `task_finished`.
+    /// The stream reached its last event: `task_finished`, or the caller's
+    /// `finished` line.
     Finished,
     /// The task no longer runs, and every line it left was served.
     NotRunning,
@@ -106,13 +127,18 @@ enum class FollowEnd : std::uint8_t {
 struct FollowRequest {
     std::filesystem::path root{};
     std::string id{};
+    /// The log's own path, when it is not a task's (65c: a pipeline's);
+    /// empty, task `id`'s under `root`.
+    std::filesystem::path path{};
     /// The last `seq` the reader holds.
     std::int64_t after = 0;
     /// One line; false stops the follow.
     std::function<bool(const LoggedLine&)> emit{};
-    /// Whether a process runs the task now. Unset, the lock's live holder
-    /// names it (`running_task`).
+    /// Whether a process runs the task now. Unset, `task_running` says so --
+    /// or (63e) the task waits for a slot, `queued`.
     std::function<bool()> running{};
+    /// Whether a line is the stream's last (65c). Unset, `is_task_finished`.
+    std::function<bool(std::string_view)> finished{};
     /// Polled between reads: true stops the follow. Unset, never.
     std::function<bool()> stop{};
     /// How often the log is looked at for new lines.
@@ -120,7 +146,8 @@ struct FollowRequest {
 };
 
 /// Serves the log's lines after `request.after` as they are written: the
-/// ones already there, then each new one, until a `task_finished` line,
+/// ones already there, then each new one, until a `task_finished` line (or
+/// the caller's `finished` one),
 /// until the task no longer runs and its last line was served, or until the
 /// caller stops it.
 FollowEnd follow_log(const FollowRequest& request);

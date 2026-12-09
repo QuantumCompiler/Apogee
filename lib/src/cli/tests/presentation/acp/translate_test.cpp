@@ -10,11 +10,7 @@
 #include <string_view>
 #include <vector>
 
-#include "agent/fetch_url.h"
-#include "agent/web_search.h"
-#include "agentloop/member_call.h"
-#include "agentloop/tool_selection.h"
-#include "contracts/todo.h"
+#include "agent/tool_definition.h"
 #include "machine/protocol.h"
 #include "tools/toolsets.h"
 
@@ -25,6 +21,14 @@ namespace {
 
 using apogee::acp::Disposition;
 using Catch::Matchers::ContainsSubstring;
+
+/// Every native tool's definition (60a): what a session's cards are drawn
+/// from.
+[[nodiscard]] const std::vector<apogee::agent::ToolDefinition>& native() {
+    static const std::vector<apogee::agent::ToolDefinition> definitions =
+        apogee::tools::native_tool_definitions();
+    return definitions;
+}
 
 }  // namespace
 
@@ -51,41 +55,29 @@ TEST_CASE("every machine event type is mapped or deliberately dropped, and no ru
     CHECK(apogee::acp::event_rule("job")->disposition == Disposition::Dropped);
 }
 
-TEST_CASE("every native tool has a kind, and no kind names a tool that is gone",
-          "[acp][translate][tools]") {
-    // Held to the native registry, as the doc says: a new native tool is
-    // classified here, or this fails.
-    // Every native tool, the shell and git ones included wherever this host
-    // can run them or not (57k).
-    apogee::tools::ToolsetOptions every;
-    every.child_processes = true;
-    std::vector<std::string> native = apogee::tools::native_tool_names(every);
-    for (const std::string_view also :
-         {apogee::agent::kFetchUrlToolName, apogee::agent::kWebSearchToolName,
-          apogee::harness::kTodoToolName, apogee::agentloop::kConsultToolName,
-          apogee::agentloop::kDelegateToolName}) {
-        native.emplace_back(also);
+TEST_CASE("every native tool has a kind, read off its own definition",
+          "[acp][translate][tools][60a]") {
+    // The KindRow table is retired (60a): each native tool states its kind
+    // where it is made, and `toolsets_test` holds every one to ACP's set.
+    // The kinds a host draws are the ones it drew before.
+    CHECK(apogee::acp::tool_kind(native(), "read_file") == "read");
+    CHECK(apogee::acp::tool_kind(native(), "grep_files") == "search");
+    CHECK(apogee::acp::tool_kind(native(), "write_file") == "edit");
+    CHECK(apogee::acp::tool_kind(native(), "delete_file") == "delete");
+    CHECK(apogee::acp::tool_kind(native(), "run_command") == "execute");
+    CHECK(apogee::acp::tool_kind(native(), "fetch_url") == "fetch");
+    CHECK(apogee::acp::tool_kind(native(), "mcp__github__list_issues") == "other");
+    // A replayed call to a tool no longer offered, and a definition no one
+    // classified, are `other`, never nothing.
+    CHECK(apogee::acp::tool_kind({}, "read_file") == "other");
+    apogee::agent::ToolDefinition unclassified;
+    unclassified.name = "x";
+    const std::vector<apogee::agent::ToolDefinition> one{unclassified};
+    CHECK(apogee::acp::tool_kind(one, "x") == "other");
+    for (const apogee::agent::ToolDefinition& definition : native()) {
+        INFO(definition.name);
+        CHECK(apogee::acp::tool_kind(native(), definition.name) == definition.kind);
     }
-    const std::set<std::string_view> kinds{"read",    "edit",  "delete", "move",        "search",
-                                           "execute", "think", "fetch",  "switch_mode", "other"};
-    for (const std::string& tool : native) {
-        INFO("no kind row for native tool '" << tool << "'");
-        const auto rows = apogee::acp::tool_kinds();
-        CHECK(std::ranges::find(rows, std::string_view{tool}, &apogee::acp::KindRow::tool) !=
-              rows.end());
-    }
-    for (const apogee::acp::KindRow& row : apogee::acp::tool_kinds()) {
-        INFO(row.tool);
-        CHECK(std::ranges::find(native, std::string{row.tool}) != native.end());
-        CHECK(kinds.contains(row.kind));
-    }
-    CHECK(apogee::acp::tool_kind("read_file") == "read");
-    CHECK(apogee::acp::tool_kind("grep_files") == "search");
-    CHECK(apogee::acp::tool_kind("write_file") == "edit");
-    CHECK(apogee::acp::tool_kind("delete_file") == "delete");
-    CHECK(apogee::acp::tool_kind("run_command") == "execute");
-    CHECK(apogee::acp::tool_kind("fetch_url") == "fetch");
-    CHECK(apogee::acp::tool_kind("mcp__github__list_issues") == "other");
 }
 
 TEST_CASE("the end of a turn, a todo's states and a call's states map as decided",
@@ -107,7 +99,7 @@ TEST_CASE("the end of a turn, a todo's states and a call's states map as decided
 
 TEST_CASE("machine events become session updates: text, calls, the plan, side calls",
           "[acp][translate]") {
-    apogee::acp::Translator translator{"/work/project"};
+    apogee::acp::Translator translator{"/work/project", native()};
     using J = nlohmann::json;
 
     auto one = translator.updates(J{{"type", "thinking_delta"}, {"text", "hmm"}});
@@ -192,7 +184,7 @@ TEST_CASE("machine events become session updates: text, calls, the plan, side ca
 
 TEST_CASE("the permission sheet: the call it is about, its detail, four answers",
           "[acp][translate][permission]") {
-    apogee::acp::Translator translator{"/p"};
+    apogee::acp::Translator translator{"/p", native()};
     using J = nlohmann::json;
     (void)translator.updates(J{{"type", "tool_call"},
                                {"id", "w1"},
@@ -247,7 +239,7 @@ TEST_CASE("a location is drawn only where the tool's target is a path, ~ under t
     // A note tool is an edit or a delete whose target is the note's key: the
     // note lives in the data directory, never at `<project>/<key>`, so it has
     // no location -- on its card or on its permission sheet.
-    apogee::acp::Translator translator{"/work/project", "/home/me"};
+    apogee::acp::Translator translator{"/work/project", native(), "/home/me"};
     using J = nlohmann::json;
     const auto first = [&translator](std::string_view id, std::string_view tool,
                                      std::string_view target) {
@@ -292,7 +284,7 @@ TEST_CASE("a location is drawn only where the tool's target is a path, ~ under t
     CHECK(tilde_sheet.at("locations") == J::array({{{"path", "/home/me/notes/x.md"}}}));
 
     // No home known: a `~` target is drawn with no location, never a wrong one.
-    apogee::acp::Translator homeless{"/work/project"};
+    apogee::acp::Translator homeless{"/work/project", native()};
     const J lone = homeless
                        .updates(J{{"type", "tool_call"},
                                   {"id", "f1"},
@@ -304,16 +296,16 @@ TEST_CASE("a location is drawn only where the tool's target is a path, ~ under t
     CHECK_FALSE(lone.contains("locations"));
 
     // Per tool, never per kind.
-    CHECK(apogee::acp::tool_takes_path("read_file"));
-    CHECK(apogee::acp::tool_takes_path("write_file"));
-    CHECK(apogee::acp::tool_takes_path("edit_file"));
-    CHECK(apogee::acp::tool_takes_path("delete_file"));
-    CHECK(apogee::acp::tool_takes_path("list_directory"));
+    CHECK(apogee::acp::tool_takes_path(native(), "read_file"));
+    CHECK(apogee::acp::tool_takes_path(native(), "write_file"));
+    CHECK(apogee::acp::tool_takes_path(native(), "edit_file"));
+    CHECK(apogee::acp::tool_takes_path(native(), "delete_file"));
+    CHECK(apogee::acp::tool_takes_path(native(), "list_directory"));
     for (const std::string_view not_a_path :
          {"read_note", "write_note", "delete_note", "list_notes", "git_show", "run_command",
           "fetch_url", "mcp__fs__read_file"}) {
         INFO(not_a_path);
-        CHECK_FALSE(apogee::acp::tool_takes_path(not_a_path));
+        CHECK_FALSE(apogee::acp::tool_takes_path(native(), not_a_path));
     }
 }
 
@@ -322,7 +314,7 @@ TEST_CASE("a repeated call id opens a card of its own, and its sheet names its o
     // Gemini's API gives a call no id, so its wire uses the tool's name: every
     // write in a session is `write_file`. Each call is still its own card, and
     // the sheet for the second names the second's file -- never the first's.
-    apogee::acp::Translator translator{"/p"};
+    apogee::acp::Translator translator{"/p", native()};
     using J = nlohmann::json;
     const auto report = [&translator](std::string_view state, std::string_view target) {
         J event{{"type", "tool_call"},
@@ -590,7 +582,7 @@ TEST_CASE("a load replays each saved entry as chats show reads it, every id dist
     entries[2].user = "and then?";  // cancelled: no answer kept
     entries[3].user = "again";
     entries[3].answer = {"Done."};
-    const std::vector<nlohmann::json> updates = apogee::acp::replay_updates(entries);
+    const std::vector<nlohmann::json> updates = apogee::acp::replay_updates(entries, native());
 
     std::vector<std::string> kinds;
     std::set<std::string> ids;
@@ -632,7 +624,7 @@ TEST_CASE("a load replays each saved entry as chats show reads it, every id dist
     CHECK(updates.at(6).at("messageId") == "entry-1-agent-2");
     CHECK(updates.at(7).at("messageId") == "entry-2-user");
     CHECK(updates.at(9).at("messageId") == "entry-3-agent-1");
-    CHECK(apogee::acp::replay_updates({}).empty());
+    CHECK(apogee::acp::replay_updates({}, native()).empty());
 }
 
 TEST_CASE("a new session's child is told who began the chat, under options no one completes",

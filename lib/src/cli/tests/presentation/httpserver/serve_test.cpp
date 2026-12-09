@@ -101,9 +101,23 @@ TEST_CASE("the route table is the documented one", "[httpserver][mux]") {
     // first route, and the device slice of the control plane; since 59b the
     // machine mode's WebSocket and its listing; since 59d the command door's
     // seven; since 59f the app slice's three; since 59g the capability
-    // document's one.
-    CHECK(public_rows == 20);
-    CHECK(admin_rows == 94);
+    // document's one; since 65c a pipeline's event log; since 62a the
+    // running server's status; since 62b its reload and its served set;
+    // since 62e its activity; since 62f its audit; since 62h the pairings'
+    // three and the two renames; since 63a the people's four; since 63c the
+    // usage document, on each plane.
+    CHECK(public_rows == 21);
+    CHECK(admin_rows == 110);
+    CHECK(has("GET", "/v1/admin/usage"));
+    CHECK(has("GET", "/v1/harness/usage"));
+    CHECK(has("GET", "/v1/admin/pairings"));
+    CHECK(has("DELETE", "/v1/admin/pairings/{id}"));
+    CHECK(has("GET", "/v1/admin/audit"));
+    CHECK(has("GET", "/v1/admin/activity"));
+    CHECK(has("GET", "/v1/admin/status"));
+    CHECK(has("POST", "/v1/admin/reload"));
+    CHECK(has("GET", "/v1/admin/served"));
+    CHECK(has("GET", "/v1/admin/training/pipelines/{id}/events"));
     CHECK(has("GET", "/v1/admin/apps"));
     CHECK(has("POST", "/v1/admin/apps/scope"));
     CHECK(has("POST", "/v1/admin/apps/revoke"));
@@ -227,4 +241,60 @@ TEST_CASE("a second Ctrl-C to serve is a second stop and the process lives",
     (void)std::signal(SIGINT, after);
     CHECK(after == before);
     clear_shutdown();
+}
+
+#ifdef SIGHUP
+TEST_CASE("SIGHUP reloads a server that reloads on it, and stops one that does not",
+          "[62b][serve][signal]") {
+    using apogee::httpserver::clear_shutdown;
+    using apogee::httpserver::shutdown_requested;
+    using apogee::httpserver::StopOnSignals;
+    using apogee::httpserver::take_hangup;
+    void (*const before)(int) = std::signal(SIGHUP, SIG_DFL);
+    (void)std::signal(SIGHUP, before);
+    clear_shutdown();
+    (void)take_hangup();
+    {
+        const StopOnSignals signals{true};
+        (void)std::raise(SIGHUP);
+        CHECK_FALSE(shutdown_requested());
+        CHECK(take_hangup());
+        CHECK_FALSE(take_hangup());  // taken once
+    }
+    {
+        const StopOnSignals signals{false};
+        (void)std::raise(SIGHUP);
+        CHECK(shutdown_requested());
+        CHECK_FALSE(take_hangup());
+    }
+    clear_shutdown();
+    {
+        // Ignored at start (nohup): still ignored, and nothing is asked.
+        (void)std::signal(SIGHUP, SIG_IGN);
+        {
+            const StopOnSignals signals{true};
+            (void)std::raise(SIGHUP);
+            CHECK_FALSE(take_hangup());
+            CHECK_FALSE(shutdown_requested());
+        }
+        void (*const kept)(int) = std::signal(SIGHUP, before);
+        CHECK(kept == SIG_IGN);
+    }
+    void (*const after)(int) = std::signal(SIGHUP, SIG_DFL);
+    (void)std::signal(SIGHUP, after);
+    CHECK(after == before);
+}
+#endif
+
+TEST_CASE("a non-loopback bind from the config is refused naming serve.bind and the file",
+          "[httpserver][bind][62c]") {
+    BindOptions bind{.host = "0.0.0.0", .bind_from_config = "/home/me/.apogee/config/config.json"};
+    const std::string refusal = bind_refusal(bind);
+    CHECK(refusal.find("serve.bind in /home/me/.apogee/config/config.json") != std::string::npos);
+    CHECK(refusal.find("serve.allow_remote") != std::string::npos);
+    CHECK(refusal.find("--allow-remote") != std::string::npos);
+    bind.allow_remote = true;
+    CHECK(bind_refusal(bind).empty());
+    // A loopback bind from the config needs nothing.
+    CHECK(bind_refusal(BindOptions{.host = "127.0.0.1", .bind_from_config = "/c.json"}).empty());
 }

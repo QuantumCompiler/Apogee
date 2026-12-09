@@ -2,11 +2,14 @@
 
 #include <nlohmann/json.hpp>
 
+#include <charconv>
+#include <cstdint>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <utility>
 
-#include "contracts/suggested_command.h"
+#include "operations/pipeline_events.h"
 #include "operations/training_reads.h"
 #include "training/manifest.h"
 
@@ -48,18 +51,37 @@ HttpResponse admin_get_training_run(const AdminConfigContext& context, std::stri
     return json_response(200, std::move(*document));
 }
 
-HttpResponse admin_training_cycle(const AdminConfigContext& /*context*/) {
+HttpResponse admin_pipeline_events(const HttpRequest& request, std::string_view id) {
+    std::int64_t after = 0;
+    if (request.has_query("after")) {
+        const std::string text = request.query_value("after");
+        const char* const end = text.data() + text.size();
+        const auto [ptr, code] = std::from_chars(text.data(), end, after);
+        if (text.empty() || code != std::errc{} || ptr != end) {
+            return error_response(400, "after is a seq, 0 or more: '" + text + "'");
+        }
+    }
+    operations::PipelineEventsReplay replay = operations::pipeline_events_replay(id, after);
+    if (!replay.refusal.empty()) {
+        return error_response(replay.unknown ? 404 : 400, replay.refusal);
+    }
+    HttpResponse response;
+    response.status = 200;
+    response.content_type = "application/x-ndjson";
+    response.body = std::move(replay.body);
+    return response;
+}
+
+HttpResponse admin_training_cycle(const AdminConfigContext& context) {
     // `train cycle status --output-format json`, byte for byte (55h).
     std::string error;
-    std::optional<nlohmann::json> document = operations::training_cycle_document(error);
+    nlohmann::json document = operations::training_cycle_document(
+        operations::config_for_reads(context.config_path), error);
     if (!error.empty()) {
         return error_response(500, "the cycle history is unreadable: " + error);
     }
-    if (!document.has_value()) {
-        return error_response(404, "no cycle history yet ('" + harness::printed_program() +
-                                       " train cycle run' writes it)");
-    }
-    return json_response(200, std::move(*document));
+    // Before the first pass: the empty history, recorded false (65a).
+    return json_response(200, std::move(document));
 }
 
 HttpResponse admin_list_training_versions(const AdminConfigContext& /*context*/,

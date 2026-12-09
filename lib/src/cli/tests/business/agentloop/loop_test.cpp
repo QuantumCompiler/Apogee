@@ -1283,3 +1283,149 @@ TEST_CASE("a run continuing a turn sends that turn's results whole, and a broken
     }
     CHECK(stuck.history[1].tool_calls.size() == 1);
 }
+
+// ---------------------------------------------------------------------------
+// Handing a client's calls back (60c)
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/// A client's own tool, as the OpenAI door registers one: it must never run
+/// here, so its body fails the test.
+Tool client_tool(std::string name) {
+    Tool tool;
+    tool.name = std::move(name);
+    tool.description = "the app's own";
+    tool.runs = apogee::agent::ToolRuns::Client;
+    tool.origin.kind = apogee::agent::ToolOriginKind::Client;
+    tool.device_gated = true;
+    tool.run = [](std::string_view) {
+        FAIL("a client's tool ran on the server");
+        return ToolOutcome{"", true};
+    };
+    return tool;
+}
+
+Options hand_back_options(const ToolRegistry& registry) {
+    Options options = options_with(registry);
+    options.hand_back = true;
+    return options;
+}
+
+}  // namespace
+
+TEST_CASE("a client's call is handed back, never dispatched", "[agentloop][60c]") {
+    ToolRegistry registry;
+    registry.add(client_tool("search_postings"));
+    Fixture f = make_fixture({tool_turn({ToolCall{"call_1", "search_postings", R"({"q":"rust"})"}}),
+                              text_turn("unused")});
+    const RunResult result =
+        apogee::agentloop::run(*f.harness, f.history, hand_back_options(registry));
+    REQUIRE(result.pending_calls.size() == 1);
+    CHECK(result.pending_calls[0].id == "call_1");
+    CHECK(result.pending_calls[0].name == "search_postings");
+    CHECK(result.pending_calls[0].arguments == R"({"q":"rust"})");
+    CHECK(result.finish_reason == apogee::harness::FinishReason::ToolCalls);
+    // The model was not called again, and history ends with the call.
+    CHECK(f.provider->turn_count() == 1);
+    REQUIRE(f.history.size() == 2);
+    CHECK(f.history.back().role == Role::Assistant);
+    CHECK(f.history.back().tool_calls.size() == 1);
+}
+
+TEST_CASE("a mixed step runs the server's call and hands back the client's", "[agentloop][60c]") {
+    ToolRegistry registry;
+    registry.add(client_tool("search_postings"));
+    int ran = 0;
+    Tool server;
+    server.name = "read_thing";
+    server.description = "reads";
+    server.run = [&ran](std::string_view) {
+        ++ran;
+        return ToolOutcome{"server contents", false};
+    };
+    registry.add(std::move(server));
+    Fixture f = make_fixture(
+        {tool_turn({ToolCall{"c1", "read_thing", "{}"}, ToolCall{"c2", "search_postings", "{}"}}),
+         text_turn("done with {{last_tool_result}}")});
+    const RunResult paused =
+        apogee::agentloop::run(*f.harness, f.history, hand_back_options(registry));
+    CHECK(ran == 1);
+    REQUIRE(paused.pending_calls.size() == 1);
+    CHECK(paused.pending_calls[0].id == "c2");
+    REQUIRE(f.history.size() == 3);
+    CHECK(f.history.back().role == Role::Tool);
+    CHECK(f.history.back().tool_call_id == "c1");
+
+    // The continuation: the client's result appended, the turn finishes.
+    apogee::harness::ToolResult answered;
+    answered.tool_call_id = "c2";
+    answered.name = "search_postings";
+    answered.content = "[3 postings]";
+    f.history.push_back(ChatMessage::from_tool_result(answered));
+    const RunResult finished =
+        apogee::agentloop::run(*f.harness, f.history, hand_back_options(registry));
+    CHECK(finished.pending_calls.empty());
+    CHECK(finished.answer == "done with [3 postings]");
+    CHECK(ran == 1);
+}
+
+TEST_CASE("without hand_back, a client's tool is dispatched like any other", "[agentloop][60c]") {
+    ToolRegistry registry;
+    Tool live;
+    live.name = "search_postings";
+    live.description = "over a live link";
+    live.runs = apogee::agent::ToolRuns::Client;
+    live.device_gated = true;
+    live.run = [](std::string_view) { return ToolOutcome{"from the app", false}; };
+    registry.add(std::move(live));
+    Fixture f = make_fixture({tool_turn({ToolCall{"c1", "search_postings", "{}"}}),
+                              text_turn("saw {{last_tool_result}}")});
+    const RunResult result = apogee::agentloop::run(*f.harness, f.history, options_with(registry));
+    CHECK(result.pending_calls.empty());
+    CHECK(result.answer == "saw from the app");
+}
+
+TEST_CASE("hand_back_one hands back the first client call and drops the rest", "[agentloop][60c]") {
+    ToolRegistry registry;
+    registry.add(client_tool("a"));
+    registry.add(client_tool("b"));
+    Fixture f = make_fixture(
+        {tool_turn({ToolCall{"c1", "a", "{}"}, ToolCall{"c2", "b", "{}"}}), text_turn("x")});
+    Options options = hand_back_options(registry);
+    options.hand_back_one = true;
+    const RunResult result = apogee::agentloop::run(*f.harness, f.history, options);
+    REQUIRE(result.pending_calls.size() == 1);
+    CHECK(result.pending_calls[0].id == "c1");
+    // The dropped call leaves the step: nothing is left unanswered.
+    REQUIRE(f.history.back().tool_calls.size() == 1);
+    CHECK(f.history.back().tool_calls[0].id == "c1");
+}
+
+TEST_CASE("a repeated hand-back is held by the repeated-call limit", "[agentloop][60c][repeat]") {
+    ToolRegistry registry;
+    registry.add(client_tool("search_postings"));
+    Fixture f = make_fixture({
+        tool_turn({ToolCall{"c1", "search_postings", "{}"}}),
+        tool_turn({ToolCall{"c2", "search_postings", "{}"}}),
+        tool_turn({ToolCall{"c3", "search_postings", "{}"}}),
+        text_turn("answered"),
+    });
+    const auto answer = [&f](const std::string& id) {
+        apogee::harness::ToolResult result;
+        result.tool_call_id = id;
+        result.name = "search_postings";
+        result.content = "same";
+        f.history.push_back(ChatMessage::from_tool_result(result));
+    };
+    RunResult result = apogee::agentloop::run(*f.harness, f.history, hand_back_options(registry));
+    REQUIRE(result.pending_calls.size() == 1);
+    answer("c1");
+    result = apogee::agentloop::run(*f.harness, f.history, hand_back_options(registry));
+    REQUIRE(result.pending_calls.size() == 1);
+    answer("c2");
+    // The third identical call is answered here, never handed back.
+    result = apogee::agentloop::run(*f.harness, f.history, hand_back_options(registry));
+    CHECK(result.pending_calls.empty());
+    CHECK(result.answer == "answered");
+}

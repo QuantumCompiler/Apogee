@@ -54,7 +54,7 @@ Session::Session(std::string id, std::filesystem::path cwd, const AgentSetup& se
       host_{host},
       peer_{peer},
       diagnostics_{diagnostics},
-      translator_{cwd_, setup.home},
+      translator_{cwd_, setup.tools, setup.home},
       models_{setup.models},
       modes_{offered_modes(setup.bypass_allowed, setup.mode)},
       model_{setup.model},
@@ -477,7 +477,7 @@ void Session::translate_event(std::string_view line) {
                 // them; the resume's own notes follow, as notices, never as
                 // history.
                 if (opened_as_ == OpenAs::Load) {
-                    for (nlohmann::json& update : replay_updates(replay_)) {
+                    for (nlohmann::json& update : replay_updates(replay_, setup_.tools)) {
                         send_update(std::move(update));
                     }
                     replay_.clear();

@@ -4,6 +4,7 @@
 
 #include <filesystem>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -25,6 +26,8 @@ struct DatasetCreateRequest {
     std::string name;
     training::CreateSource source = training::CreateSource::Template;
     training::SessionFilter filter;
+    /// The member `filter.person` names, as the words name them (63g).
+    std::string person_name;
     bool force = false;
     /// Explicit lines override the source (the HTTP body's `lines`).
     std::vector<std::string> lines;
@@ -52,7 +55,28 @@ struct LoadedSessions {
     std::shared_ptr<Owned> keep;
 };
 
-[[nodiscard]] LoadedSessions load_session_views();
+/// `person`'s sessions (63g): empty for the run's own -- the owner's on a
+/// standalone run, refused in a member's run without their consent -- or a
+/// member's `p_` id, refused (std::runtime_error, naming `datasets consent`
+/// and `name`) unless that member has recorded their consent.
+[[nodiscard]] LoadedSessions load_session_views(std::string_view person = {},
+                                                std::string_view name = {});
+
+/// Whether the member `person` (a `p_` id) has turned on `datasets consent`:
+/// their consent file is there.
+[[nodiscard]] bool datasets_consented(std::string_view person);
+
+/// The run's own person turns their consent on (written 0600 in their root)
+/// or off (removed). Throws std::runtime_error in the owner's run: the
+/// owner's chats are theirs to train on, so there is nothing to consent to.
+void set_datasets_consent(bool on);
+
+/// `datasets consent`'s two words, `on` and `off`, for its value set.
+[[nodiscard]] std::span<const std::string_view> consent_states() noexcept;
+
+/// Why `name`'s chats are not read: they have not turned on
+/// `datasets consent`, and the command they would run to.
+[[nodiscard]] std::string consent_refusal(std::string_view name);
 
 /// The teacher `name` resolves to: a configured API-billing or local
 /// backend, named explicitly. Empty `key` with `error` set on a refusal --

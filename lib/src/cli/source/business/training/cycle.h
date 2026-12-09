@@ -5,6 +5,7 @@
 #include <chrono>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -100,6 +101,9 @@ struct CycleHistory {
     /// The `started_at` of the newest session consumed; only newer ones are
     /// collected next time.
     std::string sessions_until;
+    /// The same, per member a `person:` source reads (63g), keyed by their
+    /// `p_` id: each person's chats are consumed once, on their own mark.
+    std::map<std::string, std::string> sessions_until_of;
     /// Oldest first.
     std::vector<CycleRunRecord> runs;
 };
@@ -230,6 +234,13 @@ struct DirectoryCollection {
 [[nodiscard]] std::string consume_directory_files(const std::vector<std::filesystem::path>& files,
                                                   const std::filesystem::path& queue_dir);
 
+/// A member's sessions handed to the cycle (63g): their `p_` id, which keys
+/// their watermark, and the views.
+struct PersonSessions {
+    std::string id;
+    std::vector<SessionView> views;
+};
+
 struct SessionCollection {
     std::vector<std::string> lines;
     int sessions = 0;
@@ -303,6 +314,11 @@ struct CycleRequest {
     std::filesystem::path source_override;
     /// The persisted sessions, for a `sessions` source.
     std::vector<SessionView> sessions;
+    /// A member's, for a `sessions` source naming them (`person:`, 63g), by
+    /// the word the source names them with: handed by the composition root
+    /// only once that member's `datasets consent` is recorded. A source
+    /// whose person is not here refuses the pass.
+    std::map<std::string, PersonSessions> person_sessions;
     Trainer* trainer = nullptr;
     std::string judge_backend;
     JudgeFn judge;
@@ -314,6 +330,10 @@ struct CycleRequest {
     std::function<void(const PipelineProgress&)> on_progress;
     /// The pass's pipeline's manifest writes, as `PipelineRequest` tells them.
     std::function<void(const PipelineRunManifest&)> on_manifest;
+    /// The pass's pipeline's lock taken, and its outcome under the lock, as
+    /// `PipelineRequest` tells them (65c).
+    std::function<void(const std::filesystem::path& pipeline_dir)> on_locked;
+    std::function<void(const PipelineOutcome&)> on_finished;
     harness::CancellationToken cancellation;
 };
 

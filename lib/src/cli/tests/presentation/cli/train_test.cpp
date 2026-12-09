@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -1077,6 +1078,261 @@ TEST_CASE(
     CHECK(err.find("its adapter is gone") != std::string::npos);
 }
 
+// ---------------------------------------------------------------------------
+// Promote and rollback answer in JSON (65d): one document on stdout, the
+// progress on stderr, the ledger row as `train versions` prints it.
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/// The row `train versions <backend> --output-format json` prints for
+/// `version`, as its text.
+std::string versions_row(const RunFixture& fixture, const std::string& backend, int version) {
+    std::string out;
+    std::string err;
+    REQUIRE(fixture.run({"train", "versions", backend, "--output-format", "json"}, &out, &err) ==
+            0);
+    const nlohmann::json document = nlohmann::json::parse(out);
+    for (const nlohmann::json& row : document.at("versions")) {
+        if (row.at("version") == version) {
+            return row.dump();
+        }
+    }
+    FAIL("no row for v" << version << " in " << out);
+    return {};
+}
+
+/// The one document a JSON face prints: one line, nothing after it.
+nlohmann::json one_document(const std::string& out) {
+    REQUIRE_FALSE(out.empty());
+    CHECK(out.back() == '\n');
+    CHECK(std::count(out.begin(), out.end(), '\n') == 1);
+    return nlohmann::json::parse(out);
+}
+
+}  // namespace
+
+TEST_CASE(
+    "train promote and rollback answer one document with --output-format json: the version, the "
+    "one before it and the ledger row train versions prints",
+    "[commands][train][promote][rollback][json][65d]") {
+    const RunFixture fixture;
+    const std::string config = fixture.base.config_path.string();
+    std::string out;
+    std::string err;
+
+    // A refusal says today's words on stderr, today's exit, and no document.
+    const std::string id = fixture.trained();
+    CHECK(fixture.run({"train", "promote", id, "--as", "spikemodel", "--output-format", "json"},
+                      &out, &err) == 1);
+    CHECK(out.empty());
+    CHECK(err.find("no eval results") != std::string::npos);
+    CHECK(fixture.run({"train", "rollback", "spikemodel", "--output-format", "json"}, &out, &err) ==
+          1);
+    CHECK(out.empty());
+    CHECK(err.find("no version history for backend 'spikemodel'") != std::string::npos);
+    (void)fixture.evaluated(id);
+    // A backend of another type.
+    CHECK(fixture.run({"train", "promote", id, "--as", "judge", "--output-format", "json"}, &out,
+                      &err) == 1);
+    CHECK(out.empty());
+    CHECK(err.find("is a mock backend") != std::string::npos);
+
+    // A new backend: no version before it.
+    REQUIRE(fixture.run({"train", "promote", id, "--as", "spikemodel", "--output-format", "json"},
+                        &out, &err) == 0);
+    INFO(out << err);
+    const std::string v1 = fixture.version_file("spikemodel", 1).string();
+    nlohmann::json first = one_document(out);
+    CHECK(err.find("[promote] ") != std::string::npos);
+    CHECK(first.at("object") == "train.promote");
+    CHECK(first.at("backend") == "spikemodel");
+    CHECK(first.at("version") == 1);
+    CHECK(first.at("previous").is_null());
+    CHECK(first.at("created") == true);
+    CHECK(first.at("target") == "gguf");
+    CHECK(first.at("gguf_path") == v1);
+    CHECK(first.at("weights") == v1);
+    CHECK(first.at("config") == config);
+    CHECK(first.at("pruned") == nlohmann::json::array());
+    CHECK(first.at("entry").dump() == versions_row(fixture, "spikemodel", 1));
+    CHECK(first.size() == 11);
+
+    // The same backend again: v2 over v1.
+    const std::string id2 = fixture.trained(3);
+    (void)fixture.evaluated(id2);
+    REQUIRE(fixture.run({"train", "promote", id2, "--as", "spikemodel", "--output-format", "json"},
+                        &out, &err) == 0);
+    const std::string v2 = fixture.version_file("spikemodel", 2).string();
+    const nlohmann::json second = one_document(out);
+    CHECK(second.at("version") == 2);
+    CHECK(second.at("previous") == 1);
+    CHECK(second.at("created") == false);
+    CHECK(second.at("gguf_path") == v2);
+    CHECK(second.at("entry").dump() == versions_row(fixture, "spikemodel", 2));
+
+    // Rollback: v1 over v2, nothing deleted.
+    REQUIRE(fixture.run({"train", "rollback", "spikemodel", "--output-format", "json"}, &out,
+                        &err) == 0);
+    const nlohmann::json back = one_document(out);
+    CHECK(back.at("object") == "train.rollback");
+    CHECK(back.at("backend") == "spikemodel");
+    CHECK(back.at("version") == 1);
+    CHECK(back.at("previous") == 2);
+    CHECK(back.at("target") == "gguf");
+    CHECK(back.at("gguf_path") == v1);
+    CHECK(back.at("weights") == v1);
+    CHECK(back.at("deleted") == false);
+    CHECK(back.at("entry").dump() == versions_row(fixture, "spikemodel", 1));
+    CHECK(back.size() == 9);
+    CHECK(std::filesystem::exists(v2));
+
+    // At the oldest version: today's words and exit, stdout empty.
+    CHECK(fixture.run({"train", "rollback", "spikemodel", "--output-format", "json"}, &out, &err) ==
+          1);
+    CHECK(out.empty());
+    CHECK(
+        err.find("v1 is the oldest version of 'spikemodel' -- nothing below it to roll back to") !=
+        std::string::npos);
+
+    // The gate failed without --force: refused, no document.
+    const RunFixture failing{"B"};
+    const std::string id3 = failing.trained();
+    (void)failing.evaluated(id3, {"--judge", "judge"});
+    CHECK(failing.run({"train", "promote", id3, "--as", "tuned", "--output-format", "json"}, &out,
+                      &err) == 1);
+    CHECK(out.empty());
+    CHECK(err.find("eval gate failed") != std::string::npos);
+    // A pruned version is named.
+    write_file(failing.base.config_path,
+               read_file(failing.base.config_path) + "training:\n  retain_versions: 1\n");
+    REQUIRE(failing.run({"train", "promote", id3, "--as", "tuned", "--force"}, &out, &err) == 0);
+    const std::string pruned_v1 = failing.version_file("tuned", 1).string();
+    const std::string id4 = failing.trained(3);
+    REQUIRE(failing.run(
+                {"train", "promote", id4, "--as", "tuned", "--force", "--output-format", "json"},
+                &out, &err) == 0);
+    const nlohmann::json pruned = one_document(out);
+    CHECK(pruned.at("previous") == 1);
+    CHECK(pruned.at("pruned") == nlohmann::json::array({pruned_v1}));
+}
+
+TEST_CASE("train promote and rollback without --output-format print today's text, byte for byte",
+          "[commands][train][promote][rollback][json][65d]") {
+    const RunFixture fixture;
+    const std::string config = fixture.base.config_path.string();
+    std::string out;
+    std::string err;
+    const std::string id = fixture.trained();
+    (void)fixture.evaluated(id);
+    REQUIRE(fixture.run({"train", "promote", id, "--as", "spikemodel"}, &out, &err) == 0);
+    const std::string v1 = fixture.version_file("spikemodel", 1).string();
+    CHECK(out ==
+          "promoted to new backend spikemodel -> v1\n"
+          "  gguf:   " +
+              v1 + "\n  config: " + config +
+              "\n  eval:   100% (2/2)\n\nChat with it:\n  apogee chat -m spikemodel\n");
+    const std::string id2 = fixture.trained(3);
+    (void)fixture.evaluated(id2);
+    REQUIRE(fixture.run({"train", "promote", id2, "--as", "spikemodel"}, &out, &err) == 0);
+    const std::string v2 = fixture.version_file("spikemodel", 2).string();
+    CHECK(out ==
+          "updated backend spikemodel -> v2\n"
+          "  gguf:   " +
+              v2 + "\n  config: " + config +
+              "\n  eval:   100% (2/2)\n\nChat with it:\n  apogee chat -m spikemodel\n"
+              "Roll back if needed:\n  apogee train rollback spikemodel\n");
+    REQUIRE(fixture.run({"train", "rollback", "spikemodel"}, &out, &err) == 0);
+    CHECK(out == "rolled back spikemodel: v2 -> v1\n  gguf: " + v1 +
+                     "\n  nothing was deleted; v2 stays on disk\n");
+    CHECK(fixture.run({"train", "rollback", "spikemodel"}, &out, &err) == 1);
+    CHECK(out.empty());
+    CHECK(err.find("v1 is the oldest version of 'spikemodel'") != std::string::npos);
+}
+
+TEST_CASE("an MLX promote and an adapter promote answer their own target in JSON, no gguf_path",
+          "[commands][train][promote][rollback][json][mlx][adapter][65d]") {
+    const RunFixture fixture;
+    const std::string id = fixture.trained();
+    (void)fixture.evaluated(id);
+    const std::string id2 = fixture.trained(3);
+    (void)fixture.evaluated(id2);
+    std::string out;
+    std::string err;
+
+    // MLX: the fused model directory is what the backend runs.
+    REQUIRE(fixture.run({"train", "promote", id, "--as", "fast", "--target", "mlx",
+                         "--output-format", "json"},
+                        &out, &err) == 0);
+    INFO(out << err);
+    const nlohmann::json mlx = one_document(out);
+    const std::string m1 = ledger_of(fixture, "fast").find(1)->mlx_path;
+    CHECK(mlx.at("target") == "mlx");
+    CHECK(mlx.at("gguf_path").is_null());
+    CHECK(mlx.at("weights") == m1);
+    CHECK(mlx.at("created") == true);
+    CHECK(mlx.at("entry").at("mlx_path") == m1);
+    CHECK(mlx.at("entry").dump() == versions_row(fixture, "fast", 1));
+    REQUIRE(fixture.run({"train", "promote", id2, "--as", "fast", "--output-format", "json"}, &out,
+                        &err) == 0);
+    CHECK(one_document(out).at("previous") == 1);
+    REQUIRE(fixture.run({"train", "rollback", "fast", "--output-format", "json"}, &out, &err) == 0);
+    const nlohmann::json mlx_back = one_document(out);
+    CHECK(mlx_back.at("target") == "mlx");
+    CHECK(mlx_back.at("gguf_path").is_null());
+    CHECK(mlx_back.at("weights") == m1);
+    CHECK(mlx_back.at("entry").dump() == versions_row(fixture, "fast", 1));
+
+    // An adapter: the adapter is what the version is; the base untouched.
+    const std::filesystem::path base = add_base_entry(fixture, "based");
+    const std::string pin = apogee::models::sha256_hex(read_file(base));
+    REQUIRE(fixture.run(
+                {"train", "promote", id, "--as", "based", "--adapter", "--output-format", "json"},
+                &out, &err) == 0);
+    const nlohmann::json adapter = one_document(out);
+    const std::string a1 = (fixture.training / "versions" / "based" / "v1.lora.gguf").string();
+    CHECK(err.find("[promote] ") != std::string::npos);
+    CHECK(adapter.at("object") == "train.promote");
+    CHECK(adapter.at("backend") == "based");
+    CHECK(adapter.at("version") == 1);
+    CHECK(adapter.at("previous").is_null());
+    CHECK(adapter.at("created") == false);
+    CHECK(adapter.at("target") == "adapter");
+    CHECK(adapter.at("gguf_path").is_null());
+    CHECK(adapter.at("weights") == a1);
+    CHECK(adapter.at("base") == base.string());
+    CHECK(adapter.at("bytes").get<std::int64_t>() > 0);
+    CHECK_FALSE(adapter.contains("scored_on"));
+    CHECK(adapter.at("entry").at("adapter_path") == a1);
+    CHECK(adapter.at("entry").at("base_sha256") == pin);
+    CHECK(adapter.at("entry").dump() == versions_row(fixture, "based", 1));
+    REQUIRE(fixture.run(
+                {"train", "promote", id2, "--as", "based", "--adapter", "--output-format", "json"},
+                &out, &err) == 0);
+    CHECK(one_document(out).at("previous") == 1);
+    REQUIRE(fixture.run({"train", "rollback", "based", "--output-format", "json"}, &out, &err) ==
+            0);
+    const nlohmann::json adapter_back = one_document(out);
+    CHECK(adapter_back.at("target") == "adapter");
+    CHECK(adapter_back.at("gguf_path").is_null());
+    CHECK(adapter_back.at("weights") == a1);
+    CHECK(adapter_back.at("version") == 1);
+    CHECK(adapter_back.at("previous") == 2);
+    CHECK(adapter_back.at("entry").dump() == versions_row(fixture, "based", 1));
+
+    // A backend of another type since: refused, no document.
+    REQUIRE(fixture.run({"train", "promote", id2, "--as", "fast"}, &out, &err) == 0);
+    std::string edited = read_file(fixture.base.config_path);
+    const std::string mlx_type = "  fast:\n    type: mlx\n";
+    REQUIRE(edited.find(mlx_type) != std::string::npos);
+    edited.replace(edited.find(mlx_type), mlx_type.size(), "  fast:\n    type: llamacpp\n");
+    write_file(fixture.base.config_path, edited);
+    CHECK(fixture.run({"train", "rollback", "fast", "--output-format", "json"}, &out, &err) == 1);
+    CHECK(out.empty());
+    CHECK(err.find("backend 'fast' is a llamacpp backend, and v2 runs on a mlx one") !=
+          std::string::npos);
+}
+
 TEST_CASE("train rollback checks an adapter version's pin against the weights the entry runs now",
           "[commands][train][rollback][adapter]") {
     // 55e: rollback wrote the ledger's recorded pin without comparing it to
@@ -1251,7 +1507,7 @@ std::string trained_on(const RunFixture& fixture, const std::string& dataset) {
 TEST_CASE(
     "train promote --adapter onto a quantized base scores the candidate there, once, says so, "
     "and a candidate under the floor never registers",
-    "[commands][train][promote][adapter][serving]") {
+    "[commands][train][promote][adapter][serving][65d]") {
     const RunFixture fixture;
     (void)add_q4_entry(fixture, "q4");
     (void)add_base_entry(fixture, "based");
@@ -1329,6 +1585,17 @@ TEST_CASE(
     REQUIRE(forced.find(2) != nullptr);
     CHECK_FALSE(forced.find(2)->eval_passed.has_value());
     CHECK(forced.find(2)->eval_scored_on.empty());
+
+    // In JSON (65d): where the gate scored it, beside the row that records it.
+    REQUIRE(fixture.run({"train", "promote", id, "--as", "q4", "--adapter", "--suite", suite,
+                         "--output-format", "json"},
+                        &out, &err) == 0);
+    const nlohmann::json document = nlohmann::json::parse(out);
+    CHECK(document.at("version") == 3);
+    CHECK(document.at("previous") == 2);
+    CHECK(document.at("scored_on") == "tiny-Q4_K_M.gguf (Q4_K_M)");
+    CHECK(document.at("entry").at("eval_scored_on") == "tiny-Q4_K_M.gguf (Q4_K_M)");
+    CHECK(err.find("[promote] scored on tiny-Q4_K_M.gguf (Q4_K_M)") != std::string::npos);
 }
 
 TEST_CASE(
@@ -1462,6 +1729,30 @@ TEST_CASE("train promote completes its --suite and --judge flags",
     }
     std::cout.rdbuf(old_out);
     CHECK(captured.str().find("local") != std::string::npos);
+}
+
+TEST_CASE("train promote and rollback complete --output-format and its two words",
+          "[commands][train][promote][rollback][completion][65d]") {
+    // ADR 0007: the flag, and its value set offered once, as every read's.
+    const Fixture fixture;
+    const auto complete = [](std::vector<const char*> argv) {
+        const std::ostringstream captured;
+        std::streambuf* old_out = std::cout.rdbuf(captured.rdbuf());
+        {
+            apogee::commands::RootCommand root{apogee::commands::default_registry()};
+            CHECK(root.run(static_cast<int>(argv.size()), argv.data()) == 0);
+        }
+        std::cout.rdbuf(old_out);
+        return captured.str();
+    };
+    CHECK(complete({"apogee", "__complete", "train", "promote", "r1", "--outp"}) ==
+          "--output-format\n");
+    CHECK(complete({"apogee", "__complete", "train", "rollback", "b", "--outp"}) ==
+          "--output-format\n");
+    CHECK(complete({"apogee", "__complete", "train", "promote", "r1", "--as", "b",
+                    "--output-format", ""}) == "text\njson\n");
+    CHECK(complete({"apogee", "__complete", "train", "rollback", "b", "--output-format", ""}) ==
+          "text\njson\n");
 }
 
 TEST_CASE(
@@ -2500,11 +2791,22 @@ TEST_CASE(
     CHECK(err.find("expected 'text' or 'json'") != std::string::npos);
     CHECK(out.empty());
 
-    // The cycle: no history is no document, as the route's 404.
-    CHECK(fixture.run({"train", "cycle", "status", "--output-format", "json"}, &out, &err) == 1);
-    CHECK(out.empty());
-    CHECK(err == "apogee train: no cycle history yet ('apogee train cycle run' writes it)\n");
-    CHECK(apogee::httpserver::admin_training_cycle(plane.context).status == 404);
+    // The cycle: no history is the empty history, recorded false (65a),
+    // byte for byte the route's 200.
+    REQUIRE(fixture.run({"train", "cycle", "status", "--output-format", "json"}, &out, &err) == 0);
+    CHECK(err.empty());
+    const apogee::httpserver::HttpResponse fresh =
+        apogee::httpserver::admin_training_cycle(plane.context);
+    CHECK(fresh.status == 200);
+    CHECK(out == fresh.body + "\n");
+    {
+        const nlohmann::json empty = nlohmann::json::parse(out);
+        CHECK(empty.at("recorded") == false);
+        CHECK(empty.at("runs").empty());
+        CHECK(empty.at("total_runs") == 0);
+        CHECK(empty.at("halted") == false);
+        CHECK(empty.at("active") == false);
+    }
     REQUIRE(fixture.run({"train", "cycle", "run"}, &out, &err) == 0);
     write_file(fixture.home / "queue" / "day1.jsonl",
                read_file(fixture.training / "datasets" / "starter.jsonl"));
@@ -2517,6 +2819,7 @@ TEST_CASE(
     CHECK(cycle.at("anchor_version") == 1);
     CHECK(cycle.at("active") == false);
     CHECK(cycle.at("runs").size() == 2);
+    CHECK(cycle.at("recorded") == true);
     // An unreadable history is refused in its words, the route's 500.
     write_file(fixture.training / "cycle" / "history.json", "not json");
     CHECK(fixture.run({"train", "cycle", "status", "--output-format", "json"}, &out, &err) == 1);
@@ -3784,4 +4087,288 @@ TEST_CASE("train setup --with mlx-video says the commit pip builds it from, and 
           std::vector<std::string>{"mlx-video @ git+https://github.com/Blaizzy/mlx-video.git@"
                                    "87db56a51758fefb748a359b90a5283bb8ba4837"});
     CHECK(said.find("sets: mlx-video") != std::string::npos);
+}
+
+// --- a pipeline's event log and train pipeline attach (65c) -------------------------------
+
+#include "tasks/event_log.h"
+
+namespace {
+
+/// A pipeline's `events.jsonl`, or empty when it has none.
+std::string pipeline_log(const PipelineFixture& fixture, const std::string& id) {
+    const std::filesystem::path path = fixture.training / "pipelines" / id / "events.jsonl";
+    if (!std::filesystem::exists(path)) {
+        return {};
+    }
+    return read_file(path);
+}
+
+/// A stream's events as a sequence a second home's run can match: each
+/// event's type and what it says, its ids, times and home normalized, a
+/// tick by its stage and number, a document by its pipeline's status.
+std::vector<std::string> event_sequence(const std::vector<nlohmann::json>& events,
+                                        const std::filesystem::path& home) {
+    std::vector<std::string> out;
+    for (const nlohmann::json& event : events) {
+        const std::string type = event.at("type").get<std::string>();
+        if (type == "job") {
+            out.push_back("job " + event.at("verb").get<std::string>());
+        } else if (type == "stage") {
+            out.push_back("stage " + event.at("label").get<std::string>() + " " +
+                          event.at("state").get<std::string>());
+        } else if (type == "iteration") {
+            out.push_back("iteration " + std::to_string(event.value("stage", 0)) + " " +
+                          std::to_string(event.at("iteration").get<int>()) + "/" +
+                          std::to_string(event.value("iterations", 0)));
+        } else if (type == "notice" || type == "pass") {
+            out.push_back(type + " " + normalized(event.at("text").get<std::string>(), home));
+        } else if (type == "error") {
+            out.push_back("error " + normalized(event.at("message").get<std::string>(), home));
+        } else if (type == "document") {
+            out.push_back("document " +
+                          event.at("document").at("pipeline").at("status").get<std::string>());
+        } else {
+            out.push_back(type);
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "a pipeline's stream is kept beside its manifest byte for byte, a resume appended "
+    "after it; a text run keeps the stream it would have printed",
+    "[commands][train][pipeline][stream][65c]") {
+    const PipelineFixture fixture;
+    std::string out;
+    std::string err;
+    const std::string spec = fixture.spec_file("regress");
+    REQUIRE(fixture.run({"train", "pipeline", "run", "--pipeline", spec, "--trainer", "mock",
+                         "--output-format", "stream-json"},
+                        &out, &err) == 2);
+    REQUIRE(fixture.pipelines().size() == 1);
+    const std::string id = fixture.pipelines().front().id;
+    // Exactly the lines stdout carried, in order: the job line, the stages,
+    // the ticks, the document, the error.
+    const std::string first_run = out;
+    CHECK(pipeline_log(fixture, id) == first_run);
+    const std::vector<nlohmann::json> streamed = stream_of(first_run);
+    CHECK(streamed.back().at("type") == "error");
+
+    // Resumed: its lines appended after the first run's, one seq across both.
+    write_file(fixture.training / "datasets" / "regress.jsonl",
+               read_file(fixture.training / "datasets" / "starter.jsonl"));
+    REQUIRE(fixture.run({"train", "pipeline", "resume", id, "--pipeline", spec, "--trainer", "mock",
+                         "--output-format", "stream-json"},
+                        &out, &err) == 0);
+    CHECK(pipeline_log(fixture, id) == first_run + out);
+    const apogee::tasks::LogRead read =
+        apogee::tasks::read_after(fixture.training / "pipelines" / id, 0);
+    CHECK(read.last_seq == static_cast<std::int64_t>(streamed.size() + stream_of(out).size()));
+    CHECK(read.lines.at(streamed.size()).line.find(R"("verb":"train pipeline resume")") !=
+          std::string::npos);
+
+    // The same run in text, in a home of its own: the terminal's output as
+    // ever, and the log the stream that run would have printed.
+    const PipelineFixture text;
+    std::string text_out;
+    std::string text_err;
+    REQUIRE(text.run({"train", "pipeline", "run", "--pipeline", text.spec_file("regress"),
+                      "--trainer", "mock"},
+                     &text_out, &text_err) == 2);
+    CHECK(text_out.find("pipeline aborted") != std::string::npos);
+    CHECK(text_out.find(R"("type")") == std::string::npos);
+    CHECK(text_err.find(R"("type")") == std::string::npos);
+    const std::string text_id = text.pipelines().front().id;
+    const std::vector<nlohmann::json> logged = stream_of(pipeline_log(text, text_id));
+    CHECK(event_sequence(logged, text.home) == event_sequence(streamed, fixture.home));
+    CHECK(logged.front().at("verb") == "train pipeline run");
+}
+
+TEST_CASE("a cycle pass and a regime each keep their pipeline's stream",
+          "[commands][train][cycle][regime][stream][65c]") {
+    const auto pass_states = [](const std::vector<nlohmann::json>& events) {
+        std::vector<std::string> states;
+        for (const nlohmann::json& pass : of_type(events, "pass")) {
+            states.push_back(pass.at("state").get<std::string>());
+        }
+        return states;
+    };
+    SECTION("a cycle pass, streamed: the stream to its pipeline's end, then the cycle's alone") {
+        const PipelineFixture fixture{std::string{kCycleBlock}};
+        std::string out;
+        std::string err;
+        write_file(fixture.home / "queue" / "day1.jsonl",
+                   read_file(fixture.training / "datasets" / "starter.jsonl"));
+        REQUIRE(fixture.run({"train", "cycle", "run", "--output-format", "stream-json"}, &out,
+                            &err) == 0);
+        REQUIRE(fixture.pipelines().size() == 1);
+        const std::string id = fixture.pipelines().front().id;
+        CHECK(id.starts_with("cycle-"));
+        const std::string log = pipeline_log(fixture, id);
+        REQUIRE_FALSE(log.empty());
+        // A prefix of the stream, line for line.
+        CHECK(out.starts_with(log));
+        const std::vector<nlohmann::json> events = stream_of(log);
+        CHECK(events.front().at("verb") == "train cycle run");
+        CHECK(pass_states(events) == std::vector<std::string>{"collecting", "merging", "training"});
+        CHECK(of_type(events, "stage").back().at("state") == "passed");
+        CHECK_FALSE(of_type(events, "iteration").empty());
+        CHECK(of_type(events, "document").empty());
+    }
+    SECTION("a cycle pass, in text: the same events") {
+        const PipelineFixture fixture{std::string{kCycleBlock}};
+        std::string out;
+        std::string err;
+        write_file(fixture.home / "queue" / "day1.jsonl",
+                   read_file(fixture.training / "datasets" / "starter.jsonl"));
+        REQUIRE(fixture.run({"train", "cycle", "run"}, &out, &err) == 0);
+        CHECK(out.find("cycle PASSED") != std::string::npos);
+        const std::string id = fixture.pipelines().front().id;
+        const std::vector<nlohmann::json> events = stream_of(pipeline_log(fixture, id));
+        CHECK(events.front().at("verb") == "train cycle run");
+        CHECK(pass_states(events) == std::vector<std::string>{"collecting", "merging", "training"});
+        CHECK(of_type(events, "stage").back().at("state") == "passed");
+    }
+    SECTION("a regime: its pipeline's stages, ticks and closing document") {
+        const PipelineFixture fixture;
+        std::string out;
+        std::string err;
+        REQUIRE(fixture.run(
+                    {"train", "regime", "run", "--teacher", "teacher", "--student", "tiny", "--kit",
+                     "beta", "--kit", "alpha", "--count", "2", "--trainer", "mock", "--no-promote"},
+                    &out, &err) == 0);
+        const std::string id = fixture.pipelines().front().id;
+        CHECK(id.ends_with("-pipe"));
+        const std::vector<nlohmann::json> events = stream_of(pipeline_log(fixture, id));
+        REQUIRE(events.size() > 3);
+        CHECK(events.front().at("verb") == "train regime run");
+        CHECK(texts(events, "notice", fixture.home).front().starts_with("[regime] regime as "));
+        std::vector<std::string> moves;
+        for (const nlohmann::json& stage : of_type(events, "stage")) {
+            moves.push_back(stage.at("label").get<std::string>() + " " +
+                            stage.at("state").get<std::string>());
+        }
+        CHECK(moves.back() == "alpha passed");
+        CHECK_FALSE(of_type(events, "iteration").empty());
+        CHECK(events.back().at("type") == "document");
+        CHECK(events.back().at("document").at("pipeline").at("status") == "complete");
+        // stdout and stderr hold no event.
+        CHECK(out.find(R"("type")") == std::string::npos);
+        CHECK(err.find(R"("type")") == std::string::npos);
+    }
+}
+
+TEST_CASE("a pipeline whose log cannot be opened runs on without it and says so once",
+          "[commands][train][pipeline][65c]") {
+    const PipelineFixture fixture;
+    std::string out;
+    std::string err;
+    const std::string spec = fixture.spec_file("regress");
+    REQUIRE(fixture.run({"train", "pipeline", "run", "--pipeline", spec, "--trainer", "mock"}, &out,
+                        &err) == 2);
+    const std::string id = fixture.pipelines().front().id;
+    // Something not a file where the log goes.
+    const std::filesystem::path log = fixture.training / "pipelines" / id / "events.jsonl";
+    std::filesystem::remove(log);
+    std::filesystem::create_directories(log);
+    write_file(fixture.training / "datasets" / "regress.jsonl",
+               read_file(fixture.training / "datasets" / "starter.jsonl"));
+    REQUIRE(
+        fixture.run({"train", "pipeline", "resume", id, "--pipeline", spec, "--trainer", "mock"},
+                    &out, &err) == 0);
+    CHECK(fixture.pipeline(id).status == "complete");
+    const std::vector<std::string> said = lines_where(err, fixture.home, [](const std::string& l) {
+        return l.find("event log") != std::string::npos;
+    });
+    REQUIRE(said.size() == 1);
+    CHECK(said.front().starts_with("apogee train: the pipeline's event log is not kept: "));
+    CHECK(std::filesystem::is_directory(log));
+}
+
+TEST_CASE(
+    "train pipeline attach replays a finished pipeline's log with each line's seq, from "
+    "a cursor, and in text as the console says it",
+    "[commands][train][pipeline][attach][65c]") {
+    const PipelineFixture fixture;
+    std::string out;
+    std::string err;
+    REQUIRE(fixture.run({"train", "pipeline", "run", "--pipeline", fixture.spec_file("regress"),
+                         "--trainer", "mock", "--output-format", "stream-json"},
+                        &out, &err) == 2);
+    const std::string streamed = out;
+    const std::string id = fixture.pipelines().front().id;
+    const std::vector<nlohmann::json> run_events = stream_of(streamed);
+
+    REQUIRE(fixture.run({"train", "pipeline", "attach", id, "--output-format", "stream-json"}, &out,
+                        &err) == 0);
+    CHECK(err.empty());
+    std::vector<nlohmann::json> events = stream_of(out);
+    REQUIRE(events.size() == run_events.size() + 1);
+    CHECK(events.front().at("type") == "pipeline_attached");
+    CHECK(events.front().at("pipeline_id") == id);
+    CHECK(events.front().at("logged") == true);
+    CHECK(events.front().at("live") == false);
+    CHECK(events.front().at("last_seq") == static_cast<std::int64_t>(run_events.size()));
+    std::string read;
+    REQUIRE(fixture.run({"train", "pipeline", "status", id, "--output-format", "json"}, &read,
+                        &err) == 0);
+    CHECK(events.front().at("pipeline") == nlohmann::json::parse(read));
+    // Every logged line, `seq` added last to its own bytes.
+    std::istringstream lines{out};
+    std::string first;
+    std::getline(lines, first);
+    std::istringstream run_lines{streamed};
+    std::int64_t seq = 0;
+    for (std::string logged; std::getline(run_lines, logged);) {
+        std::string served;
+        REQUIRE(std::getline(lines, served));
+        ++seq;
+        CHECK(served ==
+              logged.substr(0, logged.size() - 1) + ",\"seq\":" + std::to_string(seq) + "}");
+    }
+
+    // After a cursor.
+    REQUIRE(fixture.run({"train", "pipeline", "attach", id, "--after", "3", "--output-format",
+                         "stream-json"},
+                        &out, &err) == 0);
+    events = stream_of(out);
+    REQUIRE(events.size() == run_events.size() - 3 + 1);
+    CHECK(events.at(1).at("seq") == 4);
+
+    // Past the end: refused, naming the last seq.
+    CHECK(fixture.run({"train", "pipeline", "attach", id, "--after", "999", "--output-format",
+                       "stream-json"},
+                      &out, &err) == 1);
+    CHECK(out.empty());
+    CHECK(err == "apogee train: --after 999 is past the end of pipeline " + id +
+                     "'s event log: its last seq is " + std::to_string(run_events.size()) + "\n");
+
+    // The default is the newest, and the text face says each event as the
+    // console does.
+    REQUIRE(fixture.run({"train", "pipeline", "attach"}, &out, &err) == 0);
+    CHECK(out.starts_with("pipeline " + id + ": aborted -- " + std::to_string(run_events.size()) +
+                          " event(s) logged\n"));
+    CHECK(out.find("-- stage 1/2: a training\n") != std::string::npos);
+    CHECK(out.find("[train] iter 1/2") != std::string::npos);
+    CHECK(out.find("error: pipeline aborted") != std::string::npos);
+    CHECK(out.find(R"("type")") == std::string::npos);
+
+    // A pipeline run before the log was kept: not logged, nothing replayed.
+    std::filesystem::remove(fixture.training / "pipelines" / id / "events.jsonl");
+    REQUIRE(fixture.run({"train", "pipeline", "attach", id, "--output-format", "stream-json"}, &out,
+                        &err) == 0);
+    events = stream_of(out);
+    REQUIRE(events.size() == 1);
+    CHECK(events.front().at("logged") == false);
+    CHECK(events.front().at("pipeline") == nlohmann::json::parse(read));
+
+    // Named, never pathed; and only the formats it has.
+    CHECK(fixture.run({"train", "pipeline", "attach", "../x"}, &out, &err) == 1);
+    CHECK(err == "apogee train: '../x' is not a pipeline run id\n");
+    CHECK(fixture.run({"train", "pipeline", "attach", id, "--output-format", "json"}, &out, &err) !=
+          0);
+    CHECK(err.find("expected 'text' or 'stream-json'") != std::string::npos);
 }

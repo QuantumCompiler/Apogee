@@ -156,3 +156,21 @@ TEST_CASE("serve's --tools help names the real set, never fetch_url alone",
     // --allow-remote is also the switch for a reverse proxy in front.
     CHECK_THAT(out, ContainsSubstring("proxy"));
 }
+
+TEST_CASE("a server reachable from another machine says who may administer it",
+          "[cli][serve][62g]") {
+    apogee::secrets::DeviceView dev{.name = "dev", .kind = "desktop"};
+    apogee::secrets::DeviceView phone{.name = "phone", .kind = "phone"};
+    apogee::secrets::DeviceView app{.name = "portfolio", .kind = "app"};
+    app.admin = true;  // never counted: an app is never admin-capable
+    const std::string off = apogee::commands::remote_admin_note({dev, phone, app});
+    CHECK(off.starts_with("/v1/admin answers this machine only; remote administering: off"));
+    CHECK(off.find("devices admin NAME on") != std::string::npos);
+    dev.admin = true;
+    CHECK(apogee::commands::remote_admin_note({dev, phone, app}) ==
+          "/v1/admin answers this machine only; remote administering: from the device dev, "
+          "through the command door");
+    phone.admin = true;
+    CHECK(apogee::commands::remote_admin_note({dev, phone}).find("from the devices dev, phone") !=
+          std::string::npos);
+}

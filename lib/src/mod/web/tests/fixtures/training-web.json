@@ -1,0 +1,98 @@
+{
+ "command": "apogee train status --output-format json",
+ "document": {
+  "active_pipeline": null,
+  "cycle": null,
+  "cycle_active": false,
+  "cycle_error": null,
+  "latest_pipeline": {
+   "completed_at": "2026-12-08T05:59:36Z",
+   "id": "pipe-20261208-055936",
+   "kind": "pipeline",
+   "passed": 2,
+   "spec_name": "skills",
+   "stages": 2,
+   "started_at": "2026-12-08T05:59:36Z",
+   "status": "complete"
+  },
+  "pipelines": 1,
+  "recent_runs": [
+   {
+    "base_model": "/Users/someone/.apogee/training/runs/pipe-20261208-055936-s0/fused",
+    "dataset": "/Users/someone/.apogee/training/datasets/starter.jsonl",
+    "eval_passed": true,
+    "eval_score": 1.0,
+    "final_loss": 0.42,
+    "finished_at": "2026-12-08T05:59:36Z",
+    "id": "pipe-20261208-055936-s1",
+    "iterations": 20,
+    "kind": "run",
+    "method": "lora",
+    "started_at": "2026-12-08T05:59:36Z",
+    "status": "complete",
+    "trainer": "mock"
+   },
+   {
+    "base_model": "/Users/someone/.apogee/models/tiny/safetensors/aaaaaaaaaaaa",
+    "dataset": "/Users/someone/.apogee/training/datasets/starter.jsonl",
+    "eval_passed": true,
+    "eval_score": 1.0,
+    "final_loss": 0.42,
+    "finished_at": "2026-12-08T05:59:36Z",
+    "id": "pipe-20261208-055936-s0",
+    "iterations": 20,
+    "kind": "run",
+    "method": "lora",
+    "started_at": "2026-12-08T05:59:36Z",
+    "status": "complete",
+    "trainer": "mock"
+   },
+   {
+    "base_model": "/Users/someone/.apogee/models/tiny/safetensors/aaaaaaaaaaaa",
+    "dataset": "/Users/someone/.apogee/training/datasets/starter.jsonl",
+    "eval_passed": true,
+    "eval_score": 1.0,
+    "final_loss": 0.42,
+    "finished_at": "2026-12-08T05:59:36Z",
+    "id": "20261208-055936",
+    "iterations": 5,
+    "kind": "run",
+    "method": "lora",
+    "started_at": "2026-12-08T05:59:36Z",
+    "status": "complete",
+    "trainer": "mock"
+   },
+   {
+    "base_model": "/Users/someone/.apogee/models/tiny/safetensors/aaaaaaaaaaaa",
+    "dataset": "/Users/someone/.apogee/training/datasets/starter.jsonl",
+    "eval_passed": true,
+    "eval_score": 1.0,
+    "final_loss": 0.42,
+    "finished_at": "2026-12-08T05:59:35Z",
+    "id": "20261208-055935",
+    "iterations": 5,
+    "kind": "run",
+    "method": "lora",
+    "started_at": "2026-12-08T05:59:35Z",
+    "status": "complete",
+    "trainer": "mock"
+   }
+  ],
+  "running": [],
+  "runs": 4,
+  "stale_lock": null,
+  "versions": [
+   {
+    "active_version": 2,
+    "backend": "tuned",
+    "kept": 2,
+    "total": 2
+   }
+  ]
+ },
+ "exit_code": 0,
+ "name": "training",
+ "source": "design 2a's lib/design/prototype/fixtures/business/reads/train-status-web-handmade.json: apogee 0.2.4's output under a mock trainer and backends, its paths rewritten (hand-made)",
+ "stderr": "",
+ "text": null
+}

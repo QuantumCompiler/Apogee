@@ -6,6 +6,8 @@
 #include <system_error>
 #include <vector>
 
+#include "contracts/config_edit.h"
+#include "contracts/layout.h"
 #include "tools/args.h"
 
 namespace apogee::tools {
@@ -49,6 +51,10 @@ void register_notes_tools(agent::ToolRegistry& registry, const std::filesystem::
     };
 
     agent::Tool write;
+
+    // Its ACP kind (60a).
+
+    write.kind = "edit";
     write.name = "write_note";
     write.description =
         "Save a note under a key, replacing any note with that key. Notes persist across "
@@ -76,19 +82,26 @@ void register_notes_tools(agent::ToolRegistry& registry, const std::filesystem::
             return error("content is required, as a string");
         }
         const std::string content = args->object["content"].get<std::string>();
-        std::error_code code;
-        std::filesystem::create_directories(notes_dir, code);
-        std::ofstream out{*path, std::ios::binary | std::ios::trunc};
-        if (!out) {
+        // The person's own words (63g): their folder made owner-only by
+        // this tool, the note 0600 before its first byte.
+        if (const std::string made = harness::create_private_folders(notes_dir); !made.empty()) {
+            return error("could not write " + path->string() + ": " + made);
+        }
+        try {
+            harness::write_file_atomically(*path, content, /*private_mode=*/true);
+        } catch (const std::exception&) {
             return error("could not write " + path->string());
         }
-        out << content;
         return ok("Note '" + args->string("key") + "' saved (" + std::to_string(content.size()) +
                   " bytes)");
     };
     registry.add(write);
 
     agent::Tool read;
+
+    // Its ACP kind (60a).
+
+    read.kind = "read";
     read.name = "read_note";
     read.description = "Read a saved note by key.";
     read.parameters_schema = key_schema;
@@ -117,6 +130,10 @@ void register_notes_tools(agent::ToolRegistry& registry, const std::filesystem::
     registry.add(read);
 
     agent::Tool list;
+
+    // Its ACP kind (60a).
+
+    list.kind = "read";
     list.name = "list_notes";
     list.description = "List every saved note with its size.";
     list.parameters_schema = R"({"type":"object","properties":{}})";
@@ -148,6 +165,10 @@ void register_notes_tools(agent::ToolRegistry& registry, const std::filesystem::
     registry.add(list);
 
     agent::Tool remove;
+
+    // Its ACP kind (60a).
+
+    remove.kind = "delete";
     remove.name = "delete_note";
     remove.description =
         "Delete a saved note by key. This operation requires the user's permission.";

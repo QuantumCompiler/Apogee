@@ -1,0 +1,6 @@
+pair
+list
+pending
+rename
+admin
+revoke

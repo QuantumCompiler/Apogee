@@ -45,7 +45,7 @@ export interface BoardEntry {
   /** The canvas's title: its curated one, not the file's `<title>`. */
   readonly title: string
   readonly page: GalleryPage
-  /** Its row on its page, from the top: the canvas's rows at y 0, 1400, 2720, 4040 and 5360 on Build, and 0 on Foundations. */
+  /** Its row on its page, from the top: the canvas's rows at y 0, 1400, 2720, 4040 and 5360 on Build -- and 10a's sixth, the server window, and 2a's seventh, the mod's browser page and pane, below them -- and 0 on Foundations. */
   readonly row: number
   /** Its height on the canvas, in px; every board is `boardWidth` wide. */
   readonly height: number
@@ -75,7 +75,7 @@ export const boards: readonly BoardEntry[] = [
   { id: 'BuildContract', title: 'Build · how the app talks to Apogee', page: 'build', row: 0, height: 5600, draws: 'contract' },
   { id: 'BuildLayout', title: 'Build · layout, navigation and native controls', page: 'build', row: 0, height: 3700, draws: 'layout' },
   { id: 'App', title: 'Apogee · the whole app (interactive)', page: 'build', row: 0, height: 900, draws: 'app', props: { apogee: ['installed', 'missing', 'config-typo'] } },
-  { id: 'BuildProcesses', title: 'Build · how the app runs Apogee', page: 'build', row: 0, height: 1040, draws: 'processes' },
+  { id: 'BuildProcesses', title: 'Build · how the app runs Apogee', page: 'build', row: 0, height: 1232, draws: 'processes' },
   { id: 'ScreenSessionStreaming', start: 'chat', title: 'Session · streaming, thinking open', page: 'build', row: 1, height: 900, draws: 'screen' },
   { id: 'ScreenSessionPermission', start: 'chat:retry', title: 'Session · asking permission', page: 'build', row: 1, height: 900, draws: 'screen' },
   { id: 'ScreenSessionSources', start: 'chat:wal', title: 'Session · a source opened', page: 'build', row: 1, height: 900, draws: 'screen' },
@@ -92,6 +92,8 @@ export const boards: readonly BoardEntry[] = [
   { id: 'ScreenSessionNotSent', start: 'chat:notsent', title: 'Session · a message not sent', page: 'build', row: 1, height: 900, draws: 'screen' },
   { id: 'ScreenSessionEnded', start: 'chat:ended', title: 'Session · ended, its lines kept', page: 'build', row: 1, height: 900, draws: 'screen' },
   { id: 'chat:compacting', start: 'chat:compacting', title: 'Session · saved chats compacting', page: 'build', row: 1, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'chat:on-server', start: 'chat:on-server', title: 'Session · on a paired server', page: 'build', row: 1, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'chat:server-unreachable', start: 'chat:server-unreachable', title: 'Session · its server unreachable', page: 'build', row: 1, height: 900, draws: 'screen', noOldBoard: true },
   { id: 'ScreenModels', start: 'models', title: 'Models · backends, one open', page: 'build', row: 2, height: 900, draws: 'screen' },
   { id: 'ScreenModelsStore', start: 'models:store', title: 'Models · stored weights, one open', page: 'build', row: 2, height: 900, draws: 'screen' },
   { id: 'ScreenModelsConvert', start: 'models:convert', title: 'Models · converting weights', page: 'build', row: 2, height: 900, draws: 'screen' },
@@ -149,6 +151,7 @@ export const boards: readonly BoardEntry[] = [
   { id: 'ScreenVoice', start: 'voice', title: 'Voice', page: 'build', row: 3, height: 900, draws: 'screen' },
   { id: 'ScreenVideoInstall', start: 'video:install', title: 'Video · installing what a run needs', page: 'build', row: 3, height: 900, draws: 'screen' },
   { id: 'ScreenComposeDiffers', start: 'compose:differs', title: 'Video · a rendered edit that differs from its preview', page: 'build', row: 3, height: 900, draws: 'screen' },
+  { id: 'video:on-server', start: 'video:on-server', title: 'Video · on this Mac only for now, a server in use', page: 'build', row: 3, height: 900, draws: 'screen', noOldBoard: true },
   { id: 'ScreenSettingsGeneral', start: 'settings:general', title: 'Settings · General', page: 'build', row: 4, height: 900, draws: 'screen' },
   { id: 'ScreenSettingsAppearance', start: 'settings:appearance', title: 'Settings · Appearance', page: 'build', row: 4, height: 900, draws: 'screen' },
   { id: 'ScreenSettingsMedia', start: 'settings:media', title: 'Settings · Video & voice', page: 'build', row: 4, height: 900, draws: 'screen' },
@@ -162,6 +165,41 @@ export const boards: readonly BoardEntry[] = [
   { id: 'settings:web', start: 'settings:web', title: 'Settings · Web access', page: 'build', row: 4, height: 900, draws: 'screen', noOldBoard: true },
   { id: 'settings:memory', start: 'settings:memory', title: 'Settings · Memory', page: 'build', row: 4, height: 900, draws: 'screen', noOldBoard: true },
   { id: 'settings:keyboard', start: 'settings:keyboard', title: 'Settings · Keyboard', page: 'build', row: 4, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'settings:connections', start: 'settings:connections', title: 'Settings · Connections, a server paired', page: 'build', row: 4, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'settings:connections-empty', start: 'settings:connections-empty', title: 'Settings · Connections, nothing paired', page: 'build', row: 4, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'settings:pair-code', start: 'settings:pair-code', title: 'Settings · pairing by code', page: 'build', row: 4, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'settings:pair-qr', start: 'settings:pair-qr', title: 'Settings · pairing by QR code', page: 'build', row: 4, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'settings:pair-confirm', start: 'settings:pair-confirm', title: 'Settings · pairing, the pin to compare', page: 'build', row: 4, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'settings:pair-wrong-channel', start: 'settings:pair-wrong-channel', title: 'Settings · pairing refused, the wrong channel', page: 'build', row: 4, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'settings:pair-own-mac', start: 'settings:pair-own-mac', title: 'Settings · pairing refused, this Mac itself', page: 'build', row: 4, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'server:menu', start: 'server:menu', title: 'Server · the way in, the Apogee menu', page: 'build', row: 5, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'server', start: 'server', title: 'Server · running', page: 'build', row: 5, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'server:stopped', start: 'server:stopped', title: 'Server · stopped', page: 'build', row: 5, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'server:pending', start: 'server:pending', title: 'Server · a change waiting for a restart', page: 'build', row: 5, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'server:devices', start: 'server:devices', title: 'Server · devices', page: 'build', row: 5, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'server:pair', start: 'server:pair', title: 'Server · pairing a device', page: 'build', row: 5, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'server:apps', start: 'server:apps', title: 'Server · apps', page: 'build', row: 5, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'server:scope', start: 'server:scope', title: 'Server · an app’s scope', page: 'build', row: 5, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'server:activity', start: 'server:activity', title: 'Server · activity', page: 'build', row: 5, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'server:audit', start: 'server:audit', title: 'Server · audit', page: 'build', row: 5, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'server:people', start: 'server:people', title: 'Server · people', page: 'build', row: 5, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'server:member', start: 'server:member', title: 'Server · a member', page: 'build', row: 5, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'server:older', start: 'server:older', title: 'Server · an older apogee', page: 'build', row: 5, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'web', start: 'web', title: 'Browser · the page at parity', page: 'build', row: 6, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'web:fresh', start: 'web:fresh', title: 'Browser · a fresh install', page: 'build', row: 6, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'web:stale', start: 'web:stale', title: 'Browser · a read gone stale', page: 'build', row: 6, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'web:older', start: 'web:older', title: 'Browser · an older apogee', page: 'build', row: 6, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'web:training-live', start: 'web:training-live', title: 'Browser · a pipeline followed live', page: 'build', row: 6, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'web:training-elsewhere', start: 'web:training-elsewhere', title: 'Browser · a pipeline an older apogee cannot follow', page: 'build', row: 6, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'web:ledger', start: 'web:ledger', title: 'Browser · the version ledger', page: 'build', row: 6, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'web:confirm-promote', start: 'web:confirm-promote', title: 'Browser · Promote asked', page: 'build', row: 6, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'web:confirm-rollback', start: 'web:confirm-rollback', title: 'Browser · Roll back asked', page: 'build', row: 6, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'web:rolled-back', start: 'web:rolled-back', title: 'Browser · rolled back, the ledger read again', page: 'build', row: 6, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'web:graph', start: 'web:graph', title: 'Browser · a graph opened', page: 'build', row: 6, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'web:knowledge-search', start: 'web:knowledge-search', title: 'Browser · knowledge searched', page: 'build', row: 6, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'pane:glance', start: 'pane:glance', title: 'Pane · the glance', page: 'build', row: 6, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'pane:glance-starting', start: 'pane:glance-starting', title: 'Pane · the page could not start', page: 'build', row: 6, height: 900, draws: 'screen', noOldBoard: true },
+  { id: 'pane:classic', start: 'pane:classic', title: 'Pane · the old pane behind its setting', page: 'build', row: 6, height: 900, draws: 'screen', noOldBoard: true },
   { id: 'ColorTokens', title: 'Foundations · Color tokens', page: 'foundations', row: 0, height: 1520, draws: 'colors', props: { chrome: ['dark', 'light'] } },
   { id: 'TypeSpace', title: 'Foundations · Type, space, shape', page: 'foundations', row: 0, height: 2850, draws: 'type', props: { theme: ['dark', 'light'] } },
   { id: 'ComponentsModel', title: 'Components · Model, context, sources', page: 'foundations', row: 0, height: 2400, draws: 'components', section: 'model', item: '1u', props: { theme: ['dark', 'light', 'contrast'] } },
@@ -171,12 +209,14 @@ export const boards: readonly BoardEntry[] = [
   { id: 'Logo', title: 'Foundations · The logo', page: 'foundations', row: 0, height: 760, draws: 'logo', props: { theme: ['dark', 'light'] } },
 ]
 
-/** The headings: Build's five and Foundations' one (Exploration's two are left out with its boards). */
+/** The headings: Build's seven and Foundations' one (Exploration's two are left out with its boards). */
 export const boardHeadings: readonly BoardHeading[] = [
   { text: 'Build — the contract, the measurements, and the app itself', page: 'build', row: 0 },
   { text: 'Screens — sessions, the system monitor and the console', page: 'build', row: 1 },
   { text: 'Screens — models, suites, tasks, the code graph, knowledge, training, the library and review', page: 'build', row: 2 },
   { text: 'Screens — video and voice', page: 'build', row: 3 },
   { text: 'Screens — settings', page: 'build', row: 4 },
+  { text: 'Screens — the server window, on the Mac that serves', page: 'build', row: 5 },
+  { text: 'Screens — Apogee in the browser, and the mod\'s pane', page: 'build', row: 6 },
   { text: 'Foundations — color, type, space and components', page: 'foundations', row: 0 },
 ]

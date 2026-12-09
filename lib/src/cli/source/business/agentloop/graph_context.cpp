@@ -156,7 +156,9 @@ GraphSection build_graph_section_excerpts(const embedstore::Store& store, std::s
 }
 
 std::filesystem::path graph_db_path(std::string_view name) {
-    return harness::embeddings_dir() / "graphs" / (std::string{name} + ".db");
+    // Through the one read rule (63f): a member's own graph first, then a
+    // shared one handed out to them.
+    return harness::graph_store_path(name);
 }
 
 std::optional<CoveringGraph> named_graph_covering(const harness::Config& config,

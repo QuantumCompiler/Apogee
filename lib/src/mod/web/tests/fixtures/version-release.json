@@ -1,0 +1,9 @@
+{
+ "command": "apogee version",
+ "document": null,
+ "exit_code": 0,
+ "name": "version",
+ "source": "recorded from the branch build, apogee 0.2.4 (1ddeb899, 2026-12-08, macos-arm64), in a throwaway home (no config), its paths rewritten to /Users/someone",
+ "stderr": "",
+ "text": "apogee 0.2.4 (1ddeb899, 2026-12-08, macos-arm64)\nchannel: release\nroot: /Users/someone/.apogee (set by APOGEE_HOME)\n"
+}

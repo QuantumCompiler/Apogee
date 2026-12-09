@@ -232,6 +232,30 @@ struct TerminationTests {
         ])
     }
 
+    /// GUI 10b: a server-window change in flight is let finish; the server
+    /// itself is never stopped.
+    @Test("a server-window change holds the quit until it finishes, and nothing stops the server")
+    func serverChangeHoldsTheQuit() async {
+        let held = HeldShutdown()
+        let change = HeldStop()
+        let heard = Heard()
+        let termination = Termination(
+            pending: { false }, shutDown: { await held.shutDown() },
+            serverChanging: { true }, finishServerChanges: { _ = await change.stop() })
+        termination.log = { heard.lines.append($0) }
+        #expect(termination.ask { heard.replies.append($0) } == .later)
+        #expect(await eventually { change.asked == 1 })
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(heard.replies.isEmpty, "no reply while the change runs")
+        #expect(held.asked == 0)
+        change.finish(true)
+        #expect(await eventually { heard.replies == [true] })
+        #expect(heard.lines == [
+            "quit: letting the server window's change finish first; the server itself keeps running",
+            "quit: the server window's change has finished; quitting",
+        ])
+    }
+
     @Test("the grace is said as the log says it")
     func graceWords() {
         #expect(Termination.words(SessionViewModel.grace) == "5 s")

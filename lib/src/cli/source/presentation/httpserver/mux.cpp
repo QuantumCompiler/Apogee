@@ -7,8 +7,15 @@
 #include <string>
 #include <utility>
 
+#include "contracts/suggested_command.h"
 #include "contracts/utf8.h"
+#include "httpserver/activity.h"
+#include "httpserver/admin_activity.h"
+#include "httpserver/admin_audit.h"
 #include "httpserver/admin_auth.h"
+#include "httpserver/admin_served.h"
+#include "httpserver/admin_usage.h"
+#include "httpserver/request_audit.h"
 
 namespace apogee::httpserver {
 namespace {
@@ -29,7 +36,7 @@ constexpr std::string_view kAdminPrefix = "/v1/admin";
 /// `documentation/reference/cli/http-api.md`, and each documented route to be
 /// here -- so the reference a client author trusts cannot drift from the
 /// routes that exist. Admin rows are only reachable through the gate.
-constexpr std::array<Route, 102> kRoutes{{
+constexpr std::array<Route, 118> kRoutes{{
     {"POST", "/v1/chat/completions", false,
      +[](Handler& h, AdminHandler*, const HttpRequest& r, const std::string&) {
          return h.chat_completions(r);
@@ -360,7 +367,8 @@ constexpr std::array<Route, 102> kRoutes{{
      }},
     // The training slice: reads only. `train run|eval|promote|rollback|setup`,
     // `pipeline run|resume`, `regime run` and `cycle run|halt|resume` have
-    // no route by the track's constraint -- control is CLI-only.
+    // no route by the track's constraint -- control is CLI-only. A
+    // pipeline's events (65c) are a read: its log's replay.
     {"GET", "/v1/admin/training/status", true,
      +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
          return a->training_status(r);
@@ -376,6 +384,10 @@ constexpr std::array<Route, 102> kRoutes{{
     {"GET", "/v1/admin/training/versions", true,
      +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
          return a->list_training_versions(r);
+     }},
+    {"GET", "/v1/admin/training/pipelines/{id}/events", true,
+     +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string& id) {
+         return a->pipeline_events(r, id);
      }},
     {"GET", "/v1/admin/training/cycle", true,
      +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
@@ -428,6 +440,38 @@ constexpr std::array<Route, 102> kRoutes{{
      +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
          return a->events_stream(r);
      }},
+    // What the running server is doing (62a): counts and states, no path.
+    {"GET", "/v1/admin/status", true,
+     +[](Handler& h, AdminHandler* a, const HttpRequest&, const std::string&) {
+         return admin_status(a->options().server, h, a->jobs());
+     }},
+    // Who is connected and what each credential is doing (62e): metadata,
+    // never contents.
+    {"GET", "/v1/admin/activity", true,
+     +[](Handler& h, AdminHandler* a, const HttpRequest&, const std::string&) {
+         return admin_activity(a->options().activity, a->options().devices, h.sessions());
+     }},
+    // Who changed, approved or used what (62f): the audit log, the twin of
+    // `audit list --output-format json`.
+    {"GET", "/v1/admin/audit", true,
+     +[](Handler&, AdminHandler* a, const HttpRequest& request, const std::string&) {
+         return admin_audit(request, a->options().config_path);
+     }},
+    // What each person served used (63c): the twin of `usage
+    // --output-format json`.
+    {"GET", "/v1/admin/usage", true,
+     +[](Handler&, AdminHandler* a, const HttpRequest& request, const std::string&) {
+         return admin_usage(request, a->options().config_path);
+     }},
+    // Reload the running server, and what it serves against the file (62b).
+    {"POST", "/v1/admin/reload", true,
+     +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
+         return admin_reload(a->options().served, r);
+     }},
+    {"GET", "/v1/admin/served", true,
+     +[](Handler&, AdminHandler* a, const HttpRequest&, const std::string&) {
+         return admin_served(a->options().served);
+     }},
     {"GET", "/v1/admin/jobs", true,
      +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
          return a->list_jobs(r);
@@ -462,6 +506,47 @@ constexpr std::array<Route, 102> kRoutes{{
      +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
          return a->revoke_app(r);
      }},
+    // What a local admin screen reads (62h): renames with both names in the
+    // body, and the pending pairings as their own collection, so a device
+    // named `pending` cannot collide with a route. Nothing here mints a code.
+    {"POST", "/v1/admin/devices/rename", true,
+     +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
+         return a->rename_device(r);
+     }},
+    {"POST", "/v1/admin/apps/rename", true,
+     +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
+         return a->rename_app(r);
+     }},
+    // The people slice (63a): views, add, rename and access, remove. Adding
+    // a person mints nothing; binding one stays on the server's terminal.
+    {"GET", "/v1/admin/people", true,
+     +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
+         return a->list_people(r);
+     }},
+    {"POST", "/v1/admin/people", true,
+     +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
+         return a->add_person(r);
+     }},
+    {"PATCH", "/v1/admin/people/{id}", true,
+     +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string& name) {
+         return a->patch_person(r, name);
+     }},
+    {"DELETE", "/v1/admin/people/{id}", true,
+     +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string& name) {
+         return a->delete_person(r, name);
+     }},
+    {"GET", "/v1/admin/pairings", true,
+     +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
+         return a->list_pairings(r);
+     }},
+    {"DELETE", "/v1/admin/pairings", true,
+     +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string&) {
+         return a->cancel_pairings(r);
+     }},
+    {"DELETE", "/v1/admin/pairings/{id}", true,
+     +[](Handler&, AdminHandler* a, const HttpRequest& r, const std::string& id) {
+         return a->cancel_pairing(r, id);
+     }},
 }};
 
 /// The harness plane (59a): every row behind the device gate unless it is
@@ -475,6 +560,8 @@ struct HarnessPlane {
     MachineSessions* machine;
     CommandDoor* door;
     const CapabilityRoute* capabilities;
+    /// For the config's path a usage read names people by (63c).
+    const AdminHandler* admin;
 };
 
 using HarnessFn = HttpResponse (*)(const HarnessPlane&, const secrets::DeviceView&,
@@ -500,7 +587,7 @@ struct HarnessRoute {
     HarnessFn call;
 };
 
-constexpr std::array<HarnessRoute, 12> kHarnessRoutes{{
+constexpr std::array<HarnessRoute, 13> kHarnessRoutes{{
     {"POST", "/v1/pair", false,
      +[](const HarnessPlane& p, const secrets::DeviceView&, const HttpRequest& r,
          const std::string&) { return p.gate->pair(r); }},
@@ -573,6 +660,14 @@ constexpr std::array<HarnessRoute, 12> kHarnessRoutes{{
                     ? error_response(404, "the capability document is not served here",
                                      kNotFoundError)
                     : p.capabilities->read(d);
+     }},
+    // What I used (63c): the caller's own person's row of the usage
+    // document, never anyone else's.
+    {"GET", "/v1/harness/usage", true,
+     +[](const HarnessPlane& p, const secrets::DeviceView& d, const HttpRequest& r,
+         const std::string&) {
+         return p.admin == nullptr ? error_response(404, "usage is not served here", kNotFoundError)
+                                   : harness_usage(r, d, p.admin->options().config_path);
      }},
 }};
 
@@ -716,6 +811,33 @@ bool is_admin_path(std::string_view path) noexcept {
     return path == kAdminPrefix || path.starts_with("/v1/admin/");
 }
 
+bool admin_peer_is_local(const HttpRequest& request, bool allow_remote) {
+    if (!is_loopback_host(request.remote_address)) {
+        return false;
+    }
+    // A forwarding header is a proxy's: whoever it speaks for is not here.
+    if (request.headers.contains("forwarded") || request.headers.contains("x-forwarded-for")) {
+        return false;
+    }
+    if (!allow_remote) {
+        // The Host check ahead of every route already held the name.
+        return true;
+    }
+    const auto host = request.headers.find("host");
+    return host != request.headers.end() && is_loopback_name(host_of_authority(host->second));
+}
+
+HttpResponse admin_remote_refusal() {
+    return error_response(
+        403,
+        "the admin plane answers this machine only -- administer on the server's Mac, or from a "
+        "device its owner marked ('" +
+            harness::render(
+                harness::SuggestedCommand{.verbs = {"devices", "admin", "NAME", "on"}}) +
+            "' there), through the command door",
+        kForbidden);
+}
+
 std::optional<std::string> match_route(std::string_view pattern, std::string_view path) {
     std::string captured;
     while (true) {
@@ -785,12 +907,209 @@ std::optional<HttpResponse> Mux::upgrade_refusal(const HttpRequest& request) con
     return std::nullopt;
 }
 
+namespace {
+
+/// The reads of the table itself and of 62a's status (62e): they move the
+/// admin row's `last_seen` and are never counted or listed in flight, so
+/// the server window can poll without filling its own table.
+[[nodiscard]] bool is_activity_read(const HttpRequest& request) {
+    return request.method == "GET" &&
+           (request.path == "/v1/admin/activity" || request.path == "/v1/admin/status");
+}
+
+}  // namespace
+
+std::string route_pattern(std::string_view method, std::string_view path) {
+    for (const Route& route : kRoutes) {
+        if (method == route.method && match_route(route.pattern, path).has_value()) {
+            return route.pattern;
+        }
+    }
+    for (const HarnessRoute& route : kHarnessRoutes) {
+        if (method == route.method && match_route(route.pattern, path).has_value()) {
+            return route.pattern;
+        }
+    }
+    return "(no route)";
+}
+
+Mux::Resolved Mux::resolve(const HttpRequest& request) const {
+    Resolved out;
+    if (is_admin_path(request.path)) {
+        out.admin = admin_ != nullptr && bearer_valid(request, admin_token_);
+        out.caller = out.admin ? admin_caller(request.remote_address)
+                               : caller_view(std::nullopt, request.remote_address);
+        return out;
+    }
+    if (devices_ != nullptr) {
+        const bool harness_row = std::any_of(
+            kHarnessRoutes.begin(), kHarnessRoutes.end(), [&](const HarnessRoute& route) {
+                return match_route(route.pattern, request.path).has_value();
+            });
+        const std::string bearer = bearer_of(request);
+        const bool apogee_bearer = bearer.starts_with(secrets::kDeviceTokenPrefix) ||
+                                   bearer.starts_with(secrets::kAppTokenPrefix);
+        if ((is_harness_path(request.path) || harness_row || apogee_bearer) && !bearer.empty()) {
+            out.device = devices_->admit(request);
+        }
+    }
+    out.caller = caller_view(out.device, request.remote_address);
+    return out;
+}
+
+namespace {
+
+/// The door a path belongs to (62f).
+[[nodiscard]] std::string_view door_of(std::string_view path, bool harness_row) {
+    if (is_admin_path(path)) {
+        return audit::kDoorAdmin;
+    }
+    if (path == "/v1/harness/run" || path.starts_with("/v1/harness/jobs")) {
+        return audit::kDoorCommand;
+    }
+    if (is_harness_path(path) || harness_row) {
+        return audit::kDoorHarness;
+    }
+    return audit::kDoorInference;
+}
+
+/// The error envelope's `type`, never its message (62f).
+[[nodiscard]] std::string error_type(const HttpResponse& response) {
+    if (response.streamed() || response.status < 400) {
+        return {};
+    }
+    const nlohmann::json body = nlohmann::json::parse(response.body, nullptr, false);
+    if (body.is_object() && body.contains("error") && body["error"].is_object()) {
+        return body["error"].value("type", std::string{});
+    }
+    return {};
+}
+
+}  // namespace
+
+std::shared_ptr<RequestAudit> Mux::open_audit(const HttpRequest& request, const Resolved& resolved,
+                                              bool refused) const {
+    if (!audit::enabled()) {
+        return nullptr;
+    }
+    const std::string pattern = route_pattern(request.method, request.path);
+    const bool harness_row =
+        std::any_of(kHarnessRoutes.begin(), kHarnessRoutes.end(),
+                    [&](const HarnessRoute& route) { return route.pattern == pattern; });
+    audit::AuditEntry entry;
+    entry.door = door_of(request.path, harness_row);
+    // The method and the route's pattern -- never the path's own values
+    // beyond its `{id}`, and never the query string.
+    entry.action = request.method + " " + pattern;
+    if (const std::optional<std::string> id = match_route(pattern, request.path);
+        id.has_value() && !id->empty()) {
+        if (entry.door == audit::kDoorInference) {
+            entry.session = *id;
+        } else {
+            entry.target.push_back(*id);
+        }
+    }
+    entry.actor = actor_of(resolved.caller,
+                           resolved.device.has_value() ? resolved.device->device : std::string{});
+    if (refused) {
+        entry.actor =
+            audit::Actor{.kind = std::string{audit::kUnknown}, .peer = request.remote_address};
+    }
+    // Reads are not acts (the ticket's default): a GET is recorded only when
+    // a gate refuses it.
+    const bool record = refused || request.method != "GET";
+    return std::make_shared<RequestAudit>(std::move(entry), record);
+}
+
+void Mux::close_audit(const std::shared_ptr<RequestAudit>& audited, const HttpRequest& request,
+                      const HttpResponse& response) const {
+    if (audited == nullptr) {
+        return;
+    }
+    audited->status(response.status);
+    if (const std::string type = error_type(response); !type.empty()) {
+        audited->reason(type);
+    }
+    if (response.status == 401) {
+        // A credential the gate did not admit names nobody (62f).
+        audited->refused_by_gate(request.remote_address);
+    } else if (response.status == 403) {
+        audited->refused_by_gate({});
+    }
+}
+
 HttpResponse Mux::dispatch(const HttpRequest& request) const {
     // Who may reach the server at all, ahead of every route and the admin
-    // gate (57n): a page's forged request learns nothing about either.
-    if (const std::string refusal = request_refusal(request, host_check_); !refusal.empty()) {
-        return error_response(403, refusal, kForbidden);
+    // gate (57n): a page's forged request learns nothing about either. Its
+    // refusal is counted against the peer, as anonymous (62e).
+    std::string refusal = request_refusal(request, host_check_);
+    // The admin plane answers this machine only (62g): a peer that is not is
+    // refused here, before `resolve` would compare its bearer -- so a remote
+    // caller can never test a guess against the token.
+    const bool admin_remote = refusal.empty() && is_admin_path(request.path) &&
+                              !admin_peer_is_local(request, !host_check_);
+    if (admin_remote) {
+        refusal = "admin plane";
     }
+    const Resolved resolved =
+        refusal.empty() ? resolve(request)
+                        : Resolved{.caller = caller_view(std::nullopt, request.remote_address)};
+    // The audit's entry (62f), opened before the route so a config change
+    // the route makes is absorbed into it: one request, one entry.
+    std::shared_ptr<RequestAudit> audited = open_audit(request, resolved, !refusal.empty());
+    HttpRequest held = request;
+    held.audit = audited;
+    std::optional<audit::ScopedActor> scope;
+    if (audited != nullptr) {
+        scope.emplace(audited->scope(audited));
+    }
+    if (activity_ == nullptr) {
+        HttpResponse response = refusal.empty()
+                                    ? route(held, resolved)
+                                    : (admin_remote ? admin_remote_refusal()
+                                                    : error_response(403, refusal, kForbidden));
+        close_audit(audited, request, response);
+        if (response.streamed() && audited != nullptr) {
+            response.stream = [kept = std::move(audited), body = std::move(response.stream)](
+                                  const WriteFn& write) { body(write); };
+        }
+        return response;
+    }
+    if (refusal.empty() && resolved.admin && is_activity_read(request)) {
+        activity_->touch(resolved.caller);
+        return route(held, resolved);
+    }
+    // Every other request is one entry, opened before its route runs and
+    // counted by its outcome when it ends -- a streamed one when its body
+    // closes, the stream holding the entry.
+    std::shared_ptr<ActivityEntry> entry = activity_->begin(
+        resolved.caller, request.method, route_pattern(request.method, request.path));
+    // The audit hears what the entry hears, and is written when it ends.
+    entry->audit(audited);
+    audited.reset();
+    if (const std::optional<std::string> id = match_route("/v1/sessions/{id}", request.path);
+        id.has_value()) {
+        entry->session(*id);
+    }
+    HttpResponse response;
+    if (!refusal.empty()) {
+        response =
+            (admin_remote ? admin_remote_refusal() : error_response(403, refusal, kForbidden));
+    } else {
+        held.activity = entry;
+        response = route(held, resolved);
+    }
+    entry->status(response.status);
+    close_audit(entry->request_audit(), request, response);
+    held = HttpRequest{};
+    if (response.streamed()) {
+        response.stream = [held = std::move(entry), body = std::move(response.stream)](
+                              const WriteFn& write) { body(write); };
+    }
+    return response;
+}
+
+HttpResponse Mux::route(const HttpRequest& request, const Resolved& resolved) const {
     if (is_admin_path(request.path)) {
         if (admin_ == nullptr) {
             return error_response(404, "the admin plane is not mounted on this server",
@@ -798,7 +1117,7 @@ HttpResponse Mux::dispatch(const HttpRequest& request) const {
         }
         // The gate runs BEFORE routing: an unauthenticated probe learns
         // nothing about which routes exist.
-        if (!bearer_valid(request, admin_token_)) {
+        if (!resolved.admin) {
             return unauthorized_response();
         }
     }
@@ -806,6 +1125,7 @@ HttpResponse Mux::dispatch(const HttpRequest& request) const {
     // The harness plane (59a): its prefix gated before routing, as the admin
     // prefix is, so a probe without a device learns nothing about its routes.
     std::optional<secrets::DeviceView> device;
+    const std::optional<secrets::DeviceView>& admitted = resolved.device;
     const bool harness_row =
         std::any_of(kHarnessRoutes.begin(), kHarnessRoutes.end(), [&](const HarnessRoute& route) {
             return match_route(route.pattern, request.path).has_value();
@@ -816,7 +1136,7 @@ HttpResponse Mux::dispatch(const HttpRequest& request) const {
                                   kNotFoundError);
         }
         if (is_harness_path(request.path)) {
-            device = devices_->admit(request);
+            device = admitted;
             if (!device.has_value()) {
                 return device_unauthorized_response();
             }
@@ -833,7 +1153,7 @@ HttpResponse Mux::dispatch(const HttpRequest& request) const {
                 continue;
             }
             if (route.gated && !device.has_value()) {
-                device = devices_->admit(request);
+                device = admitted;
                 if (!device.has_value()) {
                     return device_unauthorized_response();
                 }
@@ -841,7 +1161,8 @@ HttpResponse Mux::dispatch(const HttpRequest& request) const {
             return route.call(HarnessPlane{.gate = devices_,
                                            .machine = machine_,
                                            .door = door_,
-                                           .capabilities = capabilities_},
+                                           .capabilities = capabilities_,
+                                           .admin = admin_},
                               device.value_or(secrets::DeviceView{}), request, *captured);
         }
         if (!allowed.empty()) {
@@ -855,6 +1176,17 @@ HttpResponse Mux::dispatch(const HttpRequest& request) const {
                               kNotFoundError);
     }
 
+    // The OpenAI door off (62c): its routes unmounted, before any gate of
+    // theirs runs -- so a probe learns only that they are not here.
+    // `/health` stays for a liveness check.
+    if (!openai_door_ && !is_admin_path(request.path) && request.path != "/health") {
+        return error_response(404,
+                              "no route for " + request.method + " " + request.path +
+                                  " -- the OpenAI door is off on this server "
+                                  "(serve.openai_door)",
+                              kNotFoundError);
+    }
+
     // Who is calling the inference plane (59f). A bearer with an Apogee
     // prefix is resolved wherever the gate is mounted, so an app is held to
     // its scope on an open plane as on a gated one, and an unknown or
@@ -865,7 +1197,7 @@ HttpResponse Mux::dispatch(const HttpRequest& request) const {
         const std::string bearer = bearer_of(request);
         if (bearer.starts_with(secrets::kDeviceTokenPrefix) ||
             bearer.starts_with(secrets::kAppTokenPrefix)) {
-            routed.caller = devices_->admit(request);
+            routed.caller = admitted;
             if (!routed.caller.has_value()) {
                 return device_unauthorized_response();
             }

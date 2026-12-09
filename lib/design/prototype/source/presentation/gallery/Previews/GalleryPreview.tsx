@@ -44,7 +44,8 @@ export const previewSpecimens: readonly Specimen[] = [
 
 /**
  * The key map, standing in: the design's keyboard list as the shell's
- * `KeyMap.reference` writes it, which `app` hands the gallery (1r) -- copied
+ * `KeyMap.reference` writes it, then the server window's own (APP-10a),
+ * which `app` hands the gallery (1r) -- copied
  * here because the gallery never imports the shell, and held to the real
  * map by a test.
  */
@@ -72,6 +73,8 @@ export const previewKeys: readonly KeyLine[] = [
   { label: 'Play or pause the focused player', keys: 'space' },
   { label: 'Generate, Speak, Plan or Render, from its form', keys: '⌘⏎' },
   { label: 'Hide the sidebar', keys: '⌃⌘S' },
+  { label: 'Apogee Server window, on the Mac that serves', keys: '⌥⌘S' },
+  { label: 'Server, Devices, Apps, Activity, Audit, People, in the server window', keys: '⌘1 – ⌘6' },
 ]
 
 /** The parts `app` hands the gallery, standing in: the app as a labelled box, two specimens, no logo, and the key map. */

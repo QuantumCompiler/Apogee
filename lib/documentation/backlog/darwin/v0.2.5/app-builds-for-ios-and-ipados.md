@@ -4,12 +4,12 @@
 |---|---|
 | **Type** | ✨ Feature |
 | **Project** | Apple apps |
-| **Status** | 🔒 Blocked |
+| **Status** | 🟢 Ready |
 | **Fix version** | v0.2.5 |
 | **Component** | The Xcode project and every module's platform split: the Mac's code in platform files, the layering check, the schemes, the suite and the iOS app's composition |
 | **Labels** | `ios` `ipados` `platform-files` `layering` |
 | **Epic** | Track 8 · the iPad and getting the app onto iPhone and iPad |
-| **Blocked by** | [7a](../v0.2.4/app-connection-local-or-server.md) |
+| **Blocked by** | — |
 | **Blocks** | [8b](../ipados/v0.2.5/ipad-app.md), [8c](iphone-and-ipad-distribution.md) |
 | **Reporter** | The Apple-platforms spike and brainstorm (2026-11-07), on the user's vision |
 | **Created** | 2026-11-07 |
@@ -123,7 +123,7 @@ Paths under `lib/src/darwin/`.
 | the infrastructure layer card | names the platform files in its prose, outside the backticked **Modules** line, which the check reads as module names |
 | `source/data/discovery/BinaryDiscovery.swift` | the `home:` default moves to a `BinaryDiscovery+macOS.swift` overload; discovery stays a Mac fact, and the iOS composition never calls it |
 | `source/business/reads/ReadRunner.swift`, `business/jobs/SupervisedJob.swift`, `business/session/ApogeeClient.swift` | the convenience initializers that name `ProcessSpawner()` and `homeDirectoryForCurrentUser` move to `+macOS` files; the injected initializers stay everywhere, and the iOS composition hands them 7a's `RemoteSpawner` (through 7a's `RoutingSpawner`, whose local branch exists only on the Mac) |
-| `source/business/device/` and [7b](../macos/v0.2.4/mac-offers-its-files-and-shell.md)'s Presentation pieces (7b is queued before this item) | the Mac offering its own files and shell is Mac code: `DeviceToolHost`'s injected initializer stays everywhere, and anything that starts the device child over `ProcessSpawner` moves to `+macOS` files; the grant sheet, the **On this Mac** card and Settings' **This Mac** pane are `+macOS` files; the iOS composition never builds the host, so the iOS build offers no device tools; if 7b has not shipped when this item is built, the rule applies to it when it lands |
+| `source/business/device/` and [7b](../../../assistant/darwin/MILESTONES.md#2026-12-08--mac-offers-its-files-and-shell-backlog-item-7b-the-mac-offers-its-own-files-and-shell-to-a-server-session)'s Presentation pieces (7b shipped 2026-12-08) | the Mac offering its own files and shell is Mac code: `DeviceToolHost`'s injected initializer stays everywhere, and anything that starts the device child over `ProcessSpawner` moves to `+macOS` files; the grant sheet, the **On this Mac** card and Settings' **This Mac** pane are `+macOS` files; the iOS composition never builds the host, so the iOS build offers no device tools; if 7b has not shipped when this item is built, the rule applies to it when it lands |
 | `source/presentation/styles/Palette+macOS.swift`, `Palette+iOS.swift` | `NSColor` on the Mac, and `UIColor`'s dynamic provider on `userInterfaceStyle` on iOS, both feeding the one public `Palette.color` |
 | `source/presentation/styles/` `MarkdownText` | its link opener and code copy as `+macOS` (`NSWorkspace`, `NSPasteboard`) and `+iOS` (the system's URL opener, `UIPasteboard`); `MarkdownDocument.swift:618`'s comment follows |
 | `source/presentation/styles/MediaPlayer+macOS.swift`, `MediaPlayer+iOS.swift` | `AVPlayerView`, as today, on the Mac; on iOS a `UIViewControllerRepresentable` over `AVPlayerViewController`, which names AVKit's type for the reason `MediaPlayer.swift:5-10` records |
@@ -140,16 +140,16 @@ Paths under `lib/src/darwin/`.
 | `tests/` | the Mac-bound tests split into `+macOS` test files, and the layering suite gains the per-platform rules (see Testing) |
 
 **Docs, in the same change:**
-- a new GUI ADR 0005, `apple-platforms.md`: one codebase for three Apple platforms; platform files; the per-platform check; each Presentation scheme built per platform, extending ADR 0004's scope, which is append-only and is named, not edited;
+- a new GUI ADR 0006, `apple-platforms.md` (renumbered from 0005 on 2026-12-08: 7e's ApogeeKit record landed first as 0005): one codebase for three Apple platforms; platform files; the per-platform check; each Presentation scheme built per platform, extending ADR 0004's scope, which is append-only and is named, not edited;
 - GUI `CLAUDE.md`: Stack & environment's platforms, the platform-file rule under Code Style, the Codebase Map's platform files, and the checklist line;
 - `DEVELOPER.md`: the `xcodebuild` lines that build for and test on the iOS Simulator, and which tests are the Mac's;
 - the four layer cards (`source/<layer>/CLAUDE.md`).
 
 **Reference.**
-- [7a](../v0.2.4/app-connection-local-or-server.md), this item's gate. Its `RemoteSpawner`/`RoutingSpawner` is the only transport the iOS build has. Its constraint "No UI framework is used below Presentation, which 8a relies on" is the one this item extends to the Mac's non-UI APIs.
+- [7a](../../../assistant/darwin/MILESTONES.md#2026-12-07--app-connection-local-or-server-backlog-item-7a-the-app-reaches-its-cli-over-its-pipes-or-your-own-server), this item's gate. Its `RemoteSpawner`/`RoutingSpawner` is the only transport the iOS build has. Its constraint "No UI framework is used below Presentation, which 8a relies on" is the one this item extends to the Mac's non-UI APIs.
 - [8b](../ipados/v0.2.5/ipad-app.md), the iPad's layouts, Settings, pairing and keys, built on this. [8c](iphone-and-ipad-distribution.md), the `build.sh` targets, CI's iOS steps and the path onto a device, built on this.
-- [7b](../macos/v0.2.4/mac-offers-its-files-and-shell.md), the Mac's device tools, whose host and sheets are Mac files here. Its default "iPhone and iPad offer no device tools" is the one this item builds.
-- [9a](../ios/v0.2.5/iphone-app.md), the iPhone's compact shell. [7c](../v0.2.4/every-place-against-a-server.md), what each place does against a server, including the iOS form of Show in Finder and the save panels.
+- [7b](../../../assistant/darwin/MILESTONES.md#2026-12-08--mac-offers-its-files-and-shell-backlog-item-7b-the-mac-offers-its-own-files-and-shell-to-a-server-session), the Mac's device tools, whose host and sheets are Mac files here. Its default "iPhone and iPad offer no device tools" is the one this item builds.
+- [9a](../ios/v0.2.5/iphone-app.md), the iPhone's compact shell. [7c](../../../assistant/darwin/MILESTONES.md#2026-12-08--every-place-against-a-server-backlog-item-7c-every-place-works-against-a-server), what each place does against a server, including the iOS form of Show in Finder and the save panels.
 - Precedents:
   - 1a, the Xcode project as the module map.
   - 4c's `ChildRegistry` and `ProcessSpawner`, the door being isolated.
@@ -200,6 +200,7 @@ No `[user]` call blocks this item.
 | 2026-11-07 | Specced from the Apple-platforms spike and brainstorm. The user's calls that shape this item: Apogee is a private, self-hosted harness that feels like Claude on every device the person owns, a strong machine of theirs serving their own desktops and phones; paid features are a someday: no customer accounts, billing or metering, so this item adds no account of any kind. Where the work happens: server tools by default, and a connected desktop offers its own files and shell; device tools touch the device's own files, so they are the Mac's (7b), and the iOS build carries none. iPhone and iPad are clients of the person's Apogee server only, with no core on the device; the Mac and the CLI stay standalone. Remote mode is an add-on, never the only way the application runs; anything that makes the Mac app need a server, a network or an account is a failure. The "iPhone duo" is the foldable iPhone, whose two screens are 9b's; this item builds its device family. v0.2.5 is the target where macOS, iPadOS and iOS fully work, in successive versions up to it. | the user |
 | 2026-11-07 | In v0.2.5 (track 8), gated on 7a. Without 7a's connection the iOS build would have no transport at all, and an app with nothing to drive. With it, the iOS composition reaches the server through the same seam every place already uses. 8b and 8c are gated on this item, because both need code that builds for iOS. | the spec |
 | 2026-11-07 | One codebase, not a fork. This is the SPEC's "built from the macOS app's Swift code". The probe shows the cost is bounded: 4 files and 7 lines below Presentation, and in Presentation 7 AppKit imports and about 35 Mac-only call sites (W9.2–W9.4). | the spec |
+| 2026-12-08 | Its planned record is GUI ADR 0006, not 0005: darwin 7e's ApogeeKit record landed first and took 0005, as 7e's constraint on the numbering said. | the spec (7e) |
 
 ## Out of scope
 
@@ -214,7 +215,7 @@ No `[user]` call blocks this item.
 
 ## Links
 
-- **Blocked by:** [7a](../v0.2.4/app-connection-local-or-server.md) · **Blocks:** [8b](../ipados/v0.2.5/ipad-app.md), [8c](iphone-and-ipad-distribution.md)
-- **Relates to:** [7b](../macos/v0.2.4/mac-offers-its-files-and-shell.md) (the Mac's device tools), [7c](../v0.2.4/every-place-against-a-server.md) (every place against a server), [9a](../ios/v0.2.5/iphone-app.md) (the iPhone's compact shell), 9b (the foldable), M18 [Milestone A](../../../assistant/darwin/MILESTONES.md#2026-11-21--app-dev-channel-maintenance-item-m18-a-development-build-of-the-app-runs-on-the-dev-channel) (the dev identity), CLI 59a (pairing), 11a and [Milestone H](../../../assistant/darwin/MILESTONES.md#milestone-h--the-apps-logo) (the icon check), [ADR 0004](../../../adrs/darwin/module-schemes-and-previews.md) (per-module schemes), GUI SPEC → [Core surfaces](../../../assistant/gui/SPEC.md#core-surfaces)
+- **Blocked by:** — (7a shipped 2026-12-07, [Milestone I](../../../assistant/darwin/MILESTONES.md#2026-12-07--app-connection-local-or-server-backlog-item-7a-the-app-reaches-its-cli-over-its-pipes-or-your-own-server)) · **Blocks:** [8b](../ipados/v0.2.5/ipad-app.md), [8c](iphone-and-ipad-distribution.md)
+- **Relates to:** [7b](../../../assistant/darwin/MILESTONES.md#2026-12-08--mac-offers-its-files-and-shell-backlog-item-7b-the-mac-offers-its-own-files-and-shell-to-a-server-session) (the Mac's device tools), [7c](../../../assistant/darwin/MILESTONES.md#2026-12-08--every-place-against-a-server-backlog-item-7c-every-place-works-against-a-server) (every place against a server), [9a](../ios/v0.2.5/iphone-app.md) (the iPhone's compact shell), 9b (the foldable), M18 [Milestone A](../../../assistant/darwin/MILESTONES.md#2026-11-21--app-dev-channel-maintenance-item-m18-a-development-build-of-the-app-runs-on-the-dev-channel) (the dev identity), CLI 59a (pairing), 11a and [Milestone H](../../../assistant/darwin/MILESTONES.md#milestone-h--the-apps-logo) (the icon check), [ADR 0004](../../../adrs/darwin/module-schemes-and-previews.md) (per-module schemes), GUI SPEC → [Core surfaces](../../../assistant/gui/SPEC.md#core-surfaces)
 - **Follows from:** the Apple-platforms spike and brainstorm, 2026-11-07
-- **Follow-on:** a new GUI ADR 0005, `apple-platforms.md`, written in the same change
+- **Follow-on:** a new GUI ADR 0006, `apple-platforms.md`, written in the same change

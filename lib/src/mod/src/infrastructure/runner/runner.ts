@@ -1,7 +1,9 @@
 // The process runner: the one door every read, command and served tool call
 // of the mod goes through to the apogee binary (the client invariant:
-// documents in, commands out, over pipes). A run that cannot start, or is
-// still running at its time, is answered as refused with why, never thrown.
+// documents in, commands out, over pipes), and since 3d every other program
+// the mod runs: the browser UI's Python, its server's main.py and the
+// platform's opener. A run that cannot start, or is still running at its
+// time, is answered as refused with why, never thrown.
 import type { EngineInterface } from 'claude-code'
 
 /** A read's time: `$.process.run`'s own default, said here once. */
@@ -18,8 +20,17 @@ export type Ran =
   | { kind: 'ran'; exitCode: number; stdout: string; stderr: string; isTruncated: boolean }
   | { kind: 'refused'; reason: string }
 
-/** Runs `path` with `args` and waits for it to end, within its time. */
+/** Runs the apogee binary at `path` with `args` and waits for it to end, within its time: `runProgram`'s named use. */
 export async function runBinary($: EngineInterface, path: string, args: readonly string[], init: RunInit = {}): Promise<Ran> {
+  return runProgram($, path, args, init)
+}
+
+/**
+ * Runs any program at `path` with `args` and waits for it to end, within its
+ * time: the one door to `$.process.run` (since 3d: the binary, and the
+ * browser UI's Python, its server's `main.py` and the platform's opener).
+ */
+export async function runProgram($: EngineInterface, path: string, args: readonly string[], init: RunInit = {}): Promise<Ran> {
   const options = init.stdin === undefined ? { timeoutMs: init.timeoutMs ?? RUN_TIMEOUT_MS } : { timeoutMs: init.timeoutMs ?? RUN_TIMEOUT_MS, stdin: init.stdin }
   try {
     const ran = await $.process.run([path, ...args], options)

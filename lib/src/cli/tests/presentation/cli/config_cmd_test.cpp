@@ -5,7 +5,9 @@
 
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <map>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -19,6 +21,7 @@
 #include "contracts/config.h"
 #include "contracts/config_edit.h"
 #include "contracts/host.h"
+#include "httpserver/admin_config.h"
 #include "support/cli_home.h"
 #include "support/gguf_builder.h"
 
@@ -707,7 +710,8 @@ TEST_CASE("config get reads back every key a backend entry holds, unset as empty
       "draft_block_size": 4
     },
     "api": {"type": "anthropic", "api_key": "k-123",
-            "server_tools": ["web_search", "code_execution"]},
+            "server_tools": ["web_search", "code_execution"],
+            "price": {"input_per_million": 3, "output_per_million": 15}},
     "loc": {"type": "llamacpp", "model_path": "/m.gguf", "mcp_serve": ["complete"],
             "adapters": [{"path": "/a.gguf", "scale": 0.8}, {"path": "/b.gguf"}]},
     "bare": {"type": "mock"}
@@ -746,6 +750,7 @@ TEST_CASE("config get reads back every key a backend entry holds, unset as empty
         {"host", {"m", "127.0.0.1:1"}},
         {"idle_unload_seconds", {"m", "30"}},
         {"server_tools", {"api", "web_search\ncode_execution"}},
+        {"price", {"api", "3.000000/15.000000"}},
         {"mcp_serve", {"loc", "complete"}},
         // One per line as --adapters takes each, the scale left out at 1.
         {"adapters", {"loc", "/a.gguf:0.8\n/b.gguf"}},
@@ -1109,4 +1114,166 @@ TEST_CASE("delete-backend clears every role that named the entry, said, and chec
     REQUIRE(home.run({"config", "set-default", "claude"}, &out) == 0);
     REQUIRE(home.run({"config", "delete-backend", "spare"}, &out) == 0);
     CHECK(out == "removed backend 'spare' from " + home.config_path().string() + "\n");
+}
+
+namespace {
+
+/// A mock config with a section a hand edit broke (62c).
+constexpr const char* kMockConfig = R"(backends:
+  mock:
+    type: mock
+    model: mock-1
+models:
+  default: mock
+)";
+
+}  // namespace
+
+TEST_CASE("config get serve answers every key, with or without a section, as text and as JSON",
+          "[commands][config][serve][62c]") {
+    const CliHome home{kMockConfig};
+    std::string out;
+    REQUIRE(home.run({"config", "get", "serve"}, &out) == 0);
+    CHECK(out ==
+          "bind: 127.0.0.1\nport: 8080\nallow_remote: false\ntls: auto\ntls_cert: \ntls_key: \n"
+          "devices_only: false\nopenai_door: true\ntools: false\nsession_ttl: 60\n");
+    out.clear();
+    REQUIRE(home.run({"config", "get", "serve.port"}, &out) == 0);
+    CHECK(out == "8080\n");
+
+    std::string err;
+    out.clear();
+    REQUIRE(home.run({"config", "set", "serve.port", "0"}, &out, &err) == 0);
+    CHECK(out == "serve.port = 0\n");
+    CHECK(err.find("apogee config: serve.port applies the next time serve starts") !=
+          std::string::npos);
+    out.clear();
+    REQUIRE(home.run({"config", "get", "serve.port", "--output-format", "json"}, &out) == 0);
+    CHECK(nlohmann::json::parse(out) ==
+          nlohmann::json{{"key", "serve.port"}, {"value", 0}, {"source", "config"}});
+    out.clear();
+    REQUIRE(home.run({"config", "get", "serve.tls_cert", "--output-format", "json"}, &out) == 0);
+    CHECK(nlohmann::json::parse(out) ==
+          nlohmann::json{{"key", "serve.tls_cert"}, {"value", nullptr}, {"source", "default"}});
+    out.clear();
+    REQUIRE(home.run({"config", "get", "serve", "--output-format", "json"}, &out) == 0);
+    const nlohmann::json document = nlohmann::json::parse(out);
+    CHECK(document.at("key") == "serve");
+    CHECK(document.at("value").at("port") == 0);
+    CHECK(document.at("value").at("openai_door") == true);
+    CHECK(document.at("source").at("port") == "config");
+    CHECK(document.at("source").at("bind") == "default");
+    CHECK_FALSE(document.contains("problems"));
+
+    // Any other key keeps its text face, the JSON one refused by name.
+    out.clear();
+    err.clear();
+    CHECK(home.run({"config", "get", "models.default", "--output-format", "json"}, &out, &err) !=
+          0);
+    CHECK(out.empty());
+    CHECK(err.find("'models.default'") != std::string::npos);
+    CHECK(err.find("serve keys") != std::string::npos);
+    out.clear();
+    REQUIRE(home.run({"config", "get", "models.default"}, &out) == 0);
+    CHECK(out == "mock\n");
+}
+
+TEST_CASE("config set on a serve key that widens exposure says what it exposes",
+          "[commands][config][serve][62c]") {
+    const CliHome home{kMockConfig};
+    std::string out;
+    std::string err;
+    REQUIRE(home.run({"config", "set", "serve.allow_remote", "true"}, &out, &err) == 0);
+    CHECK(err.find("apogee config: this exposes more:") != std::string::npos);
+    CHECK(out.find("exposes") == std::string::npos);
+    err.clear();
+    REQUIRE(home.run({"config", "set", "serve.bind", "0.0.0.0"}, &out, &err) == 0);
+    CHECK(err.find("serve listens on 0.0.0.0") != std::string::npos);
+    err.clear();
+    REQUIRE(home.run({"config", "set", "serve.session_ttl", "5"}, &out, &err) == 0);
+    CHECK(err.find("exposes") == std::string::npos);
+    CHECK(err.find("serve.session_ttl applies the next time serve starts") != std::string::npos);
+}
+
+TEST_CASE("a malformed serve section stops neither chat nor complete, and check names each key",
+          "[commands][config][serve][anti_goal][62c]") {
+    const CliHome home{std::string{kMockConfig} + "serve:\n  port: abc\n  frobnicate: 1\n"};
+    std::string out;
+    std::string err;
+    CHECK(home.run({"complete", "-q", "hello"}, &out, &err) == 0);
+    CHECK_FALSE(out.empty());
+    out.clear();
+    std::istringstream input{"hello\n"};
+    std::streambuf* const saved = std::cin.rdbuf(input.rdbuf());
+    const int chat = home.run({"chat", "-q"}, &out, &err);
+    std::cin.rdbuf(saved);
+    CHECK(chat == 0);
+    CHECK_FALSE(out.empty());
+    out.clear();
+    err.clear();
+    home.run({"check"}, &out, &err);
+    const std::string said = out + err;
+    CHECK(said.find("serve.port") != std::string::npos);
+    CHECK(said.find("serve.frobnicate") != std::string::npos);
+    // config get still answers, the default in place of the bad value.
+    out.clear();
+    REQUIRE(home.run({"config", "get", "serve", "--output-format", "json"}, &out) == 0);
+    const nlohmann::json document = nlohmann::json::parse(out);
+    CHECK(document.at("value").at("port") == 8080);
+    CHECK(document.at("problems").size() == 2);
+}
+
+TEST_CASE(
+    "config get permissions and tools.allowed_hosts answer JSON byte for byte as their routes",
+    "[cli][config][62h]") {
+    // The spike's drift fixture: write_file absent, an invalid host listed.
+    const CliHome home{R"(
+models:
+  default: mock
+backends:
+  mock:
+    type: mock
+permissions:
+  run_shell: deny
+  delete_note: allow
+tools:
+  allowed_hosts:
+    - docs.python.org
+    - https://example.com/path
+)"};
+    const apogee::httpserver::AdminConfigContext route{.config_path = home.config_path()};
+    std::string out;
+    std::string err;
+    REQUIRE(home.run({"config", "get", "permissions", "--output-format", "json"}, &out, &err) == 0);
+    CHECK(out == apogee::httpserver::admin_list_permissions(route).body + "\n");
+    const nlohmann::json permissions = nlohmann::json::parse(out);
+    CHECK(permissions["data"][0] == nlohmann::json{{"level", "ask"}, {"tool", "write_file"}});
+    out.clear();
+    REQUIRE(home.run({"config", "get", "tools.allowed_hosts", "--output-format", "json"}, &out,
+                     &err) == 0);
+    CHECK(out == apogee::httpserver::admin_list_allowed_hosts(route).body + "\n");
+    CHECK(out.find(R"({"host":"https://example.com/path","valid":false})") != std::string::npos);
+
+    // Text is unchanged: the file's own levels, sorted, and the hosts as
+    // written.
+    out.clear();
+    REQUIRE(home.run({"config", "get", "permissions"}, &out) == 0);
+    CHECK(out.find("write_file") == std::string::npos);
+    CHECK(out.find("run_shell") != std::string::npos);
+    out.clear();
+    REQUIRE(home.run({"config", "get", "tools.allowed_hosts"}, &out) == 0);
+    CHECK(out == "docs.python.org\nhttps://example.com/path\n");
+
+    // Another key is refused naming the keys that take JSON; --reveal with
+    // JSON is refused, so a JSON read never carries a key.
+    err.clear();
+    CHECK(home.run({"config", "get", "backends", "--output-format", "json"}, &out, &err) != 0);
+    CHECK(err.find("permissions") != std::string::npos);
+    CHECK(err.find("tools.allowed_hosts") != std::string::npos);
+    err.clear();
+    CHECK(home.run({"config", "get", "permissions", "--output-format", "json", "--reveal"}, &out,
+                   &err) != 0);
+    CHECK(err.find("--reveal") != std::string::npos);
+    // A read: no server, no registry, nothing written.
+    CHECK_FALSE(std::filesystem::exists(home.config_path().parent_path() / "devices.json"));
 }

@@ -75,14 +75,16 @@ public enum EventDecoder {
                 Usage(inputTokens: $0["input_tokens"]?.intValue, outputTokens: $0["output_tokens"]?.intValue)
             }
             return .result(
-                TurnResult(text: text, model: string("model"), finishReason: string("finish_reason"), usage: usage))
+                TurnResult(
+                    text: text, model: string("model"), finishReason: string("finish_reason"), usage: usage,
+                    verdict: SchemaVerdict(.object(fields))))
         case "question":
             guard let questions = fields["questions"]?.arrayValue else { return nil }
             return .question(
                 Question(
                     kind: string("kind"), tool: string("tool"), target: string("target"),
                     outbound: fields["outbound"]?.boolValue ?? false, detail: string("detail"),
-                    items: questions.map(questionItem)))
+                    items: questions.map(questionItem), callID: string("tool_call_id")))
         case "error":
             return string("message").map { .error(message: $0) }
         default:
@@ -95,7 +97,10 @@ public enum EventDecoder {
         func strings(_ key: String) -> [String] { value[key]?.arrayValue?.compactMap(\.stringValue) ?? [] }
         return Capabilities(
             events: strings("events"), accepts: strings("accepts"), tools: value["tools"]?.boolValue ?? false,
-            ask: value["ask"]?.boolValue ?? false, schema: value["schema"]?.stringValue ?? "")
+            ask: value["ask"]?.boolValue ?? false, schema: value["schema"]?.stringValue ?? "",
+            deviceTools: value["device_tools"]?.boolValue ?? false,
+            structuredOutput: value["structured_output"]?.boolValue ?? false,
+            clientTools: value["client_tools"]?.boolValue ?? false)
     }
 
     private static func questionItem(_ value: JSONValue) -> QuestionItem {

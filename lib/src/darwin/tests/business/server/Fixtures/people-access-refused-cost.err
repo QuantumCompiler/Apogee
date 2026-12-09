@@ -1,0 +1,1 @@
+apogee people: cannot grant --limit cost:5/month -- 'household' has no price, so its cost cannot be estimated: state it first with apogee config set-backend household --price INPUT/OUTPUT (per million tokens), or limit tokens instead

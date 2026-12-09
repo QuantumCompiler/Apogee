@@ -1556,11 +1556,11 @@
         "BuildLayout"
       ],
       "lines": [
-        "~ text: …SWIFTUI · MACOS [-14-]{+27+} QT QUICK ·…"
+        "~ text: …SWIFTUI · MACOS [-14-]{+27+} QT QUICK ·… …with anonymous pipes {+The server window (APP-10a) a Window scene, opened with openWindow(id:) from a CommandGroup, and its own NavigationSplitView a separate Window a second Window A pairing’s QR code CIQRCodeGenerator over the offer’s payload, drawn as an Image a QR image from a library a QR image from a library+}"
       ],
       "class": "fix",
-      "item": "1r",
-      "reason": "The native controls’ header reads SWIFTUI · MACOS 27, the Xcode project’s floor, where the board said 14 (1r’s record)."
+      "item": "10a",
+      "reason": "Two changes on the native controls’ one line: its header reads SWIFTUI · MACOS 27, the Xcode project’s floor, where the board said 14 (1r’s record, this verdict’s first form), and 10a’s two rows, the server window as a Window scene opened from a CommandGroup and a pairing’s QR code drawn with CIQRCodeGenerator (10a’s record)."
     },
     {
       "presets": [
@@ -2043,6 +2043,79 @@
       "class": "fix",
       "item": "1q",
       "reason": "The four Components pages are the modules’ own components over the CLI’s recordings, by module, under each old board’s heading word for word, each page counting four (“1 OF 4”): the old boards’ static copies -- their per-piece headings and notes, their hand-made examples (gpt-oss-20b and Qwen rows, the 214-file folder, the sample turns, cards and clips) -- give way to each module’s specimens, each a figure named by what it shows, drawn from the face its view-model builds (1q’s record, “The 4 Components boards”). The old pieces 1q lists with no specimen (the type tags alone, the attachment chips’ reading and failed states and the folder summary; the thinking section’s budget-reached, auto-off and paused states, the helper tool lines, four of the notice line’s kinds, Memory and usage; the run-a-command and visit-a-website permission cards and the after-answer lines; the composition’s stopped progress, the clip record’s History and the voices’ language groups) are named in that record and stay undrawn: no recording holds them, and a specimen is never drawn from props typed in (1q’s rule), so drawing them waits on recordings (design 1s’s decision, flagged for the user’s look)."
+    },
+    {
+      "presets": [
+        "BuildContract"
+      ],
+      "lines": [
+        "+ heading \"SERVER WINDOW\" [level=3]",
+        "+ listitem: \"A second window, only on the Mac that serves. Apogee Server is its own window, offered from the Apogee menu (⌥⌘S) only when the local CLI says this Mac serves; a Mac that doesn’t serve sees no trace of it, and becoming a server stays the CLI’s first step.\"",
+        "+ listitem: \"The server window uses the pipes, never the port. It drives the local apogee as every screen does, reads and commands over pipes, and never connects to the server’s own port, even on loopback.\"",
+        "+ listitem: \"The service outside the app’s children. launchd runs apogee serve as the person’s LaunchAgent: it outlives the app, which installs, starts, stops and removes it with serve service, and never holds it as a child.\"",
+        "+ listitem: \"Metadata, never contents. Activity, Audit and People say who, what ran, when and how much, never a prompt, an answer or a file’s name, and say that whoever controls this Mac can still read its disk.\"",
+        "+ listitem: \"People and access, never roles. A member is a person, what they may use is their access, set by a preset (Full, Family, Limited); the owner is this Mac’s account, never removable.\""
+      ],
+      "class": "fix",
+      "item": "10a",
+      "reason": "The contract page’s SERVER WINDOW part and the five decisions the server window adds: a second window only on the Mac that serves, the pipes never the port, the service outside the app’s children, metadata never contents, people and access never roles (10a’s record)."
+    },
+    {
+      "presets": [
+        "BuildLayout"
+      ],
+      "lines": [
+        "~ text: …the sidebar ⌃⌘S {+The Apogee Server window, on the Mac that serves (APP-10a) ⌥⌘S In the server window: Server, Devices, Apps, Activity, Audit, People ⌘1 – ⌘6+}",
+        "+ heading \"The second window: Apogee Server\" [level=2]",
+        "+ paragraph: \"On the Mac that serves only, from the Apogee menu’s Apogee Server… (⌥⌘S): its own window beside the harness window, never inside its sidebar. It drives the local apogee over pipes, never the port. Its place keys are its own, taken only while it is focused, so they never meet the harness window’s.\"",
+        "+ text: \"Window at least 960 × 640 Titled Apogee Server; one, opened again from the menu rather than twice. Sidebar 256 Apogee Server and how clients reach it, then its six places with their keys. No sessions, no system strip. Place the rest, up to 820 The place’s header and its sections; a change’s read-back under them. Sheets 580 Pairing a device · an app’s scope · a member. The pairing sheet is the only place a code shows. Confirms 460 Stop, restart, remove the service, revoke, remove a person, may administer: each says who it drops.\"",
+        "+ heading \"States the server window draws\" [level=2]",
+        "+ text: \"Running Its address and port, how it started, and Restart, Stop and Remove the service, each asked first. Stopped Why, in the CLI’s words, and Start or Install as a background service. Waiting for a restart Each changed setting, what runs beside what the config says, and Restart. An older apogee Each place’s one line naming the release that brings it; never an empty place. Nothing paired One sentence, and Pair…. Metadata only Activity, Audit and People say what ran, never what was said, and that whoever controls this Mac can still read its disk.\""
+      ],
+      "class": "fix",
+      "item": "10a",
+      "reason": "The layout page draws the second window, Apogee Server: its regions and sizes, its states, and its two key rows, ⌥⌘S from the Apogee menu and ⌘1 – ⌘6 inside it (10a’s record)."
+    },
+    {
+      "presets": [
+        "settings:keyboard@installed"
+      ],
+      "lines": [
+        "~ text: …the sidebar ⌃⌘S {+Apogee Server window, on the Mac that serves ⌥⌘S+}"
+      ],
+      "class": "fix",
+      "item": "10a",
+      "reason": "Settings › Keyboard lists the way into the server window, ⌥⌘S, on the Mac that serves: the key map’s added line (10a’s record)."
+    },
+    {
+      "presets": [
+        "BuildContract"
+      ],
+      "lines": [
+        "+ heading \"BROWSER UI\" [level=3]",
+        "+ listitem: \"The browser page is the mod’s surface, not an app’s window. Apogee in the browser is the Claude mod’s page, served by the mod’s own server and opened from its pane; no Apogee app draws it, and it carries none of the Mac’s chrome or keys.\"",
+        "+ listitem: \"The command is shown before it runs. Promote and Roll back show what they do and the exact command, Run it and Cancel, focus on Cancel; the page never builds a command, it names one of the server’s rows.\"",
+        "+ listitem: \"The glance replaces the detailed pane. The pane shows the glance with Open, Copy link and Stop; the old detailed pane stays behind the pane option for v0.2.4 only.\"",
+        "+ listitem: \"The page talks only to the mod’s server. The page reaches the mod’s server on 127.0.0.1 with its per-launch token, and the server drives apogee over pipes; nothing reaches an apogee port (the SPECs’ narrow revision of 2026-12-05).\""
+      ],
+      "class": "fix",
+      "item": "2a",
+      "reason": "The contract page's BROWSER UI part and its four decisions: the Claude mod's browser page and pane, drawn before mod 3b–3e build them (2a's record)."
+    },
+    {
+      "presets": [
+        "BuildLayout"
+      ],
+      "lines": [
+        "+ heading \"Another app’s surfaces: the mod’s browser page and pane\" [level=2]",
+        "+ heading \"States the page and the pane draw\" [level=2]",
+        "+ paragraph: \"The Claude mod’s, not an Apogee app’s: a page in a browser tab, served by the mod’s own server on loopback, and a pane in Claude Code. No window chrome of ours, no sidebar, none of the Mac’s keys: the page’s own are single letters, taken only when no field has focus -- r to read again, a digit for each section, / for search, Esc to cancel the dialog. Plain HTML, CSS and SVG, its stylesheet a copy of the tokens.\"",
+        "+ text: \"A read gone stale The CLI’s sentence beside the last good read and its age; the good read stays. An older apogee Each section’s line naming the release that brings what it lacks, and the channel’s install line; never an empty section. Followed live The stages moving and a point per iteration the stream sent; against an apogee that cannot attach, the stages every 5 s and no chart. Asked first Promote and Roll back show the exact command before it runs; the toast after is the CLI’s first line. The glance Running or not, since when, tabs and jobs; Open, Copy link and Stop, or Start; why it could not start, place by place.\"",
+        "+ text: \"Tab the browser’s Titled Apogee; the loopback address and its port, the launch URL’s token already dropped by its redirect. Header up to 860 Apogee, the binary’s version and channel, and Read again (r). Sections one column, up to 860 The pane’s seven, in its order, each with its key and the read it draws: running now, roles, models, training, the ledger, graphs, knowledge. Dialog 580 A real modal: what the command does, then the exact command, Run it and Cancel, focus on Cancel. Pane 360 Beside the conversation in Claude Code: the glance, or behind the pane option the old detailed pane.\""
+      ],
+      "class": "fix",
+      "item": "2a",
+      "reason": "The layout page's browser section: the mod's page and pane, their regions and the states they draw (2a's record)."
     }
   ]
 }

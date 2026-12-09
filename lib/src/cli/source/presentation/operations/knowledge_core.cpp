@@ -2,9 +2,13 @@
 
 #include <chrono>
 #include <exception>
+#include <filesystem>
+#include <optional>
+#include <system_error>
 #include <utility>
 
 #include "agentloop/embed_func.h"
+#include "contracts/collection_name.h"
 #include "contracts/config_edit.h"
 #include "contracts/errors.h"
 #include "contracts/layout.h"
@@ -66,6 +70,8 @@ StoreDecision decide_store(const harness::Harness& harness, const harness::Confi
                            std::string_view retriever_flag) {
     StoreDecision decision;
     decision.db = knowledge_collection(config, db);
+    // A capture is its person's own (63f).
+    decision.store = harness::own_collection_path(decision.db);
     // The collection's plan first (CLI-M46): a new name the config cannot
     // hold is refused before the clerk, the embedding or the first byte.
     decision.plan = plan_collection_write(knowledge_write(config, config_path, decision.db));
@@ -139,6 +145,11 @@ CaptureResult store_record(const harness::Harness& harness, const harness::Confi
                            std::string_view raw, const StoreDecision& decision) {
     CaptureResult result;
     result.decision = decision;
+    if (std::string refused = nothing_kept_refusal(); !refused.empty()) {
+        result.error = std::move(refused);
+        result.record = std::move(record);
+        return result;
+    }
     if (!decision.warning.empty()) {
         // What the dry run only warned about, a real run refuses on.
         result.error = decision.warning;
@@ -185,7 +196,9 @@ CaptureResult store_record(const harness::Harness& harness, const harness::Confi
     }
 
     try {
-        knowledge::Store store{collection_path(decision.db), harness::knowledge_raw_dir()};
+        knowledge::Store store{
+            decision.store.empty() ? collection_path(decision.db) : decision.store,
+            harness::knowledge_raw_dir()};
         store.put(record, vector, raw);
         const embedstore::Store::Stats stats = store.chunks().stats();
         if (decision.retriever == agentloop::Retriever::Vector && stats.dimension > 0) {
@@ -229,6 +242,12 @@ CaptureResult store_record(const harness::Harness& harness, const harness::Confi
 CaptureResult capture_and_store(const harness::Harness& harness, const harness::Config& config,
                                 const std::filesystem::path& config_path,
                                 const CaptureInputs& inputs, const knowledge::ClerkFn& clerk) {
+    // A guest keeps nothing (63f): refused before the clerk runs.
+    if (std::string refused = nothing_kept_refusal(); !refused.empty()) {
+        CaptureResult out;
+        out.error = std::move(refused);
+        return out;
+    }
     // The store decision BEFORE the clerk: a refusal the resolver can make
     // up front -- an explicit vector ask with no embedder -- must not cost a
     // model call first. A dry run reports the same refusal as a warning.
@@ -249,6 +268,70 @@ CaptureResult capture_and_store(const harness::Harness& harness, const harness::
     stored.validation = std::move(drafted.validation);
     stored.notes.insert(stored.notes.begin(), drafted.notes.begin(), drafted.notes.end());
     return stored;
+}
+
+std::string nothing_kept_refusal() {
+    const std::optional<harness::CollectionReach> reach = harness::collection_reach();
+    if (reach.has_value() && !reach->person.empty() && !reach->keeps) {
+        return "nothing is kept for this person on this server (the Limited preset), so no "
+               "record is captured or stored for them";
+    }
+    return {};
+}
+
+CaptureResult share_record(const harness::Harness& harness, const harness::Config& config,
+                           const std::filesystem::path& config_path, std::string_view db,
+                           std::string_view id, std::string_view into) {
+    CaptureResult result;
+    if (std::string refused = nothing_kept_refusal(); !refused.empty()) {
+        result.error = std::move(refused);
+        return result;
+    }
+    const std::string from = knowledge_collection(config, db);
+    for (const std::string_view name : {std::string_view{from}, into}) {
+        if (std::string refused = harness::collection_read_error(name); !refused.empty()) {
+            result.error = std::move(refused);
+            return result;
+        }
+    }
+    const std::optional<harness::CollectionReach> reach = harness::collection_reach();
+    const std::string person = reach.has_value() ? reach->person : std::string{};
+    const std::filesystem::path source = harness::own_collection_path(from);
+    const std::filesystem::path target = harness::shared_collection_path(into);
+    if (source == target) {
+        result.error = "'" + std::string{id} + "' is already in '" + std::string{into} +
+                       "' -- share it into another shared collection";
+        return result;
+    }
+    if (!person.empty() && !harness::shared_reached(into)) {
+        result.error = "'" + std::string{into} +
+                       "' is not a shared collection handed out to you -- the owner hands one "
+                       "out with people access";
+        return result;
+    }
+    std::error_code code;
+    if (!std::filesystem::exists(source, code)) {
+        result.error = "no record '" + std::string{id} + "' of yours in '" + from + "'";
+        return result;
+    }
+    std::optional<knowledge::Record> record;
+    try {
+        const knowledge::Store own{source, {}};
+        record = own.get(id);
+    } catch (const std::exception& e) {
+        result.error = std::string{"could not read the record: "} + e.what();
+        return result;
+    }
+    if (!record.has_value()) {
+        result.error = "no record '" + std::string{id} + "' of yours in '" + from + "'";
+        return result;
+    }
+    // Whose it was, said by the copy; the raw conversation stays its person's.
+    record->person = person;
+    record->raw_ref.clear();
+    StoreDecision decision = decide_store(harness, config, config_path, into, {});
+    decision.store = target;
+    return store_record(harness, config, config_path, std::move(*record), {}, decision);
 }
 
 std::string preview_text(std::string_view text, std::size_t width) {
@@ -276,6 +359,11 @@ std::string preview_text(std::string_view text, std::size_t width) {
         ++codepoints;
     }
     return out;
+}
+
+nlohmann::json knowledge_list_document(std::string_view db,
+                                       const std::vector<knowledge::Record>& records) {
+    return nlohmann::json{{"object", "list"}, {"db", std::string{db}}, {"data", records}};
 }
 
 }  // namespace apogee::commands

@@ -110,6 +110,18 @@ private:
 [[nodiscard]] KeyResolution resolve_api_key(const harness::BackendConfig& entry,
                                             const CredentialStore* store, const EnvSnapshot& env);
 
+/// The environment variable `entry`'s key would come from, or empty when it
+/// would come from the config's literal value, the store, or nowhere (62d):
+/// the chain's own answer, read for the variable alone. `reference` is the
+/// variable the file's `api_key` names as a whole `${VAR}`
+/// (`harness::api_key_references`), empty when it names none: a key the
+/// config holds that way comes from the environment too. What a background
+/// service -- which never sees the shell's environment -- warns about.
+[[nodiscard]] std::string environment_key_variable(const harness::BackendConfig& entry,
+                                                   std::string_view reference,
+                                                   const CredentialStore* store,
+                                                   const EnvSnapshot& env);
+
 /// The message for an entry that resolved nothing: names the entry's own
 /// variable, `apogee auth add`, and the config field -- and never a key.
 [[nodiscard]] std::string no_key_message(std::string_view backend_name, harness::BackendType type);

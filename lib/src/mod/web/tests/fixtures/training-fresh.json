@@ -1,0 +1,21 @@
+{
+ "command": "apogee train status --output-format json",
+ "document": {
+  "active_pipeline": null,
+  "cycle": null,
+  "cycle_active": false,
+  "cycle_error": null,
+  "latest_pipeline": null,
+  "pipelines": 0,
+  "recent_runs": [],
+  "running": [],
+  "runs": 0,
+  "stale_lock": null,
+  "versions": []
+ },
+ "exit_code": 0,
+ "name": "training",
+ "source": "recorded from the branch build, apogee 0.2.4 (1ddeb899, 2026-12-08, macos-arm64), in a throwaway home (apogee config init), its paths rewritten to /Users/someone",
+ "stderr": "",
+ "text": null
+}

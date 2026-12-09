@@ -1,6 +1,6 @@
 #pragma once
 
-#include <nlohmann/json_fwd.hpp>
+#include <nlohmann/json.hpp>
 
 #include <atomic>
 #include <cstdint>
@@ -50,6 +50,9 @@ struct JobRecord {
     std::string error;
     std::string started;
     std::string finished;
+    /// Who started it (62e), as every `admin.job.*` event says it: the
+    /// `caller` object, or null. Not part of `job_json`.
+    nlohmann::json caller{};
 };
 
 [[nodiscard]] nlohmann::json job_json(const JobRecord& record);
@@ -65,7 +68,9 @@ public:
     };
 
     /// Registers a running job and emits `admin.job.started` with `fields`.
-    [[nodiscard]] Started start(std::string kind, nlohmann::json fields);
+    /// `caller` (62e, `caller_json`) rides every one of its events.
+    [[nodiscard]] Started start(std::string kind, nlohmann::json fields,
+                                nlohmann::json caller = nullptr);
 
     /// Records the latest progress line and emits `admin.job.progress`.
     void progress(const std::string& id, std::string message, nlohmann::json fields);

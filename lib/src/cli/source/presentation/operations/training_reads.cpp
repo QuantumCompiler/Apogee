@@ -263,20 +263,26 @@ harness::Config config_for_reads(const std::filesystem::path& path) {
     }
 }
 
-std::optional<nlohmann::json> training_cycle_document(std::string& error) {
+nlohmann::json training_cycle_document(const harness::Config& config, std::string& error) {
     error.clear();
     const std::filesystem::path cycle_dir = harness::training_cycle_dir();
-    if (!training::history_exists(cycle_dir)) {
-        return std::nullopt;
-    }
-    const training::CycleHistory history = training::load_history(cycle_dir, {}, error);
-    if (!error.empty()) {
-        return std::nullopt;
+    const bool recorded = training::history_exists(cycle_dir);
+    training::CycleHistory history;
+    if (recorded) {
+        history = training::load_history(cycle_dir, {}, error);
+        if (!error.empty()) {
+            return nullptr;
+        }
+    } else {
+        // Never run (65a): the same document, empty -- nothing is read or
+        // written, and `recorded` says which, never the zeros.
+        history.backend = config.training.cycle.backend;
     }
     nlohmann::json out = training::history_to_json(history);
     const training::CycleLockState lock = training::cycle_lock_state(cycle_dir);
     out["active"] = lock.running();
     out["stale_lock"] = stale_lock_json(lock);
+    out["recorded"] = recorded;
     return out;
 }
 

@@ -191,6 +191,7 @@ public:
     void register_provider(std::string name,
                            std::shared_ptr<apogee::harness::LLMProvider> provider) override {
         if (provider != nullptr) {
+            providers[name] = provider;
             registered.push_back(std::move(name));
         }
     }
@@ -204,6 +205,7 @@ public:
     }
 
     std::vector<std::string> registered{};
+    std::map<std::string, std::shared_ptr<apogee::harness::LLMProvider>> providers{};
     std::map<std::string, std::string> skipped{};
     std::vector<std::map<std::string, std::string>> routers{};
 
@@ -271,4 +273,24 @@ TEST_CASE("a rebuild hands on what it could not build, and nothing for a name no
     CHECK(registry.skipped.at("claude") == rebuilt.statuses.front().reason);
     REQUIRE(registry.routers.size() == 2);
     CHECK(registry.routers.back() == registry.skipped);
+}
+
+TEST_CASE("a provider handed for reuse is registered as it is, and the rest are built",
+          "[62b][backends][factory]") {
+    RecordingRegistry first{apogee::harness::parse_config(kUsersRun, "<test>")};
+    (void)build_providers(first, no_env());
+    const std::shared_ptr<apogee::harness::LLMProvider> loaded = first.providers.at("Local-Mock");
+
+    RecordingRegistry second{apogee::harness::parse_config(kUsersRun, "<test>")};
+    apogee::backends::BuildOptions options = no_env();
+    std::vector<std::string> asked;
+    options.reuse = [&](const std::string& name) {
+        asked.push_back(name);
+        return name == "Local-Mock" ? loaded : nullptr;
+    };
+    const apogee::backends::BuildResult built = build_providers(second, options);
+    CHECK(built.constructed_count() == 1);
+    CHECK(second.providers.at("Local-Mock") == loaded);  // the same object
+    CHECK(asked.size() == 2);                            // every entry asked
+    CHECK(second.skipped.contains("claude"));            // and the rest built as ever
 }

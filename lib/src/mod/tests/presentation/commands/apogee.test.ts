@@ -25,8 +25,8 @@ test('the session start registers /apogee with its set in the hint', async ($, o
   expect(made.commands).toEqual([
     {
       name: 'apogee',
-      description: "Apogee on this machine: the install check, the models, training's status, the graphs and knowledge records, the pane; promote and rollback ask first",
-      argumentHint: 'check | models | train status | graphs | knowledge <question> | promote <run> --as <backend> | rollback <backend> | pane',
+      description: "Apogee on this machine: the install check, the models, training's status, the graphs and knowledge records, the pane, Apogee's page in your browser; promote and rollback ask first",
+      argumentHint: 'check | models | train status | graphs | knowledge <question> | promote <run> --as <backend> | rollback <backend> | pane | web [stop]',
     },
   ])
 })

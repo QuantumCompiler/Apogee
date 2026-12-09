@@ -139,6 +139,15 @@ struct AdapterConfig {
 /// because the file is hand-edited: a user who moves an entry from `llamacpp`
 /// to `anthropic` should get a clear "this field does nothing here" story
 /// later, not a parse failure now.
+/// A backend entry's price (63c): `{input_per_million, output_per_million}`,
+/// each finite and not negative.
+struct BackendPrice {
+    double input_per_million = 0.0;
+    double output_per_million = 0.0;
+
+    friend bool operator==(const BackendPrice&, const BackendPrice&) = default;
+};
+
 struct BackendConfig {
     BackendType type = BackendType::Mock;
 
@@ -273,6 +282,12 @@ struct BackendConfig {
     /// as its `config.json` states it, else mlx-vlm's default. An mlx entry's
     /// alone; it means nothing without `draft`.
     std::optional<std::int64_t> draft_block_size;
+
+    /// What the owner pays this entry's vendor per million tokens (63c), in
+    /// `usage.currency`: the only source of a cost figure, always said as an
+    /// estimate. Apogee carries no price list (ADR 0009). Unset: no cost is
+    /// estimated for the entry, and no cost limit may cover it.
+    std::optional<BackendPrice> price;
 
     /// The keys the entry holds that no backend reads (55g), in the file's
     /// order -- a typo's `adaptors:` or `temprature:`. Loading stays tolerant
@@ -946,14 +961,104 @@ struct UpdateConfig {
     bool check = true;
 };
 
-/// `serve:` (59a): the TLS identity `apogee serve` presents in place of its
-/// self-signed one -- a certificate and its private key the person
-/// supplies, both or neither (`serve` refuses one alone). `${ENV_VAR}` references are expanded. The
-/// flags `--tls-cert`/`--tls-key` win over them.
+/// The longest and shortest `audit.keep_days` (62f): a day, and ten years.
+inline constexpr int kAuditKeepDaysMin = 1;
+inline constexpr int kAuditKeepDaysMax = 3650;
+/// The user's call, 2026-11-14: the audit is kept 90 days.
+inline constexpr int kAuditKeepDaysDefault = 90;
+
+/// The `audit:` section (62f). There is no off switch: a record its subject
+/// could switch off from the config it records would be weak, and the
+/// smallest window is a day.
+struct AuditConfig {
+    /// How many UTC days of `audit/audit-YYYY-MM-DD.jsonl` are kept; older
+    /// day files are removed by the first write of a new day.
+    int keep_days = kAuditKeepDaysDefault;
+};
+
+/// The `tasks:` section's bounds (63e).
+inline constexpr int kTaskSlotsMax = 16;
+inline constexpr int kMemberSlotsMax = 64;
+inline constexpr int kQueuePerMemberMax = 1000;
+
+/// The `tasks:` section (63e): how many tasks run at once, and how many may
+/// wait. Every default is today's install: with no members only
+/// `owner_slots` applies, and at 1 an install runs one task at a time.
+struct TasksConfig {
+    /// The owner's own slots, which no member's task ever takes.
+    int owner_slots = 1;
+    /// The slots every member shares; 0 refuses members' tasks.
+    int member_slots = 1;
+    /// The most tasks one member runs at once.
+    int per_member = 1;
+    /// The most tasks one person may have waiting for a slot.
+    int queue_per_member = 10;
+};
+
+/// The `usage:` section (63c): how the owner's own estimate of spend is
+/// labelled. Prices live on each backend entry (`price`).
+struct UsageConfig {
+    /// The currency every `price` is stated in; a label, never converted.
+    std::string currency = "USD";
+};
+
+/// The built-in defaults of `serve:` (62c): each the flag's default, so a
+/// config without the section serves exactly what `serve` always served.
+struct ServeDefaults {
+    static constexpr std::string_view bind = "127.0.0.1";
+    static constexpr int port = 8080;
+    static constexpr bool allow_remote = false;
+    static constexpr std::string_view tls = "auto";
+    static constexpr bool devices_only = false;
+    static constexpr bool openai_door = true;
+    static constexpr bool tools = false;
+    static constexpr int session_ttl = 60;
+};
+
+/// The longest `serve.session_ttl` takes, in minutes: a year.
+inline constexpr int kServeSessionTtlMax = 525600;
+
+/// A `serve:` value the loader could not take (62c), recorded instead of
+/// failing the load: only `serve` refuses over it, `check` warns, and every
+/// other command loads the rest of the config.
+struct ServeProblem {
+    /// The dotted key -- `serve.port`, or `serve` for a section that is not
+    /// a mapping.
+    std::string key{};
+    /// What is wrong and what the key takes, without the file's name.
+    std::string message{};
+    /// A key the section does not have: likely a newer release's, or a typo.
+    /// Warned about, never fatal (ADR 0006 both ways).
+    bool unknown = false;
+};
+
+/// `serve:` -- how clients connect to `apogee serve` (62c), and the TLS
+/// identity it presents in place of its self-signed one (59a): a
+/// certificate and its private key the person supplies, both or neither
+/// (`serve` refuses one alone), `${ENV_VAR}` references expanded. Each
+/// field is unset when the file leaves it out, which means its default
+/// (`ServeDefaults`); `serve`'s flags win over every one for a run
+/// (`operations/serve_settings`). Only `serve` acts on the section.
 struct ServeConfig {
+    std::optional<std::string> bind{};
+    std::optional<int> port{};
+    std::optional<bool> allow_remote{};
+    /// `auto`, `on` or `off`.
+    std::optional<std::string> tls{};
     std::string tls_cert{};
     std::string tls_key{};
+    std::optional<bool> devices_only{};
+    /// The OpenAI-compatible door: the inference plane's routes.
+    std::optional<bool> openai_door{};
+    std::optional<bool> tools{};
+    /// Minutes a server-side session may sit idle; 0 keeps them.
+    std::optional<int> session_ttl{};
+    /// What the loader could not take, in the file's order.
+    std::vector<ServeProblem> problems{};
 };
+
+/// The keys `serve:` holds (62c), in the order every listing gives them.
+[[nodiscard]] std::span<const std::string_view> serve_keys() noexcept;
 
 /// Optional search roots that pre-populate path prompts. All optional; a
 /// missing value means "no default", not an error.
@@ -1060,6 +1165,10 @@ struct CycleSourceConfig {
     std::string backend;
     /// `sessions`: only chats on or after `YYYY-MM-DD`; empty means any.
     std::string since;
+    /// `sessions`: a member's chats instead of the owner's (63g), by name --
+    /// read only once that member has turned on `datasets consent`; empty
+    /// means the owner's.
+    std::string person;
 };
 
 /// The `training.cycle:` block -- the unattended, scheduler-invoked pass.
@@ -1235,6 +1344,9 @@ struct Config {
     KnowledgeConfig knowledge;
     MemoryConfig memory;
     UpdateConfig update;
+    AuditConfig audit;
+    UsageConfig usage;
+    TasksConfig tasks;
     ServeConfig serve;
     AttachmentsConfig attachments;
     UiConfig ui;
@@ -1373,6 +1485,13 @@ struct SuiteBackend {
 /// runtime message from the backend, not a parse error here. `$$` is a
 /// literal `$`; a `${` with no closing brace is left untouched.
 [[nodiscard]] std::string expand_env(std::string_view input);
+
+/// The variable each backend's `api_key` names when the file writes it as a
+/// whole `${VAR}` reference, by backend name (62d) -- read from the text
+/// unexpanded, so the background service can tell a key the shell's
+/// environment supplies. Names only, never a value; a file that does not
+/// parse is no references.
+[[nodiscard]] std::map<std::string, std::string> api_key_references(std::string_view content);
 
 /// Parses `content` as a config. Used directly by tests and by the edit
 /// helpers' re-parse validation, which is why it takes text rather than a path.

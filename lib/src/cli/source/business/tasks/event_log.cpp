@@ -9,6 +9,8 @@
 #include <thread>
 #include <utility>
 
+#include "contracts/layout.h"
+#include "platform/platform.h"
 #include "tasks/ledger.h"
 
 namespace apogee::tasks {
@@ -53,20 +55,24 @@ std::filesystem::path event_log_path(const std::filesystem::path& root, std::str
     return task_dir(root, id) / kEventLogFileName;
 }
 
-EventLogWriter::EventLogWriter(std::filesystem::path path, std::int64_t last_seq)
-    : path_{std::move(path)}, last_seq_{last_seq} {}
+std::filesystem::path event_log_path(const std::filesystem::path& dir) {
+    return dir / kEventLogFileName;
+}
 
-std::optional<EventLogWriter> EventLogWriter::open(const std::filesystem::path& root,
-                                                   std::string_view id, std::string& error) {
-    const std::filesystem::path path = event_log_path(root, id);
+namespace {
+
+/// Opens the log at `path` for appending (59e, 65c): a torn last line cut
+/// off, the lines kept counted -- and the file proven appendable, so a log
+/// that cannot be written is said when it is opened, never found at the
+/// first line.
+bool open_log(const std::filesystem::path& path, std::string& error, std::int64_t& last) {
     std::error_code code;
-    std::filesystem::create_directories(path.parent_path(), code);
-    if (code) {
-        error = "could not create " + path.parent_path().string() + ": " + code.message();
-        return std::nullopt;
-    }
-    std::int64_t last = 0;
+    last = 0;
     if (std::filesystem::exists(path, code)) {
+        if (!std::filesystem::is_regular_file(path, code)) {
+            error = "could not open " + path.string() + ": not a file";
+            return false;
+        }
         const std::string bytes = read_bytes(path);
         const std::size_t whole = split_lines(bytes, 1, 0, nullptr, last);
         if (whole != bytes.size()) {
@@ -75,15 +81,41 @@ std::optional<EventLogWriter> EventLogWriter::open(const std::filesystem::path& 
             std::filesystem::resize_file(path, whole, code);
             if (code) {
                 error = "could not repair " + path.string() + ": " + code.message();
-                return std::nullopt;
+                return false;
             }
         }
-    } else {
-        const std::ofstream create{path, std::ios::binary | std::ios::app};
-        if (!create) {
-            error = "could not create " + path.string();
-            return std::nullopt;
-        }
+    }
+    // Made owner-only from its first instant (63g): the log carries the
+    // task's turns. One already there keeps its mode.
+    if (std::string why; !platform::append_private(path, {}, why)) {
+        error = "could not open " + path.string() + " for writing: " + why;
+        return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+EventLogWriter::EventLogWriter(std::filesystem::path path, std::int64_t last_seq)
+    : path_{std::move(path)}, last_seq_{last_seq} {}
+
+std::optional<EventLogWriter> EventLogWriter::open(const std::filesystem::path& root,
+                                                   std::string_view id, std::string& error) {
+    const std::filesystem::path path = event_log_path(root, id);
+    if (const std::string made = harness::create_private_folders(path.parent_path());
+        !made.empty()) {
+        error = "could not create " + path.parent_path().string() + ": " + made;
+        return std::nullopt;
+    }
+    return open(path.parent_path(), error);
+}
+
+std::optional<EventLogWriter> EventLogWriter::open(const std::filesystem::path& dir,
+                                                   std::string& error) {
+    const std::filesystem::path path = event_log_path(dir);
+    std::int64_t last = 0;
+    if (!open_log(path, error, last)) {
+        return std::nullopt;
     }
     return EventLogWriter{path, last};
 }
@@ -91,12 +123,10 @@ std::optional<EventLogWriter> EventLogWriter::open(const std::filesystem::path& 
 std::int64_t EventLogWriter::append(std::string_view line) {
     std::string whole{line};
     whole += '\n';
-    std::ofstream out{path_, std::ios::binary | std::ios::app};
-    out.write(whole.data(), static_cast<std::streamsize>(whole.size()));
-    out.flush();
-    if (!out) {
+    // One write, owner-only should the file be made again (63g).
+    if (std::string why; !platform::append_private(path_, whole, why)) {
         if (failure_.empty()) {
-            failure_ = "could not append to " + path_.string();
+            failure_ = "could not append to " + path_.string() + ": " + why;
         }
         return 0;
     }
@@ -104,8 +134,12 @@ std::int64_t EventLogWriter::append(std::string_view line) {
 }
 
 LogRead read_after(const std::filesystem::path& root, std::string_view id, std::int64_t after) {
+    return read_after(task_dir(root, id), after);
+}
+
+LogRead read_after(const std::filesystem::path& dir, std::int64_t after) {
     LogRead read;
-    const std::filesystem::path path = event_log_path(root, id);
+    const std::filesystem::path path = event_log_path(dir);
     std::error_code code;
     if (!std::filesystem::exists(path, code)) {
         return read;
@@ -113,6 +147,22 @@ LogRead read_after(const std::filesystem::path& root, std::string_view id, std::
     read.exists = true;
     (void)split_lines(read_bytes(path), 1, after, &read.lines, read.last_seq);
     return read;
+}
+
+std::string with_seq(std::string_view line, std::int64_t seq) {
+    while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) {
+        line.remove_suffix(1);
+    }
+    if (line.empty() || line.back() != '}') {
+        return std::string{line};
+    }
+    std::string_view head = line.substr(0, line.size() - 1);
+    std::string_view inner = head;
+    while (!inner.empty() && (inner.back() == ' ' || inner.back() == '\t')) {
+        inner.remove_suffix(1);
+    }
+    const bool empty_object = !inner.empty() && inner.back() == '{';
+    return std::string{head} + (empty_object ? "" : ",") + "\"seq\":" + std::to_string(seq) + "}";
 }
 
 bool is_task_finished(std::string_view line) {
@@ -124,12 +174,23 @@ bool is_task_finished(std::string_view line) {
 }
 
 FollowEnd follow_log(const FollowRequest& request) {
-    const std::filesystem::path path = event_log_path(request.root, request.id);
+    const std::filesystem::path path =
+        request.path.empty() ? event_log_path(request.root, request.id) : request.path;
+    const auto finished = [&request](std::string_view line) {
+        return request.finished ? request.finished(line) : is_task_finished(line);
+    };
     const auto running = [&request]() {
         if (request.running) {
             return request.running();
         }
-        return running_task(request.root) == request.id;
+        // A run of it -- or (63e) its wait for a slot, whose place is
+        // re-told here and whose run's lines follow once a slot frees.
+        if (task_running(request.root, request.id)) {
+            return true;
+        }
+        std::string error;
+        const std::optional<Task> task = load_task(request.root, request.id, error);
+        return task.has_value() && task->status == kQueued;
     };
     std::int64_t next_seq = 1;
     std::uintmax_t offset = 0;
@@ -145,7 +206,7 @@ FollowEnd follow_log(const FollowRequest& request) {
             if (!request.emit(line)) {
                 return FollowEnd::Stopped;
             }
-            if (is_task_finished(line.line)) {
+            if (finished(line.line)) {
                 return FollowEnd::Finished;
             }
         }

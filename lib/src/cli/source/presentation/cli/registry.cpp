@@ -9,6 +9,7 @@
 #include "cli/agents_cmd.h"
 #include "cli/analyze.h"
 #include "cli/apps_cmd.h"
+#include "cli/audit_cmd.h"
 #include "cli/auth_cmd.h"
 #include "cli/bootstrap_cmd.h"
 #include "cli/capabilities_cmd.h"
@@ -19,6 +20,7 @@
 #include "cli/complete_protocol.h"
 #include "cli/config_cmd.h"
 #include "cli/datasets.h"
+#include "cli/device_tools_cmd.h"
 #include "cli/devices_cmd.h"
 #include "cli/embed.h"
 #include "cli/execute.h"
@@ -27,6 +29,7 @@
 #include "cli/machine_schema_cmd.h"
 #include "cli/mcp_cmd.h"
 #include "cli/models.h"
+#include "cli/people_cmd.h"
 #include "cli/providers_cmd.h"
 #include "cli/quantize_child_cmd.h"
 #include "cli/reset.h"
@@ -39,6 +42,7 @@
 #include "cli/tui_cmd.h"
 #include "cli/uninstall.h"
 #include "cli/update_cmd.h"
+#include "cli/usage_cmd.h"
 #include "cli/version_command.h"
 #include "cli/video_cmd.h"
 #include "cli/voice_cmd.h"
@@ -91,6 +95,8 @@ CommandRegistry default_registry(ShellEntry shell) {
     registry.add(std::make_unique<AgentsCommand>());
     registry.add(std::make_unique<AnalyzeCommand>());
     registry.add(std::make_unique<AppsCommand>());
+    registry.add(std::make_unique<PeopleCommand>());
+    registry.add(std::make_unique<AuditCommand>());
     registry.add(std::make_unique<AuthCommand>());
     registry.add(std::make_unique<ChatCommand>());
     registry.add(std::make_unique<CheckCommand>());
@@ -118,6 +124,7 @@ CommandRegistry default_registry(ShellEntry shell) {
     registry.add(std::make_unique<TuiCommand>(std::move(shell)));
     registry.add(std::make_unique<UninstallCommand>());
     registry.add(std::make_unique<UpdateCommand>());
+    registry.add(std::make_unique<UsageCommand>());
     registry.add(std::make_unique<VersionCommand>());
     // Hidden: the shell-completion protocol, not a user-facing command.
     registry.add(std::make_unique<CompleteProtocolCommand>());
@@ -127,6 +134,8 @@ CommandRegistry default_registry(ShellEntry shell) {
     registry.add(std::make_unique<CapabilitiesCommand>());
     // Hidden too: a quantization run as a child of models quantize (57i).
     registry.add(std::make_unique<QuantizeChildCommand>());
+    // Hidden too: a device's own tools, offered over its driver's pipes (60b).
+    registry.add(std::make_unique<DeviceToolsCommand>());
     registry.add(std::make_unique<TrainCommand>());
     return registry;
 }

@@ -83,16 +83,37 @@ public final class VideoViewModel {
     /// The refused run, run again once its install is in -- and only then.
     private var retryAfterInstall: [String]?
 
+    /// The server's `apogee` version, for the media note (GUI 7c): the
+    /// composition hands the one its search found.
+    public var serverVersion: @MainActor () -> String? = { nil }
+    /// The clock a server's output name is stamped by.
+    public var now: @MainActor () -> Date = { Date() }
+
+    /// Where the place's runs go (GUI 7c): this Mac, or the server.
+    public var reach: Reach { Reach(binary: binary) }
+
+    /// What the library says on a server (GUI 7c): the CLI has no read of
+    /// its media records, so the server's clips are not listed -- generate
+    /// still runs there. `nil` on this Mac.
+    public var serverNote: NotOnServer? {
+        reach.onServer ? NotOnServer(reason: NotOnServer.mediaList, version: serverVersion()) : nil
+    }
+
     public init(starter: any JobStarting, preferences: Preferences, home: URL) {
         self.starter = starter
         self.preferences = preferences
         self.home = home
     }
 
-    public func connect(binary: URL?) {
+    /// Handed the binary: the records read again, and the models read on it
+    /// -- the read returned, so a launch that connects every place awaits it
+    /// and none of it lands after the launch's own reads (CI fix,
+    /// 2026-12-08).
+    @discardableResult
+    public func connect(binary: URL?) -> Task<Void, Never> {
         self.binary = binary
         refresh()
-        Task { await readModels() }
+        return Task { await readModels() }
     }
 
     // MARK: - The library
@@ -126,6 +147,14 @@ public final class VideoViewModel {
 
     /// The records, read again from the folders.
     public func refresh() {
+        // A server's records are the server's: nothing of this Mac's
+        // folders stands for them (GUI 7c).
+        guard !reach.onServer else {
+            clips = []
+            skipped = []
+            selected = nil
+            return
+        }
         let scan = MediaLibrary.clips(in: folders)
         clips = scan.records
         skipped = scan.skipped
@@ -235,6 +264,11 @@ public final class VideoViewModel {
 
     /// Where the sheet's clip will be written: a free name in `~/Movies/Apogee`.
     public var plannedOutput: URL {
+        MediaLibrary.freePath(in: outputFolder, base: plannedBase, ext: "mp4")
+    }
+
+    /// The name the sheet's clip is given, before a free one is found.
+    private var plannedBase: String {
         var base = MediaLibrary.stem(form.prompt)
         if base.isEmpty {
             switch form.start {
@@ -245,11 +279,19 @@ public final class VideoViewModel {
                 base = "clip"
             }
         }
-        return MediaLibrary.freePath(in: outputFolder, base: base, ext: "mp4")
+        return base
+    }
+
+    /// The output the sheet's command names: a free name in
+    /// `~/Movies/Apogee` here, a bare name the server reads in its own
+    /// folder there (GUI 7c).
+    public var plannedOutputPath: String {
+        guard reach.onServer else { return plannedOutput.path }
+        return MediaLibrary.serverName(base: plannedBase, ext: "mp4", at: now())
     }
 
     /// The sheet's command, as typed.
-    public var plannedArguments: [String]? { form.arguments(output: plannedOutput.path) }
+    public var plannedArguments: [String]? { form.arguments(output: plannedOutputPath) }
 
     /// Whether the place runs something now: a clip, or the install one
     /// needs.
@@ -266,7 +308,7 @@ public final class VideoViewModel {
             say?("Installing first: the clip can be made once \(installing.command) has finished")
             return
         }
-        try? FileManager.default.createDirectory(at: outputFolder, withIntermediateDirectories: true)
+        if !reach.onServer { try? FileManager.default.createDirectory(at: outputFolder, withIntermediateDirectories: true) }
         sheetOpen = false
         start(arguments)
     }
@@ -292,8 +334,12 @@ public final class VideoViewModel {
         switch run.status {
         case .done:
             if let output = arguments.firstIndex(of: "-o").map({ arguments[$0 + 1] }) {
-                selected = output
-                say?("Made \((output as NSString).lastPathComponent)")
+                if reach.onServer {
+                    say?("Made \((output as NSString).lastPathComponent) on the server")
+                } else {
+                    selected = output
+                    say?("Made \((output as NSString).lastPathComponent)")
+                }
             }
         case .stopped:
             say?("Stopped: nothing was written")

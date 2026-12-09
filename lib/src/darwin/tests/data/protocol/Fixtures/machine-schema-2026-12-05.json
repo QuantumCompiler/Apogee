@@ -1,0 +1,3801 @@
+{
+  "$defs": {
+    "audit_document": {
+      "additionalProperties": true,
+      "description": "Who changed, approved or used what: the audit list verb's JSON and GET /v1/admin/audit. Names and outcomes, never contents or a secret.",
+      "properties": {
+        "entries": {
+          "description": "The entries that match, newest first.",
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "action": {
+                "description": "The command's words without arguments, or the method and route pattern.",
+                "type": "string"
+              },
+              "actor": {
+                "additionalProperties": true,
+                "description": "Who acted.",
+                "properties": {
+                  "device": {
+                    "description": "An app's device.",
+                    "type": "string"
+                  },
+                  "kind": {
+                    "description": "local, admin, device, app, anonymous or unknown -- a string that may grow (person, 63a).",
+                    "type": "string"
+                  },
+                  "name": {
+                    "description": "A device's or app's registry name.",
+                    "type": "string"
+                  },
+                  "peer": {
+                    "description": "An HTTP actor's peer address, the socket's own.",
+                    "type": "string"
+                  },
+                  "task": {
+                    "description": "The task the act ran inside.",
+                    "type": "string"
+                  },
+                  "user": {
+                    "description": "A local actor's OS account.",
+                    "type": "string"
+                  },
+                  "via": {
+                    "description": "A local actor's channel: terminal, pipe or machine.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              },
+              "backend": {
+                "description": "The backend that served an inference request.",
+                "type": "string"
+              },
+              "count": {
+                "description": "Identical refusals collapsed into this entry.",
+                "type": "integer"
+              },
+              "detail": {
+                "description": "Allow-listed values only (a permission's level, a host, a role pointer), as strings.",
+                "type": "object"
+              },
+              "door": {
+                "description": "cli, admin, inference, harness, command or task -- may grow.",
+                "type": "string"
+              },
+              "outcome": {
+                "description": "ok, refused or error.",
+                "type": "string"
+              },
+              "reason": {
+                "description": "The error's type, never its message.",
+                "type": "string"
+              },
+              "session": {
+                "description": "Its session id.",
+                "type": "string"
+              },
+              "status": {
+                "description": "The HTTP status, over HTTP.",
+                "type": "integer"
+              },
+              "target": {
+                "description": "What it touched, by name.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "time": {
+                "description": "UTC with milliseconds.",
+                "type": "string"
+              },
+              "tokens": {
+                "additionalProperties": true,
+                "description": "Its usage.",
+                "properties": {
+                  "completion": {
+                    "description": "Completion tokens.",
+                    "type": "integer"
+                  },
+                  "estimated": {
+                    "description": "Estimated, where the backend reported none.",
+                    "type": "boolean"
+                  },
+                  "prompt": {
+                    "description": "Prompt tokens.",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "prompt",
+                  "completion",
+                  "estimated"
+                ],
+                "type": "object"
+              },
+              "v": {
+                "description": "The entry's shape version; it only grows.",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "v",
+              "time",
+              "actor",
+              "door",
+              "action",
+              "target",
+              "outcome"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "keep_days": {
+          "description": "audit.keep_days: how many days are kept.",
+          "type": "integer"
+        },
+        "newest": {
+          "description": "The newest day file, YYYY-MM-DD; null with none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "object": {
+          "const": "audit"
+        },
+        "oldest": {
+          "description": "The oldest day file kept, YYYY-MM-DD; null with none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "skipped": {
+          "description": "Lines that did not parse, skipped and left as written.",
+          "type": "integer"
+        },
+        "truncated": {
+          "description": "More entries matched than the limit.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "object",
+        "entries",
+        "keep_days",
+        "oldest",
+        "newest",
+        "skipped",
+        "truncated"
+      ],
+      "type": "object"
+    },
+    "capability_document": {
+      "additionalProperties": true,
+      "description": "What the caller may use: apogee __capabilities and GET /v1/harness/capabilities. Every list is present ([] when empty); what a scope does not name is absent, never denied.",
+      "properties": {
+        "agents": {
+          "description": "The agents the caller may run.",
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "description": {
+                "description": "What it does.",
+                "type": "string"
+              },
+              "name": {
+                "description": "The agent.",
+                "type": "string"
+              },
+              "output_schema": {
+                "description": "Whether it answers to an output schema.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "description",
+              "output_schema"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "backends": {
+          "description": "The backends the caller may use.",
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "default": {
+                "description": "Where a request naming no backend lands.",
+                "type": "boolean"
+              },
+              "embeds": {
+                "description": "Whether it embeds (the Harness's own probe).",
+                "type": "boolean"
+              },
+              "generates": {
+                "description": "Whether it answers a chat; false for an embedding-only model.",
+                "type": "boolean"
+              },
+              "kind": {
+                "description": "local, api (a provider's API by key) or subscription (a vendor CLI) -- may grow.",
+                "type": "string"
+              },
+              "model": {
+                "description": "The model it names, for an entry that picks its model by name; absent for local weights.",
+                "type": "string"
+              },
+              "name": {
+                "description": "The backend's key, as a request names it.",
+                "type": "string"
+              },
+              "openai": {
+                "description": "Whether the OpenAI door (/v1/chat/completions) serves it; false on the stdio form.",
+                "type": "boolean"
+              },
+              "sees": {
+                "description": "Whether it accepts images; true for a provider that does not declare the capability.",
+                "type": "boolean"
+              },
+              "type": {
+                "description": "Its type: mock, llamacpp, mlx, anthropic, openai, ...",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "type",
+              "kind",
+              "default",
+              "generates",
+              "embeds",
+              "sees",
+              "openai"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "caller": {
+          "additionalProperties": true,
+          "description": "Who asked.",
+          "properties": {
+            "kind": {
+              "description": "local (the stdio verb), device or app -- a string that may grow.",
+              "type": "string"
+            },
+            "name": {
+              "description": "The paired device's or app's name; absent for local.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        "collections": {
+          "description": "The collections on disk the caller may read.",
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "chunks": {
+                "description": "Its chunks.",
+                "type": "integer"
+              },
+              "graph": {
+                "description": "Whether a knowledge graph is built over it.",
+                "type": "boolean"
+              },
+              "name": {
+                "description": "The collection's name.",
+                "type": "string"
+              },
+              "sources": {
+                "description": "Its sources, counted, never named.",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "name",
+              "chunks",
+              "sources",
+              "graph"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "commands": {
+          "description": "The command families the caller may run, with their leaves.",
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "family": {
+                "description": "The command's first word.",
+                "type": "string"
+              },
+              "leaves": {
+                "description": "The commands of the family the caller may run.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "family",
+              "leaves"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "graphs": {
+          "description": "The named graphs over the caller's collections.",
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "collections": {
+                "description": "Its member collections.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "name": {
+                "description": "The named graph.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "collections"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "mcp_servers": {
+          "description": "The enabled MCP servers, by name; their tools not enumerated.",
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "name": {
+                "description": "Its name.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "object": {
+          "const": "capabilities"
+        },
+        "problems": {
+          "description": "Entries that could not be read, left out of their list.",
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "kind": {
+                "description": "What could not be read: backend, collection, recipe -- may grow.",
+                "type": "string"
+              },
+              "message": {
+                "description": "What happened, never why (a reason may carry a path).",
+                "type": "string"
+              },
+              "name": {
+                "description": "Its name, when it has one.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "message"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "protocol_version": {
+          "description": "The machine protocol's version.",
+          "type": "integer"
+        },
+        "recipes": {
+          "description": "The task recipes the caller may run.",
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "description": {
+                "description": "What it does.",
+                "type": "string"
+              },
+              "input": {
+                "description": "What --input is for; empty when it takes none.",
+                "type": "string"
+              },
+              "name": {
+                "description": "The recipe, as task run --recipe names it.",
+                "type": "string"
+              },
+              "tools": {
+                "description": "Whether its turns are offered tools.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "description",
+              "input",
+              "tools"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "schema": {
+          "description": "The vocabulary's version, a date.",
+          "type": "string"
+        },
+        "tools": {
+          "description": "The tools Apogee runs for the caller.",
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "description": {
+                "description": "What it does.",
+                "type": "string"
+              },
+              "input_schema": {
+                "description": "Its arguments' JSON Schema.",
+                "type": "object"
+              },
+              "name": {
+                "description": "The tool's name.",
+                "type": "string"
+              },
+              "read_only": {
+                "description": "Neither writes nor reaches a website.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "description",
+              "input_schema",
+              "read_only"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "version": {
+          "description": "This binary's version.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "object",
+        "protocol_version",
+        "schema",
+        "version",
+        "caller",
+        "backends",
+        "collections",
+        "graphs",
+        "tools",
+        "mcp_servers",
+        "recipes",
+        "agents",
+        "commands",
+        "problems"
+      ],
+      "type": "object"
+    },
+    "event_answer_delta": {
+      "additionalProperties": true,
+      "description": "A chunk of answer text.",
+      "properties": {
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "text": {
+          "description": "The text, to concatenate or display as it arrives.",
+          "type": "string"
+        },
+        "turn": {
+          "description": "In a driven chat or execute: the turn this event belongs to, the number of its user line.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "answer_delta"
+        }
+      },
+      "required": [
+        "type",
+        "text"
+      ],
+      "type": "object"
+    },
+    "event_answer_end": {
+      "additionalProperties": true,
+      "description": "The answer ended.",
+      "properties": {
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "turn": {
+          "description": "In a driven chat or execute: the turn this event belongs to, the number of its user line.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "answer_end"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "event_answer_start": {
+      "additionalProperties": true,
+      "description": "An answer begins.",
+      "properties": {
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "turn": {
+          "description": "In a driven chat or execute: the turn this event belongs to, the number of its user line.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "answer_start"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "event_assembling": {
+      "additionalProperties": true,
+      "description": "A clip's frames going into it.",
+      "properties": {
+        "frames": {
+          "description": "Frames going into the clip.",
+          "type": "integer"
+        },
+        "scene": {
+          "description": "In a composition: the scene this belongs to, from 1.",
+          "type": "integer"
+        },
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "turn": {
+          "description": "In a driven chat or execute: the turn this event belongs to, the number of its user line.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "assembling"
+        }
+      },
+      "required": [
+        "type",
+        "frames"
+      ],
+      "type": "object"
+    },
+    "event_bytes": {
+      "additionalProperties": true,
+      "description": "Bytes a job has moved, and of how many when known.",
+      "properties": {
+        "count": {
+          "description": "Files in the tree.",
+          "type": "integer"
+        },
+        "done": {
+          "description": "Bytes moved so far.",
+          "type": "integer"
+        },
+        "file": {
+          "description": "In a tree of files: the one moving.",
+          "type": "string"
+        },
+        "index": {
+          "description": "Its place in the tree, from 1.",
+          "type": "integer"
+        },
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "total": {
+          "description": "Bytes in all; absent when unknown, never guessed.",
+          "type": "integer"
+        },
+        "turn": {
+          "description": "In a driven chat or execute: the turn this event belongs to, the number of its user line.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "bytes"
+        }
+      },
+      "required": [
+        "type",
+        "done"
+      ],
+      "type": "object"
+    },
+    "event_document": {
+      "additionalProperties": true,
+      "description": "A job's last event: the verb's own document.",
+      "properties": {
+        "document": {
+          "description": "The verb's own document, whole: what --output-format json prints.",
+          "type": "object"
+        },
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "turn": {
+          "description": "In a driven chat or execute: the turn this event belongs to, the number of its user line.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "document"
+        }
+      },
+      "required": [
+        "type",
+        "document"
+      ],
+      "type": "object"
+    },
+    "event_error": {
+      "additionalProperties": true,
+      "description": "A turn failed: ends it in place of a result.",
+      "properties": {
+        "message": {
+          "description": "Why the turn failed.",
+          "type": "string"
+        },
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "turn": {
+          "description": "In a driven chat or execute: the turn this event belongs to, the number of its user line.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "error"
+        }
+      },
+      "required": [
+        "type",
+        "message"
+      ],
+      "type": "object"
+    },
+    "event_frames": {
+      "additionalProperties": true,
+      "description": "A clip's frames written.",
+      "properties": {
+        "frames": {
+          "description": "Frames written.",
+          "type": "integer"
+        },
+        "height": {
+          "description": "Their height, in pixels.",
+          "type": "integer"
+        },
+        "scene": {
+          "description": "In a composition: the scene this belongs to, from 1.",
+          "type": "integer"
+        },
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "turn": {
+          "description": "In a driven chat or execute: the turn this event belongs to, the number of its user line.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "frames"
+        },
+        "width": {
+          "description": "Their width, in pixels.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "type",
+        "frames",
+        "width",
+        "height"
+      ],
+      "type": "object"
+    },
+    "event_iteration": {
+      "additionalProperties": true,
+      "description": "A training iteration done, as the trainer reported it.",
+      "properties": {
+        "iteration": {
+          "description": "Training iterations done.",
+          "type": "integer"
+        },
+        "iterations": {
+          "description": "Iterations in all; absent when the trainer did not say.",
+          "type": "integer"
+        },
+        "loss": {
+          "description": "The training loss the trainer reported.",
+          "type": "number"
+        },
+        "lr": {
+          "description": "The learning rate it reported.",
+          "type": "number"
+        },
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "stage": {
+          "description": "In a pipeline: the stage this belongs to, from 1.",
+          "type": "integer"
+        },
+        "throughput": {
+          "description": "Iterations a second, as it reported.",
+          "type": "number"
+        },
+        "turn": {
+          "description": "In a driven chat or execute: the turn this event belongs to, the number of its user line.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "iteration"
+        }
+      },
+      "required": [
+        "type",
+        "iteration",
+        "loss",
+        "lr",
+        "throughput"
+      ],
+      "type": "object"
+    },
+    "event_job": {
+      "additionalProperties": true,
+      "description": "A long job's first event: the verb and the versions.",
+      "properties": {
+        "protocol_version": {
+          "description": "As the session event's.",
+          "type": "integer"
+        },
+        "schema": {
+          "description": "The vocabulary's version, a date.",
+          "type": "string"
+        },
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "turn": {
+          "description": "In a driven chat or execute: the turn this event belongs to, the number of its user line.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "job"
+        },
+        "verb": {
+          "description": "The verb running: models pull, video generate, ...",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "verb",
+        "protocol_version",
+        "schema"
+      ],
+      "type": "object"
+    },
+    "event_memory": {
+      "additionalProperties": true,
+      "description": "What a turn was handed from earlier conversations.",
+      "properties": {
+        "chats": {
+          "description": "Past chats' summaries recalled for this turn.",
+          "type": "integer"
+        },
+        "decisions": {
+          "description": "Knowledge records recalled for this turn.",
+          "type": "integer"
+        },
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "sessions": {
+          "description": "Each past chat recalled, in the order sent; absent when chats is 0.",
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "id": {
+                "description": "The chat's id, as chats list and --resume take it.",
+                "type": "string"
+              },
+              "name": {
+                "description": "Its title when it was summarised; empty when it had none.",
+                "type": "string"
+              },
+              "updated": {
+                "description": "When it was last updated before that, ISO 8601.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "updated"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "turn": {
+          "description": "In a driven chat or execute: the turn this event belongs to, the number of its user line.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "memory"
+        }
+      },
+      "required": [
+        "type",
+        "chats",
+        "decisions"
+      ],
+      "type": "object"
+    },
+    "event_net_answered": {
+      "additionalProperties": true,
+      "description": "A question was answered from a device: close its card. In the session's log.",
+      "properties": {
+        "device": {
+          "description": "The device whose answer was taken.",
+          "type": "string"
+        },
+        "person": {
+          "description": "The person whose device answered, by name (63d): always the session's own.",
+          "type": "string"
+        },
+        "question_seq": {
+          "description": "The seq of the question that was answered.",
+          "type": "integer"
+        },
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "net_answered"
+        }
+      },
+      "required": [
+        "type",
+        "question_seq",
+        "device"
+      ],
+      "type": "object"
+    },
+    "event_net_connected": {
+      "additionalProperties": true,
+      "description": "The connection is attached: the replay is sent, and live events follow.",
+      "properties": {
+        "command": {
+          "description": "chat or execute.",
+          "type": "string"
+        },
+        "device": {
+          "description": "This connection's device, as the registry names it.",
+          "type": "string"
+        },
+        "devices": {
+          "description": "Every device attached to the session, this one included.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "last_seq": {
+          "description": "The seq of the last event the session has written.",
+          "type": "integer"
+        },
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "session": {
+          "description": "The session this connection is attached to, by its id.",
+          "type": "string"
+        },
+        "state": {
+          "description": "running, waiting (a question is outstanding) or idle.",
+          "type": "string"
+        },
+        "type": {
+          "const": "net_connected"
+        }
+      },
+      "required": [
+        "type",
+        "session",
+        "command",
+        "state",
+        "last_seq",
+        "device",
+        "devices"
+      ],
+      "type": "object"
+    },
+    "event_net_refused": {
+      "additionalProperties": true,
+      "description": "A line or the connection refused, and why.",
+      "properties": {
+        "line_id": {
+          "description": "The refused line's line_id, when it carried one.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why the line or the connection was refused.",
+          "type": "string"
+        },
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "net_refused"
+        }
+      },
+      "required": [
+        "type",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "event_net_replay_gap": {
+      "additionalProperties": true,
+      "description": "Events the replay no longer keeps, after the session event: read them with chats show.",
+      "properties": {
+        "from": {
+          "description": "The first seq the replay could not send.",
+          "type": "integer"
+        },
+        "read": {
+          "description": "The read that holds those turns (chats show); absent for a private chat.",
+          "type": "string"
+        },
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "to": {
+          "description": "The last seq the replay could not send.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "net_replay_gap"
+        }
+      },
+      "required": [
+        "type",
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
+    "event_notice": {
+      "additionalProperties": true,
+      "description": "A line for the user that is neither progress nor an error.",
+      "properties": {
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "text": {
+          "description": "The text, to concatenate or display as it arrives.",
+          "type": "string"
+        },
+        "turn": {
+          "description": "In a driven chat or execute: the turn this event belongs to, the number of its user line.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "notice"
+        }
+      },
+      "required": [
+        "type",
+        "text"
+      ],
+      "type": "object"
+    },
+    "event_pass": {
+      "additionalProperties": true,
+      "description": "A line of a cycle pass's narration, with where the pass is.",
+      "properties": {
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "state": {
+          "description": "Where the pass is: collecting, merging, training, gating, promoting -- or how it ended: skipped, failed, halted (the circuit breaker tripped on it), passed.",
+          "type": "string"
+        },
+        "text": {
+          "description": "The line, as the terminal says it.",
+          "type": "string"
+        },
+        "turn": {
+          "description": "In a driven chat or execute: the turn this event belongs to, the number of its user line.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "pass"
+        }
+      },
+      "required": [
+        "type",
+        "state",
+        "text"
+      ],
+      "type": "object"
+    },
+    "event_pipeline_attached": {
+      "additionalProperties": true,
+      "description": "train pipeline attach's first line: the pipeline, its status document and the cursor its log's lines follow from. Only train pipeline attach writes it.",
+      "properties": {
+        "after": {
+          "description": "The cursor: the log's lines after this seq follow.",
+          "type": "integer"
+        },
+        "last_seq": {
+          "description": "The seq of the log's last line now, or 0.",
+          "type": "integer"
+        },
+        "live": {
+          "description": "Whether a process runs the pipeline now (holds its lock): its lines follow live.",
+          "type": "boolean"
+        },
+        "logged": {
+          "description": "Whether the pipeline has an event log; a pipeline run before the log existed has none.",
+          "type": "boolean"
+        },
+        "pipeline": {
+          "description": "train pipeline status <id>'s document.",
+          "type": "object"
+        },
+        "pipeline_id": {
+          "description": "The pipeline run.",
+          "type": "string"
+        },
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "status": {
+          "description": "The pipeline's status now, as its manifest says it.",
+          "type": "string"
+        },
+        "turn": {
+          "description": "In a driven chat or execute: the turn this event belongs to, the number of its user line.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "pipeline_attached"
+        }
+      },
+      "required": [
+        "type",
+        "pipeline_id",
+        "after",
+        "status",
+        "live",
+        "logged",
+        "last_seq",
+        "pipeline"
+      ],
+      "type": "object"
+    },
+    "event_question": {
+      "additionalProperties": true,
+      "description": "A question that waits for answer lines.",
+      "properties": {
+        "detail": {
+          "description": "An outbound question: the whole URL. A write_file or edit_file question: the change as a unified diff, cut at 32 KB with a last line saying so.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "permission for the permission gate's question; absent for ask_user.",
+          "type": "string"
+        },
+        "outbound": {
+          "description": "A permission question about data leaving the machine.",
+          "type": "boolean"
+        },
+        "questions": {
+          "description": "Each to be answered by one answer line, in order.",
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "header": {
+                "description": "A short label for the question.",
+                "type": "string"
+              },
+              "multi_select": {
+                "description": "Whether more than one option may be chosen.",
+                "type": "boolean"
+              },
+              "options": {
+                "description": "Offered answers -- free text is always accepted too.",
+                "items": {
+                  "additionalProperties": true,
+                  "properties": {
+                    "description": {
+                      "description": "What choosing it means.",
+                      "type": "string"
+                    },
+                    "label": {
+                      "description": "The option, as an answer would give it.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "description"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "question": {
+                "description": "The question.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "header",
+              "question",
+              "multi_select",
+              "options"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "target": {
+          "description": "A permission question: its path, command or host.",
+          "type": "string"
+        },
+        "tool": {
+          "description": "A permission question: the tool asking.",
+          "type": "string"
+        },
+        "tool_call_id": {
+          "description": "A permission question: the id of the tool_call it asks about.",
+          "type": "string"
+        },
+        "turn": {
+          "description": "In a driven chat or execute: the turn this event belongs to, the number of its user line.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "question"
+        }
+      },
+      "required": [
+        "type",
+        "questions"
+      ],
+      "type": "object"
+    },
+    "event_queued": {
+      "additionalProperties": true,
+      "description": "A served session's model call waits its turn on the server, or runs now: only a session whose model calls go through serve's lanes (a network session) says it.",
+      "properties": {
+        "backend": {
+          "description": "The backend the model call waits for.",
+          "type": "string"
+        },
+        "position": {
+          "description": "How many calls are ahead of it; 0 once it runs (said once, when it does).",
+          "type": "integer"
+        },
+        "reason": {
+          "description": "busy (the backend's lane is in use) or memory (its load waits for room).",
+          "type": "string"
+        },
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "turn": {
+          "description": "In a driven chat or execute: the turn this event belongs to, the number of its user line.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "queued"
+        }
+      },
+      "required": [
+        "type",
+        "backend",
+        "position",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "event_ready": {
+      "additionalProperties": true,
+      "description": "A job's runtime loaded, and on what.",
+      "properties": {
+        "device": {
+          "description": "Where the runtime runs: cuda, mps, cpu.",
+          "type": "string"
+        },
+        "dtype": {
+          "description": "The precision it loaded in, when the driver says.",
+          "type": "string"
+        },
+        "engine": {
+          "description": "The engine the run takes: torch or mlx.",
+          "type": "string"
+        },
+        "mode": {
+          "description": "A clip's: t2v or i2v.",
+          "type": "string"
+        },
+        "scene": {
+          "description": "In a composition: the scene this belongs to, from 1.",
+          "type": "integer"
+        },
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "turn": {
+          "description": "In a driven chat or execute: the turn this event belongs to, the number of its user line.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "ready"
+        }
+      },
+      "required": [
+        "type",
+        "device"
+      ],
+      "type": "object"
+    },
+    "event_result": {
+      "additionalProperties": true,
+      "description": "Ends a turn, with the whole answer.",
+      "properties": {
+        "attempts": {
+          "description": "A turn that carried a schema: model answers taken, 1, or 2 after the one correction.",
+          "type": "integer"
+        },
+        "conforms": {
+          "description": "A turn that carried a schema: whether the final answer conforms to it.",
+          "type": "boolean"
+        },
+        "errors": {
+          "description": "A turn that carried a schema: the validator's complaints about the final answer, pointer first; empty when it conforms.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "finish_reason": {
+          "description": "Why the turn ended: stop, length, tool_calls, content_filter, cancelled (a cancel ended it), other -- more may be added.",
+          "type": "string"
+        },
+        "json": {
+          "description": "A turn that carried a schema (59h): the answer parsed, conforming or not; absent when it did not parse.",
+          "type": [
+            "object",
+            "array"
+          ]
+        },
+        "model": {
+          "description": "The model that answered.",
+          "type": "string"
+        },
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "text": {
+          "description": "The whole answer, reasoning never in it.",
+          "type": "string"
+        },
+        "turn": {
+          "description": "In a driven chat or execute: the turn this event belongs to, the number of its user line.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "result"
+        },
+        "usage": {
+          "additionalProperties": true,
+          "description": "Absent when the provider reported none -- absent is not zero.",
+          "properties": {
+            "input_tokens": {
+              "description": "Tokens sent.",
+              "type": "integer"
+            },
+            "output_tokens": {
+              "description": "Tokens generated.",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "input_tokens",
+            "output_tokens"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "type",
+        "text",
+        "model",
+        "finish_reason"
+      ],
+      "type": "object"
+    },
+    "event_scene": {
+      "additionalProperties": true,
+      "description": "A composition's scene begun: speaking, rendering or its asset.",
+      "properties": {
+        "scene": {
+          "description": "The scene, from 1.",
+          "type": "integer"
+        },
+        "scenes": {
+          "description": "Scenes in the composition.",
+          "type": "integer"
+        },
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "state": {
+          "description": "speaking (its narration), rendering (its clip) or asset (its asset taken as it is).",
+          "type": "string"
+        },
+        "turn": {
+          "description": "In a driven chat or execute: the turn this event belongs to, the number of its user line.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "scene"
+        }
+      },
+      "required": [
+        "type",
+        "scene",
+        "scenes",
+        "state"
+      ],
+      "type": "object"
+    },
+    "event_segment": {
+      "additionalProperties": true,
+      "description": "A segment of speech made.",
+      "properties": {
+        "index": {
+          "description": "Which segment of speech, from 1.",
+          "type": "integer"
+        },
+        "of": {
+          "description": "Segments in all.",
+          "type": "integer"
+        },
+        "scene": {
+          "description": "In a composition: the scene this belongs to, from 1.",
+          "type": "integer"
+        },
+        "seconds": {
+          "description": "Its length, as the driver counted.",
+          "type": "number"
+        },
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "turn": {
+          "description": "In a driven chat or execute: the turn this event belongs to, the number of its user line.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "segment"
+        }
+      },
+      "required": [
+        "type",
+        "index",
+        "of",
+        "seconds"
+      ],
+      "type": "object"
+    },
+    "event_session": {
+      "additionalProperties": true,
+      "description": "Once, first, unprompted: the protocol version, the model, the session's capabilities.",
+      "properties": {
+        "capabilities": {
+          "additionalProperties": true,
+          "description": "What this session can do.",
+          "properties": {
+            "accepts": {
+              "description": "The line types this session reads on stdin.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "ask": {
+              "description": "Whether ask_user and the permission prompt reach the driver as question events.",
+              "type": "boolean"
+            },
+            "client_tools": {
+              "description": "A session with tools (60c): its driver -- an app -- may declare its own tools with a tools line whose definitions run on the client, and answer each tool_request. Absent where the session has no tools.",
+              "type": "boolean"
+            },
+            "device_tools": {
+              "description": "A network session's (60b): its devices may offer their own tools with a tools line. Absent elsewhere.",
+              "type": "boolean"
+            },
+            "events": {
+              "description": "Every event type this build can write.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "schema": {
+              "description": "The vocabulary's version, a date.",
+              "type": "string"
+            },
+            "structured_output": {
+              "description": "Whether a user line may carry a schema for its answer (59h).",
+              "type": "boolean"
+            },
+            "tools": {
+              "description": "Whether the model can call tools in this session.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "events",
+            "accepts",
+            "tools",
+            "ask",
+            "schema",
+            "structured_output"
+          ],
+          "type": "object"
+        },
+        "chat_id": {
+          "description": "The chat this session writes, as chats list, chats show and --resume name it; absent when it writes none (chat --private).",
+          "type": "string"
+        },
+        "model": {
+          "description": "The backend answering.",
+          "type": "string"
+        },
+        "next_turn": {
+          "description": "A session of user lines: the number its next turn will carry.",
+          "type": "integer"
+        },
+        "orchestrating": {
+          "description": "An execute session's: whether its root model may play the symphonies on its own.",
+          "type": "boolean"
+        },
+        "private": {
+          "description": "true for chat --private: nothing of the session is ever written.",
+          "type": "boolean"
+        },
+        "protocol_version": {
+          "description": "Bumped only when an existing event's meaning changes.",
+          "type": "integer"
+        },
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "suite": {
+          "description": "The suite the session runs under, fresh or resumed; absent when it runs under none.",
+          "type": "string"
+        },
+        "type": {
+          "const": "session"
+        }
+      },
+      "required": [
+        "type",
+        "protocol_version",
+        "model",
+        "capabilities"
+      ],
+      "type": "object"
+    },
+    "event_sources": {
+      "additionalProperties": true,
+      "description": "The excerpts retrieval sent the model, before the answer.",
+      "properties": {
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "sources": {
+          "description": "Each excerpt sent, in the order sent.",
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "file": {
+                "description": "The file as its index names it.",
+                "type": "string"
+              },
+              "lines": {
+                "description": "First and last line, when the excerpt records them.",
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "pages": {
+                "description": "First and last page, when the excerpt records them.",
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "retriever": {
+                "description": "lexical, vector or hybrid: the scale the score is on; scales do not compare.",
+                "type": "string"
+              },
+              "score": {
+                "description": "Its score, on its retriever's scale.",
+                "type": "number"
+              },
+              "times": {
+                "description": "A recording's span, in seconds.",
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "file",
+              "score",
+              "retriever"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "turn": {
+          "description": "In a driven chat or execute: the turn this event belongs to, the number of its user line.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "sources"
+        }
+      },
+      "required": [
+        "type",
+        "sources"
+      ],
+      "type": "object"
+    },
+    "event_stage": {
+      "additionalProperties": true,
+      "description": "A step of a job's chain -- a pipeline's stage, as its manifest records it.",
+      "properties": {
+        "count": {
+          "description": "How many steps the chain has.",
+          "type": "integer"
+        },
+        "cumulative_score": {
+          "description": "A pipeline's stage: its cumulative gate's score, 0 to 1, once the gate has scored it.",
+          "type": "number"
+        },
+        "index": {
+          "description": "Which step of the chain -- a pipeline's stage -- from 1.",
+          "type": "integer"
+        },
+        "label": {
+          "description": "The step, in the chain's words: a pipeline's, the stage's name.",
+          "type": "string"
+        },
+        "pipeline_run_id": {
+          "description": "A pipeline's stage: the pipeline run.",
+          "type": "string"
+        },
+        "run_id": {
+          "description": "A pipeline's stage: its own run, once it has one -- what train eval and train promote take.",
+          "type": "string"
+        },
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "state": {
+          "description": "started, done or failed; a pipeline's stage, its manifest's word -- pending, training, evaluating, fusing, passed, failed.",
+          "type": "string"
+        },
+        "turn": {
+          "description": "In a driven chat or execute: the turn this event belongs to, the number of its user line.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "stage"
+        }
+      },
+      "required": [
+        "type",
+        "index",
+        "count",
+        "label",
+        "state"
+      ],
+      "type": "object"
+    },
+    "event_step": {
+      "additionalProperties": true,
+      "description": "A denoising step done.",
+      "properties": {
+        "scene": {
+          "description": "In a composition: the scene this belongs to, from 1.",
+          "type": "integer"
+        },
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "step": {
+          "description": "Denoising steps done.",
+          "type": "integer"
+        },
+        "steps": {
+          "description": "Steps in all.",
+          "type": "integer"
+        },
+        "turn": {
+          "description": "In a driven chat or execute: the turn this event belongs to, the number of its user line.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "step"
+        }
+      },
+      "required": [
+        "type",
+        "step",
+        "steps"
+      ],
+      "type": "object"
+    },
+    "event_task_attached": {
+      "additionalProperties": true,
+      "description": "task attach's first line: the task, its view and the cursor its log's lines follow from. Only task attach writes it.",
+      "properties": {
+        "after": {
+          "description": "The cursor: the log's lines after this seq follow.",
+          "type": "integer"
+        },
+        "history": {
+          "description": "A task with no log: every transition its ledger holds.",
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "last_seq": {
+          "description": "The seq of the log's last line now, or 0.",
+          "type": "integer"
+        },
+        "live": {
+          "description": "Whether a process runs the task now: its lines follow live.",
+          "type": "boolean"
+        },
+        "logged": {
+          "description": "Whether the task has an event log; a task run before the log existed has none.",
+          "type": "boolean"
+        },
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "status": {
+          "description": "The task's status now.",
+          "type": "string"
+        },
+        "task": {
+          "description": "The task's whole view.",
+          "type": "object"
+        },
+        "task_id": {
+          "description": "The task.",
+          "type": "string"
+        },
+        "turn": {
+          "description": "In a driven chat or execute: the turn this event belongs to, the number of its user line.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "task_attached"
+        }
+      },
+      "required": [
+        "type",
+        "task_id",
+        "after",
+        "status",
+        "live",
+        "logged",
+        "last_seq",
+        "task"
+      ],
+      "type": "object"
+    },
+    "event_task_finished": {
+      "additionalProperties": true,
+      "description": "A task ended.",
+      "properties": {
+        "reason": {
+          "description": "Why, in words.",
+          "type": "string"
+        },
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "status": {
+          "description": "How the task ended.",
+          "type": "string"
+        },
+        "task": {
+          "description": "The task's final view.",
+          "type": "object"
+        },
+        "task_id": {
+          "description": "The task.",
+          "type": "string"
+        },
+        "transition": {
+          "description": "The transition, as the ledger wrote it.",
+          "type": "object"
+        },
+        "turn": {
+          "description": "In a driven chat or execute: the turn this event belongs to, the number of its user line.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "task_finished"
+        }
+      },
+      "required": [
+        "type",
+        "status",
+        "reason",
+        "task",
+        "task_id",
+        "transition"
+      ],
+      "type": "object"
+    },
+    "event_task_grant": {
+      "additionalProperties": true,
+      "description": "A call a task's grant let through.",
+      "properties": {
+        "by": {
+          "description": "The authority: grant.",
+          "type": "string"
+        },
+        "round": {
+          "description": "The round the grant was used in.",
+          "type": "integer"
+        },
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "target": {
+          "description": "What it was let at.",
+          "type": "string"
+        },
+        "task_id": {
+          "description": "The task.",
+          "type": "string"
+        },
+        "tool": {
+          "description": "The tool the grant let through.",
+          "type": "string"
+        },
+        "turn": {
+          "description": "In a driven chat or execute: the turn this event belongs to, the number of its user line.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "task_grant"
+        }
+      },
+      "required": [
+        "type",
+        "task_id",
+        "round",
+        "tool",
+        "target",
+        "by"
+      ],
+      "type": "object"
+    },
+    "event_task_plan": {
+      "additionalProperties": true,
+      "description": "A task's plan turn started, or its plan was recorded.",
+      "properties": {
+        "plan": {
+          "description": "Once recorded: the plan.",
+          "type": "string"
+        },
+        "round": {
+          "description": "The plan turn.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "task_id": {
+          "description": "The task.",
+          "type": "string"
+        },
+        "transition": {
+          "description": "The transition, as the ledger wrote it.",
+          "type": "object"
+        },
+        "turn": {
+          "description": "In a driven chat or execute: the turn this event belongs to, the number of its user line.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "task_plan"
+        }
+      },
+      "required": [
+        "type",
+        "round",
+        "task_id",
+        "transition"
+      ],
+      "type": "object"
+    },
+    "event_task_queued": {
+      "additionalProperties": true,
+      "description": "A served task waits for a slot, and its place in line.",
+      "properties": {
+        "ahead": {
+          "description": "How many tasks start before it -- a count, never a name; null where it would never start.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "queued_at": {
+          "description": "When it joined the line.",
+          "type": "string"
+        },
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "task_id": {
+          "description": "The task.",
+          "type": "string"
+        },
+        "turn": {
+          "description": "In a driven chat or execute: the turn this event belongs to, the number of its user line.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "task_queued"
+        }
+      },
+      "required": [
+        "type",
+        "task_id",
+        "ahead",
+        "queued_at"
+      ],
+      "type": "object"
+    },
+    "event_task_round": {
+      "additionalProperties": true,
+      "description": "A task's round started or ended.",
+      "properties": {
+        "checks": {
+          "description": "Once the round ended: each check's state.",
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "round": {
+          "description": "The round.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "rounds_used": {
+          "description": "Once the round ended: rounds used of the budget.",
+          "type": "integer"
+        },
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "task_id": {
+          "description": "The task.",
+          "type": "string"
+        },
+        "transition": {
+          "description": "The transition, as the ledger wrote it.",
+          "type": "object"
+        },
+        "turn": {
+          "description": "In a driven chat or execute: the turn this event belongs to, the number of its user line.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "task_round"
+        }
+      },
+      "required": [
+        "type",
+        "round",
+        "task_id",
+        "transition"
+      ],
+      "type": "object"
+    },
+    "event_task_started": {
+      "additionalProperties": true,
+      "description": "A task run started or resumed.",
+      "properties": {
+        "history": {
+          "description": "Every transition before this one.",
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "resumed": {
+          "description": "Whether this run resumed the task.",
+          "type": "boolean"
+        },
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "task": {
+          "description": "The task's whole view.",
+          "type": "object"
+        },
+        "task_id": {
+          "description": "The task.",
+          "type": "string"
+        },
+        "transition": {
+          "description": "The transition, as the ledger wrote it.",
+          "type": "object"
+        },
+        "turn": {
+          "description": "In a driven chat or execute: the turn this event belongs to, the number of its user line.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "task_started"
+        }
+      },
+      "required": [
+        "type",
+        "resumed",
+        "history",
+        "task",
+        "task_id",
+        "transition"
+      ],
+      "type": "object"
+    },
+    "event_thinking": {
+      "additionalProperties": true,
+      "description": "The model began reasoning; again with budget_reached when it ran out.",
+      "properties": {
+        "budget_reached": {
+          "description": "The reasoning reached its thinking budget and was ended there.",
+          "type": "boolean"
+        },
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "turn": {
+          "description": "In a driven chat or execute: the turn this event belongs to, the number of its user line.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "thinking"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "event_thinking_delta": {
+      "additionalProperties": true,
+      "description": "A chunk of reasoning -- droppable.",
+      "properties": {
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "text": {
+          "description": "The text, to concatenate or display as it arrives.",
+          "type": "string"
+        },
+        "turn": {
+          "description": "In a driven chat or execute: the turn this event belongs to, the number of its user line.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "thinking_delta"
+        }
+      },
+      "required": [
+        "type",
+        "text"
+      ],
+      "type": "object"
+    },
+    "event_todo": {
+      "additionalProperties": true,
+      "description": "The session's todo, whole, as the model last wrote it.",
+      "properties": {
+        "items": {
+          "description": "The whole list, in order; empty when cleared.",
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "state": {
+                "description": "pending, active (being done now) or done.",
+                "type": "string"
+              },
+              "text": {
+                "description": "What is to be done, in a short line.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "text",
+              "state"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "turn": {
+          "description": "In a driven chat or execute: the turn this event belongs to, the number of its user line.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "todo"
+        }
+      },
+      "required": [
+        "type",
+        "items"
+      ],
+      "type": "object"
+    },
+    "event_tool_call": {
+      "additionalProperties": true,
+      "description": "One tool call's state, as it moves: pending, running, done, failed.",
+      "properties": {
+        "device": {
+          "description": "Where the call ran (60b): the connected device -- or, since 60c, the client app -- whose tool it is; absent for a tool that runs here.",
+          "type": "string"
+        },
+        "id": {
+          "description": "The model's id for the call, as every later event of it names it. It can repeat where the provider's wire gives none (Gemini's API uses the tool's name): a pending event under an id seen before is a new call.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The tool.",
+          "type": "string"
+        },
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "state": {
+          "description": "pending (before its gate), running, done or failed (an error, a refusal, no such tool, a turn stopped while its permission prompt waited) -- every pending call ends done or failed; more may be added.",
+          "type": "string"
+        },
+        "target": {
+          "description": "What it acts on, as the gate is told: a path, a command, a host; absent when the tool names none.",
+          "type": "string"
+        },
+        "turn": {
+          "description": "In a driven chat or execute: the turn this event belongs to, the number of its user line.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "tool_call"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "name",
+        "state"
+      ],
+      "type": "object"
+    },
+    "event_tool_cancel": {
+      "additionalProperties": true,
+      "description": "The turn was cancelled while a device's or client's call was out (60b, 60c): stop it if you can; its result will be dropped.",
+      "properties": {
+        "call_id": {
+          "description": "The call the turn's cancel ended.",
+          "type": "string"
+        },
+        "device": {
+          "description": "The device -- or client app -- whose tool it is.",
+          "type": "string"
+        },
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "turn": {
+          "description": "In a driven chat or execute: the turn this event belongs to, the number of its user line.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "tool_cancel"
+        }
+      },
+      "required": [
+        "type",
+        "call_id",
+        "device"
+      ],
+      "type": "object"
+    },
+    "event_tool_request": {
+      "additionalProperties": true,
+      "description": "A call to a connected device's own tool (60b), or a client app's (60c), for it alone: run it under its own gate and answer with tool_result.",
+      "properties": {
+        "arguments": {
+          "description": "The model's arguments: an object, or the text the model wrote when it was none.",
+          "type": [
+            "object",
+            "string"
+          ]
+        },
+        "call_id": {
+          "description": "The call, as its progress, result and cancel name it.",
+          "type": "string"
+        },
+        "device": {
+          "description": "The device -- or client app -- whose tool it is.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The tool, by the name it was declared by.",
+          "type": "string"
+        },
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "turn": {
+          "description": "In a driven chat or execute: the turn this event belongs to, the number of its user line.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "tool_request"
+        }
+      },
+      "required": [
+        "type",
+        "call_id",
+        "device",
+        "name",
+        "arguments"
+      ],
+      "type": "object"
+    },
+    "event_tool_status": {
+      "additionalProperties": true,
+      "description": "A tool running, or another model call the turn makes.",
+      "properties": {
+        "seq": {
+          "description": "On the network transport (59b): the event's number in its session, from 1. A cursor is the last seq a device holds. On task attach's lines (59e): the line's number in its task's event log, from 1; on train pipeline attach's (65c), in its pipeline's.",
+          "type": "integer"
+        },
+        "text": {
+          "description": "The text, to concatenate or display as it arrives.",
+          "type": "string"
+        },
+        "turn": {
+          "description": "In a driven chat or execute: the turn this event belongs to, the number of its user line.",
+          "type": "integer"
+        },
+        "type": {
+          "const": "tool_status"
+        }
+      },
+      "required": [
+        "type",
+        "text"
+      ],
+      "type": "object"
+    },
+    "inbound": {
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "user"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/line_user"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "answer"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/line_answer"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "attach"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/line_attach"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "hello"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/line_hello"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "cancel"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/line_cancel"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "detach"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/line_detach"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "set"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/line_set"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "compact"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/line_compact"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "net_connect"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/line_net_connect"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "net_attach"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/line_net_attach"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "net_leave"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/line_net_leave"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "net_end"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/line_net_end"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "tools"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/line_tools"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "tool_progress"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/line_tool_progress"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "tool_result"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/line_tool_result"
+          }
+        }
+      ],
+      "description": "A line a driver writes.",
+      "properties": {
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "line_answer": {
+      "additionalProperties": true,
+      "description": "An answer to a pending question.",
+      "properties": {
+        "line_id": {
+          "description": "On the network transport (59b): a client-chosen id; a resend of an id the session has seen is dropped. Removed before the child reads the line.",
+          "type": "string"
+        },
+        "text": {
+          "description": "The answer to the oldest unanswered question.",
+          "type": "string"
+        },
+        "type": {
+          "const": "answer"
+        }
+      },
+      "required": [
+        "type",
+        "text"
+      ],
+      "type": "object"
+    },
+    "line_attach": {
+      "additionalProperties": true,
+      "description": "Something to attach to the chat.",
+      "properties": {
+        "graph": {
+          "description": "A folder of code: code or off, over the config's.",
+          "type": "string"
+        },
+        "line_id": {
+          "description": "On the network transport (59b): a client-chosen id; a resend of an id the session has seen is dropped. Removed before the child reads the line.",
+          "type": "string"
+        },
+        "path": {
+          "description": "A file, folder or glob to attach.",
+          "type": "string"
+        },
+        "type": {
+          "const": "attach"
+        }
+      },
+      "required": [
+        "type",
+        "path"
+      ],
+      "type": "object"
+    },
+    "line_cancel": {
+      "additionalProperties": true,
+      "description": "Stop the turn in flight, as Ctrl-C would.",
+      "properties": {
+        "line_id": {
+          "description": "On the network transport (59b): a client-chosen id; a resend of an id the session has seen is dropped. Removed before the child reads the line.",
+          "type": "string"
+        },
+        "type": {
+          "const": "cancel"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "line_compact": {
+      "additionalProperties": true,
+      "description": "Compact the conversation's history now, as /compact does.",
+      "properties": {
+        "line_id": {
+          "description": "On the network transport (59b): a client-chosen id; a resend of an id the session has seen is dropped. Removed before the child reads the line.",
+          "type": "string"
+        },
+        "type": {
+          "const": "compact"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "line_detach": {
+      "additionalProperties": true,
+      "description": "Detach an attachment, as /detach does.",
+      "properties": {
+        "line_id": {
+          "description": "On the network transport (59b): a client-chosen id; a resend of an id the session has seen is dropped. Removed before the child reads the line.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The attachment to detach, by the name it was attached as.",
+          "type": "string"
+        },
+        "type": {
+          "const": "detach"
+        }
+      },
+      "required": [
+        "type",
+        "path"
+      ],
+      "type": "object"
+    },
+    "line_hello": {
+      "additionalProperties": true,
+      "description": "An optional first line: who is driving.",
+      "properties": {
+        "client": {
+          "additionalProperties": true,
+          "description": "Who is driving.",
+          "properties": {
+            "name": {
+              "description": "The host application.",
+              "type": "string"
+            },
+            "version": {
+              "description": "Its version.",
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "line_id": {
+          "description": "On the network transport (59b): a client-chosen id; a resend of an id the session has seen is dropped. Removed before the child reads the line.",
+          "type": "string"
+        },
+        "type": {
+          "const": "hello"
+        },
+        "wants": {
+          "description": "Words for what the host wants -- recorded, not acted on.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "line_net_attach": {
+      "additionalProperties": true,
+      "description": "Follow a task's event log from a cursor, as task attach does.",
+      "properties": {
+        "after": {
+          "description": "The last seq this device holds of the task's log: the lines after it are sent, then the live ones. Absent sends every line.",
+          "type": "integer"
+        },
+        "line_id": {
+          "description": "On the network transport (59b): a client-chosen id; a resend of an id the session has seen is dropped. Removed before the child reads the line.",
+          "type": "string"
+        },
+        "task_id": {
+          "description": "The task to follow.",
+          "type": "string"
+        },
+        "type": {
+          "const": "net_attach"
+        }
+      },
+      "required": [
+        "type",
+        "task_id"
+      ],
+      "type": "object"
+    },
+    "line_net_connect": {
+      "additionalProperties": true,
+      "description": "Start, attach to or resume a session, from a cursor.",
+      "properties": {
+        "after": {
+          "description": "The last seq this device holds: the events after it are replayed, then it goes live. Absent replays every event kept.",
+          "type": "integer"
+        },
+        "command": {
+          "description": "A new session's command: chat (the default) or execute.",
+          "type": "string"
+        },
+        "cwd": {
+          "description": "The folder a new session runs in, under a folder serve --workspace names; the first workspace when absent.",
+          "type": "string"
+        },
+        "line_id": {
+          "description": "On the network transport (59b): a client-chosen id; a resend of an id the session has seen is dropped. Removed before the child reads the line.",
+          "type": "string"
+        },
+        "model": {
+          "description": "A new session's -m: a backend, as -m takes it.",
+          "type": "string"
+        },
+        "permission_mode": {
+          "description": "A new session's --permission-mode; bypass is refused over the network.",
+          "type": "string"
+        },
+        "private": {
+          "description": "A new chat that writes nothing (--private); it can be attached while live, never resumed.",
+          "type": "boolean"
+        },
+        "session": {
+          "description": "new to start a session, a live session's id to attach to it, or a saved chat's id to resume it.",
+          "type": "string"
+        },
+        "suite": {
+          "description": "A new session's --suite.",
+          "type": "string"
+        },
+        "type": {
+          "const": "net_connect"
+        }
+      },
+      "required": [
+        "type",
+        "session"
+      ],
+      "type": "object"
+    },
+    "line_net_end": {
+      "additionalProperties": true,
+      "description": "End the session: its child's stdin is closed.",
+      "properties": {
+        "line_id": {
+          "description": "On the network transport (59b): a client-chosen id; a resend of an id the session has seen is dropped. Removed before the child reads the line.",
+          "type": "string"
+        },
+        "session": {
+          "description": "The owner's device ending a member's live session it is not attached to (63d); absent, the session this connection is attached to.",
+          "type": "string"
+        },
+        "type": {
+          "const": "net_end"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "line_net_leave": {
+      "additionalProperties": true,
+      "description": "Detach this connection; the session runs on.",
+      "properties": {
+        "line_id": {
+          "description": "On the network transport (59b): a client-chosen id; a resend of an id the session has seen is dropped. Removed before the child reads the line.",
+          "type": "string"
+        },
+        "type": {
+          "const": "net_leave"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "line_set": {
+      "additionalProperties": true,
+      "description": "Move the session's run settings from the next turn, as their slash commands do.",
+      "properties": {
+        "effort": {
+          "description": "An effort level or auto, as /effort takes it.",
+          "type": "string"
+        },
+        "line_id": {
+          "description": "On the network transport (59b): a client-chosen id; a resend of an id the session has seen is dropped. Removed before the child reads the line.",
+          "type": "string"
+        },
+        "model": {
+          "description": "A backend, a roster model, or backend:model, as /model takes it.",
+          "type": "string"
+        },
+        "permission_mode": {
+          "description": "manual, accept-edits, plan, dont-ask or bypass, as --permission-mode takes it; bypass only in a session launched allowing it.",
+          "type": "string"
+        },
+        "system": {
+          "description": "The system prompt, replaced whole, as /system takes it.",
+          "type": "string"
+        },
+        "temperature": {
+          "description": "The sampling temperature, as /temperature takes it.",
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "think": {
+          "description": "on, off or auto, as /think takes it.",
+          "type": "string"
+        },
+        "type": {
+          "const": "set"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "line_tool_progress": {
+      "additionalProperties": true,
+      "description": "Progress on a device's or client's call -- droppable.",
+      "properties": {
+        "call_id": {
+          "description": "The call.",
+          "type": "string"
+        },
+        "device": {
+          "description": "Named by the relay over the network.",
+          "type": "string"
+        },
+        "line_id": {
+          "description": "On the network transport (59b): a client-chosen id; a resend of an id the session has seen is dropped. Removed before the child reads the line.",
+          "type": "string"
+        },
+        "text": {
+          "description": "A line of progress -- droppable.",
+          "type": "string"
+        },
+        "type": {
+          "const": "tool_progress"
+        }
+      },
+      "required": [
+        "type",
+        "call_id",
+        "text"
+      ],
+      "type": "object"
+    },
+    "line_tool_result": {
+      "additionalProperties": true,
+      "description": "A device's or client's call answered.",
+      "properties": {
+        "call_id": {
+          "description": "The call it answers.",
+          "type": "string"
+        },
+        "content": {
+          "description": "The tool's result, as the model reads it.",
+          "type": "string"
+        },
+        "device": {
+          "description": "Named by the relay over the network.",
+          "type": "string"
+        },
+        "is_error": {
+          "description": "Whether it is a failure the model reads.",
+          "type": "boolean"
+        },
+        "line_id": {
+          "description": "On the network transport (59b): a client-chosen id; a resend of an id the session has seen is dropped. Removed before the child reads the line.",
+          "type": "string"
+        },
+        "type": {
+          "const": "tool_result"
+        }
+      },
+      "required": [
+        "type",
+        "call_id",
+        "content",
+        "is_error"
+      ],
+      "type": "object"
+    },
+    "line_tools": {
+      "additionalProperties": true,
+      "description": "A device's own tools offered to the session it drives (60b) -- or a client app's own, marked runs: client (60c) -- for its next turn; an empty list withdraws them.",
+      "properties": {
+        "device": {
+          "description": "The device -- or client app -- offering them. Over the network the relay names it, whatever the line says; over stdio it is the driver's word (local when absent, or stdio for a client's own tools).",
+          "type": "string"
+        },
+        "disconnected": {
+          "description": "Written by the relay alone, with an empty list: the device's connection dropped.",
+          "type": "boolean"
+        },
+        "grant": {
+          "description": "The folder the device's person granted.",
+          "type": "string"
+        },
+        "line_id": {
+          "description": "On the network transport (59b): a client-chosen id; a resend of an id the session has seen is dropped. Removed before the child reads the line.",
+          "type": "string"
+        },
+        "tools": {
+          "description": "Every tool offered, each a tool definition (#/$defs/tool_definition); an empty list withdraws them. Definitions marked runs: client make the line a client app's own tools (60c), kept by their own names.",
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "description": {
+                "description": "What it does, as a model is shown it.",
+                "type": "string"
+              },
+              "hints": {
+                "additionalProperties": true,
+                "description": "What it says of itself, MCP's hints by Apogee's names: never trusted for safety.",
+                "properties": {
+                  "destructive": {
+                    "description": "It may change or delete what is there (meaningful when not read-only).",
+                    "type": "boolean"
+                  },
+                  "open_world": {
+                    "description": "It reaches beyond the machine: a website, a service.",
+                    "type": "boolean"
+                  },
+                  "read_only": {
+                    "description": "It changes nothing.",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "read_only",
+                  "destructive",
+                  "open_world"
+                ],
+                "type": "object"
+              },
+              "input_schema": {
+                "description": "Its arguments' JSON Schema.",
+                "type": "object"
+              },
+              "kind": {
+                "description": "ACP's ToolKind word: read, edit, delete, move, search, execute, think, fetch, switch_mode or other -- may grow.",
+                "type": "string"
+              },
+              "name": {
+                "description": "The tool's name, as a model calls it.",
+                "type": "string"
+              },
+              "origin": {
+                "additionalProperties": true,
+                "description": "Where the definition came from.",
+                "properties": {
+                  "kind": {
+                    "description": "native, mcp, served, symphony, device or client -- a string that may grow.",
+                    "type": "string"
+                  },
+                  "server": {
+                    "description": "The MCP server, device or client app it came from (stdio for a local driver, 60c); absent for any other origin.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              },
+              "permission": {
+                "description": "What the gate does with a call: read (never asks), edit (accept-edits runs it), write, outbound (asked per host), listed (allowed where the config lists it) or client (a client app's own, which it decides, 60c) -- may grow.",
+                "type": "string"
+              },
+              "runs": {
+                "description": "harness (the process whose loop calls it), device (a connected device) or client (a client app's own code, never run by Apogee, 60c) -- may grow.",
+                "type": "string"
+              },
+              "target_is_path": {
+                "description": "The target it names is a path, drawn as the call's location.",
+                "type": "boolean"
+              },
+              "title": {
+                "description": "A human title; absent when none was given.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "description",
+              "input_schema",
+              "hints",
+              "permission",
+              "kind",
+              "target_is_path",
+              "runs",
+              "origin"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "type": {
+          "const": "tools"
+        }
+      },
+      "required": [
+        "type",
+        "tools"
+      ],
+      "type": "object"
+    },
+    "line_user": {
+      "additionalProperties": true,
+      "description": "A user turn.",
+      "properties": {
+        "line_id": {
+          "description": "On the network transport (59b): a client-chosen id; a resend of an id the session has seen is dropped. Removed before the child reads the line.",
+          "type": "string"
+        },
+        "schema": {
+          "description": "A JSON Schema (draft-07) this turn's answer must satisfy (59h): checked, corrected once, and the verdict on its result.",
+          "type": "object"
+        },
+        "text": {
+          "description": "The user's message: one turn.",
+          "type": "string"
+        },
+        "type": {
+          "const": "user"
+        }
+      },
+      "required": [
+        "type",
+        "text"
+      ],
+      "type": "object"
+    },
+    "outbound": {
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "session"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_session"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "thinking"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_thinking"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "thinking_delta"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_thinking_delta"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "memory"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_memory"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "sources"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_sources"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "tool_status"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_tool_status"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "tool_call"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_tool_call"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "notice"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_notice"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "todo"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_todo"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "answer_start"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_answer_start"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "answer_delta"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_answer_delta"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "answer_end"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_answer_end"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "result"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_result"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "question"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_question"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "error"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_error"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "task_queued"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_task_queued"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "task_started"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_task_started"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "task_plan"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_task_plan"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "task_round"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_task_round"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "task_grant"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_task_grant"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "task_finished"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_task_finished"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "job"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_job"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "stage"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_stage"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "bytes"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_bytes"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "ready"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_ready"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "step"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_step"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "frames"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_frames"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "assembling"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_assembling"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "segment"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_segment"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "scene"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_scene"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "iteration"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_iteration"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "pass"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_pass"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "document"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_document"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "queued"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_queued"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "task_attached"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_task_attached"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "pipeline_attached"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_pipeline_attached"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "net_connected"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_net_connected"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "net_replay_gap"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_net_replay_gap"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "net_answered"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_net_answered"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "net_refused"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_net_refused"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "tool_request"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_tool_request"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "tool_cancel"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/event_tool_cancel"
+          }
+        }
+      ],
+      "description": "A line Apogee writes.",
+      "properties": {
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "tool_definition": {
+      "additionalProperties": true,
+      "description": "One tool, described once: what it is, what it may do, what the gate does with it and where it runs (tools.md, One definition for every tool). A device's tools line carries them (60b).",
+      "properties": {
+        "description": {
+          "description": "What it does, as a model is shown it.",
+          "type": "string"
+        },
+        "hints": {
+          "additionalProperties": true,
+          "description": "What it says of itself, MCP's hints by Apogee's names: never trusted for safety.",
+          "properties": {
+            "destructive": {
+              "description": "It may change or delete what is there (meaningful when not read-only).",
+              "type": "boolean"
+            },
+            "open_world": {
+              "description": "It reaches beyond the machine: a website, a service.",
+              "type": "boolean"
+            },
+            "read_only": {
+              "description": "It changes nothing.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "read_only",
+            "destructive",
+            "open_world"
+          ],
+          "type": "object"
+        },
+        "input_schema": {
+          "description": "Its arguments' JSON Schema.",
+          "type": "object"
+        },
+        "kind": {
+          "description": "ACP's ToolKind word: read, edit, delete, move, search, execute, think, fetch, switch_mode or other -- may grow.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The tool's name, as a model calls it.",
+          "type": "string"
+        },
+        "origin": {
+          "additionalProperties": true,
+          "description": "Where the definition came from.",
+          "properties": {
+            "kind": {
+              "description": "native, mcp, served, symphony, device or client -- a string that may grow.",
+              "type": "string"
+            },
+            "server": {
+              "description": "The MCP server, device or client app it came from (stdio for a local driver, 60c); absent for any other origin.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        "permission": {
+          "description": "What the gate does with a call: read (never asks), edit (accept-edits runs it), write, outbound (asked per host), listed (allowed where the config lists it) or client (a client app's own, which it decides, 60c) -- may grow.",
+          "type": "string"
+        },
+        "runs": {
+          "description": "harness (the process whose loop calls it), device (a connected device) or client (a client app's own code, never run by Apogee, 60c) -- may grow.",
+          "type": "string"
+        },
+        "target_is_path": {
+          "description": "The target it names is a path, drawn as the call's location.",
+          "type": "boolean"
+        },
+        "title": {
+          "description": "A human title; absent when none was given.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "input_schema",
+        "hints",
+        "permission",
+        "kind",
+        "target_is_path",
+        "runs",
+        "origin"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://github.com/QuantumCompiler/Apogee/machine-schema/2026-12-05",
+  "$ref": "#/$defs/outbound",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "One JSON object per line. The root validates a line Apogee writes on stdout, or on a paired device's connection to serve; #/$defs/inbound a line a driver writes on stdin or that connection. An unknown type validates, and every line admits fields it does not name: ignore what you do not know.",
+  "title": "Apogee machine mode",
+  "x-apogee": {
+    "protocol_version": 1,
+    "schema": "2026-12-05"
+  }
+}

@@ -27,6 +27,7 @@
 #include "operations/acp_registration.h"
 #include "platform/child_process.h"
 #include "platform/platform.h"
+#include "tools/toolsets.h"
 
 namespace apogee::commands {
 
@@ -146,6 +147,9 @@ void run_acp(const RootContext& context, const SessionFlags& flags, const CLI::A
     setup.home = platform::home_directory().value_or(std::string{});
     // The one session store (56c): what the host lists and reopens.
     setup.chats = acp_saved_chats();
+    // Each card's kind, read off the tools' own definitions (60a): every
+    // native tool's, whichever the session's config switches on.
+    setup.tools = tools::native_tool_definitions();
 
     // Execute's own session, in machine mode, with what this line carries --
     // saved as an ordinary chat (56c), never --private.

@@ -1,0 +1,65 @@
+{"after":0,"last_seq":64,"live":false,"logged":true,"pipeline":{"holder":null,"kind":"pipeline","pipeline":{"base_model":"/Users/you/.apogee/models/tiny/safetensors/aaaaaaaaaaaa","completed_at":"2026-12-08T12:30:58Z","pipeline_run_id":"pipe-20261208-123058","spec_name":"spike","spec_ref":"/Users/you/work/pipe.yaml","stages":[{"adapter_dir":"/Users/you/.apogee/training/runs/pipe-20261208-123058-s0/adapters","base_model":"/Users/you/.apogee/models/tiny/safetensors/aaaaaaaaaaaa","cumulative_passed":true,"cumulative_score":1.0,"dataset":"/Users/you/.apogee/training/datasets/starter.jsonl","eval_results":{"items":[{"check_type":"contains","expected":"hello","got":"say hello","passed":true,"prompt":"say hello"}],"num_passed":1,"num_skipped":0,"passed":true,"run_at":"2026-12-08T12:30:58Z","score":1.0,"suite":"/Users/you/.apogee/training/suites/hello.jsonl","total":1},"fused_dir":"/Users/you/.apogee/training/runs/pipe-20261208-123058-s0/fused","index":0,"name":"a","run_id":"pipe-20261208-123058-s0","status":"passed"},{"adapter_dir":"/Users/you/.apogee/training/runs/pipe-20261208-123058-s1/adapters","base_model":"/Users/you/.apogee/training/runs/pipe-20261208-123058-s0/fused","cumulative_passed":true,"cumulative_score":1.0,"dataset":"/Users/you/.apogee/training/datasets/starter.jsonl","eval_results":{"items":[{"check_type":"contains","expected":"hello","got":"say hello","passed":true,"prompt":"say hello"},{"check_type":"contains","expected":"hello","got":"say hello","passed":true,"prompt":"say hello"}],"num_passed":2,"num_skipped":0,"passed":true,"run_at":"2026-12-08T12:30:58Z","score":1.0,"suite":"/Users/you/.apogee/training/suites/hello.jsonl + /Users/you/.apogee/training/suites/hello.jsonl","total":2},"fused_dir":"","index":1,"name":"b","run_id":"pipe-20261208-123058-s1","status":"passed"}],"started_at":"2026-12-08T12:30:58Z","status":"complete","student":"tiny"},"resume":null,"spec_ref":"/Users/you/work/pipe.yaml"},"pipeline_id":"pipe-20261208-123058","status":"complete","type":"pipeline_attached"}
+{"protocol_version":1,"schema":"2026-12-05","type":"job","verb":"train pipeline run","seq":1}
+{"text":"[pipeline] spike as pipe-20261208-123058: 2 stage(s), mock on aaaaaaaaaaaa; no judge: unmatched items skip","type":"notice","seq":2}
+{"count":2,"index":1,"label":"a","pipeline_run_id":"pipe-20261208-123058","state":"pending","type":"stage","seq":3}
+{"count":2,"index":2,"label":"b","pipeline_run_id":"pipe-20261208-123058","state":"pending","type":"stage","seq":4}
+{"count":2,"index":1,"label":"a","pipeline_run_id":"pipe-20261208-123058","run_id":"pipe-20261208-123058-s0","state":"training","type":"stage","seq":5}
+{"text":"[train] stage 1/2 'a': mock lora on aaaaaaaaaaaa, dataset starter.jsonl","type":"notice","seq":6}
+{"text":"[train] mock trainer: 20 iteration(s), method lora","type":"notice","seq":7}
+{"iteration":1,"iterations":20,"loss":2.3200000000000003,"lr":0.0001,"stage":1,"throughput":10.0,"type":"iteration","seq":8}
+{"iteration":2,"iterations":20,"loss":2.22,"lr":0.0001,"stage":1,"throughput":10.0,"type":"iteration","seq":9}
+{"iteration":3,"iterations":20,"loss":2.12,"lr":0.0001,"stage":1,"throughput":10.0,"type":"iteration","seq":10}
+{"iteration":4,"iterations":20,"loss":2.02,"lr":0.0001,"stage":1,"throughput":10.0,"type":"iteration","seq":11}
+{"iteration":5,"iterations":20,"loss":1.9200000000000002,"lr":0.0001,"stage":1,"throughput":10.0,"type":"iteration","seq":12}
+{"iteration":6,"iterations":20,"loss":1.82,"lr":0.0001,"stage":1,"throughput":10.0,"type":"iteration","seq":13}
+{"iteration":7,"iterations":20,"loss":1.72,"lr":0.0001,"stage":1,"throughput":10.0,"type":"iteration","seq":14}
+{"iteration":8,"iterations":20,"loss":1.62,"lr":0.0001,"stage":1,"throughput":10.0,"type":"iteration","seq":15}
+{"iteration":9,"iterations":20,"loss":1.52,"lr":0.0001,"stage":1,"throughput":10.0,"type":"iteration","seq":16}
+{"iteration":10,"iterations":20,"loss":1.42,"lr":0.0001,"stage":1,"throughput":10.0,"type":"iteration","seq":17}
+{"iteration":11,"iterations":20,"loss":1.32,"lr":0.0001,"stage":1,"throughput":10.0,"type":"iteration","seq":18}
+{"iteration":12,"iterations":20,"loss":1.22,"lr":0.0001,"stage":1,"throughput":10.0,"type":"iteration","seq":19}
+{"iteration":13,"iterations":20,"loss":1.12,"lr":0.0001,"stage":1,"throughput":10.0,"type":"iteration","seq":20}
+{"iteration":14,"iterations":20,"loss":1.02,"lr":0.0001,"stage":1,"throughput":10.0,"type":"iteration","seq":21}
+{"iteration":15,"iterations":20,"loss":0.92,"lr":0.0001,"stage":1,"throughput":10.0,"type":"iteration","seq":22}
+{"iteration":16,"iterations":20,"loss":0.8200000000000001,"lr":0.0001,"stage":1,"throughput":10.0,"type":"iteration","seq":23}
+{"iteration":17,"iterations":20,"loss":0.72,"lr":0.0001,"stage":1,"throughput":10.0,"type":"iteration","seq":24}
+{"iteration":18,"iterations":20,"loss":0.62,"lr":0.0001,"stage":1,"throughput":10.0,"type":"iteration","seq":25}
+{"iteration":19,"iterations":20,"loss":0.52,"lr":0.0001,"stage":1,"throughput":10.0,"type":"iteration","seq":26}
+{"iteration":20,"iterations":20,"loss":0.42,"lr":0.0001,"stage":1,"throughput":10.0,"type":"iteration","seq":27}
+{"text":"[train] adapter saved to /Users/you/.apogee/training/runs/pipe-20261208-123058-s0/adapters","type":"notice","seq":28}
+{"count":2,"index":1,"label":"a","pipeline_run_id":"pipe-20261208-123058","run_id":"pipe-20261208-123058-s0","state":"evaluating","type":"stage","seq":29}
+{"text":"[eval] cumulative suite: 1 suite(s), 1 item(s); no judge: unmatched items skip","type":"notice","seq":30}
+{"text":"[gate] stage 'a' PASSED the cumulative eval -- 100% (1/1)","type":"notice","seq":31}
+{"count":2,"cumulative_score":1.0,"index":1,"label":"a","pipeline_run_id":"pipe-20261208-123058","run_id":"pipe-20261208-123058-s0","state":"fusing","type":"stage","seq":32}
+{"text":"[fuse] merging stage 1's adapter into its base for stage 2","type":"notice","seq":33}
+{"text":"[fuse] mock fuse: /Users/you/.apogee/training/runs/pipe-20261208-123058-s0/adapters into /Users/you/.apogee/models/tiny/safetensors/aaaaaaaaaaaa","type":"notice","seq":34}
+{"count":2,"cumulative_score":1.0,"index":1,"label":"a","pipeline_run_id":"pipe-20261208-123058","run_id":"pipe-20261208-123058-s0","state":"passed","type":"stage","seq":35}
+{"count":2,"index":2,"label":"b","pipeline_run_id":"pipe-20261208-123058","run_id":"pipe-20261208-123058-s1","state":"training","type":"stage","seq":36}
+{"text":"[train] stage 2/2 'b': mock lora on fused, dataset starter.jsonl","type":"notice","seq":37}
+{"text":"[train] mock trainer: 20 iteration(s), method lora","type":"notice","seq":38}
+{"iteration":1,"iterations":20,"loss":2.3200000000000003,"lr":0.0001,"stage":2,"throughput":10.0,"type":"iteration","seq":39}
+{"iteration":2,"iterations":20,"loss":2.22,"lr":0.0001,"stage":2,"throughput":10.0,"type":"iteration","seq":40}
+{"iteration":3,"iterations":20,"loss":2.12,"lr":0.0001,"stage":2,"throughput":10.0,"type":"iteration","seq":41}
+{"iteration":4,"iterations":20,"loss":2.02,"lr":0.0001,"stage":2,"throughput":10.0,"type":"iteration","seq":42}
+{"iteration":5,"iterations":20,"loss":1.9200000000000002,"lr":0.0001,"stage":2,"throughput":10.0,"type":"iteration","seq":43}
+{"iteration":6,"iterations":20,"loss":1.82,"lr":0.0001,"stage":2,"throughput":10.0,"type":"iteration","seq":44}
+{"iteration":7,"iterations":20,"loss":1.72,"lr":0.0001,"stage":2,"throughput":10.0,"type":"iteration","seq":45}
+{"iteration":8,"iterations":20,"loss":1.62,"lr":0.0001,"stage":2,"throughput":10.0,"type":"iteration","seq":46}
+{"iteration":9,"iterations":20,"loss":1.52,"lr":0.0001,"stage":2,"throughput":10.0,"type":"iteration","seq":47}
+{"iteration":10,"iterations":20,"loss":1.42,"lr":0.0001,"stage":2,"throughput":10.0,"type":"iteration","seq":48}
+{"iteration":11,"iterations":20,"loss":1.32,"lr":0.0001,"stage":2,"throughput":10.0,"type":"iteration","seq":49}
+{"iteration":12,"iterations":20,"loss":1.22,"lr":0.0001,"stage":2,"throughput":10.0,"type":"iteration","seq":50}
+{"iteration":13,"iterations":20,"loss":1.12,"lr":0.0001,"stage":2,"throughput":10.0,"type":"iteration","seq":51}
+{"iteration":14,"iterations":20,"loss":1.02,"lr":0.0001,"stage":2,"throughput":10.0,"type":"iteration","seq":52}
+{"iteration":15,"iterations":20,"loss":0.92,"lr":0.0001,"stage":2,"throughput":10.0,"type":"iteration","seq":53}
+{"iteration":16,"iterations":20,"loss":0.8200000000000001,"lr":0.0001,"stage":2,"throughput":10.0,"type":"iteration","seq":54}
+{"iteration":17,"iterations":20,"loss":0.72,"lr":0.0001,"stage":2,"throughput":10.0,"type":"iteration","seq":55}
+{"iteration":18,"iterations":20,"loss":0.62,"lr":0.0001,"stage":2,"throughput":10.0,"type":"iteration","seq":56}
+{"iteration":19,"iterations":20,"loss":0.52,"lr":0.0001,"stage":2,"throughput":10.0,"type":"iteration","seq":57}
+{"iteration":20,"iterations":20,"loss":0.42,"lr":0.0001,"stage":2,"throughput":10.0,"type":"iteration","seq":58}
+{"text":"[train] adapter saved to /Users/you/.apogee/training/runs/pipe-20261208-123058-s1/adapters","type":"notice","seq":59}
+{"count":2,"index":2,"label":"b","pipeline_run_id":"pipe-20261208-123058","run_id":"pipe-20261208-123058-s1","state":"evaluating","type":"stage","seq":60}
+{"text":"[eval] cumulative suite: 2 suite(s), 2 item(s); no judge: unmatched items skip","type":"notice","seq":61}
+{"text":"[gate] stage 'b' PASSED the cumulative eval -- 100% (2/2)","type":"notice","seq":62}
+{"count":2,"cumulative_score":1.0,"index":2,"label":"b","pipeline_run_id":"pipe-20261208-123058","run_id":"pipe-20261208-123058-s1","state":"passed","type":"stage","seq":63}
+{"document":{"holder":null,"kind":"pipeline","pipeline":{"base_model":"/Users/you/.apogee/models/tiny/safetensors/aaaaaaaaaaaa","completed_at":"2026-12-08T12:30:58Z","pipeline_run_id":"pipe-20261208-123058","spec_name":"spike","spec_ref":"/Users/you/work/pipe.yaml","stages":[{"adapter_dir":"/Users/you/.apogee/training/runs/pipe-20261208-123058-s0/adapters","base_model":"/Users/you/.apogee/models/tiny/safetensors/aaaaaaaaaaaa","cumulative_passed":true,"cumulative_score":1.0,"dataset":"/Users/you/.apogee/training/datasets/starter.jsonl","eval_results":{"items":[{"check_type":"contains","expected":"hello","got":"say hello","passed":true,"prompt":"say hello"}],"num_passed":1,"num_skipped":0,"passed":true,"run_at":"2026-12-08T12:30:58Z","score":1.0,"suite":"/Users/you/.apogee/training/suites/hello.jsonl","total":1},"fused_dir":"/Users/you/.apogee/training/runs/pipe-20261208-123058-s0/fused","index":0,"name":"a","run_id":"pipe-20261208-123058-s0","status":"passed"},{"adapter_dir":"/Users/you/.apogee/training/runs/pipe-20261208-123058-s1/adapters","base_model":"/Users/you/.apogee/training/runs/pipe-20261208-123058-s0/fused","cumulative_passed":true,"cumulative_score":1.0,"dataset":"/Users/you/.apogee/training/datasets/starter.jsonl","eval_results":{"items":[{"check_type":"contains","expected":"hello","got":"say hello","passed":true,"prompt":"say hello"},{"check_type":"contains","expected":"hello","got":"say hello","passed":true,"prompt":"say hello"}],"num_passed":2,"num_skipped":0,"passed":true,"run_at":"2026-12-08T12:30:58Z","score":1.0,"suite":"/Users/you/.apogee/training/suites/hello.jsonl + /Users/you/.apogee/training/suites/hello.jsonl","total":2},"fused_dir":"","index":1,"name":"b","run_id":"pipe-20261208-123058-s1","status":"passed"}],"started_at":"2026-12-08T12:30:58Z","status":"complete","student":"tiny"},"resume":null,"spec_ref":"/Users/you/work/pipe.yaml"},"type":"document","seq":64}

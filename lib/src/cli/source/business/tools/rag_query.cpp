@@ -17,8 +17,10 @@
 namespace apogee::tools {
 namespace {
 
+/// Through the one read rule (63f): a member's own first, then a shared one
+/// handed out to them.
 std::filesystem::path collection_path(std::string_view name) {
-    return harness::embeddings_dir() / (std::string{name} + ".db");
+    return harness::collection_store_path(name);
 }
 
 std::string two_decimals(double value) {
@@ -40,20 +42,9 @@ std::string embedding_model_line(const embedstore::Store::EmbeddingBinding& bind
     return "none (lexical only)";
 }
 
+/// What the run reaches (63f), sorted.
 std::vector<std::string> collection_names() {
-    std::vector<std::string> names;
-    std::error_code code;
-    const std::filesystem::path dir = harness::embeddings_dir();
-    if (!std::filesystem::is_directory(dir, code)) {
-        return names;
-    }
-    for (const auto& entry : std::filesystem::directory_iterator{dir, code}) {
-        if (entry.path().extension() == ".db") {
-            names.push_back(entry.path().stem().string());
-        }
-    }
-    std::sort(names.begin(), names.end());
-    return names;
+    return harness::reachable_collection_names();
 }
 
 }  // namespace
@@ -61,6 +52,8 @@ std::vector<std::string> collection_names() {
 void register_rag_tools(agent::ToolRegistry& registry, const harness::Harness* harness,
                         const harness::Config* config) {
     agent::Tool search;
+    // Its ACP kind (60a).
+    search.kind = "search";
     search.name = "search_documents";
     search.description =
         "Search an ingested collection for passages relevant to a query. `retriever` is "
@@ -196,6 +189,10 @@ void register_rag_tools(agent::ToolRegistry& registry, const harness::Harness* h
     registry.add(search);
 
     agent::Tool list;
+
+    // Its ACP kind (60a).
+
+    list.kind = "read";
     list.name = "list_collections";
     list.description = "List the ingested collections that can be searched.";
     list.parameters_schema = R"({"type":"object","properties":{}})";
@@ -227,6 +224,10 @@ void register_rag_tools(agent::ToolRegistry& registry, const harness::Harness* h
     registry.add(list);
 
     agent::Tool info;
+
+    // Its ACP kind (60a).
+
+    info.kind = "read";
     info.name = "collection_info";
     info.description = "Describe a collection: chunk count, embedding model, and its sources.";
     info.parameters_schema =

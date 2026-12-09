@@ -1,0 +1,1 @@
+removed dave and revoked Dave's iPad -- their tokens open nothing from their next request

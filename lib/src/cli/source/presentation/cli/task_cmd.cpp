@@ -27,8 +27,10 @@
 #include "cli/chat_history.h"
 #include "cli/chat_recall.h"
 #include "cli/chat_turn.h"
+#include "cli/event_log_tee.h"
 #include "cli/helpers.h"
 #include "cli/interrupt.h"
+#include "cli/people_cmd.h"
 #include "cli/permissions.h"
 #include "cli/suite_residency.h"
 #include "contracts/assets.h"
@@ -38,6 +40,7 @@
 #include "contracts/paths.h"
 #include "contracts/suggested_command.h"
 #include "contracts/utf8.h"
+#include "devicetools/remote.h"
 #include "harness/harness.h"
 #include "harness/lanes.h"
 #include "harness/roles.h"
@@ -51,6 +54,7 @@
 #include "operations/suites.h"
 #include "platform/platform.h"
 #include "scope/scope.h"
+#include "secrets/people.h"
 #include "tasks/event_log.h"
 #include "tasks/ledger.h"
 #include "tasks/policy.h"
@@ -110,53 +114,6 @@ private:
     diag() << "apogee task: " << message << "\n";
     throw CLI::RuntimeError(kUserError);
 }
-
-/// The event log's writer as a stream (59e): every byte forwarded to
-/// `forward` (stdout, in machine mode; nothing, in text mode) as it comes,
-/// and each whole line appended to the log -- so the log equals the stream,
-/// line for line, and the stream is byte for byte what it was.
-class LogTeeBuf final : public std::streambuf {
-public:
-    LogTeeBuf(tasks::EventLogWriter& log, std::ostream* forward) : log_{log}, forward_{forward} {}
-
-protected:
-    int_type overflow(int_type c) override {
-        if (traits_type::eq_int_type(c, traits_type::eof())) {
-            return traits_type::not_eof(c);
-        }
-        const char byte = traits_type::to_char_type(c);
-        (void)xsputn(&byte, 1);
-        return c;
-    }
-
-    std::streamsize xsputn(const char* data, std::streamsize count) override {
-        if (forward_ != nullptr) {
-            forward_->write(data, count);
-        }
-        for (std::streamsize i = 0; i < count; ++i) {
-            const char byte = data[i];
-            if (byte == '\n') {
-                (void)log_.append(pending_);
-                pending_.clear();
-            } else {
-                pending_ += byte;
-            }
-        }
-        return count;
-    }
-
-    int sync() override {
-        if (forward_ != nullptr) {
-            forward_->flush();
-        }
-        return 0;
-    }
-
-private:
-    tasks::EventLogWriter& log_;
-    std::ostream* forward_;
-    std::string pending_;
-};
 
 /// One turn's events to two reporters (59e): the person's rendering and the
 /// event log's, in text mode, so a run at a terminal keeps the stream a
@@ -354,7 +311,21 @@ struct TaskFlags {
 
 /// The status as a person reads it: a task whose process died mid-turn says
 /// so, and one running now says where.
+/// A waiting task's place, as a person reads it (63e): a count, never whose.
+[[nodiscard]] std::string queued_words(const std::optional<int>& ahead) {
+    if (!ahead.has_value()) {
+        return "queued -- no member's task runs now (tasks.member_slots is 0)";
+    }
+    const std::string place =
+        *ahead == 0 ? std::string{"next"}
+                    : std::to_string(*ahead) + " task" + (*ahead == 1 ? "" : "s") + " ahead of it";
+    return "queued -- " + place + "; it starts when a slot frees (the server runs it)";
+}
+
 [[nodiscard]] std::string status_words(const tasks::TaskView& view) {
+    if (view.queued) {
+        return queued_words(view.ahead);
+    }
     if (view.process.has_value()) {
         return view.status + " (now, process " + std::to_string(*view.process) + ")";
     }
@@ -503,9 +474,75 @@ void print_uses(std::ostream& out, const tasks::TaskView& view, const tasks::Tas
 
 /// `task status`, for a person: the task's view -- what every surface shows
 /// -- and the declared answer beside it, which only this one does.
-void print_status(std::ostream& out, const tasks::Task& task, const tasks::TaskView& view) {
-    out << "task " << view.id << "  " << status_words(view) << "\n"
-        << "goal:          " << view.goal << "\n"
+/// The task limits as the config holds them now (63e); the defaults where
+/// it cannot be read -- a read never fails on them.
+[[nodiscard]] tasks::SlotLimits queue_limits(const std::string& config_flag = {}) {
+    try {
+        return tasks::slot_limits(
+            harness::load_config(harness::resolve_config_path(config_flag)).tasks);
+    } catch (const std::exception&) {
+        return tasks::SlotLimits{};
+    }
+}
+
+/// The view of `task` now (63e): whether a process runs it, from every
+/// running task, and a waiting one's place in line.
+[[nodiscard]] tasks::TaskView task_view_now(const fs::path& root, const tasks::Task& task) {
+    tasks::TaskView view = tasks::make_task_view(task, tasks::running_tasks(root));
+    if (view.queued) {
+        view.ahead = tasks::place_in_line(tasks::person_of_root(root), task.id,
+                                          tasks::gather_queue(root), queue_limits());
+    }
+    return view;
+}
+
+/// The listing now, each waiting task with its place.
+[[nodiscard]] tasks::TaskListView task_list_now(const fs::path& root,
+                                                const std::vector<tasks::Task>& all, bool every) {
+    tasks::TaskListView listed = tasks::make_task_list(all, every, tasks::running_tasks(root));
+    if (std::ranges::any_of(listed.shown,
+                            [](const tasks::TaskSummary& row) { return row.queued; })) {
+        const tasks::QueueState state = tasks::gather_queue(root);
+        const tasks::SlotLimits limits = queue_limits();
+        for (tasks::TaskSummary& row : listed.shown) {
+            if (row.queued) {
+                row.ahead =
+                    tasks::place_in_line(tasks::person_of_root(root), row.id, state, limits);
+            }
+        }
+    }
+    return listed;
+}
+
+/// A member's name for `task status` (63e), from the people registry; the
+/// id where it cannot be read, and nothing for the owner.
+[[nodiscard]] std::string person_name_of(const RootContext& context, const std::string& person) {
+    if (person.empty()) {
+        return {};
+    }
+    if (const httpserver::ScopeGrant* caller = scope_caller();
+        caller != nullptr && caller->person == person && !caller->person_name.empty()) {
+        return caller->person_name;
+    }
+    try {
+        const secrets::PeopleRegistry people{
+            secrets::people_path(harness::resolve_config_path(context.config_path))};
+        if (const std::optional<secrets::Person> found = people.by_id(person)) {
+            return found->name;
+        }
+    } catch (const std::exception&) {  // NOLINT(bugprone-empty-catch): the id is said instead
+    }
+    return {};
+}
+
+void print_status(std::ostream& out, const tasks::Task& task, const tasks::TaskView& view,
+                  const std::string& person_name = {}) {
+    out << "task " << view.id << "  " << status_words(view) << "\n";
+    if (!view.person.empty()) {
+        // A member's task names its person (63e); the owner's reads as ever.
+        out << "person:        " << (person_name.empty() ? view.person : person_name) << "\n";
+    }
+    out << "goal:          " << view.goal << "\n"
         << "conversation:  " << view.conversation << "\n"
         << "folder:        " << view.folder << "\n"
         << "tools:         " << (view.tools ? "on" : "off") << "\n";
@@ -543,27 +580,65 @@ void print_status(std::ostream& out, const tasks::Task& task, const tasks::TaskV
 
 /// The task a command names, or the running one, or the newest one; the
 /// reason there is none thrown in the command's words (37e).
-/// Whether `task` is one `starter` may reach (59f): every task for the
-/// person (empty), else those it started.
-[[nodiscard]] bool reachable(const tasks::Task& task, std::string_view starter) {
-    return starter.empty() || task.policy.started_by == starter;
+/// Whether `task` is one `grant` may reach (59f): every task for the person
+/// (none), else those its app started -- by its id, or (62h) by its name or a
+/// former one, as a task recorded before ids or before a rename was.
+///
+/// Since 63b a person's tasks are the ledgers in their own folder, so a
+/// member's device reaches every one of theirs by construction; an app is
+/// still held to those it carried (`started_via`).
+[[nodiscard]] bool reachable(const tasks::Task& task, const httpserver::ScopeGrant* grant) {
+    return grant == nullptr || !grant->is_app() ||
+           secrets::owns_record(task.policy.started_via, httpserver::grant_row(*grant));
+}
+
+/// A member's process (63d): any id it cannot reach, real or made up, is
+/// "no task '<id>' of yours" -- another's task is never told apart from
+/// one that does not exist. Every other process keeps `error` as it was.
+[[nodiscard]] std::string not_yours(const std::string& id, const std::string& error) {
+    const httpserver::ScopeGrant* caller = scope_caller();
+    const bool absent = error.starts_with("no task '") || error.starts_with("not a task id");
+    if (caller != nullptr && !caller->person.empty() && absent) {
+        return "no task '" + id + "' of yours";
+    }
+    return error;
 }
 
 /// The task `id` names -- or, unnamed, the running one or the newest -- among
-/// those `starter` may reach (59f; unset, this process's own: the app its
+/// those `grant` may reach (59f; by default, this process's own: the app its
 /// `--scope-file` names, else the person). Another's is said as a task that
 /// is not there.
+/// The ids of the tasks in `root` that run now, that `who` may reach, newest
+/// first (63e: several may).
+[[nodiscard]] std::vector<std::string> running_here(const fs::path& root,
+                                                    const httpserver::ScopeGrant* who) {
+    std::vector<std::string> out;
+    for (const tasks::Task& task : tasks::list_tasks(root)) {
+        if (reachable(task, who) && tasks::task_running(root, task.id)) {
+            out.push_back(task.id);
+        }
+    }
+    return out;
+}
+
 [[nodiscard]] tasks::Task find_task(const fs::path& root, const std::string& id,
                                     bool prefer_running,
-                                    const std::optional<std::string>& starter = std::nullopt) {
-    const std::string who = starter.value_or(task_starter());
+                                    const httpserver::ScopeGrant* who = app_grant(),
+                                    bool refuse_several = false) {
     std::string chosen = id;
     if (chosen.empty() && prefer_running) {
-        chosen = tasks::running_task(root).value_or(std::string{});
-        std::string error;
-        if (const std::optional<tasks::Task> running = tasks::load_task(root, chosen, error);
-            !chosen.empty() && (!running.has_value() || !reachable(*running, who))) {
-            chosen.clear();
+        const std::vector<std::string> running = running_here(root, who);
+        if (running.size() > 1 && refuse_several) {
+            // Several run (63e): name them rather than guess.
+            std::string names;
+            for (const std::string& one : running) {
+                names += (names.empty() ? "" : ", ") + one;
+            }
+            throw std::runtime_error{std::to_string(running.size()) +
+                                     " tasks are running -- name the one you mean: " + names};
+        }
+        if (!running.empty()) {
+            chosen = running.front();
         }
     }
     if (chosen.empty()) {
@@ -578,10 +653,10 @@ void print_status(std::ostream& out, const tasks::Task& task, const tasks::TaskV
     std::string error;
     std::optional<tasks::Task> task = tasks::load_task(root, chosen, error);
     if (!task.has_value()) {
-        throw std::runtime_error{error};
+        throw std::runtime_error{not_yours(chosen, error)};
     }
     if (!reachable(*task, who)) {
-        throw std::runtime_error{"no task '" + chosen + "'"};
+        throw std::runtime_error{not_yours(chosen, "no task '" + chosen + "'")};
     }
     return std::move(*task);
 }
@@ -718,6 +793,10 @@ struct Drive {
     std::function<void(const std::string&)> on_started{};
     /// A paired app's grant for a served task (59f).
     std::optional<httpserver::ScopeGrant> grant{};
+    /// `serve`'s dispatcher starting a waiting task (63e): it runs only if
+    /// its ledger still says `queued`, and finding no free slot after all
+    /// leaves it waiting, untouched.
+    bool from_queue = false;
 };
 
 /// From the lock to the run (57u): a refusal in between -- a grant, a
@@ -751,6 +830,55 @@ private:
     bool started_ = false;
 };
 
+/// Appends `task_queued` to the task's event log (63e): its place now. The
+/// caller holds the task's writer lock, the log's one writer. False when the
+/// log cannot be opened, which is said and never fatal.
+bool log_task_queued(const fs::path& root, const tasks::Task& task,
+                     const std::optional<int>& ahead) {
+    std::string error;
+    std::optional<tasks::EventLogWriter> log = tasks::EventLogWriter::open(root, task.id, error);
+    if (!log.has_value()) {
+        diag() << "apogee task: the event log is not kept: " << error << "\n";
+        return false;
+    }
+    std::ostringstream line;
+    JsonReporter reporter{line};
+    reporter.emit_task_queued(task.id, ahead, task.queued_at);
+    std::string text = line.str();
+    while (!text.empty() && text.back() == '\n') {
+        text.pop_back();
+    }
+    return log->append(text) != 0;
+}
+
+/// A task with no free slot on `serve` waits (63e): its ledger written
+/// `queued` -- a new one created first, its conversation with it -- and its
+/// place said in its event log, so a device attached to it sees it wait.
+void enqueue_task(const fs::path& root, tasks::Task& task, logger::Session& session, bool fresh,
+                  std::chrono::system_clock::time_point minted, const std::string& person,
+                  const tasks::SlotLimits& limits, const std::string& why) {
+    if (fresh) {
+        logger::save(session);
+        task.created_at = tasks::timestamp(minted);
+        tasks::record_transition(task, tasks::kCreatedEvent, task.created_at, 0, task.goal);
+    }
+    if (task.status != tasks::kQueued) {
+        // A resume joins the end of its person's line.
+        task.status = std::string{tasks::kQueued};
+        task.reason.clear();
+        task.stopped_by.reset();
+        task.queued_at = tasks::now_timestamp();
+        tasks::record_transition(task, tasks::kQueuedEvent, task.queued_at, 0, why);
+    }
+    if (const std::string failure = tasks::save_task(root, task); !failure.empty()) {
+        fail_user("the task's ledger could not be written: " + failure);
+    }
+    const std::optional<int> ahead =
+        tasks::place_in_line(person, task.id, tasks::gather_queue(root), limits);
+    (void)log_task_queued(root, task, ahead);
+    diag() << "task " << task.id << " " << queued_words(ahead) << "\n";
+}
+
 /// `task run` and `task resume`: the session assembled as `chat` assembles
 /// one, with nobody to ask, and the runner driven over its turns.
 /// In machine mode the events go to `events` -- stdout for the command, a
@@ -762,7 +890,25 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
     // asked anything: the run reads no input, so there is no one to answer.
     const bool machine_mode = flags.output_format == OutputFormat::StreamJson;
     const bool decorate = !machine_mode && platform::is_terminal(platform::StandardStream::Out);
-    const fs::path root = harness::tasks_dir();
+    // Whose task it is (63b): a served task's caller's person -- it runs in
+    // the server's own process -- else this process's. Its ledger and its
+    // conversation live in that person's folder.
+    const std::string task_person =
+        what.grant.has_value() ? what.grant->person : harness::process_person();
+    const fs::path root =
+        what.grant.has_value() ? harness::tasks_dir_of(task_person) : harness::tasks_dir();
+    if (what.grant.has_value() && !task_person.empty()) {
+        // A member's served task: nothing of a guest's is kept (63a), and a
+        // member's folder is made private before its first ledger.
+        if (!what.grant->keeps) {
+            fail_user(
+                "nothing is kept for this person on this server, so a task cannot run "
+                "for them");
+        }
+        if (const harness::SeedResult seeded = harness::seed_person(task_person); !seeded.ok()) {
+            fail_user(seeded.error);
+        }
+    }
 
     harness::Config config;
     fs::path config_path;
@@ -815,8 +961,12 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
             }
         }
         policy = policy_from_flags(flags);
-        // Who started it (59f): an app's own, which it alone reaches.
-        policy.started_by = what.grant.has_value() ? "app:" + what.grant->app : task_starter();
+        // Whose it is (63b: the person) and the credential that carried the
+        // start (59f's: an app's own, which it alone reaches).
+        policy.started_by = task_person;
+        policy.started_via = what.grant.has_value()
+                                 ? secrets::record_owner(httpserver::grant_row(*what.grant))
+                                 : task_starter();
         task_id = tasks::new_task_id(root, minted);
     }
     // The agent whose policy the task runs under, read as the config has it
@@ -825,17 +975,80 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
     const std::optional<harness::AgentConfig> agent_entry =
         resolve_task_agent(config, policy, what.existing.has_value() ? task_id : std::string{});
 
-    // One task at a time: the lock first, so nothing else writes the ledger
-    // this run is about to read.
-    std::string lock_error;
-    std::optional<tasks::TaskLock> lock = tasks::TaskLock::acquire(root, task_id, lock_error);
-    if (!lock.has_value()) {
-        fail_user(lock_error);
+    // A task slot first (63e): at a terminal the owner's own slot, refused
+    // in today's words when busy; on `serve` a busy pool means the task
+    // waits its turn -- and a fresh start never jumps a line already there.
+    const tasks::SlotLimits limits = tasks::slot_limits(config.tasks);
+    const bool served = what.server != nullptr;
+    bool waits = false;
+    std::string wait_reason;
+    std::optional<tasks::SlotLock> lock;
+    {
+        bool behind = false;
+        if (served && !what.from_queue) {
+            tasks::QueueState state = tasks::gather_queue(root);
+            const bool others_wait =
+                std::ranges::any_of(state.waiting, [&](const tasks::Waiting& one) {
+                    return one.person.empty() == task_person.empty() && one.id != task_id;
+                });
+            if (others_wait) {
+                std::erase_if(state.waiting, [&](const tasks::Waiting& one) {
+                    return one.person == task_person && one.id == task_id;
+                });
+                state.waiting.push_back(tasks::Waiting{
+                    .person = task_person, .id = task_id, .queued_at = tasks::now_timestamp()});
+                const std::optional<tasks::Waiting> next = tasks::next_to_start(state, limits);
+                behind = !next.has_value() || next->id != task_id || next->person != task_person;
+            }
+        }
+        tasks::SlotOutcome slot =
+            behind ? tasks::SlotOutcome{.verdict = tasks::SlotVerdict::Wait,
+                                        .lock = std::nullopt,
+                                        .reason = "other tasks wait for a slot before it"}
+                   : tasks::acquire_slot(root, task_id, task_person, limits, served);
+        if (slot.verdict == tasks::SlotVerdict::Refuse) {
+            fail_user(slot.reason);
+        }
+        if (slot.verdict == tasks::SlotVerdict::Wait) {
+            if (what.from_queue) {
+                // Taken between the dispatcher's look and this one: it stays
+                // in line, untouched, and no start is said.
+                diag() << "apogee task: task " << task_id << " still waits for a slot\n";
+                return;
+            }
+            waits = true;
+            wait_reason = slot.reason;
+            const tasks::QueueState state = tasks::gather_queue(root);
+            const auto mine = std::ranges::count_if(state.waiting, [&](const tasks::Waiting& one) {
+                return one.person == task_person && one.id != task_id;
+            });
+            if (mine >= limits.queue_per_member) {
+                fail_user("no free task slot, and " + std::to_string(mine) + " task" +
+                          (mine == 1 ? "" : "s") +
+                          " of yours already wait -- the most tasks.queue_per_member (" +
+                          std::to_string(limits.queue_per_member) +
+                          ") allows; start this once one has run");
+            }
+        } else {
+            lock = std::move(slot.lock);
+        }
     }
     // A stop may be sent from here on, before the ledger is read or written:
-    // the lock names this task. Declared after the lock, so it is let go
+    // the slot names this task. Declared after the slot, so it is let go
     // first (57u).
     StartingRun starting{root, task_id};
+    // The task's one writer (63e): nothing else writes the ledger this run is
+    // about to read, and a second resume of a running task is refused here,
+    // whatever slot it found. Declared after `starting`, so it is let go
+    // before the folder a refused new task leaves is cleared.
+    std::optional<tasks::WriterLock> writer;
+    {
+        std::string writer_error;
+        writer = tasks::WriterLock::acquire(root, task_id, writer_error);
+        if (!writer.has_value()) {
+            fail_user(writer_error);
+        }
+    }
 
     tasks::Task task;
     logger::Session session;
@@ -850,11 +1063,18 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
             fail_user(error);
         }
         task = std::move(*loaded);
+        if (what.from_queue && task.status != tasks::kQueued) {
+            // Halted or cancelled while it waited: it never runs (63e).
+            diag() << "apogee task: task " << task.id << " is no longer queued (" << task.status
+                   << ")\n";
+            return;
+        }
         if (const std::string refused = task_resume_refusal(task, here); !refused.empty()) {
             fail_user(refused);
         }
         try {
-            logger::LoadedSession loaded_session = logger::load(task.session_id, known);
+            logger::LoadedSession loaded_session =
+                logger::load_of(task.session_id, known, task_person);
             session = std::move(loaded_session.session);
             for (const logger::ResumeWarning& warning : loaded_session.warnings) {
                 diag() << "[resume] " << warning.message << "\n";
@@ -892,6 +1112,7 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
         session.chat_id = logger::new_chat_id();
         task.session_id = session.chat_id;
         session.task = task.id;
+        session.person = task_person;
         session.title = sanitize_title("task: " + task.goal);
     }
 
@@ -1025,6 +1246,19 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
                       ": a vendor-CLI backend runs on a personal subscription and is not served");
         }
     }
+    if (waits) {
+        // No free slot on `serve` (63e): the task's ledger is written now,
+        // `queued`, so every surface shows it and a restarted server keeps
+        // it; the dispatcher starts it through this same path when its turn
+        // comes.
+        enqueue_task(root, task, session, !what.existing.has_value(), minted, task_person, limits,
+                     wait_reason);
+        starting.started();
+        if (what.on_started) {
+            what.on_started(task.id);
+        }
+        return;
+    }
     harness.resume_conversation(session.backend, session.chat_id);
     int saved_compactions = session.compactions;
 
@@ -1042,7 +1276,12 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
                             " (its grants are held to the config and its agent as they are now)"
                       : refusal);
     };
-    const tasks::TurnRecorder recorder;
+    // An attended answer names its person where this process knows its
+    // caller (63d): a served child. At the terminal it names no one, and
+    // reads as the owner's, as every ledger before it.
+    const tasks::TurnRecorder recorder{scope_caller() != nullptr
+                                           ? std::optional<tasks::Actor>{process_task_controller()}
+                                           : std::nullopt};
     agent::ToolRegistry available;
     const auto mcp_registry = std::make_shared<mcp::Registry>();
     const auto member_calls = std::make_shared<agentloop::MemberCalls>(harness);
@@ -1147,6 +1386,20 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
                                          base_model_tools_note(session.backend));
         }
     }
+    // An app's own tools (60c): a served task an app started, whose scope
+    // grants `tools:client`, offers the tools that app's connection declares
+    // -- run in the app's code, never here -- while that connection lives;
+    // dropped, the app's call in flight fails with its outcome unknown and
+    // its tools are out by the next round, the task going on with the
+    // server's.
+    std::shared_ptr<devicetools::RemoteDevices> app_tools;
+    if (task.tools && what.server != nullptr && what.server->app_tools != nullptr &&
+        what.grant.has_value() && scope::has_tool_class(what.grant->scope, "client")) {
+        app_tools = what.server->app_tools->follow(
+            what.grant->app, devicetools::RemoteOptions{.on_log = [](std::string_view line) {
+                logger::log(logger::Level::Info, "task", std::string{line});
+            }});
+    }
     // Watched, never widened by the watching: every call the gate lets through
     // recorded with its authority, every refusal with its reason.
     const tasks::WatchedGate watched = recorder.watch(composed.gate.permission, composed.standing,
@@ -1216,7 +1469,7 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
     std::unique_ptr<LogTeeBuf> log_buf;
     std::unique_ptr<std::ostream> log_stream;
     if (event_log.has_value()) {
-        log_buf = std::make_unique<LogTeeBuf>(*event_log, machine_mode ? &events : nullptr);
+        log_buf = std::make_unique<LogTeeBuf>(&*event_log, machine_mode ? &events : nullptr);
         log_stream = std::make_unique<std::ostream>(log_buf.get());
     }
     std::ostream* const stream_out =
@@ -1256,6 +1509,22 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
         // just so -- as a kill would -- so the round, run again on resume, is
         // said once in the conversation.
         const logger::Session before = session;
+        if (app_tools != nullptr) {
+            // The app's tools as its connection declared them since the last
+            // round (60c): in, or out for a connection gone.
+            app_tools->set_turn(request.cancellation);
+            const devicetools::RemoteDevices::Applied applied = app_tools->apply(registry);
+            for (const std::string& note : applied.notes) {
+                if (machine_reporter != nullptr) {
+                    machine_reporter->on_notice(note);
+                } else {
+                    notice(note);
+                }
+            }
+            if (applied.changed) {
+                observed = recorder.observe(registry);
+            }
+        }
         tasks::TurnResult result;
         try {
             const ChatTurnResult chat =
@@ -1265,6 +1534,7 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
             result.completed = chat.completed;
             result.cancelled = chat.cancelled;
             result.error = chat.error;
+            result.allowance = chat.allowance;
             provider_failed = provider_failed || !chat.error.empty();
             result.answer = chat.run.answer;
             result.tokens = chat.run.tokens.tokens;
@@ -1326,7 +1596,7 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
     std::function<void(const tasks::Task&, int, const tasks::Permit&)> on_grant;
     if (machine_reporter != nullptr) {
         on_transition = [&machine_reporter, &root](const tasks::Task& written, std::size_t index) {
-            machine_reporter->emit_task_transition(written, index, tasks::lock_holder(root));
+            machine_reporter->emit_task_transition(written, index, tasks::running_tasks(root));
         };
         on_grant = [&machine_reporter](const tasks::Task& running, int round,
                                        const tasks::Permit& permit) {
@@ -1344,21 +1614,27 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
     if (what.on_started) {
         what.on_started(task.id);
     }
-    const tasks::RunOutcome outcome = tasks::run_task(
-        tasks::RunRequest{.root = root,
-                          .task = task,
-                          .resume = what.existing.has_value(),
-                          .turn = turn,
-                          .say =
-                              [&reporter, &style](std::string_view line) {
-                                  // The narration repeats a model's target and
-                                  // question: a line, before it is styled (57p).
-                                  reporter.status().print_line(style.dim(ansi::inert_line(line)));
-                              },
-                          .interrupt = what.stop.has_value() ? *what.stop : InterruptScope::token(),
-                          .poll = std::chrono::milliseconds{200},
-                          .on_transition = on_transition,
-                          .on_grant = on_grant});
+    const tasks::RunOutcome outcome = tasks::run_task(tasks::RunRequest{
+        .root = root,
+        .task = task,
+        // A task that waited and never ran starts (63e).
+        .resume = what.existing.has_value() &&
+                  std::ranges::any_of(task.transitions,
+                                      [](const tasks::Transition& one) {
+                                          return one.event == tasks::kStartedEvent ||
+                                                 one.event == tasks::kResumedEvent;
+                                      }),
+        .turn = turn,
+        .say =
+            [&reporter, &style](std::string_view line) {
+                // The narration repeats a model's target and
+                // question: a line, before it is styled (57p).
+                reporter.status().print_line(style.dim(ansi::inert_line(line)));
+            },
+        .interrupt = what.stop.has_value() ? *what.stop : InterruptScope::token(),
+        .poll = std::chrono::milliseconds{200},
+        .on_transition = on_transition,
+        .on_grant = on_grant});
 
     // A clean end of the session, as `chat`'s clean exit: its summary for
     // recall and the model's saved state -- not after a cancel, which asked
@@ -1369,6 +1645,7 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
         }
         harness.save_conversation(session.backend, session.chat_id, progress_sink(turn_reporter));
     }
+    writer->release();
     lock->release();
 
     if (!outcome.error.empty()) {
@@ -1707,18 +1984,18 @@ void TaskCommand::bind(CLI::App& root, const RootContext& context) {
         "else the newest)");
     status->add_option("task", status_flags->id, "The task")->type_name(kTaskValue);
     add_read_format(status, status_flags);
-    status->callback([status_flags]() {
+    status->callback([&context, status_flags]() {
         const fs::path tasks_root = harness::tasks_dir();
         const tasks::Task task =
             resolve_task(tasks_root, status_flags->id, /*prefer_running=*/true);
         // One view, rendered for a person or as the document a host reads --
         // the body `GET /v1/admin/tasks/{id}` serves.
-        const tasks::TaskView view = tasks::make_task_view(task, tasks::lock_holder(tasks_root));
+        const tasks::TaskView view = task_view_now(tasks_root, task);
         if (status_flags->read_format == ReadFormat::Json) {
             write_document(std::cout, tasks::to_json(view));
             return;
         }
-        print_status(std::cout, task, view);
+        print_status(std::cout, task, view, person_name_of(context, view.person));
     });
 
     // ---- list --------------------------------------------------------------------
@@ -1727,7 +2004,33 @@ void TaskCommand::bind(CLI::App& root, const RootContext& context) {
     list->add_flag("--all", list_flags->all,
                    "Every task, not only the newest " + std::to_string(tasks::kListLimit));
     add_read_format(list, list_flags);
-    list->callback([list_flags]() {
+    auto person = std::make_shared<std::string>();
+    list->add_option("--person", *person,
+                     "The owner's view of a person's tasks, or all: metadata alone -- id, "
+                     "status, rounds, backend and times, never a goal or a plan")
+        ->type_name(kPersonOrAllValue);
+    list->callback([&context, list_flags, person]() {
+        if (!person->empty()) {
+            // The owner's metadata read (63b): never contents.
+            const nlohmann::json document =
+                operations::tasks_person_list(people_for_metadata(context, *person));
+            if (list_flags->read_format == ReadFormat::Json) {
+                write_document(std::cout, document);
+                return;
+            }
+            if (document["data"].empty()) {
+                std::cout << "no tasks\n";
+                return;
+            }
+            for (const nlohmann::json& row : document["data"]) {
+                std::cout << row["id"].get<std::string>() << "  "
+                          << row["person_name"].get<std::string>() << "  "
+                          << row["status"].get<std::string>() << "  "
+                          << row["rounds_used"].get<int>() << "/" << row["rounds_budget"].get<int>()
+                          << " rounds  updated " << row["updated_at"].get<std::string>() << "\n";
+            }
+            return;
+        }
         const fs::path tasks_root = harness::tasks_dir();
         std::vector<std::string> problems;
         std::vector<tasks::Task> all = tasks::list_tasks(tasks_root, &problems);
@@ -1735,12 +2038,10 @@ void TaskCommand::bind(CLI::App& root, const RootContext& context) {
             std::cerr << "[task] skipped: " << problem << "\n";
         }
         // Under an app's grant (59f), the tasks it started alone.
-        std::erase_if(all,
-                      [](const tasks::Task& task) { return !reachable(task, task_starter()); });
+        std::erase_if(all, [](const tasks::Task& task) { return !reachable(task, app_grant()); });
         // One listing, for a person or as the document a host reads -- the
         // body `GET /v1/admin/tasks` serves.
-        const tasks::TaskListView listed =
-            tasks::make_task_list(all, list_flags->all, tasks::lock_holder(tasks_root));
+        const tasks::TaskListView listed = task_list_now(tasks_root, all, list_flags->all);
         if (list_flags->read_format == ReadFormat::Json) {
             write_document(std::cout, tasks::to_json(listed));
             return;
@@ -1752,7 +2053,17 @@ void TaskCommand::bind(CLI::App& root, const RootContext& context) {
         }
         for (const tasks::TaskSummary& row : listed.shown) {
             std::cout << row.id << "  " << row.status << "  " << row.rounds_used << "/"
-                      << row.rounds_budget << " rounds  " << one_line(row.goal, 60) << "\n";
+                      << row.rounds_budget << " rounds  " << one_line(row.goal, 60);
+            if (row.queued) {
+                // Its place (63e), and that only a server starts it.
+                std::cout << "  ("
+                          << (row.ahead.has_value()
+                                  ? (*row.ahead == 0 ? std::string{"next"}
+                                                     : std::to_string(*row.ahead) + " ahead")
+                                  : std::string{"no member slot"})
+                          << "; waits for the server)";
+            }
+            std::cout << "\n";
         }
         if (listed.shown.size() < listed.total) {
             std::cout << "... " << listed.total - listed.shown.size()
@@ -1878,13 +2189,27 @@ int run_task_events(const RootContext& context, const MachineBudgetSource& machi
     what.stop = request.stop;
     what.on_started = request.on_started;
     what.grant = request.grant;
+    what.from_queue = request.from_queue;
     try {
         if (request.resuming || !request.resume.empty()) {
             // An app resumes the tasks it started alone (59f).
-            what.existing = find_task(harness::tasks_dir(), request.resume, false,
-                                      request.grant.has_value()
-                                          ? std::optional<std::string>{"app:" + request.grant->app}
-                                          : std::nullopt);
+            try {
+                what.existing = find_task(
+                    request.grant.has_value() ? harness::tasks_dir_of(request.grant->person)
+                                              : harness::tasks_dir(),
+                    request.resume, false,
+                    request.grant.has_value() ? &*request.grant : app_grant());
+            } catch (const std::runtime_error& e) {
+                // A member's served resume (63d): one form for another's
+                // task and for none.
+                const std::string error = e.what();
+                if (request.grant.has_value() && !request.grant->person.empty() &&
+                    !request.resume.empty() &&
+                    (error.starts_with("no task '") || error.starts_with("not a task id"))) {
+                    throw std::runtime_error("no task '" + request.resume + "' of yours");
+                }
+                throw;
+            }
             if (what.folder.empty() && request.server != nullptr) {
                 // A served resume works where the task was started.
                 what.folder = what.existing->working_directory;
@@ -1938,6 +2263,7 @@ int run_served_task(const RootContext& context, const MachineBudgetSource& machi
         }
     }
     request.grant = asked.grant;
+    request.from_queue = asked.from_queue;
     request.folder = asked.cwd;
     request.server = &server;
     request.stop = hooks.stop;
@@ -1990,8 +2316,8 @@ std::string parse_task_request(const std::vector<std::string>& argv, TaskRunRequ
 
 std::string attach_task_stream(const std::string& id, std::int64_t after,
                                const std::function<bool(std::string_view)>& emit,
-                               const std::function<bool()>& stop) {
-    const fs::path root = harness::tasks_dir();
+                               const std::function<bool()>& stop, const fs::path& ledgers) {
+    const fs::path root = ledgers.empty() ? harness::tasks_dir() : ledgers;
     tasks::Task task;
     try {
         task = find_task(root, id, /*prefer_running=*/true);
@@ -2003,8 +2329,10 @@ std::string attach_task_stream(const std::string& id, std::int64_t after,
     }
     // Asked before the log is read: a run that ends after this answer left
     // its lines for the follow below.
-    const std::optional<tasks::LockHolder> holder = tasks::lock_holder(root);
-    const bool live = holder.has_value() && holder->running && holder->task_id == task.id;
+    // A waiting task is followed too (63e): its place is re-told in its log,
+    // and its run's lines follow there once a slot frees.
+    const std::vector<tasks::LockHolder> holder = tasks::running_tasks(root);
+    const bool live = tasks::task_running(root, task.id) || task.status == tasks::kQueued;
     const tasks::LogRead log = tasks::read_after(root, task.id, after);
     if (after > log.last_seq) {
         return "--after " + std::to_string(after) + " is past the end of task " + task.id +
@@ -2041,42 +2369,119 @@ std::string task_status_text(const std::string& id) {
     const fs::path root = harness::tasks_dir();
     const tasks::Task task = find_task(root, id, /*prefer_running=*/true);
     std::ostringstream out;
-    print_status(out, task, tasks::make_task_view(task, tasks::lock_holder(root)));
+    print_status(out, task, task_view_now(root, task));
     return out.str();
 }
 
+TaskController process_task_controller() {
+    const httpserver::ScopeGrant* caller = scope_caller();
+    if (caller == nullptr) {
+        return TaskController{.person = {}, .name = {}, .device = std::string{tasks::kThisMac}};
+    }
+    return TaskController{
+        .person = caller->person,
+        .name = !caller->person_name.empty()
+                    ? caller->person_name
+                    : (caller->person.empty() ? std::string{secrets::kOwnerShown} : std::string{}),
+        .device = caller->device};
+}
+
 std::string request_task_stop(const std::string& id, tasks::Request request) {
-    const fs::path root = harness::tasks_dir();
+    return request_task_stop(id, request, process_task_controller());
+}
+
+namespace {
+
+/// Where the task `id` that `by` may stop lives (63d): a member's own
+/// folder alone; the owner's own, then -- for a named id it does not hold --
+/// each member's, so the owner may halt or cancel a member's task. Throws
+/// in the command's words when there is nowhere it could be.
+[[nodiscard]] fs::path stop_root(const std::string& id, const tasks::Actor& by) {
+    if (!by.person.empty()) {
+        try {
+            return harness::tasks_dir_of(by.person);
+        } catch (const std::invalid_argument&) {
+            throw std::runtime_error("no task '" + id + "' of yours");
+        }
+    }
+    const fs::path own = harness::tasks_dir();
+    if (id.empty() || tasks::ledger_written(own, id)) {
+        return own;
+    }
+    std::error_code code;
+    const fs::path people = harness::apogee_home() / harness::kPeopleDir;
+    for (fs::directory_iterator it{people, code}, end; !code && it != end; it.increment(code)) {
+        try {
+            const fs::path theirs = harness::tasks_dir_of(it->path().filename().string());
+            if (tasks::ledger_written(theirs, id)) {
+                return theirs;
+            }
+        } catch (const std::invalid_argument&) {  // NOLINT(bugprone-empty-catch): not a person
+        }
+    }
+    return own;
+}
+
+}  // namespace
+
+std::string request_task_stop(const std::string& id, tasks::Request request,
+                              const tasks::Actor& by) {
+    const fs::path root = stop_root(id, by);
     const std::string verb{tasks::to_string(request)};
+    // A member is refused in one form, whether the id is another's or
+    // nobody's (63d).
+    const auto refuse_absent = [&id, &by](const std::string& error) {
+        const bool absent = error.starts_with("no task '") || error.starts_with("not a task id");
+        return !by.person.empty() && absent && !id.empty() ? "no task '" + id + "' of yours"
+                                                           : error;
+    };
     // A new run still starting (57u): the lock names its task before its
     // ledger is written. The request is left for it, and the run reads it
     // before any model call.
-    if (const std::optional<std::string> running = tasks::running_task(root);
-        running.has_value() && (id.empty() || id == *running) &&
-        !tasks::ledger_written(root, *running)) {
-        if (const std::string failure = tasks::write_request(root, *running, request);
+    // Only where the lock is this folder's own (63b): a member's folder
+    // shares the install's lock, which may name another person's run.
+    // Since 63e any slot may hold it: a run of this folder's person, named by
+    // a live slot, whose ledger is not written yet.
+    std::optional<std::string> running;
+    for (const tasks::LockHolder& holder : tasks::running_tasks(root)) {
+        if (holder.person == tasks::person_of_root(root) && (id.empty() || id == holder.task_id) &&
+            !tasks::ledger_written(root, holder.task_id)) {
+            running = holder.task_id;
+            break;
+        }
+    }
+    if (running.has_value()) {
+        if (const std::string failure = tasks::write_request(root, *running, request, by);
             !failure.empty()) {
             throw std::runtime_error("could not ask task " + *running + " to " + verb + ": " +
                                      failure);
         }
         // The run let the lock go without a ledger: it was refused before it
         // started, so the request is for no one and goes with its directory.
-        if (tasks::running_task(root) != running && !tasks::ledger_written(root, *running)) {
+        if (!tasks::task_running(root, *running) && !tasks::ledger_written(root, *running)) {
             tasks::discard_unread_request(root, *running);
             throw std::runtime_error("task " + *running +
                                      " ended before it started -- there is nothing to " + verb);
         }
         return "asked task " + *running + " to " + verb + ": it stops before it starts";
     }
-    tasks::Task task = find_task(root, id, /*prefer_running=*/true);
+    tasks::Task task = [&] {
+        try {
+            // Several running and none named (63e): listed, never guessed.
+            return find_task(root, id, /*prefer_running=*/true, app_grant(),
+                             /*refuse_several=*/true);
+        } catch (const std::runtime_error& e) {
+            throw std::runtime_error(refuse_absent(e.what()));
+        }
+    }();
     // A resume still starting runs the task, though its ledger still says
     // how it last stopped -- failed, cancelled -- until the run begins.
-    const bool runs = tasks::running_task(root) == task.id;
+    const bool runs = tasks::task_running(root, task.id);
     if (!task_stoppable(task, request, runs)) {
         throw std::runtime_error(stop_refusal(task, verb));
     }
     if (runs) {
-        if (const std::string failure = tasks::write_request(root, task.id, request);
+        if (const std::string failure = tasks::write_request(root, task.id, request, by);
             !failure.empty()) {
             throw std::runtime_error("could not ask task " + task.id + " to " + verb + ": " +
                                      failure);
@@ -2086,12 +2491,21 @@ std::string request_task_stop(const std::string& id, tasks::Request request) {
                    : "asked task " + task.id +
                          " to cancel: its turn ends now, through the loop's own cancellation";
     }
-    // Nothing runs it. Under the lock when it is free, so a resume cannot
-    // start between the read and the write; when another task holds it, this
-    // one cannot be resumed meanwhile anyway.
+    // Nothing runs it. Under its writer lock (63e), so a resume -- or the
+    // server starting it from the line -- cannot begin between the read and
+    // the write. Held already, a run is starting: the request is left for it.
     std::string lock_error;
-    const std::optional<tasks::TaskLock> lock = tasks::TaskLock::acquire(root, task.id, lock_error);
-    if (lock.has_value()) {
+    const std::optional<tasks::WriterLock> lock =
+        tasks::WriterLock::acquire(root, task.id, lock_error);
+    if (!lock.has_value()) {
+        if (const std::string failure = tasks::write_request(root, task.id, request, by);
+            !failure.empty()) {
+            throw std::runtime_error("could not ask task " + task.id + " to " + verb + ": " +
+                                     failure);
+        }
+        return "asked task " + task.id + " to " + verb + ": it stops before it starts";
+    }
+    {
         std::string error;
         std::optional<tasks::Task> fresh = tasks::load_task(root, task.id, error);
         if (!fresh.has_value()) {
@@ -2099,6 +2513,7 @@ std::string request_task_stop(const std::string& id, tasks::Request request) {
         }
         task = std::move(*fresh);
     }
+    const bool was_queued = task.status == tasks::kQueued;
     // Read again under the lock: what it holds now is what is stopped.
     if (!task_stoppable(task, request, /*running=*/false)) {
         throw std::runtime_error(stop_refusal(task, verb));
@@ -2108,19 +2523,83 @@ std::string request_task_stop(const std::string& id, tasks::Request request) {
             return "task " + task.id + " is already halted";
         }
         task.status = std::string{tasks::kHalted};
-        task.reason = "halted by 'apogee task halt' while no process ran it";
+        task.reason = (tasks::at_the_server(by) ? std::string{"halted by 'apogee task halt'"}
+                                                : "halted by " + tasks::said(by)) +
+                      (was_queued ? " while it waited for a slot" : " while no process ran it");
     } else {
         if (task.status == tasks::kCancelled) {
             return "task " + task.id + " is already cancelled";
         }
         task.status = std::string{tasks::kCancelled};
-        task.reason = "cancelled by 'apogee task cancel' while no process ran it";
+        task.reason = (tasks::at_the_server(by) ? std::string{"cancelled by 'apogee task cancel'"}
+                                                : "cancelled by " + tasks::said(by)) +
+                      (was_queued ? " while it waited for a slot" : " while no process ran it");
     }
-    tasks::record_transition(task, tasks::kFinishedEvent, tasks::now_timestamp(), 0, task.reason);
+    task.stopped_by = by;
+    tasks::record_transition(task, was_queued ? tasks::kDequeuedEvent : tasks::kFinishedEvent,
+                             tasks::now_timestamp(), 0, task.reason);
     if (const std::string failure = tasks::save_task(root, task); !failure.empty()) {
         throw std::runtime_error("the task's ledger could not be written: " + failure);
     }
     return "task " + task.id + " " + task.status;
+}
+
+std::vector<QueuedStart> queue_pass(const tasks::SlotLimits& limits,
+                                    std::map<std::string, std::optional<int>>& told) {
+    const fs::path owner_root = harness::tasks_dir_of("");
+    const tasks::QueueState state = tasks::gather_queue(owner_root);
+    std::map<std::string, std::optional<int>> places;
+    for (const tasks::Waiting& one : state.waiting) {
+        const std::string key = one.person + "/" + one.id;
+        const std::optional<int> ahead = tasks::place_in_line(one.person, one.id, state, limits);
+        places[key] = ahead;
+        const auto before = told.find(key);
+        if (before == told.end() || before->second == ahead) {
+            continue;  // told when it joined, or unchanged
+        }
+        const fs::path root = tasks::ledgers_of(owner_root, one.person);
+        std::string error;
+        const std::optional<tasks::WriterLock> writer =
+            tasks::WriterLock::acquire(root, one.id, error);
+        if (!writer.has_value()) {
+            places.erase(key);  // being started or stopped: looked at again next time
+            continue;
+        }
+        const std::optional<tasks::Task> task = tasks::load_task(root, one.id, error);
+        if (task.has_value() && task->status == tasks::kQueued) {
+            (void)log_task_queued(root, *task, ahead);
+        }
+    }
+    told = std::move(places);
+    std::vector<QueuedStart> out;
+    for (const tasks::Waiting& one : tasks::startable_now(state, limits)) {
+        std::string error;
+        const std::optional<tasks::Task> task =
+            tasks::load_task(tasks::ledgers_of(owner_root, one.person), one.id, error);
+        if (!task.has_value() || task->status != tasks::kQueued) {
+            continue;
+        }
+        out.push_back(QueuedStart{
+            .person = one.person, .id = one.id, .started_via = task->policy.started_via});
+    }
+    return out;
+}
+
+bool fail_queued_task(const std::string& person, const std::string& id, const std::string& why) {
+    const fs::path root = tasks::ledgers_of(harness::tasks_dir_of(""), person);
+    std::string error;
+    const std::optional<tasks::WriterLock> writer = tasks::WriterLock::acquire(root, id, error);
+    if (!writer.has_value()) {
+        return false;
+    }
+    std::optional<tasks::Task> task = tasks::load_task(root, id, error);
+    if (!task.has_value() || task->status != tasks::kQueued) {
+        return false;
+    }
+    task->status = std::string{tasks::kFailed};
+    task->reason = why;
+    tasks::record_transition(*task, tasks::kDequeuedEvent, tasks::now_timestamp(), 0, why);
+    return tasks::save_task(root, *task).empty();
 }
 
 TaskGate compose_task_gate(const harness::Config& config, const agent::ToolRegistry& available,

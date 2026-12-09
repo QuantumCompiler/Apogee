@@ -23,7 +23,9 @@ Subcommands:
   acp                         Be the agent of an ACP host such as Xcode: the Agent Client Protocol on stdio
   agents                      Create and manage agent workflows (apogee analyze --agent)
   analyze                     Run a named agent workflow against an input
-  apps                        Pair, list, scope and revoke the apps the server admits
+  apps                        Pair, list, scope, rename and revoke the apps the server admits
+  people                      Add, list, rename and remove the people this server serves, and set each one's access
+  audit                       Who changed, approved or used what, and when -- the audit log
   auth                        Store, list, and clear provider API keys
   chat                        Start or resume an interactive conversation
   check                       Diagnose this installation
@@ -31,7 +33,7 @@ Subcommands:
   complete                    Get a one-shot completion for a prompt
   config                      Inspect and edit the config file
   datasets                    Create, prepare, and distil training datasets
-  devices                     Pair, list and revoke the devices the server admits
+  devices                     Pair, list, rename, mark and revoke the devices the server admits, and the codes still waiting
   embed                       Ingest documents into a searchable collection, and query it
   execute                     Open a session under a suite, its symphonies playable (/play), or bare on one model
   graph                       Build and inspect the knowledge graph over a collection or a named graph
@@ -51,5 +53,6 @@ Subcommands:
   tui                         Open the full-screen shell -- what a bare `apogee` opens at a terminal
   uninstall                   Remove Apogee, its data directory, and its completions
   update                      Bring this install to the latest release (or the one --version names), checked against its published sha256 -- the installers' path, from the binary
+  usage                       What each person this server serves used: requests, calls, tokens and estimated cost, against their limit
   version                     Print version, build, and target information
   train                       Fine-tune local models: setup, run, eval, promote, rollback, versions, status, pipeline, regime, cycle

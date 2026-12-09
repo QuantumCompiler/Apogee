@@ -146,7 +146,7 @@ endif()
 # ---- The named rules ------------------------------------------------------------
 
 set(GUARDED_PACKAGES harness agentloop agent secrets tools mcp knowledge graph training tasks
-                     symphony forge review video)
+                     symphony forge review video devicetools)
 
 set(ALL_SOURCES "")
 foreach(package IN LISTS GUARDED_PACKAGES)

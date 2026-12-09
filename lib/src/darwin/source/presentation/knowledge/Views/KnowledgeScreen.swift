@@ -488,14 +488,18 @@ struct IngestSheet: View {
         VStack(alignment: .leading, spacing: Spacing.m) {
             Text("Ingest into a collection").font(.apogeeHeading)
             TextField("Collection", text: $model.ingestForm.collection).textFieldStyle(.roundedBorder)
-            HStack {
-                Text(model.ingestForm.path.isEmpty ? "Nothing chosen" : model.ingestForm.path)
-                    .font(.apogeeSmall)
-                    .foregroundStyle(Palette.textSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer()
-                Button("Choose a file or folder…") { choosing = true }
+            if model.reach.onServer {
+                ServerPathField("The file or folder on the server", path: $model.ingestForm.path)
+            } else {
+                HStack {
+                    Text(model.ingestForm.path.isEmpty ? "Nothing chosen" : model.ingestForm.path)
+                        .font(.apogeeSmall)
+                        .foregroundStyle(Palette.textSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer()
+                    Button("Choose a file or folder…") { choosing = true }
+                }
             }
             Picker("Index", selection: $model.ingestForm.retriever) {
                 Text("The collection's own").tag(String?.none)
@@ -777,6 +781,16 @@ struct IngestSheet: View {
             collections.ingestForm.path = "/Users/someone/notes"
             collections.ingestForm.retriever = "vector"
             collections.ingestForm.graph = true
+        }
+}
+
+#Preview("Ingest on a server: a path there, typed") {
+    let collections = KnowledgePreview.collections()
+    IngestSheet(model: collections)
+        .task {
+            await collections.connect(binary: URL(string: "apogee-server://lab")!)
+            collections.newIngest(into: "notes")
+            collections.ingestForm.path = "~/notes"
         }
 }
 #endif

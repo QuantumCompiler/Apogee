@@ -26,6 +26,7 @@
 #include "agentloop/retriever.h"
 #include "agentloop/structured.h"
 #include "ansi/ansi.h"
+#include "audit/audit.h"
 #include "backends/adapters.h"
 #include "backends/mlx_embed.h"
 #include "backends/mlx_local.h"
@@ -54,6 +55,7 @@
 #include "graph/code_languages.h"
 #include "harness/roles.h"
 #include "httpserver/admin_auth.h"
+#include "httpserver/http_types.h"
 #include "knowledge/store.h"
 #include "machine/json_reporter.h"
 #include "modelstore/gguf_inspect.h"
@@ -67,13 +69,17 @@
 #include "operations/code_exec_server.h"
 #include "operations/graph_sources.h"
 #include "operations/mcp_presets.h"
+#include "operations/serve_service.h"
+#include "operations/serve_settings.h"
 #include "operations/suites.h"
 #include "platform/child_process.h"
 #include "platform/ffmpeg.h"
+#include "platform/launchd.h"
 #include "platform/platform.h"
 #include "platform/xcode.h"
 #include "scaffold/agent.h"
 #include "secrets/devices.h"
+#include "secrets/people.h"
 #include "secrets/resolve.h"
 #include "secrets/store.h"
 #include "symphony/definition.h"
@@ -478,6 +484,48 @@ void check_suites(CheckReport& report, const harness::Config& config, const back
         .program = "chmod", .verbs = {std::string{mode}}, .parts = {harness::operand(path)}});
 }
 
+/// The `serve` row (62c): how a bare `serve` would take clients -- the
+/// defaults, or what the file sets -- a stored non-loopback bind called
+/// out, and each value the loader could not take warned about by key. A
+/// warning, never a failure: only `serve` acts on the section.
+void check_serve(CheckReport& report, const harness::Config& config,
+                 const std::filesystem::path& config_path) {
+    const operations::ServeSettings settings =
+        operations::resolve_serve_settings(config.serve, {}, config_path);
+    const std::string where = settings.bind.value + ":" + std::to_string(settings.port.value);
+    const std::vector<std::string> stored = operations::from_config(settings);
+    std::string detail =
+        stored.empty() ? "defaults -- a bare serve listens on " + where : "the file sets " + [&] {
+            std::string out;
+            for (const std::string& item : stored) {
+                out += (out.empty() ? "" : ", ") + item;
+            }
+            return out;
+        }() + " -- a bare serve listens on " + where;
+    const std::string fix = harness::printed_program() + " config get serve";
+    if (!httpserver::is_loopback_host(settings.bind.value)) {
+        if (!settings.allow_remote.value) {
+            add(report, Status::Warn, "Config", "serve",
+                detail +
+                    ", but serve.bind is off loopback without serve.allow_remote, so serve "
+                    "refuses to start",
+                harness::printed_program() + " config set serve.allow_remote true");
+        } else {
+            add(report, Status::Ok, "Config", "serve",
+                detail + " -- reachable from the network (serve.allow_remote)", fix);
+        }
+    } else {
+        add(report, Status::Ok, "Config", "serve", detail);
+    }
+    for (const harness::ServeProblem& problem : config.serve.problems) {
+        add(report, Status::Warn, "Config", "serve",
+            problem.key + ": " + problem.message +
+                (problem.unknown ? " -- ignored" : " -- serve refuses to start until it is fixed"),
+            problem.unknown ? "remove " + problem.key + " from " + config_path.string()
+                            : "fix " + problem.key + " in " + config_path.string());
+    }
+}
+
 void check_config(CheckReport& report, const CheckInputs& inputs) {
     const std::string file = inputs.config_path.filename().string();
     if (inputs.config_missing) {
@@ -520,6 +568,9 @@ void check_config(CheckReport& report, const CheckInputs& inputs) {
     }
 
     const harness::Config& config = inputs.config;
+    // How clients connect to serve (62c): said before the backends, which a
+    // fresh install that sets serve may not have yet.
+    check_serve(report, config, inputs.config_path);
     if (config.backends.empty()) {
         // A fresh install's natural state, not a defect (M11): the config is
         // seeded before any key or model exists, like the models row's
@@ -1516,6 +1567,209 @@ bool private_secret_row(CheckReport& report, const std::filesystem::path& file,
     return true;
 }
 
+/// What under a member's root is readable beyond its owner (63b): the
+/// root, `people/`, and each personal row and extra the layout declares --
+/// enumerated from the declaration, never a list of its own.
+std::vector<std::filesystem::path> loose_person_folders(const std::filesystem::path& home,
+                                                        const std::string& id) {
+    const std::filesystem::path root = home / harness::kPeopleDir / id;
+    std::vector<std::filesystem::path> folders{home / harness::kPeopleDir, root};
+    for (const harness::LayoutEntry& row : harness::personal_rows()) {
+        folders.push_back(root / row.relative_path);
+    }
+    for (const std::string_view extra : harness::person_extras()) {
+        folders.push_back(root / extra);
+    }
+    std::vector<std::filesystem::path> loose;
+    for (const std::filesystem::path& folder : folders) {
+        std::error_code code;
+        if (!std::filesystem::is_directory(folder, code)) {
+            continue;
+        }
+        const std::filesystem::perms mode =
+            std::filesystem::status(folder, code).permissions() & std::filesystem::perms::mask;
+        if ((mode & (std::filesystem::perms::group_all | std::filesystem::perms::others_all)) !=
+            std::filesystem::perms::none) {
+            loose.push_back(folder);
+        }
+    }
+    return loose;
+}
+
+/// One row per member (63b): their root and each personal row `0700`, or
+/// nothing kept yet. Names the person and the folders, never what is in them.
+void check_person_roots(CheckReport& report, const CheckInputs& inputs,
+                        const secrets::PeopleRegistry& people) {
+    for (const secrets::Person& person : people.list()) {
+        const std::string label = "Person " + person.name;
+        std::error_code code;
+        const std::filesystem::path root = inputs.home / harness::kPeopleDir / person.id;
+        if (!std::filesystem::is_directory(root, code)) {
+            add(report, Status::Ok, "Secrets", label,
+                person.keeps ? "nothing kept yet -- their root is made at their first kept record"
+                             : "nothing of theirs is kept (Limited)");
+            continue;
+        }
+        if (!harness::supports_private_modes()) {
+            add(report, Status::Skipped, "Secrets", label,
+                "mode check not applicable on this platform (no POSIX file modes)");
+            continue;
+        }
+        const std::vector<std::filesystem::path> loose =
+            loose_person_folders(inputs.home, person.id);
+        if (loose.empty()) {
+            add(report, Status::Ok, "Secrets", label,
+                "their root and personal folders are private (0700)");
+            continue;
+        }
+        std::string names;
+        for (const std::filesystem::path& folder : loose) {
+            names += (names.empty() ? "" : ", ") +
+                     folder.lexically_relative(inputs.home).generic_string();
+        }
+        add(report, Status::Fail, "Secrets", label,
+            "readable by other users, and it holds what " + person.name + " kept: " + names,
+            chmod_command("700", loose.front().string()) + "   (or: " + harness::printed_program() +
+                " check --fix)");
+    }
+}
+
+/// The people registry (63a): never seeded -- `people add` makes it -- and
+/// private when present; then, once there is one, that this account owns
+/// the home and the file (whoever does is the owner), and any device or app
+/// bound to a person the registry does not hold (refused on every door).
+void check_people(CheckReport& report, const CheckInputs& inputs) {
+    const std::filesystem::path file = secrets::people_path(inputs.config_path);
+    const std::string add_line = harness::render(
+        harness::SuggestedCommand{.verbs = {"people", "add"}, .parts = {harness::operand("NAME")}});
+    if (!private_secret_row(report, file, "People registry",
+                            "not created yet -- '" + add_line + "' creates it",
+                            "the members of this server and their access")) {
+        std::error_code code;
+        if (!std::filesystem::exists(file, code)) {
+            return;  // no members: nothing below can be bound to one
+        }
+    } else {
+        const secrets::PeopleRegistry people{file};
+        const std::size_t count = people.list().size();
+        if (const std::string warning = people.warning(); !warning.empty()) {
+            add(report, Status::Warn, "Secrets", "People registry",
+                warning + " -- every member's devices and apps are refused until it reads");
+        } else {
+            add(report, Status::Ok, "Secrets", "People registry",
+                "present, private (0600), " + std::to_string(count) + " member(s)");
+        }
+    }
+    // The owner is whoever owns this account's home and the registry.
+    if (platform::owned_by_this_user(inputs.home) && platform::owned_by_this_user(file)) {
+        add(report, Status::Ok, "Secrets", "Server owner",
+            "this account owns the home and the people registry -- it is the owner");
+    } else {
+        add(report, Status::Warn, "Secrets", "Server owner",
+            "the home or the people registry belongs to another account -- whoever owns them "
+            "is this server's owner, not the account running check");
+    }
+    check_person_roots(report, inputs, secrets::PeopleRegistry{file});
+    const std::filesystem::path devices = secrets::devices_path(inputs.config_path);
+    std::error_code code;
+    if (!std::filesystem::exists(devices, code)) {
+        return;
+    }
+    const secrets::PeopleRegistry people{file};
+    const secrets::DeviceRegistry registry{devices};
+    std::vector<std::string> unknown;
+    for (const secrets::DeviceView& row : registry.list()) {
+        if (!row.person.empty() && !people.by_id(row.person).has_value()) {
+            unknown.push_back(row.name);
+        }
+    }
+    if (unknown.empty()) {
+        return;
+    }
+    std::string names;
+    for (const std::string& name : unknown) {
+        names += (names.empty() ? "" : ", ") + name;
+    }
+    add(report, Status::Warn, "Secrets", "Unknown person",
+        "bound to a person this server does not hold, and refused on every door: " + names,
+        harness::render(harness::SuggestedCommand{.verbs = {"devices", "revoke"},
+                                                  .parts = {harness::operand("NAME")}}) +
+            "   (an app: " +
+            harness::render(harness::SuggestedCommand{.verbs = {"apps", "revoke"},
+                                                      .parts = {harness::operand("NAME")}}) +
+            ")");
+}
+
+/// What each member may spend (63c): a cloud grant naming a backend the
+/// config no longer holds, or a cost limit over a backend that lost its
+/// price -- the meter then refuses every metered call of theirs, so the row
+/// names the line that mends it.
+void check_allowances(CheckReport& report, const CheckInputs& inputs) {
+    if (!inputs.config_error.empty() || inputs.config_missing) {
+        return;
+    }
+    const std::filesystem::path file = secrets::people_path(inputs.config_path);
+    std::error_code code;
+    if (!std::filesystem::exists(file, code)) {
+        return;
+    }
+    const secrets::PeopleRegistry people{file};
+    std::size_t granted = 0;
+    for (const secrets::Person& person : people.list()) {
+        if (person.allowance.cloud.empty()) {
+            continue;
+        }
+        ++granted;
+        for (const std::string& backend : person.allowance.cloud) {
+            const harness::BackendConfig* entry = inputs.config.find_backend(backend);
+            if (entry == nullptr) {
+                add(report, Status::Warn, "Secrets", "Cloud allowance",
+                    person.name + "'s cloud grant names '" + backend +
+                        "', which this config no longer holds -- their calls on it are refused",
+                    harness::render(harness::SuggestedCommand{
+                        .verbs = {"people", "access"},
+                        .parts = {harness::operand(person.name), harness::option("--no-cloud")}}));
+                return;
+            }
+            if (person.allowance.limit.has_value() && person.allowance.limit->unit == "cost" &&
+                !entry->price.has_value()) {
+                add(report, Status::Warn, "Secrets", "Cloud allowance",
+                    person.name + "'s limit is a cost, and '" + backend +
+                        "' has no price -- their calls on it are refused until it has one",
+                    harness::render(harness::SuggestedCommand{
+                        .verbs = {"config", "set-backend"},
+                        .parts = {harness::operand(backend),
+                                  harness::option("--price", "INPUT/OUTPUT")}}));
+                return;
+            }
+        }
+    }
+    if (granted > 0) {
+        add(report, Status::Ok, "Secrets", "Cloud allowance",
+            std::to_string(granted) + " member(s) with a cloud grant, each held to a limit");
+    }
+}
+
+/// The task slots (63e): with members on this server and `tasks.member_slots`
+/// 0, every task a member starts is refused -- said, so the owner who set it
+/// sees what it does.
+void check_task_slots(CheckReport& report, const CheckInputs& inputs) {
+    if (!inputs.config_error.empty() || inputs.config_missing ||
+        inputs.config.tasks.member_slots > 0) {
+        return;
+    }
+    const std::filesystem::path file = secrets::people_path(inputs.config_path);
+    std::error_code code;
+    if (!std::filesystem::exists(file, code) || secrets::PeopleRegistry{file}.list().empty()) {
+        return;
+    }
+    add(report, Status::Warn, "Config", "Task slots",
+        "tasks.member_slots is 0 -- every task a member starts is refused",
+        harness::render(harness::SuggestedCommand{
+            .verbs = {"config", "set"},
+            .parts = {harness::operand("tasks.member_slots"), harness::operand("1")}}));
+}
+
 /// The device registry and the TLS identity's key (59a): never seeded --
 /// `devices pair` and a TLS `serve` make them -- and private when present.
 void check_device_secrets(CheckReport& report, const CheckInputs& inputs) {
@@ -1536,6 +1790,9 @@ void check_device_secrets(CheckReport& report, const CheckInputs& inputs) {
                 "present, private (0600), " + std::to_string(count) + " device(s) paired");
         }
     }
+    check_people(report, inputs);
+    check_allowances(report, inputs);
+    check_task_slots(report, inputs);
     const std::filesystem::path key = tls::identity_key_path(inputs.config_path);
     if (private_secret_row(
             report, key, "TLS key",
@@ -1543,6 +1800,184 @@ void check_device_secrets(CheckReport& report, const CheckInputs& inputs) {
             "the private key of the server's TLS identity")) {
         add(report, Status::Ok, "Secrets", "TLS key", "present, private (0600)");
     }
+}
+
+/// Whether `path` is readable or writable beyond its owner.
+bool wider_than_owner(const std::filesystem::path& path) {
+    std::error_code code;
+    const std::filesystem::perms mode =
+        std::filesystem::status(path, code).permissions() & std::filesystem::perms::mask;
+    return !code && (mode & (std::filesystem::perms::group_all |
+                             std::filesystem::perms::others_all)) != std::filesystem::perms::none;
+}
+
+/// The Server section (62a): whether this install serves, from the runtime
+/// records and their pids alone -- no socket, so check stays offline and
+/// fast; what a server is doing is `serve status`'s. Not running is a fresh
+/// install's Ok; a record whose pid is gone is stale, a Warn `--fix`
+/// removes; a record or directory readable beyond its owner a Warn `--fix`
+/// tightens.
+void check_server(CheckReport& report, const CheckInputs& inputs) {
+    if (inputs.config_path.empty()) {
+        return;
+    }
+    const std::string fix = harness::printed_program() + " check --fix";
+    const runtime::RecordsRead read = runtime::read_records(inputs.config_path);
+    if (!read.error.empty()) {
+        add(report, Status::Warn, "Server", "Server", read.error);
+        return;
+    }
+    if (read.records.empty() && read.unreadable.empty()) {
+        add(report, Status::Ok, "Server", "Server",
+            "not running -- '" + harness::printed_program() + " serve' starts one");
+        return;
+    }
+    const runtime::ProcessProbe running =
+        inputs.server_running ? inputs.server_running : runtime::running_processes();
+    for (const runtime::RecordsRead::Entry& entry : read.records) {
+        const std::string pid = std::to_string(entry.record.pid);
+        if (runtime::is_stale(entry.record, running)) {
+            add(report, Status::Warn, "Server", "Server",
+                "pid " + pid +
+                    " is not running -- a stale record left by a server that did not "
+                    "stop cleanly (" +
+                    entry.file.string() + ")",
+                fix);
+            continue;
+        }
+        add(report, Status::Ok, "Server", "Server",
+            "running, pid " + pid + ", " + entry.record.address.url + ", since " +
+                entry.record.started);
+    }
+    for (const runtime::UnreadableRecord& bad : read.unreadable) {
+        add(report, Status::Warn, "Server", "Server",
+            bad.file + " in " + runtime::records_dir(inputs.config_path).string() + " " +
+                bad.reason + " -- left as it is");
+    }
+    if (!harness::supports_private_modes()) {
+        return;
+    }
+    const std::filesystem::path dir = runtime::records_dir(inputs.config_path);
+    bool loose = wider_than_owner(dir);
+    for (const runtime::RecordsRead::Entry& entry : read.records) {
+        loose = loose || wider_than_owner(entry.file);
+    }
+    if (loose) {
+        add(report, Status::Warn, "Server", "Runtime records",
+            dir.string() + " or a record in it is readable beyond its owner (want 0700 and 0600)",
+            fix);
+    }
+}
+
+/// The Audit row (62f): the audit log's directory and day files private,
+/// how many days are kept and the oldest and newest kept, from the files
+/// alone. No directory yet is a fresh install's Ok; a directory or file
+/// readable beyond its owner a Warn `--fix` tightens; a write that failed
+/// this run a Warn naming why. Windows has no POSIX modes: skipped.
+void check_audit(CheckReport& report, const CheckInputs& inputs) {
+    if (!harness::supports_private_modes()) {
+        add(report, Status::Skipped, "Audit", "Audit log",
+            "the audit log's file modes are not checked on this platform");
+        return;
+    }
+    const int keep = inputs.config_missing || !inputs.config_error.empty()
+                         ? harness::kAuditKeepDaysDefault
+                         : inputs.config.audit.keep_days;
+    const std::filesystem::path dir = harness::audit_dir();
+    const std::string failure = audit::last_failure();
+    if (!failure.empty()) {
+        add(report, Status::Warn, "Audit", "Audit log",
+            "the audit log could not be written: " + failure);
+    }
+    std::error_code code;
+    if (!std::filesystem::is_directory(dir, code)) {
+        add(report, Status::Ok, "Audit", "Audit log",
+            "nothing recorded yet -- kept " + std::to_string(keep) + " days in " + dir.string());
+        return;
+    }
+    const std::vector<std::string> days = audit::day_files(dir);
+    bool loose = wider_than_owner(dir);
+    for (const std::string& day : days) {
+        loose = loose || wider_than_owner(dir / audit::day_file_name(day));
+    }
+    if (loose) {
+        add(report, Status::Warn, "Audit", "Audit log",
+            dir.string() + " or a day file in it is readable beyond its owner (want 0700 and 0600)",
+            harness::printed_program() + " check --fix");
+        return;
+    }
+    if (days.empty()) {
+        add(report, Status::Ok, "Audit", "Audit log",
+            "nothing recorded yet -- kept " + std::to_string(keep) + " days in " + dir.string());
+        return;
+    }
+    const std::string span = std::to_string(days.size()) +
+                             (days.size() == 1 ? " day, " : " days, ") + days.front() + " to " +
+                             days.back();
+    add(report, Status::Ok, "Audit", "Audit log",
+        "private, kept " + std::to_string(keep) + " days: " + span + " (" + dir.string() + ")");
+}
+
+/// The "Background service" row (62d): this channel's launchd agent, from
+/// its plist and the runtime records alone. Not installed is a fresh
+/// install's Ok; installed and stopped is Ok too, said; a plist naming a
+/// binary or root that is gone is a Warn whose fix is `install --replace`
+/// -- `check --fix` never runs launchctl.
+void check_background_service(CheckReport& report, const CheckInputs& inputs) {
+    if (inputs.service_agents_dir.empty() || inputs.config_path.empty()) {
+        return;
+    }
+    const operations::ServiceCheck row = operations::check_service(
+        inputs.service_agents_dir, harness::baked_channel(), inputs.config_path,
+        inputs.server_running ? inputs.server_running : runtime::running_processes());
+    const std::string program = harness::printed_program();
+    if (row.state == "not installed") {
+        add(report, Status::Ok, "Server", "Background service",
+            "not installed -- '" + program + " serve service install' runs the server at login");
+    } else if (row.state == "running") {
+        add(report, Status::Ok, "Server", "Background service", "running, " + row.detail);
+    } else if (row.state == "stopped") {
+        add(report, Status::Ok, "Server", "Background service",
+            "installed, not running: " + row.detail + " -- '" + program +
+                " serve service status' says why");
+    } else {
+        add(report, Status::Warn, "Server", "Background service", "stale: " + row.detail,
+            program + " serve service install --replace");
+    }
+}
+
+/// The "Remote administering" row (62g): which paired devices the owner
+/// marked to administer this server through the command door, from the
+/// registry alone. Ok and informational either way -- local only is the
+/// default, and a home with no registry is local only.
+void check_remote_admin(CheckReport& report, const CheckInputs& inputs) {
+    if (inputs.config_path.empty()) {
+        return;
+    }
+    std::vector<std::string> marked;
+    const std::filesystem::path devices = secrets::devices_path(inputs.config_path);
+    std::error_code code;
+    if (std::filesystem::exists(devices, code)) {
+        const secrets::DeviceRegistry registry{devices};
+        for (const secrets::DeviceView& device : registry.list()) {
+            if (device.admin && !device.is_app()) {
+                marked.push_back(device.name);
+            }
+        }
+    }
+    if (marked.empty()) {
+        add(report, Status::Ok, "Server", "Remote administering",
+            "local only -- '" + harness::printed_program() +
+                " devices admin NAME on' allows a paired device");
+        return;
+    }
+    std::string names;
+    for (const std::string& name : marked) {
+        names += (names.empty() ? "" : ", ") + name;
+    }
+    add(report, Status::Ok, "Server", "Remote administering",
+        "allowed from " + std::to_string(marked.size()) +
+            (marked.size() == 1 ? " device (" : " devices (") + names + ")");
 }
 
 /// The native toolsets: the permission keys, the sandbox root, the toolset
@@ -3196,6 +3631,10 @@ CheckReport run_checks(const CheckInputs& inputs) {
     check_secrets(report, inputs);
     check_credential_store(report, inputs);
     check_device_secrets(report, inputs);
+    check_server(report, inputs);
+    check_audit(report, inputs);
+    check_background_service(report, inputs);
+    check_remote_admin(report, inputs);
     say(inputs, "checking models");
     check_models(report, inputs);
     return report;
@@ -3317,15 +3756,77 @@ std::vector<std::string> apply_fixes(const CheckInputs& inputs) {
             }
         }
     }
+    // A member's root and personal folders (63b), made private again.
+    if (harness::supports_private_modes() && !inputs.config_path.empty()) {
+        const secrets::PeopleRegistry people{secrets::people_path(inputs.config_path)};
+        std::error_code exists;
+        if (std::filesystem::exists(people.path(), exists)) {
+            for (const secrets::Person& person : people.list()) {
+                for (const std::filesystem::path& folder :
+                     loose_person_folders(inputs.home, person.id)) {
+                    std::error_code code;
+                    std::filesystem::permissions(folder, std::filesystem::perms::owner_all,
+                                                 std::filesystem::perm_options::replace, code);
+                    if (!code) {
+                        done.push_back("set " + folder.string() + " to 0700");
+                    }
+                }
+            }
+        }
+    }
     // A per-install secret left readable by others is a repair too -- the
     // same kind as a private directory's mode, one file down.
     if (!inputs.config_path.empty()) {
         for (const std::filesystem::path& secret :
              {httpserver::admin_token_path(inputs.config_path),
               secrets::credentials_path(inputs.config_path),
-              secrets::devices_path(inputs.config_path),
+              secrets::devices_path(inputs.config_path), secrets::people_path(inputs.config_path),
               tls::identity_key_path(inputs.config_path)}) {
             if (const std::string fixed = fix_secret_mode(secret); !fixed.empty()) {
+                done.push_back(fixed);
+            }
+        }
+        // The runtime records (62a): a stale one removed -- a live server's
+        // never -- and the directory and each record made private again.
+        const runtime::ProcessProbe running =
+            inputs.server_running ? inputs.server_running : runtime::running_processes();
+        for (const std::filesystem::path& removed :
+             runtime::sweep_stale(inputs.config_path, running)) {
+            done.push_back("removed the stale runtime record " + removed.string());
+        }
+        const std::filesystem::path dir = runtime::records_dir(inputs.config_path);
+        std::error_code code;
+        if (harness::supports_private_modes() && std::filesystem::is_directory(dir, code)) {
+            if (wider_than_owner(dir)) {
+                std::filesystem::permissions(dir, std::filesystem::perms::owner_all,
+                                             std::filesystem::perm_options::replace, code);
+                if (!code) {
+                    done.push_back("set " + dir.string() + " to 0700");
+                }
+            }
+            for (const runtime::RecordsRead::Entry& entry :
+                 runtime::read_records(inputs.config_path).records) {
+                if (const std::string fixed = fix_secret_mode(entry.file); !fixed.empty()) {
+                    done.push_back(fixed);
+                }
+            }
+        }
+    }
+    // The audit log (62f): its directory and each day file made private.
+    std::error_code audit_code;
+    if (const std::filesystem::path dir = harness::audit_dir();
+        harness::supports_private_modes() && std::filesystem::is_directory(dir, audit_code)) {
+        if (wider_than_owner(dir)) {
+            std::error_code code;
+            std::filesystem::permissions(dir, std::filesystem::perms::owner_all,
+                                         std::filesystem::perm_options::replace, code);
+            if (!code) {
+                done.push_back("set " + dir.string() + " to 0700");
+            }
+        }
+        for (const std::string& day : audit::day_files(dir)) {
+            if (const std::string fixed = fix_secret_mode(dir / audit::day_file_name(day));
+                !fixed.empty()) {
                 done.push_back(fixed);
             }
         }
@@ -3560,6 +4061,13 @@ CheckInputs check_inputs(const RootContext& context) {
     }
     inputs.home = harness::apogee_home();
     inputs.root = harness::current_root();  // which rung chose it (M10)
+    if (platform::launchd_supported()) {
+        if (const std::optional<std::string> user_home = platform::home_directory();
+            user_home.has_value() && !user_home->empty()) {
+            inputs.service_agents_dir =
+                platform::path_from_utf8(*user_home) / "Library" / "LaunchAgents";
+        }
+    }
     return inputs;
 }
 

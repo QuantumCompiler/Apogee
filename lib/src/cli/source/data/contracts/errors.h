@@ -112,6 +112,41 @@ private:
     std::string backend_;
 };
 
+/// A model call turned away by a person's allowance (63c): their metered
+/// calls for the period are used up, or the backend is not granted them.
+/// Only a gate `serve` installs throws it, so a standalone surface never sees
+/// one. A door answers `429 allowance_exhausted` with `Retry-After`; a task
+/// halts with reason `allowance`. It names the backend and the limit, never
+/// where the backend's key came from.
+class AllowanceExhaustedError : public HarnessError {
+public:
+    AllowanceExhaustedError(std::string backend, const std::string& message,
+                            long long retry_after_seconds, std::string resets_on)
+        : HarnessError(message),
+          backend_{std::move(backend)},
+          retry_after_seconds_{retry_after_seconds},
+          resets_on_{std::move(resets_on)} {}
+
+    [[nodiscard]] const std::string& backend() const noexcept {
+        return backend_;
+    }
+
+    /// Seconds until the period resets, at least 1.
+    [[nodiscard]] long long retry_after_seconds() const noexcept {
+        return retry_after_seconds_;
+    }
+
+    /// The local calendar day the period resets on, `YYYY-MM-DD`.
+    [[nodiscard]] const std::string& resets_on() const noexcept {
+        return resets_on_;
+    }
+
+private:
+    std::string backend_;
+    long long retry_after_seconds_ = 1;
+    std::string resets_on_;
+};
+
 /// The IR could not be built from the given input (bad role, malformed JSON
 /// content shape, missing required field).
 class InvalidRequestError : public HarnessError {

@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <random>
 #include <sstream>
 #include <string>
@@ -14,14 +15,18 @@
 #include <utility>
 #include <vector>
 
+#include "cli/app_view.h"
 #include "cli/registry.h"
 #include "cli/root.h"
 #include "contracts/assets.h"
 #include "contracts/config.h"
 #include "contracts/layout.h"
+#include "contracts/paths.h"
 #include "contracts/suggested_command.h"
 #include "contracts/types.h"
+#include "httpserver/scope_file.h"
 #include "logger/session.h"
+#include "secrets/people.h"
 #include "support/env_guard.h"
 #include "training/datasets.h"
 
@@ -995,4 +1000,82 @@ TEST_CASE("datasets pull's failures end its stream on their words, and nothing i
     CHECK(empty.err == "apogee datasets: " + said + "\n");
     CHECK(empty.events().back() == nlohmann::json{{"type", "error"}, {"message", said}});
     CHECK(raw_entries(raw).empty());
+}
+
+TEST_CASE("datasets create --person reads a member's chats only with their datasets consent",
+          "[commands][datasets][sessions][63g]") {
+    using apogee::harness::ChatMessage;
+    const Fixture fixture;
+    std::string out;
+    std::string err;
+    REQUIRE(fixture.run({"people", "add", "bob"}, &out, &err) == 0);
+    const std::string bob =
+        apogee::secrets::PeopleRegistry{apogee::secrets::people_path(fixture.config_path)}
+            .by_name("bob")
+            ->id;
+    fixture.save_session("teacher", "2026-12-06T10:00:00Z",
+                         {ChatMessage::user("owner Q"), ChatMessage::assistant("owner A")});
+    {
+        const apogee::harness::ProcessPersonScope as_bob{bob};
+        fixture.save_session("teacher", "2026-12-06T11:00:00Z",
+                             {ChatMessage::user("bob Q"), ChatMessage::assistant("bob A")});
+    }
+
+    // The owner's alone, with bob's chats on the disk beside them.
+    REQUIRE(fixture.run({"datasets", "create", "mine", "--from", "sessions"}, &out, &err) == 0);
+    CHECK(bytes(fixture.dataset("mine")) == chat_line("owner Q", "owner A") + "\n");
+
+    // Named without his consent: refused, naming the command he runs.
+    CHECK(fixture.run({"datasets", "create", "his", "--from", "sessions", "--person", "bob"}, &out,
+                      &err) == 1);
+    CHECK(err.find("bob's chats join a dataset only with bob's own consent") != std::string::npos);
+    CHECK(err.find("datasets consent on") != std::string::npos);
+    CHECK_FALSE(std::filesystem::exists(fixture.dataset("his")));
+    // Nobody of that name, and the owner by name: as `people` reads them.
+    CHECK(fixture.run({"datasets", "create", "x", "--from", "sessions", "--person", "zed"}, &out,
+                      &err) == 1);
+    REQUIRE(fixture.run({"datasets", "create", "own", "--from", "sessions", "--person", "owner"},
+                        &out, &err) == 0);
+    CHECK(bytes(fixture.dataset("own")) == chat_line("owner Q", "owner A") + "\n");
+
+    // The owner has nothing to consent to.
+    CHECK(fixture.run({"datasets", "consent", "on"}, &out, &err) == 1);
+    CHECK(err.find("a member's own say") != std::string::npos);
+
+    // Bob, as himself -- his device's child, handed his person by serve's
+    // scope file: on, and the owner's dataset holds his chats alone.
+    std::string error;
+    const std::unique_ptr<apogee::httpserver::ScopeFile> grant =
+        apogee::httpserver::ScopeFile::write(
+            apogee::httpserver::ScopeGrant{
+                .device = "Bob's phone",
+                .scope = {.backends = {"teacher"}, .commands = {"datasets consent"}},
+                .kind = "device",
+                .person = bob,
+                .held = true},
+            fixture.home.path(), error);
+    REQUIRE(grant != nullptr);
+    const std::string scope_file = grant->path().string();
+    REQUIRE(fixture.run({"--scope-file", scope_file, "datasets", "consent", "on"}, &out, &err) ==
+            0);
+    CHECK(out.find("datasets consent: on") != std::string::npos);
+    CHECK(std::filesystem::is_regular_file(apogee::harness::datasets_consent_path(bob)));
+    // `--person` is the owner's, never a member's.
+    CHECK(fixture.run({"--scope-file", scope_file, "datasets", "create", "y", "--from", "sessions",
+                       "--person", "owner"},
+                      &out, &err) == 1);
+    CHECK(err.find("--person is the owner's") != std::string::npos);
+    REQUIRE(fixture.run({"datasets", "create", "his", "--from", "sessions", "--person", "bob"},
+                        &out, &err) == 0);
+    CHECK(bytes(fixture.dataset("his")) == chat_line("bob Q", "bob A") + "\n");
+    REQUIRE(fixture.run({"--scope-file", scope_file, "datasets", "consent", "off"}, &out, &err) ==
+            0);
+    CHECK_FALSE(std::filesystem::exists(apogee::harness::datasets_consent_path(bob)));
+    CHECK(fixture.run(
+              {"datasets", "create", "his", "--from", "sessions", "--person", "bob", "--force"},
+              &out, &err) == 1);
+    // --person reads sessions only.
+    CHECK(fixture.run({"datasets", "create", "z", "--person", "bob"}, &out, &err) == 1);
+    CHECK(err.find("--person") != std::string::npos);
+    REQUIRE(apogee::commands::adopt_scope_file({}).empty());
 }

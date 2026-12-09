@@ -1,0 +1,188 @@
+{
+  "currency": "USD",
+  "object": "usage",
+  "people": [
+    {
+      "by_backend": [
+        {
+          "backend": "actor",
+          "calls": 2,
+          "completion_tokens": 2,
+          "cost": 0.0,
+          "cost_estimated": false,
+          "estimated_tokens": 6,
+          "metered": false,
+          "prompt_tokens": 4,
+          "refusals": 0,
+          "requests": 2
+        }
+      ],
+      "by_credential": [
+        {
+          "calls": 2,
+          "completion_tokens": 2,
+          "cost": 0.0,
+          "cost_estimated": false,
+          "credential": "Sam's iPhone",
+          "estimated_tokens": 6,
+          "kind": "device",
+          "prompt_tokens": 4,
+          "refusals": 0,
+          "requests": 2
+        }
+      ],
+      "id": "owner",
+      "last_used": "2026-12-08T12:01:07Z",
+      "limit": null,
+      "name": "Owner",
+      "over": null,
+      "owner": true,
+      "refusals": 0,
+      "remaining": null,
+      "used": {
+        "calls": 2,
+        "completion_tokens": 2,
+        "cost": 0.0,
+        "cost_estimated": false,
+        "estimated_tokens": 6,
+        "prompt_tokens": 4,
+        "requests": 2
+      }
+    },
+    {
+      "by_backend": [
+        {
+          "backend": "actor",
+          "calls": 1,
+          "completion_tokens": 1,
+          "cost": 0.0,
+          "cost_estimated": false,
+          "estimated_tokens": 3,
+          "metered": false,
+          "prompt_tokens": 2,
+          "refusals": 0,
+          "requests": 1
+        },
+        {
+          "backend": "household",
+          "calls": 2,
+          "completion_tokens": 600,
+          "cost": 0.0,
+          "cost_estimated": false,
+          "estimated_tokens": 0,
+          "metered": true,
+          "prompt_tokens": 200,
+          "refusals": 0,
+          "requests": 2
+        }
+      ],
+      "by_credential": [
+        {
+          "calls": 3,
+          "completion_tokens": 601,
+          "cost": 0.0,
+          "cost_estimated": false,
+          "credential": "Bob's phone",
+          "estimated_tokens": 3,
+          "kind": "device",
+          "prompt_tokens": 202,
+          "refusals": 0,
+          "requests": 3
+        }
+      ],
+      "id": "p_0f1f5e4c4994799e",
+      "last_used": "2026-12-08T12:01:08Z",
+      "limit": {
+        "amount": 1000.0,
+        "period": "month",
+        "resets_on": "2027-01-01",
+        "start": "2026-12-01",
+        "text": "tokens:1000/month",
+        "unit": "tokens",
+        "used": 800.0
+      },
+      "name": "bob",
+      "over": 0.0,
+      "owner": false,
+      "refusals": 0,
+      "remaining": 200.0,
+      "used": {
+        "calls": 3,
+        "completion_tokens": 601,
+        "cost": 0.0,
+        "cost_estimated": false,
+        "estimated_tokens": 3,
+        "prompt_tokens": 202,
+        "requests": 3
+      }
+    },
+    {
+      "by_backend": [],
+      "by_credential": [],
+      "id": "p_be59cac491a2a8f8",
+      "last_used": null,
+      "limit": null,
+      "name": "carol",
+      "over": null,
+      "owner": false,
+      "refusals": 0,
+      "remaining": null,
+      "used": {
+        "calls": 0,
+        "completion_tokens": 0,
+        "cost": 0.0,
+        "cost_estimated": false,
+        "estimated_tokens": 0,
+        "prompt_tokens": 0,
+        "requests": 0
+      }
+    },
+    {
+      "by_backend": [],
+      "by_credential": [],
+      "id": "p_5b566773c514e587",
+      "last_used": null,
+      "limit": null,
+      "name": "dave",
+      "over": null,
+      "owner": false,
+      "refusals": 0,
+      "remaining": null,
+      "used": {
+        "calls": 0,
+        "completion_tokens": 0,
+        "cost": 0.0,
+        "cost_estimated": false,
+        "estimated_tokens": 0,
+        "prompt_tokens": 0,
+        "requests": 0
+      }
+    },
+    {
+      "by_backend": [],
+      "by_credential": [],
+      "id": "p_e412a72411f33f78",
+      "last_used": null,
+      "limit": null,
+      "name": "erin",
+      "over": null,
+      "owner": false,
+      "refusals": 0,
+      "remaining": null,
+      "used": {
+        "calls": 0,
+        "completion_tokens": 0,
+        "cost": 0.0,
+        "cost_estimated": false,
+        "estimated_tokens": 0,
+        "prompt_tokens": 0,
+        "requests": 0
+      }
+    }
+  ],
+  "period": {
+    "end": "2027-01-01",
+    "start": "2026-12-01",
+    "unit": "month"
+  }
+}

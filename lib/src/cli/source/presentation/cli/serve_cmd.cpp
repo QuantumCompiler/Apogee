@@ -1,14 +1,18 @@
 #include "cli/serve_cmd.h"
 
 #include <CLI/CLI.hpp>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <functional>
 #include <iostream>
 #include <map>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -19,6 +23,7 @@
 #include "agent/tool.h"
 #include "agentloop/rerank.h"
 #include "agentloop/retriever.h"
+#include "audit/audit.h"
 #include "backends/factory.h"
 #include "backends/model_channel_protocol.h"
 #include "cli/apps_cmd.h"
@@ -26,6 +31,11 @@
 #include "cli/helpers.h"
 #include "cli/permissions.h"
 #include "cli/remote_parity.h"
+#include "cli/serve_activity.h"
+#include "cli/serve_build.h"
+#include "cli/serve_reload.h"
+#include "cli/serve_service_cmd.h"
+#include "cli/serve_status.h"
 #include "cli/suite_residency.h"
 #include "cli/task_cmd.h"
 #include "cli/tool_vectors.h"
@@ -35,11 +45,13 @@
 #include "contracts/layout.h"
 #include "contracts/paths.h"
 #include "contracts/suggested_command.h"
+#include "devicetools/remote.h"
 #include "events/bus.h"
 #include "harness/admission.h"
 #include "harness/harness.h"
 #include "harness/lanes.h"
 #include "harness/roles.h"
+#include "httpserver/activity.h"
 #include "httpserver/admin.h"
 #include "httpserver/admin_auth.h"
 #include "httpserver/admin_config.h"
@@ -52,21 +64,30 @@
 #include "httpserver/model_channel.h"
 #include "httpserver/mux.h"
 #include "httpserver/serve.h"
+#include "httpserver/serve_counters.h"
+#include "httpserver/served.h"
 #include "httpserver/served_tasks.h"
 #include "logger/operational.h"
 #include "mcp/registry.h"
 #include "mcp/types.h"
 #include "modelstore/footprint.h"
+#include "operations/serve_service.h"
+#include "operations/serve_settings.h"
 #include "operations/suites.h"
 #include "platform/child_process.h"
 #include "platform/platform.h"
+#include "runtime/serve_record.h"
+#include "scope/meter.h"
 #include "secrets/devices.h"
+#include "secrets/grants.h"
+#include "secrets/people.h"
 #include "secrets/resolve.h"
 #include "tasks/ledger.h"
 #include "tasks/recipe.h"
 #include "tls/identity.h"
 #include "tools/todo.h"
 #include "tools/toolsets.h"
+#include "usage/ledger.h"
 #include "version/version.h"
 
 namespace apogee::commands {
@@ -96,6 +117,22 @@ struct ServeFlags {
     std::string tls_cert;
     std::string tls_key;
     bool devices_only = false;
+    /// The OpenAI-compatible door (62c): the inference plane's routes.
+    bool openai_door = true;
+    /// Each transport option, kept so a given flag can be told from its
+    /// default (62c): a given one wins over the config's `serve.<key>`.
+    CLI::Option* bind_option = nullptr;
+    CLI::Option* port_option = nullptr;
+    CLI::Option* allow_remote_option = nullptr;
+    CLI::Option* tls_option = nullptr;
+    CLI::Option* tls_cert_option = nullptr;
+    CLI::Option* tls_key_option = nullptr;
+    CLI::Option* devices_only_option = nullptr;
+    CLI::Option* openai_door_option = nullptr;
+    CLI::Option* tools_option = nullptr;
+    CLI::Option* session_ttl_option = nullptr;
+    /// Where each setting came from, once resolved: the record carries it.
+    nlohmann::json sources = nlohmann::json::object();
     /// The folders a network machine session may run in (59b); empty, the
     /// folder serve started in.
     std::vector<std::string> workspaces;
@@ -208,6 +245,214 @@ std::vector<std::string> unasked_tools(const agent::ToolRegistry& tools,
     return out;
 }
 
+/// The address a local process reaches a server bound to `bind` at: an
+/// any-address bind on loopback, an IPv6 literal in brackets.
+std::string local_url_host(const std::string& bind) {
+    if (bind == "0.0.0.0") {
+        return "127.0.0.1";
+    }
+    if (bind == "::" || bind == "[::]") {
+        return "[::1]";
+    }
+    if (bind.find(':') != std::string::npos && !bind.starts_with("[")) {
+        return "[" + bind + "]";
+    }
+    return bind;
+}
+
+/// The effective values of serve's flags (62a) -- what the server runs
+/// with, never the raw argv.
+nlohmann::json effective_flags(const ServeFlags& flags, int port, const RagChoice& rag,
+                               const std::vector<std::string>& served,
+                               const std::string& default_backend) {
+    return nlohmann::json{
+        {"bind", flags.bind},
+        {"port_requested", flags.port},
+        {"port", port},
+        {"allow_remote", flags.allow_remote},
+        {"model", flags.model},
+        {"all_backends", flags.all_backends},
+        {"served", served},
+        {"default", default_backend},
+        {"tools", flags.tools},
+        {"search", flags.search},
+        {"rag", rag.active() ? rag.collection : std::string{}},
+        {"rag_source", !rag.active()                     ? "off"
+                       : rag.source == RagSource::Config ? "auto_rag"
+                                                         : "flag"},
+        {"rag_limit", flags.rag_limit},
+        {"retriever", flags.retriever.empty() ? std::string{"auto"} : flags.retriever},
+        {"rerank", flags.rerank},
+        {"preload", flags.preload},
+        {"ignore_timeout", flags.ignore_timeout},
+        {"session_ttl", flags.session_ttl},
+        {"verbose", flags.verbose},
+        {"tls", flags.tls},
+        {"devices_only", flags.devices_only},
+        {"openai_door", flags.openai_door},
+        {"sources", flags.sources},
+        {"workspaces", flags.workspaces},
+        {"cloud_parallel", flags.cloud_parallel},
+        {"queue_limit", flags.queue_limit},
+        {"max_sessions", flags.max_sessions}};
+}
+
+/// The startup line for a set as `serve` built it.
+std::string summary_of(const ServedBuild& served, int session_ttl) {
+    return serve_summary(ServeSummaryInput{
+        .served = served.options.served,
+        .default_backend = served.options.default_backend,
+        .tools = served.registry.get(),
+        .permission = served.options.permission,
+        .fs_root = tools::effective_fs_root(harness::expand_env(served.config.tools.fs_root)).path,
+        .rag = served.rag,
+        .session_ttl_minutes = session_ttl});
+}
+
+/// What a build skipped, the suite it resolves under, and how the tools are
+/// ranked -- said at startup and after each reload that applied.
+void say_build_notes(const ServedBuild& served, bool verbose) {
+    for (const std::string& name : served.skipped_cli) {
+        note("skipping " + name +
+             ": a vendor-CLI backend runs on a personal subscription and is not served over "
+             "HTTP");
+    }
+    for (const auto& [name, reason] : served.options.unavailable) {
+        note("skipping " + name + ": " + reason);
+    }
+    // The suite every request resolves under, said once (27d): the
+    // config's default -- never a request's, so nothing one client asks
+    // for can move another's roles.
+    if (harness::active_suite(served.config) != nullptr) {
+        note("resolving roles under suite " + served.config.models.default_suite);
+    }
+    if (!served.ranked_by.empty() && served.registry != nullptr) {
+        std::cerr << "[tools] " << served.registry->size()
+                  << " registered: each request offers the ones its question needs, ranked by "
+                  << served.ranked_by << "\n";
+    }
+    (void)verbose;
+}
+
+/// Loads each served local model not in `already` now.
+void preload(const ServedBuild& served, const std::vector<std::string>& already, bool verbose) {
+    for (const std::string& name : served.options.served) {
+        if (std::ranges::find(already, name) != already.end()) {
+            continue;
+        }
+        try {
+            const bool loaded =
+                served.harness->preload_model(name, [&](const harness::StatusEvent& event) {
+                    if (event.type == harness::StatusEvent::Type::ModelReady) {
+                        note("preloaded " + name);
+                    }
+                });
+            if (!loaded && verbose) {
+                note(name + " has nothing to preload");
+            }
+        } catch (const harness::HarnessError& e) {
+            note("preload failed for " + name + ": " + e.what());
+        }
+    }
+}
+
+/// The transport flags given on this command line (62c), each unset when
+/// absent so the config's key applies.
+operations::ServeOverrides overrides_of(const ServeFlags& flags) {
+    operations::ServeOverrides out;
+    const auto given = [](const CLI::Option* option) {
+        return option != nullptr && option->count() > 0;
+    };
+    if (given(flags.bind_option)) {
+        out.bind = flags.bind;
+    }
+    if (given(flags.port_option)) {
+        out.port = flags.port;
+    }
+    if (given(flags.allow_remote_option)) {
+        out.allow_remote = flags.allow_remote;
+    }
+    if (given(flags.tls_option)) {
+        out.tls = flags.tls;
+    }
+    if (given(flags.tls_cert_option)) {
+        out.tls_cert = flags.tls_cert;
+    }
+    if (given(flags.tls_key_option)) {
+        out.tls_key = flags.tls_key;
+    }
+    if (given(flags.devices_only_option)) {
+        out.devices_only = flags.devices_only;
+    }
+    if (given(flags.openai_door_option)) {
+        out.openai_door = flags.openai_door;
+    }
+    if (given(flags.tools_option)) {
+        out.tools = flags.tools;
+    }
+    if (given(flags.session_ttl_option)) {
+        out.session_ttl = flags.session_ttl;
+    }
+    return out;
+}
+
+/// The run's flags take the resolved values: everything after reads them.
+/// The certificate paths stay the flags' own -- `supplied_tls` reads the
+/// config's itself.
+void apply_settings(ServeFlags& flags, const operations::ServeSettings& settings) {
+    flags.bind = settings.bind.value;
+    flags.port = settings.port.value;
+    flags.allow_remote = settings.allow_remote.value;
+    flags.tls = settings.tls.value;
+    flags.devices_only = settings.devices_only.value;
+    flags.openai_door = settings.openai_door.value;
+    flags.tools = settings.tools.value;
+    flags.session_ttl = settings.session_ttl.value;
+    flags.sources = operations::serve_sources_json(settings);
+}
+
+/// The `serve.*` keys a flag holds for this run, by the flag as given
+/// (62c): a reload reports a change to one as held, not owed.
+std::map<std::string, std::string> held_serve_flags(const ServeFlags& flags) {
+    std::map<std::string, std::string> out;
+    const auto hold = [&](const CLI::Option* option, const std::string& key, std::string flag) {
+        if (option != nullptr && option->count() > 0) {
+            out.emplace(key, std::move(flag));
+        }
+    };
+    const auto word = [](bool on, const std::string& name) {
+        return on ? "--" + name : "--no-" + name;
+    };
+    hold(flags.bind_option, "serve.bind", "--bind");
+    hold(flags.port_option, "serve.port", "--port");
+    hold(flags.allow_remote_option, "serve.allow_remote", word(flags.allow_remote, "allow-remote"));
+    hold(flags.tls_option, "serve.tls", "--tls");
+    hold(flags.devices_only_option, "serve.devices_only", word(flags.devices_only, "devices-only"));
+    hold(flags.openai_door_option, "serve.openai_door", word(flags.openai_door, "openai-door"));
+    hold(flags.tools_option, "serve.tools", word(flags.tools, "tools"));
+    hold(flags.session_ttl_option, "serve.session_ttl", "--session-ttl");
+    return out;
+}
+
+/// The record's served fields from the set serving now (62b).
+void fill_served(runtime::ServeRecord& record, const httpserver::SnapshotHolder& holder, int port) {
+    const std::shared_ptr<const httpserver::ServedSnapshot> served = holder.current();
+    record.flags = served->flags.is_object() ? served->flags : nlohmann::json::object();
+    record.flags["port"] = port;
+    record.served = served->options.served;
+    record.default_backend = served->options.default_backend;
+    record.snapshot = served->id;
+    if (const std::optional<httpserver::ReloadReport> last = holder.last()) {
+        nlohmann::json names = httpserver::field_names(*last);
+        names["at"] = last->at;
+        // The record keeps a refusal's why (the bus and the log say only
+        // that it was refused).
+        names["refused"] =
+            last->refused.has_value() ? nlohmann::json{{"why", *last->refused}} : nlohmann::json();
+        record.last_reload = std::move(names);
+    }
+}
+
 }  // namespace
 
 std::string serve_summary(const ServeSummaryInput& input) {
@@ -235,6 +480,24 @@ std::string serve_summary(const ServeSummaryInput& input) {
     return summary;
 }
 
+std::string remote_admin_note(const std::vector<secrets::DeviceView>& devices) {
+    std::vector<std::string> marked;
+    for (const secrets::DeviceView& device : devices) {
+        if (device.admin && !device.is_app()) {
+            marked.push_back(device.name);
+        }
+    }
+    std::string out = "/v1/admin answers this machine only; remote administering: ";
+    if (marked.empty()) {
+        return out + "off -- '" +
+               harness::render(
+                   harness::SuggestedCommand{.verbs = {"devices", "admin", "NAME", "on"}}) +
+               "' on this Mac allows a paired device, through the command door";
+    }
+    return out + "from the device" + (marked.size() == 1 ? " " : "s ") + join(marked) +
+           ", through the command door";
+}
+
 std::string_view ServeCommand::name() const noexcept {
     return "serve";
 }
@@ -253,14 +516,18 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         ->type_name(kBackendValue);
     cmd->add_flag("--all-backends", flags->all_backends,
                   "Serve every configured API-billing and local backend");
-    cmd->add_option("--bind", flags->bind,
-                    "Host to listen on (default 127.0.0.1; a non-loopback host needs "
-                    "--allow-remote)");
-    cmd->add_option("--port", flags->port, "Port to listen on (default 8080; 0 picks a free one)");
-    cmd->add_flag("--allow-remote", flags->allow_remote,
-                  "Permit a non-loopback --bind, and on any bind answer whatever Host a reverse "
-                  "proxy forwards (its access control owns the name): this is a server "
-                  "deployment");
+    flags->bind_option = cmd->add_option(
+        "--bind", flags->bind,
+        "Host to listen on (default serve.bind, else 127.0.0.1; a non-loopback host needs "
+        "--allow-remote)");
+    flags->port_option =
+        cmd->add_option("--port", flags->port,
+                        "Port to listen on (default serve.port, else 8080; 0 picks a free one)");
+    flags->allow_remote_option =
+        cmd->add_flag("--allow-remote,!--no-allow-remote", flags->allow_remote,
+                      "Permit a non-loopback --bind, and on any bind answer whatever Host a "
+                      "reverse proxy forwards (its access control owns the name): this is a "
+                      "server deployment (default serve.allow_remote)");
     flags->rag_option =
         cmd->add_option("--rag", flags->rag,
                         "Retrieve context from this collection on every request (see 'apogee "
@@ -280,50 +547,63 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
                     "Backend that reorders retrieved chunks, on (the utility model), or off "
                     "(?rerank= overrides)")
         ->type_name(kBackendValue);
-    cmd->add_flag("--tools", flags->tools,
-                  "Let the model call tools server-side, the built-in set as chat has it: files "
-                  "under tools.fs_root (the launch folder by default), notes, rag, graph, shell "
-                  "and git where this build can start programs, fetch_url to "
-                  "tools.allowed_hosts, web_search where tools.search names a SearXNG, the "
-                  "session todo, and every enabled MCP server. A tool "
-                  "that writes runs only where the config's permissions say allow. Any client "
-                  "of the port can ask, and sees only the final answer; the startup line names "
-                  "what runs unasked");
+    flags->tools_option = cmd->add_flag(
+        "--tools,!--no-tools", flags->tools,
+        "Let the model call tools server-side, the built-in set as chat has it: files "
+        "under tools.fs_root (the launch folder by default), notes, rag, graph, shell "
+        "and git where this build can start programs, fetch_url to "
+        "tools.allowed_hosts, web_search where tools.search names a SearXNG, the "
+        "session todo, and every enabled MCP server. A tool "
+        "that writes runs only where the config's permissions say allow. Any client "
+        "of the port can ask, and sees only the final answer; the startup line names "
+        "what runs unasked (default serve.tools; --no-tools turns it off for a run)");
     cmd->add_flag("--search", flags->search,
                   "Enable the provider's own server-side web search, where it has one");
     cmd->add_flag("--preload", flags->preload,
                   "Load every served local model now rather than on the first request");
     cmd->add_flag("--ignore-timeout", flags->ignore_timeout,
                   "Keep local models resident: ignore idle_unload_seconds");
-    cmd->add_option("--session-ttl", flags->session_ttl,
-                    "Minutes a server-side session may sit idle before it is dropped from "
-                    "memory (default 60; 0 keeps them)");
+    flags->session_ttl_option =
+        cmd->add_option("--session-ttl", flags->session_ttl,
+                        "Minutes a server-side session may sit idle before it is dropped from "
+                        "memory (default serve.session_ttl, else 60; 0 keeps them)")
+            ->check(CLI::Range(0, harness::kServeSessionTtlMax));
     cmd->add_flag("-v,--verbose", flags->verbose, "Log every request to stderr");
     cmd->add_flag("--print-admin-token", flags->print_admin_token,
                   "Print the /v1/admin bearer token (generating it if needed) and exit");
-    cmd->add_option("--tls", flags->tls,
-                    "TLS on the listener: auto (on a non-loopback bind, plain HTTP on "
-                    "loopback), on, or off (plain HTTP for a proxy that terminates TLS in "
-                    "front; the harness plane is then not mounted on a remote bind)")
-        ->type_name(words_value(tls_modes()))
-        ->check([](const std::string& value) {
-            // A plain check: CLI::IsMember would append the set its type name
-            // already declares, and help and completion would show it twice.
-            return std::ranges::find(tls_modes(), value) != tls_modes().end()
-                       ? std::string{}
-                       : "takes auto, on or off, not '" + value + "'";
-        });
-    cmd->add_option("--tls-cert", flags->tls_cert,
-                    "Present this certificate in place of the self-signed one (with "
-                    "--tls-key; default serve.tls_cert)")
-        ->type_name(kPathValue);
-    cmd->add_option("--tls-key", flags->tls_key,
-                    "That certificate's private key, readable by its owner alone (default "
-                    "serve.tls_key)")
-        ->type_name(kPathValue);
-    cmd->add_flag("--devices-only", flags->devices_only,
-                  "Put the inference plane behind the device gate too: a client sends a paired "
-                  "device's token as its API key");
+    flags->tls_option =
+        cmd->add_option("--tls", flags->tls,
+                        "TLS on the listener: auto (on a non-loopback bind, plain HTTP on "
+                        "loopback), on, or off (plain HTTP for a proxy that terminates TLS in "
+                        "front; the harness plane is then not mounted on a remote bind; default "
+                        "serve.tls)")
+            ->type_name(words_value(tls_modes()))
+            ->check([](const std::string& value) {
+                // A plain check: CLI::IsMember would append the set its type name
+                // already declares, and help and completion would show it twice.
+                return std::ranges::find(tls_modes(), value) != tls_modes().end()
+                           ? std::string{}
+                           : "takes auto, on or off, not '" + value + "'";
+            });
+    flags->tls_cert_option =
+        cmd->add_option("--tls-cert", flags->tls_cert,
+                        "Present this certificate in place of the self-signed one (with "
+                        "--tls-key; default serve.tls_cert)")
+            ->type_name(kPathValue);
+    flags->tls_key_option =
+        cmd->add_option("--tls-key", flags->tls_key,
+                        "That certificate's private key, readable by its owner alone (default "
+                        "serve.tls_key)")
+            ->type_name(kPathValue);
+    flags->devices_only_option =
+        cmd->add_flag("--devices-only,!--no-devices-only", flags->devices_only,
+                      "Put the inference plane behind the device gate too: a client sends a "
+                      "paired device's token as its API key (default serve.devices_only)");
+    flags->openai_door_option = cmd->add_flag(
+        "--openai-door,!--no-openai-door", flags->openai_door,
+        "Serve the OpenAI-compatible routes -- chat and text completions, models, model "
+        "status, sessions (default serve.openai_door, else on); off, they answer 404 and "
+        "/health stays");
 
     cmd->add_option("--workspace", flags->workspaces,
                     "A folder a paired device's machine session may run in, and below it "
@@ -343,12 +623,33 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
                     "How many paired devices' machine sessions may run at once (default 16)")
         ->check(CLI::Range(1, 1024));
 
-    cmd->callback([&context, flags]() {
-        harness::Config config;
+    cmd->footer(
+        "'" + harness::printed_program() +
+        " serve status' says whether this install serves, where, and what each running server "
+        "is doing now; a running serve keeps a private record of itself beside the config "
+        "(config/servers/), removed when it stops. A config verb run while it serves applies "
+        "its change to it at once; '" +
+        harness::printed_program() + " serve reload' applies a hand edit. '" +
+        harness::printed_program() +
+        " serve service install' runs it as a background service on a Mac.");
+    // What the running server is doing (62a): a verb of its own, so bare
+    // `serve` serves exactly as it always has.
+    add_serve_status(*cmd, context);
+    add_serve_activity(*cmd, context);
+    // A hand edit's way in (62b).
+    add_serve_reload(*cmd, context);
+    // The server as a background service on the Mac (62d).
+    add_serve_service(*cmd, context);
+
+    cmd->callback([&context, flags, cmd]() {
+        if (!cmd->get_subcommands().empty()) {
+            return;  // `serve status` answered
+        }
+        harness::Config file;
         std::filesystem::path config_path;
         try {
             config_path = harness::resolve_config_path(context.config_path);
-            config = harness::load_config(config_path);
+            file = harness::load_config(config_path);
         } catch (const harness::ConfigError& e) {
             fail_user(e.what());
         }
@@ -362,166 +663,71 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         }
         if (flags->print_admin_token) {
             std::cout << admin_token << "\n";
+            // That it was printed, never the token (62f).
+            audit::record(audit::in_scope(audit::AuditEntry{.action = "admin-token print"}));
             return;
         }
 
-        if (flags->ignore_timeout) {
-            // An in-memory override for this process only -- no file is
-            // touched. Serve is the one surface allowed to hold a resident
-            // model, and a deployment that says so should not lose it to a
-            // quiet hour.
-            for (auto& [name, entry] : config.backends) {
-                entry.idle_unload_seconds.reset();
+        // How clients connect (62c): a flag, then the config's `serve:`, then
+        // the built-in default, resolved once before anything binds.
+        const operations::ServeSettings settings =
+            operations::resolve_serve_settings(file.serve, overrides_of(*flags), config_path);
+        for (const std::string& warning : settings.warnings) {
+            note(warning);
+        }
+        if (!settings.refusals.empty()) {
+            for (std::size_t i = 0; i + 1 < settings.refusals.size(); ++i) {
+                note(settings.refusals[i]);
             }
+            fail_user(settings.refusals.back());
         }
-
-        if (!flags->model.empty() && !names_a_configured_backend(config, flags->model)) {
-            fail_user("no backend named '" + flags->model +
-                      "' (configured: " + join(config.backend_names()) + ")");
-        }
-        if (!agentloop::valid_rerank(flags->rerank, config)) {
-            fail_user("--rerank: no backend named '" + flags->rerank + "'");
-        }
-        // Retrieval is fixed for the server's lifetime: the flag, else the
-        // config's auto_rag -- the one shared decision every surface makes.
-        // A collection is named, never pathed (CLI-M45): every request would
-        // read it, so a path refuses the start, before anything is built.
-        const RagChoice rag_choice =
-            choose_rag_collection(flags->rag_option->count() > 0, flags->rag, config.auto_rag);
-        if (const std::string refused = rag_choice_refusal(rag_choice); !refused.empty()) {
-            fail_user(refused);
-        }
-
-        // A suite member naming nothing is refused at startup, never routed
-        // around per request (27d).
-        if (const std::string refused = validate_active_suite(config); !refused.empty()) {
-            fail_user(refused);
-        }
-        harness::Harness harness{config};
-        backends::BuildOptions build_options;
-        build_options.web_search = flags->search;
-        build_options.config_path = config_path;
-        const backends::BuildResult built = backends::build_providers(harness, build_options);
-
-        // Which backends this server answers for. The default alone unless
-        // told otherwise -- adding an entry to the config must not silently
-        // expose it -- and never a vendor-CLI backend, by type.
-        const std::string default_key = flags->model.empty()
-                                            ? harness::resolve_chat_backend(config, {})
-                                            : configured_backend_key(config, flags->model);
-        httpserver::HandlerOptions options;
-        options.default_backend = default_key;
-        std::vector<std::string> skipped_cli;
-        for (const backends::BackendStatus& status : built.statuses) {
-            const harness::BackendConfig* entry = config.find_backend(status.name);
-            const bool wanted = flags->all_backends || status.name == default_key;
-            if (!wanted) {
-                continue;
-            }
-            if (entry != nullptr && httpserver::is_vendor_cli(entry->type)) {
-                skipped_cli.push_back(status.name);
-                continue;
-            }
-            if (!status.constructed) {
-                options.unavailable[status.name] = status.reason;
-                continue;
-            }
-            options.served.push_back(status.name);
-        }
-        for (const std::string& name : skipped_cli) {
-            note("skipping " + name +
-                 ": a vendor-CLI backend runs on a personal subscription and is not served "
-                 "over HTTP");
-        }
-        for (const auto& [name, reason] : options.unavailable) {
-            note("skipping " + name + ": " + reason);
-        }
-        // The suite every request resolves under, said once (27d): the
-        // config's default -- never a request's, so nothing one client asks
-        // for can move another's roles.
-        if (harness::active_suite(config) != nullptr) {
-            note("resolving roles under suite " + config.models.default_suite);
-        }
-        if (options.served.empty()) {
-            std::string message = "no servable backend";
-            if (default_key.empty()) {
-                message += " -- set models.default, or pass -m";
-            } else if (!skipped_cli.empty() && options.unavailable.empty()) {
-                message += " -- '" + default_key +
-                           "' is a vendor-CLI backend; serve dispatches to API-billing and "
-                           "local backends only (pass -m, or --all-backends)";
-            } else if (!built.skipped_summary().empty()) {
-                message += " -- " + built.skipped_summary();
-            }
-            fail_user(message);
-        }
-
-        options.rag_collection = rag_choice.collection;
-        options.rag_source = rag_choice.source;
-        options.rag_limit = flags->rag_limit;
-        options.retriever = flags->retriever == "auto" ? std::string{} : flags->retriever;
-        options.rerank = flags->rerank;
-        options.session_ttl = std::chrono::minutes{flags->session_ttl};
-
-        agent::ToolRegistry registry;
-        const auto mcp_registry = std::make_shared<mcp::Registry>();
-        if (flags->tools) {
-            // A daemon's stderr is its log: a server's stderr goes there too,
-            // so one that misbehaves hours in stays diagnosable.
-            registry = make_built_in_tools(BuiltInToolOptions{
-                .config = &config,
-                .harness = &harness,
-                .mcp = mcp_registry,
-                .mcp_status = [](std::string_view line) { std::cerr << line << "\n"; },
-                .mcp_server_log =
-                    [](std::string_view bytes) { std::cerr << bytes << std::flush; }});
-            // The session todo (41d): each request's board is its own
-            // conversation's, set where the request runs.
-            tools::register_todo_tool(registry);
-            // Nobody is attached to a served request: the config's levels
-            // decide, and ask is deny.
-            options.permission = make_permission_checker(config, nullptr);
-            // Past a dozen and a half tools, each request offers the ones its
-            // question needs (26g), ranked once for the server's life.
-            if (registry.size() > agentloop::kToolSelectionThreshold) {
-                std::string ranked_by;
-                options.tool_ranker = make_tool_ranker(
-                    harness, config, registry, tool_vector_cache_path(config_path), ranked_by);
-                std::cerr << "[tools] " << registry.size()
-                          << " registered: each request offers the ones its question needs, "
-                             "ranked by "
-                          << ranked_by << "\n";
-            }
-            // A served backend the config's suite pins a toolset on is offered
-            // that toolset (27d) -- decided once, as the suite is.
-            for (const std::string& name : options.served) {
-                if (!harness::suite_pins(config, name).toolset.has_value()) {
-                    continue;
+        // The background service is the root's only server while it runs
+        // (62d): a serve started by hand beside it would split its requests.
+        // The service's own serve carries its label and is not refused.
+        const std::string managed_by =
+            platform::utf8_environment(operations::kServiceVariable).value_or(std::string{});
+        if (managed_by.empty()) {
+            const std::string label = operations::service_label(harness::baked_channel());
+            const runtime::ProcessProbe running = runtime::running_processes();
+            for (const runtime::RecordsRead::Entry& entry :
+                 runtime::read_records(config_path).records) {
+                if (entry.record.managed_by == label && !runtime::is_stale(entry.record, running)) {
+                    fail_user("the background service already serves this install (pid " +
+                              std::to_string(entry.record.pid) + ", " + entry.record.address.url +
+                              ") -- '" +
+                              harness::render(harness::SuggestedCommand{
+                                  .verbs = {"serve", "service", "stop"}}) +
+                              "' stops it first");
                 }
-                auto pinned = std::make_shared<const agent::ToolRegistry>(
-                    pin_toolset(registry, config, name));
-                std::shared_ptr<const agentloop::ToolRanker> ranker;
-                if (pinned->size() > agentloop::kToolSelectionThreshold) {
-                    std::string ranked_by;
-                    ranker = make_tool_ranker(harness, config, *pinned,
-                                              tool_vector_cache_path(config_path), ranked_by);
-                }
-                options.pinned_tools[name] = httpserver::HandlerOptions::PinnedTools{
-                    .registry = std::move(pinned), .ranker = std::move(ranker)};
             }
         }
+        const bool tls_files_given =
+            flags->tls_cert_option->count() > 0 || flags->tls_key_option->count() > 0;
+        apply_settings(*flags, settings);
+        const std::string bind_from_config =
+            settings.bind.source == operations::SettingSource::Config ? config_path.string()
+                                                                      : std::string{};
 
         // Many sessions at once (59c): a lane per loaded model, a bounded,
         // fair line, cloud backends side by side, and the memory check
         // before another local model loads. Composed here alone: no
-        // standalone surface has anything to schedule.
+        // standalone surface has anything to schedule. One of each for the
+        // process: every set a reload builds runs on them (62b).
+        std::unique_ptr<httpserver::SnapshotHolder> holder;
         harness::Lanes lanes{
             harness::LanesOptions{.queue_limit = static_cast<std::size_t>(flags->queue_limit),
                                   .cloud_width = static_cast<std::size_t>(flags->cloud_parallel)}};
         const harness::Admission admission{harness::AdmissionOptions{
             .price =
-                [&config](const std::vector<std::string>& resident, std::string_view candidate) {
-                    return models::served_footprint(config, resident, candidate,
+                [&holder, &file](const std::vector<std::string>& resident,
+                                 std::string_view candidate) {
+                    // Priced on the set serving now.
+                    const std::shared_ptr<const ServedBuild> current =
+                        holder != nullptr
+                            ? std::static_pointer_cast<const ServedBuild>(holder->current())
+                            : nullptr;
+                    return models::served_footprint(current != nullptr ? current->config : file,
+                                                    resident, candidate,
                                                     commands::machine_budget());
                 },
             .describe =
@@ -532,24 +738,121 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
                 [](std::string_view line) {
                     logger::log(logger::Level::Info, "serve", std::string{line});
                 }}};
-        harness.set_lanes(&lanes);
-        harness.set_admission(&admission, flags->ignore_timeout);
 
-        httpserver::Handler handler{harness, options, flags->tools ? &registry : nullptr};
+        // What is served (62b): built by the one builder a reload calls too.
+        std::atomic<int> bound_port{flags->port};
+        ServeBuildInput build_input;
+        build_input.config_path = config_path;
+        build_input.model = flags->model;
+        build_input.all_backends = flags->all_backends;
+        build_input.search = flags->search;
+        build_input.tools = flags->tools;
+        build_input.ignore_timeout = flags->ignore_timeout;
+        build_input.rag_given = flags->rag_option->count() > 0;
+        build_input.rag = flags->rag;
+        build_input.rag_limit = flags->rag_limit;
+        build_input.retriever = flags->retriever;
+        build_input.rerank = flags->rerank;
+        build_input.session_ttl = flags->session_ttl;
+        build_input.lanes = &lanes;
+        build_input.admission = &admission;
+        // A daemon's stderr is its log: a server's stderr goes there too,
+        // so one that misbehaves hours in stays diagnosable.
+        build_input.say = [](std::string_view line) { std::cerr << line << "\n"; };
+        build_input.mcp_server_log = [](std::string_view bytes) {
+            std::cerr << bytes << std::flush;
+        };
+        build_input.describe_flags = [flags, &bound_port](const RagChoice& rag,
+                                                          const std::vector<std::string>& served,
+                                                          const std::string& default_backend) {
+            return effective_flags(*flags, bound_port.load(), rag, served, default_backend);
+        };
+        std::shared_ptr<const ServedBuild> initial;
+        try {
+            initial = build_served(build_input, file, nullptr);
+        } catch (const httpserver::ReloadRefused& e) {
+            fail_user(e.what());
+        }
+        say_build_notes(*initial, flags->verbose);
+        holder = std::make_unique<httpserver::SnapshotHolder>(
+            initial, config_path,
+            [&build_input](const harness::Config& next,
+                           const std::shared_ptr<const httpserver::ServedSnapshot>& previous)
+                -> std::shared_ptr<const httpserver::ServedSnapshot> {
+                return build_served(build_input, next, previous);
+            },
+            held_flags(build_input, tls_files_given, held_serve_flags(*flags)));
+        const harness::Config& config = initial->config;
+
+        httpserver::Handler handler{*holder};
+        // Who is connected and what each credential is doing (62e): memory
+        // for this server's run, kept across a reload, fed by the mux and
+        // the handlers directly. A session leaving memory leaves its row.
+        httpserver::ActivityTable activity;
+        handler.sessions().on_ended(
+            [&activity](const std::string& id) { activity.end_session(id); });
 
         // The control plane, on the same listener, behind the bearer. Its
         // startup snapshot is the config the providers were built from, which
         // is what `restart_required` compares the file against.
         httpserver::JobRegistry jobs{events::default_bus()};
+        // Who this server is (62a): its instance id tells it from any other
+        // process on a reused pid, and its counters are the listener's.
+        const std::string instance = runtime::new_instance_id();
+        const auto started = std::chrono::system_clock::now();
+        httpserver::ServeCounters counters;
         httpserver::AdminOptions admin_options;
+        admin_options.activity = &activity;
+        admin_options.server = httpserver::ServerFacts{.instance = instance,
+                                                       .started = started,
+                                                       .version = std::string{version::semantic()},
+                                                       .counters = &counters};
         admin_options.config_path = config_path;
         admin_options.startup = config;
+        // The holder a reload and the served read act on (62b).
+        admin_options.served = holder.get();
         // A suite's consultable members are held to local, unmetered
         // backends over HTTP as on the command line (27f).
         admin_options.metered = provider_metered_probe(config_path);
         // The device registry and the TLS identity (59a): read here, by
         // serve, and never by a standalone command.
         secrets::DeviceRegistry devices{secrets::devices_path(config_path)};
+        // The people registry (63a), read fresh by mtime: a member's row
+        // resolves through it, and an unknown person fails closed.
+        const secrets::PeopleRegistry people{secrets::people_path(config_path)};
+        // One meter per caller over one usage ledger (63c): what each person
+        // served used, counted at the Harness, and a member held to their
+        // cloud allowance. The 80% notice is said once a period (the people
+        // registry's mark), and a person's first refusal of a period is told
+        // to the audit -- the backend by name, never more.
+        {
+            auto meters = std::make_shared<scope::MeterShared>();
+            meters->ledger = std::make_shared<usage::Ledger>(harness::usage_dir());
+            auto marks =
+                std::make_shared<secrets::PeopleRegistry>(secrets::people_path(config_path));
+            auto marks_mutex = std::make_shared<std::mutex>();
+            meters->notify_once = [marks, marks_mutex](std::string_view id,
+                                                       std::string_view period) {
+                const std::lock_guard lock{*marks_mutex};
+                return marks->mark_notified(id, period);
+            };
+            meters->on_first_refusal = [](std::string_view id, std::string_view backend) {
+                audit::AuditEntry entry;
+                entry.action = "allowance refused";
+                entry.target = {std::string{backend}};
+                entry.outcome = std::string{audit::kRefused};
+                entry.reason = "allowance_exhausted";
+                entry.backend = std::string{backend};
+                entry = audit::in_scope(std::move(entry));
+                if (entry.actor.person.empty()) {
+                    entry.actor.person = std::string{id};
+                }
+                audit::record(std::move(entry));
+            };
+            handler.set_meters(std::move(meters));
+        }
+        // Each person's own `always` answers (63d): a member's in their folder.
+        handler.set_grants_config(config_path);
         admin_options.devices = &devices;
         // An app's scope is approved against the network door's families and
         // the recipe book, as `apps scope` approves it (59f).
@@ -559,10 +862,14 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         };
         httpserver::AdminHandler admin{std::move(admin_options), jobs, events::default_bus()};
         httpserver::Mux mux{handler, admin, admin_token};
+        mux.mount_activity(activity);
 
         // A refused bind writes nothing: asked before an identity is made.
-        if (const std::string refusal = httpserver::bind_refusal(httpserver::BindOptions{
-                .host = flags->bind, .port = flags->port, .allow_remote = flags->allow_remote});
+        if (const std::string refusal = httpserver::bind_refusal(
+                httpserver::BindOptions{.host = flags->bind,
+                                        .port = flags->port,
+                                        .allow_remote = flags->allow_remote,
+                                        .bind_from_config = bind_from_config});
             !refusal.empty()) {
             fail_user(refusal);
         }
@@ -594,8 +901,8 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         // The harness plane rides TLS, or loopback: a device credential
         // never crosses plain HTTP off the machine.
         const bool harness_mounted = use_tls || loopback;
-        const httpserver::DeviceGate gate{devices,
-                                          identity.has_value() ? identity->pin : std::string{}};
+        const httpserver::DeviceGate gate{
+            devices, identity.has_value() ? identity->pin : std::string{}, &people};
         if (harness_mounted) {
             mux.mount_harness(gate);
         }
@@ -615,6 +922,11 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
             workspaces.push_back(std::filesystem::current_path());
         }
         const bool machine_served = harness_mounted && platform::supports_child_processes();
+        // An app's own tools for the tasks it started (60c): its connection
+        // declares to this hub beside its session, and a served task of that
+        // app follows it. Before the sessions and the tasks, so it outlives
+        // both.
+        devicetools::AppToolHub app_tools;
         httpserver::MachineSessionsOptions machine_options;
         machine_options.child = self_command(context, platform::executable_path(), {});
         machine_options.workspaces = workspaces;
@@ -622,15 +934,8 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         // Each session's child answers through this server's providers and
         // lanes over a pipe pair of its own (59c): one copy of each model,
         // no key in the child. Every backend that started is served to it,
-        // vendor CLIs aside, as the server itself would call them.
-        std::vector<std::string> channel_backends;
-        for (const backends::BackendStatus& status : built.statuses) {
-            const harness::BackendConfig* entry = config.find_backend(status.name);
-            if (status.constructed &&
-                (entry == nullptr || !httpserver::is_vendor_cli(entry->type))) {
-                channel_backends.push_back(status.name);
-            }
-        }
+        // vendor CLIs aside, as the server itself would call them -- the set
+        // serving when the child starts, held for the child's life (62b).
         for (const harness::BackendType type :
              {harness::BackendType::Anthropic, harness::BackendType::OpenAI,
               harness::BackendType::Google}) {
@@ -638,10 +943,17 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
                 machine_options.channel_unset.emplace_back(variable);
             }
         }
-        machine_options.channel = [&harness, channel_backends](platform::ChildProcess& child,
-                                                               const std::string& caller) {
-            return std::make_shared<httpserver::ModelChannelHost>(
-                harness,
+        machine_options.channel =
+            [&holder](platform::ChildProcess& child, const std::string& caller,
+                      std::shared_ptr<harness::CallGate> gate) -> std::shared_ptr<void> {
+            struct Held {
+                std::shared_ptr<const ServedBuild> served;
+                std::shared_ptr<httpserver::ModelChannelHost> host;
+            };
+            auto held = std::make_shared<Held>();
+            held->served = std::static_pointer_cast<const ServedBuild>(holder->current());
+            held->host = std::make_shared<httpserver::ModelChannelHost>(
+                *held->served->harness,
                 backends::channel::Pipe{
                     .write =
                         [&child](std::string_view bytes) { return child.write_channel(bytes); },
@@ -649,7 +961,14 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
                         [&child](std::string& out, std::chrono::milliseconds timeout) {
                             return child.read_channel(out, timeout);
                         }},
-                caller, channel_backends);
+                caller, held->served->channel_backends, std::move(gate));
+            return held;
+        };
+        // A device's session is metered as its served turns are (63c).
+        machine_options.meter_for =
+            [&handler,
+             &holder](const secrets::DeviceView& caller) -> std::shared_ptr<harness::CallGate> {
+            return handler.meter_for(caller, *holder->current());
         };
         if (flags->verbose) {
             machine_options.on_log = [](std::string_view line) {
@@ -659,28 +978,44 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         // A task's log followed from a cursor over the network (59e): the
         // local verb's own core, each line as `task attach` prints it.
         // Who started a task (59f), from its ledger: an app follows its own.
-        machine_options.task_starter = [](const std::string& task_id) {
+        machine_options.task_starter = [](const std::string& person, const std::string& task_id) {
             std::string error;
             const std::optional<tasks::Task> task =
-                tasks::load_task(harness::tasks_dir(), task_id, error);
-            return task.has_value() ? task->policy.started_by : std::string{};
+                tasks::load_task(harness::tasks_dir_of(person), task_id, error);
+            return task.has_value() ? task->policy.started_via : std::string{};
         };
         // The backends a suite's members name (59f), so an app's suite is
         // held to its scope.
-        machine_options.suite_backends = [&config](const std::string& suite) {
+        machine_options.suite_backends = [&holder](const std::string& suite) {
             std::vector<std::string> backends;
-            if (const auto found = config.suites.find(suite); found != config.suites.end()) {
+            const std::shared_ptr<const httpserver::ServedSnapshot> served = holder->current();
+            const harness::Config& now = served->engine->config();
+            if (const auto found = now.suites.find(suite); found != now.suites.end()) {
                 for (const auto& [role, member] : found->second.members) {
                     backends.push_back(member.backend);
                 }
             }
             return backends;
         };
-        machine_options.task_attach = [](const std::string& task_id, std::int64_t after,
+        machine_options.task_attach = [](const std::string& person, const std::string& task_id,
+                                         std::int64_t after,
                                          const std::function<bool(std::string_view)>& emit,
                                          const std::function<bool()>& stop) {
-            return attach_task_stream(task_id, after, emit, stop);
+            return attach_task_stream(task_id, after, emit, stop, harness::tasks_dir_of(person));
         };
+        machine_options.app_tools_declare =
+            [&app_tools](const std::string& app, const void* connection,
+                         std::function<bool(std::string_view)> send, const nlohmann::json& line) {
+                app_tools.declare(app, connection, std::move(send), line);
+            };
+        machine_options.app_tools_deliver = [&app_tools](const std::string& app,
+                                                         const nlohmann::json& line) {
+            return app_tools.deliver(app, line);
+        };
+        machine_options.app_tools_drop = [&app_tools](const void* connection) {
+            app_tools.drop(connection);
+        };
+        machine_options.activity = &activity;
         httpserver::MachineSessions machine{std::move(machine_options)};
         if (machine_served) {
             mux.mount_machine(machine);
@@ -690,6 +1025,12 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         // this binary under this root, in the folder serve started in or one
         // a --workspace names, classified by the network door's one table.
         httpserver::CommandDoorOptions door_options;
+        // A device's served task is metered as its served turns are (63c).
+        door_options.meter_for =
+            [&handler,
+             &holder](const secrets::DeviceView& caller) -> std::shared_ptr<harness::CallGate> {
+            return handler.meter_for(caller, *holder->current());
+        };
         door_options.child = self_command(context, platform::executable_path(), {});
         door_options.classify = [](const std::vector<std::string>& argv) {
             return remote_door(argv);
@@ -697,12 +1038,14 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         door_options.commands = remote_commands_json();
         door_options.workspaces = workspaces;
         door_options.registry = &jobs;
-        door_options.restart_required = [config_path, &config]() {
-            try {
-                return httpserver::config_drifted(config, harness::load_config(config_path));
-            } catch (const std::exception&) {
-                return false;
+        // What only a restart applies, against the file now (62b).
+        door_options.restart_required = [&holder]() {
+            for (const httpserver::DriftEntry& entry : holder->drift()) {
+                if (entry.state.standing == httpserver::FieldStanding::Restart) {
+                    return true;
+                }
             }
+            return false;
         };
         if (flags->verbose) {
             door_options.on_log = [](std::string_view line) {
@@ -714,11 +1057,18 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         // function -- on this server's config, Harness and providers, its
         // model calls one more caller on the lanes -- and outlive the
         // device's connection: the server is the driver, the log the stream.
-        const ServedTaskServer task_server{
-            .config = &config, .config_path = config_path, .harness = &harness, .built = &built};
+        // A task runs on the set serving when it starts, held to its end
+        // (62b).
         httpserver::ServedTasksOptions task_options;
-        task_options.run = [&context, &task_server](const httpserver::ServedTaskRequest& asked,
-                                                    const httpserver::ServedTaskHooks& hooks) {
+        task_options.run = [&context, &holder, config_path, &app_tools](
+                               const httpserver::ServedTaskRequest& asked,
+                               const httpserver::ServedTaskHooks& hooks) {
+            const auto served = std::static_pointer_cast<const ServedBuild>(holder->current());
+            const ServedTaskServer task_server{.config = &served->config,
+                                               .config_path = config_path,
+                                               .harness = served->harness.get(),
+                                               .built = &served->built,
+                                               .app_tools = &app_tools};
             return run_served_task(context, machine_budget, task_server, asked, hooks);
         };
         if (flags->verbose) {
@@ -726,6 +1076,73 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
                 std::cerr << "apogee serve: " << line << "\n";
             };
         }
+        // The task queue (63e): a task with no free slot waits, and the
+        // dispatcher starts it when one frees -- resumed as the credential
+        // that started it would resume it, on its person's meter. A waiting
+        // task whose credential is gone, or whose start is refused, ends
+        // `failed` saying why, so it never holds the line.
+        auto told = std::make_shared<std::map<std::string, std::optional<int>>>();
+        task_options.waiting = [&holder, &devices, &people, &handler,
+                                told]() -> std::vector<httpserver::ServedTaskRequest> {
+            const auto served = std::static_pointer_cast<const ServedBuild>(holder->current());
+            const tasks::SlotLimits limits = tasks::slot_limits(served->config.tasks);
+            std::vector<httpserver::ServedTaskRequest> out;
+            const std::vector<QueuedStart> next = queue_pass(limits, *told);
+            if (next.empty()) {
+                return out;
+            }
+            const std::vector<secrets::DeviceView> rows = devices.list();
+            for (const QueuedStart& start : next) {
+                httpserver::ServedTaskRequest asked{
+                    .argv = {"task", "resume", start.id}, .cwd = {}, .device = {}};
+                asked.from_queue = true;
+                std::optional<secrets::DeviceView> caller;
+                for (const secrets::DeviceView& row : rows) {
+                    if (!start.started_via.empty() &&
+                        secrets::owns_record(start.started_via, row)) {
+                        caller = httpserver::bind_person(row, &people);
+                        break;
+                    }
+                }
+                if (caller.has_value() && caller->person != start.person) {
+                    caller.reset();
+                }
+                if (!caller.has_value() && !start.person.empty()) {
+                    (void)fail_queued_task(start.person, start.id,
+                                           "the device or app that started it is no longer "
+                                           "paired with this server");
+                    continue;
+                }
+                if (caller.has_value()) {
+                    asked.device = caller->name;
+                    if (caller->scope.has_value()) {
+                        asked.grant = httpserver::grant_of(*caller);
+                    }
+                    asked.gate = handler.meter_for(*caller, *served);
+                } else {
+                    asked.device = "this server";
+                }
+                out.push_back(std::move(asked));
+            }
+            return out;
+        };
+        task_options.on_queue_refused = [](const httpserver::ServedTaskRequest& asked,
+                                           const httpserver::ServedTaskStart& refused) {
+            const std::string person = asked.grant.has_value() ? asked.grant->person : "";
+            std::string why =
+                "its start from the queue was refused (exit " + std::to_string(refused.exit) + ")";
+            if (const std::size_t at = refused.stderr_tail.rfind("apogee task: ");
+                at != std::string::npos) {
+                std::string words = refused.stderr_tail.substr(at + 13);
+                while (!words.empty() && (words.back() == '\n' || words.back() == '\r')) {
+                    words.pop_back();
+                }
+                if (!words.empty()) {
+                    why = "its start from the queue was refused: " + words;
+                }
+            }
+            (void)fail_queued_task(person, asked.argv.back(), why);
+        };
         httpserver::ServedTasks served_tasks{std::move(task_options)};
         door_options.task = [&served_tasks](const httpserver::ServedTaskRequest& asked) {
             return served_tasks.start(asked);
@@ -741,14 +1158,17 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
         std::error_code serve_folder_code;
         const httpserver::CapabilityRoute capabilities{httpserver::CapabilityRouteOptions{
             .config = &config,
-            .harness = &harness,
-            .served = options.served,
-            .default_backend = options.default_backend,
-            .tools = flags->tools ? &registry : nullptr,
+            .harness = initial->harness.get(),
+            .served = initial->options.served,
+            .default_backend = initial->options.default_backend,
+            .tools = initial->registry.get(),
             .door = machine_served ? &door : nullptr,
             .version = std::string{version::semantic()},
-            .folders = httpserver::tool_folders(config,
-                                                std::filesystem::current_path(serve_folder_code))}};
+            .folders =
+                httpserver::tool_folders(config, std::filesystem::current_path(serve_folder_code)),
+            // The set serving at each read (62b).
+            .snapshots = holder.get(),
+            .working = std::filesystem::current_path(serve_folder_code)}};
         if (harness_mounted) {
             mux.mount_capabilities(capabilities);
         }
@@ -761,29 +1181,22 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
             }
             mux.set_devices_only(true);
         }
+        mux.set_openai_door(flags->openai_door);
+        // Who may administer from off this Mac (62g): said when the server
+        // can be reached from another machine at all.
+        if (!loopback || flags->allow_remote) {
+            note(remote_admin_note(devices.list()));
+        }
 
         if (flags->preload) {
-            for (const std::string& name : options.served) {
-                try {
-                    const bool loaded =
-                        harness.preload_model(name, [&](const harness::StatusEvent& event) {
-                            if (event.type == harness::StatusEvent::Type::ModelReady) {
-                                note("preloaded " + name);
-                            }
-                        });
-                    if (!loaded && flags->verbose) {
-                        note(name + " has nothing to preload");
-                    }
-                } catch (const harness::HarnessError& e) {
-                    note("preload failed for " + name + ": " + e.what());
-                }
-            }
+            preload(*initial, {}, flags->verbose);
         }
 
         httpserver::ServeOptions serve_options;
         serve_options.bind.host = flags->bind;
         serve_options.bind.port = flags->port;
         serve_options.bind.allow_remote = flags->allow_remote;
+        serve_options.bind.bind_from_config = bind_from_config;
         serve_options.session_ttl = std::chrono::minutes{flags->session_ttl};
         if (const std::string refusal = httpserver::bind_refusal(serve_options.bind);
             !refusal.empty()) {
@@ -795,9 +1208,56 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
                                         .private_key_pem = identity->private_key_pem};
         }
         const std::string pin = identity.has_value() ? identity->pin : std::string{};
-        serve_options.on_listening = [pin, harness_mounted, flags](std::string_view scheme,
-                                                                   const std::string& host,
-                                                                   int port) {
+        serve_options.counters = &counters;
+        // The runtime record (62a): written once the port is bound, so it
+        // holds the real one, and removed on every return from run_server --
+        // a normal one or a throw. A refused or failed bind throws before
+        // this runs and leaves none.
+        std::optional<runtime::ScopedServeRecord> record_held;
+        // SIGHUP reloads a server whose stderr is not a terminal -- a
+        // daemon's convention -- and stops one on a terminal, as closing it
+        // would (62b).
+        const bool hangup_reloads =
+            httpserver::hangup_supported() && !platform::is_terminal(platform::StandardStream::Err);
+        // Held for the reload listener, which rewrites it whole (62b).
+        std::mutex record_mutex;
+        runtime::ServeRecord record;
+        const auto write_runtime_record = [&](std::string_view scheme, int port) {
+            const std::lock_guard lock{record_mutex};
+            record.pid = platform::current_process_id();
+            record.instance = instance;
+            record.version = std::string{version::semantic()};
+            record.channel = std::string{harness::channel_name(harness::baked_channel())};
+            record.started = platform::utc_time(started, "%Y-%m-%dT%H:%M:%SZ");
+            record.address.scheme = std::string{scheme};
+            record.address.host = flags->bind;
+            record.address.port = port;
+            record.address.url = std::string{scheme} + "://" + local_url_host(flags->bind) + ":" +
+                                 std::to_string(port);
+            record.address.loopback = loopback;
+            record.address.pin = scheme == "https" ? pin : std::string{};
+            record.admin.url = record.address.url + "/v1/admin";
+            record.admin.token_file = httpserver::admin_token_path(config_path).string();
+            record.config = config_path.string();
+            bound_port.store(port);
+            record.hangup_reloads = hangup_reloads;
+            record.managed_by = managed_by;
+            fill_served(record, *holder, port);
+            try {
+                // The dead go first: a record a killed server left is stale.
+                (void)runtime::sweep_stale(config_path, runtime::running_processes());
+                record_held.emplace(runtime::write_record(config_path, record));
+                if (flags->verbose) {
+                    note("runtime record: " + record_held->path().string());
+                }
+            } catch (const std::exception& e) {
+                note(std::string{e.what()} + " -- serve status will not find this server");
+            }
+        };
+        serve_options.on_listening = [pin, harness_mounted, flags, &write_runtime_record](
+                                         std::string_view scheme, const std::string& host,
+                                         int port) {
+            write_runtime_record(scheme, port);
             std::cerr << "apogee serve: listening on " << scheme << "://" << host << ":" << port
                       << "\n";
             if (!harness_mounted) {
@@ -824,15 +1284,20 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
 
         // What the operator is told is what a client can make happen (57n):
         // the registry as built, and the checker it is gated by.
-        const std::string summary = serve_summary(ServeSummaryInput{
-            .served = options.served,
-            .default_backend = default_key,
-            .tools = flags->tools ? &registry : nullptr,
-            .permission = options.permission,
-            .fs_root = tools::effective_fs_root(harness::expand_env(config.tools.fs_root)).path,
-            .rag = rag_choice,
-            .session_ttl_minutes = flags->session_ttl});
+        const std::string summary = summary_of(*initial, flags->session_ttl);
         note(summary);
+        // Every value the config supplied, so a stored transport is never a
+        // surprise (62c).
+        if (const std::vector<std::string> stored = operations::from_config(settings);
+            !stored.empty()) {
+            note("from " + config_path.filename().string() + ": " + join(stored));
+        }
+        if (!flags->openai_door) {
+            note(std::string{"the OpenAI door is off (serve.openai_door): /v1/chat/completions, "
+                             "/v1/completions, /v1/models, /v1/model/status and /v1/sessions "
+                             "answer 404; /health stays"} +
+                 (flags->devices_only ? " -- devices_only has nothing to gate" : ""));
+        }
         note(
             "lanes: a local model runs one call at a time, its sessions taking turns; a cloud "
             "backend " +
@@ -872,7 +1337,7 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
                 "--tls off on a non-loopback bind: plain HTTP, so the harness plane is not "
                 "mounted -- a device token never crosses plain HTTP off this machine");
         }
-        if (!loopback && !flags->devices_only) {
+        if (!loopback && !flags->devices_only && flags->openai_door) {
             note(
                 "bound to a non-loopback host: the inference plane is unauthenticated, so "
                 "put it behind your own access control (or --devices-only)");
@@ -895,7 +1360,70 @@ void ServeCommand::bind(CLI::App& root, const RootContext& context) {
                            "--devices-only makes the inference plane admit paired devices "
                            "and apps alone");
         }
+        // Who may spend (63c): the members holding a cloud grant, counted;
+        // and on an open inference plane with a metered backend served, the
+        // anonymous calls said to spend without a limit.
+        {
+            std::size_t granted = 0;
+            for (const secrets::Person& person : people.list()) {
+                if (!person.allowance.cloud.empty()) {
+                    ++granted;
+                }
+            }
+            if (granted > 0) {
+                note(std::to_string(granted) + " member" + (granted == 1 ? "" : "s") +
+                     " with a cloud allowance -- '" + harness::printed_program() +
+                     " usage' says what each used");
+            }
+            const bool metered_served =
+                std::ranges::any_of(initial->options.served, [&initial](const std::string& name) {
+                    return initial->harness->generation_is_metered(name);
+                });
+            if (metered_served && !flags->devices_only && flags->openai_door) {
+                note(
+                    "a metered backend is served on an open inference plane: anonymous calls "
+                    "are counted but never limited -- --devices-only admits paired devices "
+                    "and apps alone");
+            }
+        }
         logger::log(logger::Level::Info, "serve", summary);
+
+        // A reload said where the operator reads (62b): one line naming
+        // what changed, by field name, then -- when it applied -- the build's
+        // notes and the summary as startup said them; the record rewritten;
+        // and under --preload a newly served model loaded. Reloads are
+        // serialized, and this runs inside one.
+        std::vector<std::string> served_before = initial->options.served;
+        holder->on_reloaded([&, flags](const httpserver::ReloadReport& report) {
+            note(reload_line(report));
+            // The task limits may have changed (63e): look at the queue now.
+            served_tasks.kick();
+            const auto current = std::static_pointer_cast<const ServedBuild>(holder->current());
+            // The summary again after a reload that applied something (57n:
+            // what the operator is told is what a client can make happen).
+            if (report.reloaded && report.any(httpserver::FieldStanding::Applied)) {
+                say_build_notes(*current, flags->verbose);
+                const std::string reprinted = summary_of(*current, flags->session_ttl);
+                note(reprinted);
+                logger::log(logger::Level::Info, "serve", reprinted);
+                if (flags->preload) {
+                    preload(*current, served_before, flags->verbose);
+                }
+                served_before = current->options.served;
+            }
+            const std::lock_guard lock{record_mutex};
+            if (record_held.has_value()) {
+                fill_served(record, *holder, bound_port.load());
+                try {
+                    (void)runtime::write_record(config_path, record);
+                } catch (const std::exception& e) {
+                    note(std::string{e.what()} + " -- the runtime record still names the old set");
+                }
+            }
+        });
+        if (hangup_reloads) {
+            serve_options.on_hangup = [&holder]() { (void)holder->reload("signal"); };
+        }
 
         try {
             httpserver::run_server(mux, handler, serve_options);

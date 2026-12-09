@@ -14,7 +14,7 @@ import { ROLLBACK_TUNED_HANDMADE, TRAIN_VERSIONS_TWO_HANDMADE } from '../../supp
 import { BIN, RELEASE_VERSION, START, machine } from '../../support/machine'
 import type { Asker, Machine } from '../../support/machine'
 import { MODELS_LIST_ADAPTERS, MODELS_STATUS_CHAT, TRAIN_STATUS_PIPELINE_RUNNING, TRAIN_VERSIONS_ADAPTERS } from '../../support/recorded'
-import { MODELS_LIST, SURFACES, TRAIN_VERSIONS, buttons, lines, mountPane, paneReads, ranCount } from '../../support/pane'
+import { DETAILED, MODELS_LIST, SURFACES, TRAIN_VERSIONS, buttons, lines, mountPane, paneReads, ranCount } from '../../support/pane'
 
 const FOUND = { [`${BIN}/apogee`]: { stdout: RELEASE_VERSION } }
 const ROLLBACK = `${BIN}/apogee train rollback tuned`
@@ -67,7 +67,7 @@ function world(on: Parameters<typeof machine>[0], ask: Asker): { made: Machine; 
 }
 
 for (const surface of SURFACES) {
-  test(`Roll back shows the exact command, runs it only on the yes as a job, and the pane reads back at its end (${surface})`, async ($, on) => {
+  test(`Roll back shows the exact command, runs it only on the yes as a job, and the pane reads back at its end (${surface})`, DETAILED, async ($, on) => {
     const { made, ranBeforeAnswer } = world(on, () => 'Run it')
     await $.session.start(START)
     await apogee($, 'pane')
@@ -97,7 +97,7 @@ for (const surface of SURFACES) {
     await ui.unmount()
   })
 
-  test(`Cancel, a dismissed dialog or other words run nothing, and read nothing again (${surface})`, async ($, on) => {
+  test(`Cancel, a dismissed dialog or other words run nothing, and read nothing again (${surface})`, DETAILED, async ($, on) => {
     const answers = ['Cancel', undefined, 'yes please']
     const { made } = world(on, () => answers.shift())
     await $.session.start(START)
@@ -120,7 +120,7 @@ for (const surface of SURFACES) {
     await ui.unmount()
   })
 
-  test(`Promote opens the pick of the configured backends; a pick shows the exact command and runs only on the yes (${surface})`, async ($, on) => {
+  test(`Promote opens the pick of the configured backends; a pick shows the exact command and runs only on the yes (${surface})`, DETAILED, async ($, on) => {
     const { made, ranBeforeAnswer } = world(on, () => 'Run it')
     await $.session.start(START)
     await apogee($, 'pane')
@@ -157,7 +157,7 @@ for (const surface of SURFACES) {
     await ui.unmount()
   })
 
-  test(`Cancel at the pick asks nothing and runs nothing; a declined promotion runs nothing (${surface})`, async ($, on) => {
+  test(`Cancel at the pick asks nothing and runs nothing; a declined promotion runs nothing (${surface})`, DETAILED, async ($, on) => {
     const { made } = world(on, () => 'Cancel')
     await $.session.start(START)
     await apogee($, 'pane')
@@ -181,7 +181,7 @@ for (const surface of SURFACES) {
   })
 }
 
-test('a promotion with no configured llamacpp or mlx backend to take it says so, and offers only Cancel', async ($, on) => {
+test('a promotion with no configured llamacpp or mlx backend to take it says so, and offers only Cancel', DETAILED, async ($, on) => {
   const cloud = JSON.stringify({ data: [{ backend: 'claude', backend_type: 'claude-cli', model: '', section: 'cloud', state: 'installed', type: 'model' }], object: 'list' })
   const made = machine(on, FOUND, undefined, {
     script: either(
@@ -204,7 +204,7 @@ test('a promotion with no configured llamacpp or mlx backend to take it says so,
   }
 })
 
-test('a promotion when models list gave no document says so, never that it names no backend, and offers only Cancel', async ($, on) => {
+test('a promotion when models list gave no document says so, never that it names no backend, and offers only Cancel', DETAILED, async ($, on) => {
   const made = machine(on, FOUND, undefined, {
     script: either(
       served(),
@@ -242,7 +242,7 @@ test('a pick before models list has been read says it is still being read, and o
   expect(drawn.some(line => line.text.includes('names no configured'))).toBe(false)
 })
 
-test('Read again reads every document of the pane again', async ($, on) => {
+test('Read again reads every document of the pane again', DETAILED, async ($, on) => {
   const { made } = world(on, () => undefined)
   await $.session.start(START)
   await apogee($, 'pane')
@@ -259,7 +259,7 @@ test('Read again reads every document of the pane again', async ($, on) => {
   }
 })
 
-test('a command confirmed through /apogee while the pane is open re-reads the pane when it ends', async ($, on) => {
+test('a command confirmed through /apogee while the pane is open re-reads the pane when it ends', DETAILED, async ($, on) => {
   const { made } = world(on, () => 'Run it')
   await $.session.start(START)
   await apogee($, 'pane')
@@ -279,7 +279,7 @@ test('a command confirmed through /apogee while the pane is open re-reads the pa
   }
 })
 
-test('with no pane open, a confirmed command reads none of its documents', async ($, on) => {
+test('with no pane open, a confirmed command reads none of its documents', DETAILED, async ($, on) => {
   const { made } = world(on, () => 'Run it')
   await $.session.start(START)
   await made.clock.settle()

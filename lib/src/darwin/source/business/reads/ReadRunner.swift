@@ -14,12 +14,6 @@ public struct ReadRunner: Sendable {
     let spawner: any ChildSpawner
     let timeout: Duration
 
-    /// Over real processes. (Not a default argument: Swift compiles those
-    /// into the caller, which would then have to link InfrastructureProcess.)
-    public init(timeout: Duration = .seconds(60)) {
-        self.init(spawner: ProcessSpawner(), timeout: timeout)
-    }
-
     public init(spawner: any ChildSpawner, timeout: Duration = .seconds(60)) {
         self.spawner = spawner
         self.timeout = timeout

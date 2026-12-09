@@ -10,6 +10,7 @@
 #include "httpserver/handler.h"
 #include "httpserver/http_types.h"
 #include "httpserver/mux.h"
+#include "httpserver/serve_counters.h"
 
 /// The listener, and the bind policy in front of it.
 ///
@@ -32,6 +33,10 @@ struct BindOptions {
     /// `ServeOptions::on_listening`.
     int port = 8080;
     bool allow_remote = false;
+    /// The config file, when the host came from its `serve.bind` rather
+    /// than `--bind` or the default (62c): a refusal then names the key and
+    /// the file.
+    std::string bind_from_config{};
 };
 
 /// Why `bind` is refused, or empty when it is permitted. **Fail-closed**: an
@@ -70,6 +75,16 @@ struct ServeOptions {
     std::function<void(std::string_view scheme, const std::string& host, int port)> on_listening;
     /// One line per request, when set.
     std::function<void(std::string_view line)> on_log;
+    /// Set, the listener counts into it (62a): a connection from its accept
+    /// to its close, a request while its handler or its streamed body runs.
+    /// Non-owning; it outlives the run.
+    ServeCounters* counters = nullptr;
+    /// Set, SIGHUP asks for it (62b) -- a server whose stderr is not a
+    /// terminal, the daemon convention: the signal's handler only raises a
+    /// flag, and a watcher thread calls this. Unset, SIGHUP stops the server
+    /// as Ctrl-C does (its terminal closed). Either way a SIGHUP ignored when
+    /// the server started (`nohup`) stays ignored. POSIX only.
+    std::function<void()> on_hangup;
 };
 
 /// Serves until SIGINT/SIGTERM or `stop_serving()`.
@@ -84,7 +99,8 @@ void run_server(Mux& mux, Handler& handler, const ServeOptions& options);
 /// Stops the running server, from any thread. Safe when none is running.
 void stop_serving() noexcept;
 
-/// Ctrl-C and SIGTERM stop the server while one of these lives --
+/// Ctrl-C and SIGTERM (and SIGHUP, unless it reloads) stop the server
+/// while one of these lives --
 /// `run_server` holds one for as long as it serves -- and what was there
 /// before is put back when it goes.
 ///
@@ -96,7 +112,9 @@ void stop_serving() noexcept;
 /// server mid-turn (57j).
 class StopOnSignals {
 public:
-    StopOnSignals();
+    /// `hangup_reloads`: SIGHUP raises the reload flag `take_hangup` reads
+    /// (62b); otherwise it stops like the others.
+    explicit StopOnSignals(bool hangup_reloads = false);
     ~StopOnSignals();
 
     StopOnSignals(const StopOnSignals&) = delete;
@@ -107,6 +125,15 @@ public:
 private:
     void (*previous_int_)(int) = nullptr;
     void (*previous_term_)(int) = nullptr;
+    void (*previous_hup_)(int) = nullptr;
+    bool hup_installed_ = false;
 };
+
+/// Whether a SIGHUP asked for a reload since the last call (62b), clearing
+/// the flag.
+[[nodiscard]] bool take_hangup() noexcept;
+
+/// Whether this platform has SIGHUP at all (62b): POSIX does, Windows not.
+[[nodiscard]] bool hangup_supported() noexcept;
 
 }  // namespace apogee::httpserver

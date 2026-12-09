@@ -1,0 +1,36 @@
+{
+ "command": "apogee models status --output-format json",
+ "document": {
+  "fields": [
+   {
+    "field": "chat",
+    "value": "clerk"
+   },
+   {
+    "field": "embedding",
+    "value": "clerk   (via models.default)"
+   },
+   {
+    "field": "extraction",
+    "value": "clerk   (via models.default)"
+   },
+   {
+    "field": "vision",
+    "value": "(unset -- the chat's own backend)"
+   },
+   {
+    "field": "transcription",
+    "value": "(unset -- the chat's own backend)"
+   },
+   {
+    "field": "utility",
+    "value": "(unset -- the chat's own backend)"
+   }
+  ]
+ },
+ "exit_code": 0,
+ "name": "roles",
+ "source": "design 2a's lib/design/prototype/fixtures/business/reads/models-status-older-handmade.json (hand-made): models status before the CLI's 65b, its fields display text and no roles",
+ "stderr": "",
+ "text": null
+}

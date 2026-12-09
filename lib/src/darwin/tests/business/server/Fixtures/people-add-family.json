@@ -1,0 +1,45 @@
+{
+  "access": {
+    "backends": [
+      "actor"
+    ],
+    "collections": [],
+    "commands": [
+      "models list",
+      "models status",
+      "embed list",
+      "embed query",
+      "graph list",
+      "graph query"
+    ],
+    "tasks": [
+      "goal"
+    ],
+    "tools": [
+      "read",
+      "outbound"
+    ]
+  },
+  "added_at": "2026-12-08T12:01:07Z",
+  "apps": [],
+  "cloud": [],
+  "devices": [],
+  "disk": "Apogee never shows you bob's chats, but whoever controls this Mac can still read its disk -- including whatever is kept here of theirs.",
+  "edited": false,
+  "files_root": "/Users/someone/.apogee/people/p_0f1f5e4c4994799e/files",
+  "id": "p_0f1f5e4c4994799e",
+  "keeps": true,
+  "kept": {
+    "collections": 0,
+    "collections_bytes": 0,
+    "notes": 0
+  },
+  "limit": null,
+  "name": "bob",
+  "notes_root": "/Users/someone/.apogee/people/p_0f1f5e4c4994799e/notes",
+  "object": "person",
+  "owner": false,
+  "preset": "family",
+  "shell_from_write": false,
+  "words": "bob may use backend 'actor' for completions, tools that read files under /Users/someone/.apogee/people/p_0f1f5e4c4994799e/files and reach the hosts in tools.allowed_hosts, without asking, the commands 'models list', 'models status', 'embed list', 'embed query', 'graph list', and 'graph query', and tasks of kind goal. They may not read collections."
+}

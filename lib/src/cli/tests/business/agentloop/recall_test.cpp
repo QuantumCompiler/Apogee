@@ -15,8 +15,10 @@
 #include "agentloop/rag.h"
 #include "backends/mock.h"
 #include "contracts/layout.h"
+#include "contracts/paths.h"
 #include "embedstore/store.h"
 #include "harness/harness.h"
+#include "support/env_guard.h"
 
 /// Recall across chats (26l): what a summariser is asked, the index of
 /// summaries, and the summaries found again through the one retrieval path.
@@ -337,4 +339,49 @@ TEST_CASE("an older index's summaries are read from their prefix, and nothing is
           "Summarised again.");
     CHECK(writable.entries().front().summary == "Summarised again.");
     CHECK(store.chunks_by_source("dated-only").front().metadata == written[2].second);
+}
+
+TEST_CASE(
+    "each person's recall is their own: one member's summary never reaches another's turn, "
+    "nor the owner's index (63b)",
+    "[recall][63b]") {
+    const Scratch scratch;
+    const apogee::testing::EnvGuard home{"APOGEE_HOME", scratch.root.string()};
+    const auto put = [](const std::string& chat, const std::string& summary) {
+        RecallIndex index{apogee::harness::recall_index_path(), std::nullopt};
+        std::string note;
+        REQUIRE(index.put({.chat_id = chat, .summary = summary}, {}, note));
+    };
+    const auto recalled = [](const std::string& question) {
+        apogee::agentloop::RagTurn turn;
+        turn.store_path = apogee::harness::recall_index_path();
+        turn.question = question;
+        turn.limit = apogee::agentloop::kRecallItems;
+        turn.rerank_flag = "off";
+        turn.header = std::string{apogee::agentloop::kRecallHeader};
+        const apogee::agentloop::RagResult result = apogee::agentloop::retrieve_for_turn(turn);
+        std::string all;
+        for (const ChatMessage& message : result.prefix) {
+            all += message.content.plain_text();
+        }
+        return all;
+    };
+    {
+        const apogee::harness::ProcessPersonScope alice{"p_a11ce00000000001"};
+        put("alice-chat", "Alice's project uses Postgres 16 for the ledger.");
+        CHECK(recalled("which Postgres version?").find("Postgres 16") != std::string::npos);
+    }
+    {
+        const apogee::harness::ProcessPersonScope bob{"p_b0b0000000000001"};
+        put("bob-chat", "Bob prefers tabs over spaces.");
+        const std::string his = recalled("which Postgres version?");
+        CHECK(his.find("Postgres") == std::string::npos);
+        CHECK(RecallIndex{apogee::harness::recall_index_path(), std::nullopt}
+                  .summarised_at("alice-chat")
+                  .empty());
+    }
+    // The owner's index never held a member's chat.
+    CHECK(apogee::harness::recall_index_path() == scratch.root / "memory" / "chats.db");
+    CHECK(recalled("which Postgres version?").find("Postgres") == std::string::npos);
+    CHECK(RecallIndex{apogee::harness::recall_index_path(), std::nullopt}.chats() == 0);
 }

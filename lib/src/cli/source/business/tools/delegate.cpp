@@ -254,6 +254,8 @@ agent::ToolOutcome run_delegate(const DelegateContext& context, std::string_view
 
 void register_delegate_tool(agent::ToolRegistry& registry) {
     agent::Tool tool;
+    // Its ACP kind (60a).
+    tool.kind = "other";
     tool.name = std::string{agentloop::kDelegateToolName};
     tool.description =
         "Hand a self-contained task to a delegate: a fresh session with your tools (but not "

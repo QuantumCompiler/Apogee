@@ -16,7 +16,7 @@ namespace {
 // Each event's fields beside `type`. Every event but `session` may also carry
 // `turn` (28f): added once, where the schema is rendered, not restated here.
 
-constexpr std::array<FieldSpec, 6> kCapabilities{{
+constexpr std::array<FieldSpec, 8> kCapabilities{{
     {"events", "array", true, "Every event type this build can write.", {}, "string"},
     {"accepts", "array", true, "The line types this session reads on stdin.", {}, "string"},
     {"tools", "boolean", true, "Whether the model can call tools in this session.", {}, {}},
@@ -31,6 +31,21 @@ constexpr std::array<FieldSpec, 6> kCapabilities{{
      "boolean",
      true,
      "Whether a user line may carry a schema for its answer (59h).",
+     {},
+     {}},
+    {"device_tools",
+     "boolean",
+     false,
+     "A network session's (60b): its devices may offer their own tools with a tools line. "
+     "Absent elsewhere.",
+     {},
+     {}},
+    {"client_tools",
+     "boolean",
+     false,
+     "A session with tools (60c): its driver -- an app -- may declare its own tools with a "
+     "tools line whose definitions run on the client, and answer each tool_request. Absent "
+     "where the session has no tools.",
      {},
      {}},
 }};
@@ -195,7 +210,7 @@ constexpr std::array<FieldSpec, 4> kQuestionEntry{{
     {"options", "array", true, "Offered answers -- free text is always accepted too.", kOption, {}},
 }};
 
-constexpr std::array<FieldSpec, 4> kToolCall{{
+constexpr std::array<FieldSpec, 5> kToolCall{{
     {"id",
      "string",
      true,
@@ -218,6 +233,13 @@ constexpr std::array<FieldSpec, 4> kToolCall{{
      false,
      "What it acts on, as the gate is told: a path, a command, a host; absent when the tool "
      "names none.",
+     {},
+     {}},
+    {"device",
+     "string",
+     false,
+     "Where the call ran (60b): the connected device -- or, since 60c, the client app -- whose "
+     "tool it is; absent for a tool that runs here.",
      {},
      {}},
 }};
@@ -295,6 +317,17 @@ constexpr std::array<FieldSpec, 5> kTaskFinished{{
     {"task", "object", true, "The task's final view.", {}, {}},
     {"task_id", "string", true, "The task.", {}, {}},
     {"transition", "object", true, "The transition, as the ledger wrote it.", {}, {}},
+}};
+
+constexpr std::array<FieldSpec, 3> kTaskQueued{{
+    {"task_id", "string", true, "The task.", {}, {}},
+    {"ahead",
+     "integer|null",
+     true,
+     "How many tasks start before it -- a count, never a name; null where it would never start.",
+     {},
+     {}},
+    {"queued_at", "string", true, "When it joined the line.", {}, {}},
 }};
 
 // A long job's events (52b).
@@ -561,9 +594,25 @@ constexpr std::array<FieldSpec, 3> kNetReplayGap{{
      {}},
 }};
 
-constexpr std::array<FieldSpec, 2> kNetAnswered{{
+constexpr std::array<FieldSpec, 3> kNetAnswered{{
     {"question_seq", "integer", true, "The seq of the question that was answered.", {}, {}},
     {"device", "string", true, "The device whose answer was taken.", {}, {}},
+    {"person",
+     "string",
+     false,
+     "The person whose device answered, by name (63d): always the session's own.",
+     {},
+     {}},
+}};
+
+constexpr std::array<FieldSpec, 1> kNetEndLine{{
+    {"session",
+     "string",
+     false,
+     "The owner's device ending a member's live session it is not attached to (63d); absent, "
+     "the session this connection is attached to.",
+     {},
+     {}},
 }};
 
 constexpr std::array<FieldSpec, 2> kNetRefused{{
@@ -595,6 +644,26 @@ constexpr std::array<FieldSpec, 8> kTaskAttached{{
      "A task with no log: every transition its ledger holds.",
      {},
      "object"},
+}};
+
+constexpr std::array<FieldSpec, 7> kPipelineAttached{{
+    {"pipeline_id", "string", true, "The pipeline run.", {}, {}},
+    {"after", "integer", true, "The cursor: the log's lines after this seq follow.", {}, {}},
+    {"status", "string", true, "The pipeline's status now, as its manifest says it.", {}, {}},
+    {"live",
+     "boolean",
+     true,
+     "Whether a process runs the pipeline now (holds its lock): its lines follow live.",
+     {},
+     {}},
+    {"logged",
+     "boolean",
+     true,
+     "Whether the pipeline has an event log; a pipeline run before the log existed has none.",
+     {},
+     {}},
+    {"last_seq", "integer", true, "The seq of the log's last line now, or 0.", {}, {}},
+    {"pipeline", "object", true, "train pipeline status <id>'s document.", {}, {}},
 }};
 
 constexpr std::array<FieldSpec, 2> kNetAttachLine{{
@@ -729,6 +798,213 @@ constexpr std::array<FieldSpec, 3> kCapProblem{{
     {"message", "string", true, "What happened, never why (a reason may carry a path).", {}, {}},
 }};
 
+// --- the tool definition (60a) --------------------------------------------------
+//
+// One tool, described: `agent::to_json`'s form, `$defs/tool_definition`. No
+// event carries one yet; a device's offer (60b) is the first.
+
+constexpr std::array<FieldSpec, 3> kToolHints{{
+    {"read_only", "boolean", true, "It changes nothing.", {}, {}},
+    {"destructive",
+     "boolean",
+     true,
+     "It may change or delete what is there (meaningful when not read-only).",
+     {},
+     {}},
+    {"open_world", "boolean", true, "It reaches beyond the machine: a website, a service.", {}, {}},
+}};
+
+constexpr std::array<FieldSpec, 2> kToolOrigin{{
+    {"kind",
+     "string",
+     true,
+     "native, mcp, served, symphony, device or client -- a string that may grow.",
+     {},
+     {}},
+    {"server",
+     "string",
+     false,
+     "The MCP server, device or client app it came from (stdio for a local driver, 60c); absent "
+     "for any other origin.",
+     {},
+     {}},
+}};
+
+constexpr std::array<FieldSpec, 10> kToolDefinition{{
+    {"name", "string", true, "The tool's name, as a model calls it.", {}, {}},
+    {"title", "string", false, "A human title; absent when none was given.", {}, {}},
+    {"description", "string", true, "What it does, as a model is shown it.", {}, {}},
+    {"input_schema", "object", true, "Its arguments' JSON Schema.", {}, {}},
+    {"hints",
+     "object",
+     true,
+     "What it says of itself, MCP's hints by Apogee's names: never trusted for safety.",
+     kToolHints,
+     {}},
+    {"permission",
+     "string",
+     true,
+     "What the gate does with a call: read (never asks), edit (accept-edits runs it), write, "
+     "outbound (asked per host), listed (allowed where the config lists it) or client (a client "
+     "app's own, which it decides, 60c) -- may grow.",
+     {},
+     {}},
+    {"kind",
+     "string",
+     true,
+     "ACP's ToolKind word: read, edit, delete, move, search, execute, think, fetch, "
+     "switch_mode or other -- may grow.",
+     {},
+     {}},
+    {"target_is_path",
+     "boolean",
+     true,
+     "The target it names is a path, drawn as the call's location.",
+     {},
+     {}},
+    {"runs",
+     "string",
+     true,
+     "harness (the process whose loop calls it), device (a connected device) or client (a "
+     "client app's own code, never run by Apogee, 60c) -- may grow.",
+     {},
+     {}},
+    {"origin", "object", true, "Where the definition came from.", kToolOrigin, {}},
+}};
+
+// Device tools (60b): a connected device's own tools, declared, called and
+// answered over the session's connection -- and, since 60c, a client app's
+// own tools, on the same lines.
+constexpr std::array<FieldSpec, 4> kToolsLine{{
+    {"device",
+     "string",
+     false,
+     "The device -- or client app -- offering them. Over the network the relay names it, "
+     "whatever the line says; over stdio it is the driver's word (local when absent, or stdio "
+     "for a client's own tools).",
+     {},
+     {}},
+    {"grant", "string", false, "The folder the device's person granted.", {}, {}},
+    {"tools",
+     "array",
+     true,
+     "Every tool offered, each a tool definition (#/$defs/tool_definition); an empty list "
+     "withdraws them. Definitions marked runs: client make the line a client app's own tools "
+     "(60c), kept by their own names.",
+     kToolDefinition,
+     {}},
+    {"disconnected",
+     "boolean",
+     false,
+     "Written by the relay alone, with an empty list: the device's connection dropped.",
+     {},
+     {}},
+}};
+
+constexpr std::array<FieldSpec, 4> kToolRequest{{
+    {"call_id", "string", true, "The call, as its progress, result and cancel name it.", {}, {}},
+    {"device", "string", true, "The device -- or client app -- whose tool it is.", {}, {}},
+    {"name", "string", true, "The tool, by the name it was declared by.", {}, {}},
+    {"arguments",
+     "object|string",
+     true,
+     "The model's arguments: an object, or the text the model wrote when it was none.",
+     {},
+     {}},
+}};
+
+constexpr std::array<FieldSpec, 2> kToolCancel{{
+    {"call_id", "string", true, "The call the turn's cancel ended.", {}, {}},
+    {"device", "string", true, "The device -- or client app -- whose tool it is.", {}, {}},
+}};
+
+constexpr std::array<FieldSpec, 3> kToolProgress{{
+    {"call_id", "string", true, "The call.", {}, {}},
+    {"text", "string", true, "A line of progress -- droppable.", {}, {}},
+    {"device", "string", false, "Named by the relay over the network.", {}, {}},
+}};
+
+constexpr std::array<FieldSpec, 4> kToolResult{{
+    {"call_id", "string", true, "The call it answers.", {}, {}},
+    {"content", "string", true, "The tool's result, as the model reads it.", {}, {}},
+    {"is_error", "boolean", true, "Whether it is a failure the model reads.", {}, {}},
+    {"device", "string", false, "Named by the relay over the network.", {}, {}},
+}};
+
+// --- the audit log (62f) --------------------------------------------------------
+//
+// One read: `$defs/audit_document`, what `apogee audit list --output-format
+// json` prints and `GET /v1/admin/audit` answers. Names and outcomes only --
+// no field for a prompt, an argument, a key or a token.
+
+constexpr std::array<FieldSpec, 7> kAuditActor{{
+    {"kind",
+     "string",
+     true,
+     "local, admin, device, app, anonymous or unknown -- a string that may grow (person, 63a).",
+     {},
+     {}},
+    {"name", "string", false, "A device's or app's registry name.", {}, {}},
+    {"device", "string", false, "An app's device.", {}, {}},
+    {"user", "string", false, "A local actor's OS account.", {}, {}},
+    {"via", "string", false, "A local actor's channel: terminal, pipe or machine.", {}, {}},
+    {"peer", "string", false, "An HTTP actor's peer address, the socket's own.", {}, {}},
+    {"task", "string", false, "The task the act ran inside.", {}, {}},
+}};
+
+constexpr std::array<FieldSpec, 3> kAuditTokens{{
+    {"prompt", "integer", true, "Prompt tokens.", {}, {}},
+    {"completion", "integer", true, "Completion tokens.", {}, {}},
+    {"estimated", "boolean", true, "Estimated, where the backend reported none.", {}, {}},
+}};
+
+constexpr std::array<FieldSpec, 14> kAuditEntry{{
+    {"v", "integer", true, "The entry's shape version; it only grows.", {}, {}},
+    {"time", "string", true, "UTC with milliseconds.", {}, {}},
+    {"actor", "object", true, "Who acted.", kAuditActor, {}},
+    {"door",
+     "string",
+     true,
+     "cli, admin, inference, harness, command or task -- may grow.",
+     {},
+     {}},
+    {"action",
+     "string",
+     true,
+     "The command's words without arguments, or the method and route pattern.",
+     {},
+     {}},
+    {"target", "array", true, "What it touched, by name.", {}, "string"},
+    {"detail",
+     "object",
+     false,
+     "Allow-listed values only (a permission's level, a host, a role pointer), as strings.",
+     {},
+     {}},
+    {"outcome", "string", true, "ok, refused or error.", {}, {}},
+    {"status", "integer", false, "The HTTP status, over HTTP.", {}, {}},
+    {"reason", "string", false, "The error's type, never its message.", {}, {}},
+    {"backend", "string", false, "The backend that served an inference request.", {}, {}},
+    {"session", "string", false, "Its session id.", {}, {}},
+    {"tokens", "object", false, "Its usage.", kAuditTokens, {}},
+    {"count", "integer", false, "Identical refusals collapsed into this entry.", {}, {}},
+}};
+
+constexpr std::array<FieldSpec, 7> kAuditDocument{{
+    {"object", "string", true, "Always audit.", {}, {}},
+    {"entries", "array", true, "The entries that match, newest first.", kAuditEntry, {}},
+    {"keep_days", "integer", true, "audit.keep_days: how many days are kept.", {}, {}},
+    {"oldest",
+     "string|null",
+     true,
+     "The oldest day file kept, YYYY-MM-DD; null with none.",
+     {},
+     {}},
+    {"newest", "string|null", true, "The newest day file, YYYY-MM-DD; null with none.", {}, {}},
+    {"skipped", "integer", true, "Lines that did not parse, skipped and left as written.", {}, {}},
+    {"truncated", "boolean", true, "More entries matched than the limit.", {}, {}},
+}};
+
 constexpr std::array<FieldSpec, 14> kCapabilityDocument{{
     {"object", "string", true, "Always capabilities.", {}, {}},
     {"protocol_version", "integer", true, "The machine protocol's version.", {}, {}},
@@ -768,7 +1044,7 @@ constexpr std::array<FieldSpec, 14> kCapabilityDocument{{
 
 // --- the lines -----------------------------------------------------------------
 
-constexpr std::array<LineSpec, 32> kOutbound{{
+constexpr std::array<LineSpec, 33> kOutbound{{
     LineSpec{"session",
              "Once, first, unprompted: the protocol version, the model, the session's "
              "capabilities.",
@@ -789,6 +1065,7 @@ constexpr std::array<LineSpec, 32> kOutbound{{
     LineSpec{"result", "Ends a turn, with the whole answer.", kResult},
     LineSpec{"question", "A question that waits for answer lines.", kQuestion},
     LineSpec{"error", "A turn failed: ends it in place of a result.", kError},
+    LineSpec{"task_queued", "A served task waits for a slot, and its place in line.", kTaskQueued},
     LineSpec{"task_started", "A task run started or resumed.", kTaskStarted},
     LineSpec{"task_plan", "A task's plan turn started, or its plan was recorded.", kTaskPlan},
     LineSpec{"task_round", "A task's round started or ended.", kTaskRound},
@@ -844,11 +1121,15 @@ constexpr std::array<LineSpec, 1> kChannelOutbound{{
              kQueued},
 }};
 
-constexpr std::array<LineSpec, 1> kAttachOutbound{{
+constexpr std::array<LineSpec, 2> kAttachOutbound{{
     LineSpec{"task_attached",
              "task attach's first line: the task, its view and the cursor its log's lines "
              "follow from. Only task attach writes it.",
              kTaskAttached},
+    LineSpec{"pipeline_attached",
+             "train pipeline attach's first line: the pipeline, its status document and the "
+             "cursor its log's lines follow from. Only train pipeline attach writes it.",
+             kPipelineAttached},
 }};
 
 constexpr std::array<LineSpec, 4> kNetworkInbound{{
@@ -857,7 +1138,28 @@ constexpr std::array<LineSpec, 4> kNetworkInbound{{
     LineSpec{"net_attach", "Follow a task's event log from a cursor, as task attach does.",
              kNetAttachLine},
     LineSpec{"net_leave", "Detach this connection; the session runs on.", {}},
-    LineSpec{"net_end", "End the session: its child's stdin is closed.", {}},
+    LineSpec{"net_end", "End the session: its child's stdin is closed.", kNetEndLine},
+}};
+
+constexpr std::array<LineSpec, 2> kDeviceOutbound{{
+    LineSpec{"tool_request",
+             "A call to a connected device's own tool (60b), or a client app's (60c), for it "
+             "alone: run it under its own gate and answer with tool_result.",
+             kToolRequest},
+    LineSpec{"tool_cancel",
+             "The turn was cancelled while a device's or client's call was out (60b, 60c): stop "
+             "it if you can; its result will be dropped.",
+             kToolCancel},
+}};
+
+constexpr std::array<LineSpec, 3> kDeviceInbound{{
+    LineSpec{"tools",
+             "A device's own tools offered to the session it drives (60b) -- or a client app's "
+             "own, marked runs: client (60c) -- for its next turn; an empty list withdraws them.",
+             kToolsLine},
+    LineSpec{"tool_progress", "Progress on a device's or client's call -- droppable.",
+             kToolProgress},
+    LineSpec{"tool_result", "A device's or client's call answered.", kToolResult},
 }};
 
 template <std::size_t N>
@@ -886,7 +1188,8 @@ constexpr FieldSpec kSeq{"seq",
                          false,
                          "On the network transport (59b): the event's number in its session, "
                          "from 1. A cursor is the last seq a device holds. On task attach's "
-                         "lines (59e): the line's number in its task's event log, from 1.",
+                         "lines (59e): the line's number in its task's event log, from 1; on "
+                         "train pipeline attach's (65c), in its pipeline's.",
                          {},
                          {}};
 
@@ -1031,8 +1334,24 @@ std::span<const LineSpec> machine_network_inbound() noexcept {
     return kNetworkInbound;
 }
 
+std::span<const LineSpec> machine_device_events() noexcept {
+    return kDeviceOutbound;
+}
+
+std::span<const LineSpec> machine_device_inbound() noexcept {
+    return kDeviceInbound;
+}
+
 std::span<const FieldSpec> capability_document_fields() noexcept {
     return kCapabilityDocument;
+}
+
+std::span<const FieldSpec> audit_document_fields() noexcept {
+    return kAuditDocument;
+}
+
+std::span<const FieldSpec> tool_definition_fields() noexcept {
+    return kToolDefinition;
 }
 
 std::span<const std::string_view> machine_event_types() noexcept {
@@ -1057,9 +1376,11 @@ nlohmann::json machine_schema() {
     schema["x-apogee"] = nlohmann::json{{"protocol_version", kMachineProtocolVersion},
                                         {"schema", std::string{kMachineSchemaVersion}}};
     nlohmann::json defs = nlohmann::json::object();
-    defs["outbound"] = direction({kOutbound, kChannelOutbound, kAttachOutbound, kNetworkOutbound},
-                                 "event_", "A line Apogee writes.");
-    defs["inbound"] = direction({kInbound, kNetworkInbound}, "line_", "A line a driver writes.");
+    defs["outbound"] =
+        direction({kOutbound, kChannelOutbound, kAttachOutbound, kNetworkOutbound, kDeviceOutbound},
+                  "event_", "A line Apogee writes.");
+    defs["inbound"] =
+        direction({kInbound, kNetworkInbound, kDeviceInbound}, "line_", "A line a driver writes.");
     for (const LineSpec& line : kOutbound) {
         defs["event_" + std::string{line.type}] = line_schema(line, true);
     }
@@ -1072,7 +1393,13 @@ nlohmann::json machine_schema() {
     for (const LineSpec& line : kAttachOutbound) {
         defs["event_" + std::string{line.type}] = line_schema(line, true);
     }
+    for (const LineSpec& line : kDeviceOutbound) {
+        defs["event_" + std::string{line.type}] = line_schema(line, true);
+    }
     for (const LineSpec& line : kInbound) {
+        defs["line_" + std::string{line.type}] = line_schema(line, false);
+    }
+    for (const LineSpec& line : kDeviceInbound) {
         defs["line_" + std::string{line.type}] = line_schema(line, false);
     }
     for (const LineSpec& line : kNetworkInbound) {
@@ -1085,6 +1412,21 @@ nlohmann::json machine_schema() {
         "list is present ([] when empty); what a scope does not name is absent, never denied.";
     capabilities["properties"]["object"] = nlohmann::json{{"const", "capabilities"}};
     defs["capability_document"] = std::move(capabilities);
+    // One tool, described (60a): what every surface reads, and what a
+    // device's offer will carry (60b).
+    nlohmann::json tool = object_of(kToolDefinition);
+    tool["description"] =
+        "One tool, described once: what it is, what it may do, what the gate does with it and "
+        "where it runs (tools.md, One definition for every tool). A device's tools line "
+        "carries them (60b).";
+    defs["tool_definition"] = std::move(tool);
+    // The audit log (62f): a read of its own.
+    nlohmann::json audit = object_of(kAuditDocument);
+    audit["description"] =
+        "Who changed, approved or used what: the audit list verb's JSON and GET /v1/admin/audit. "
+        "Names and outcomes, never contents or a secret.";
+    audit["properties"]["object"] = nlohmann::json{{"const", "audit"}};
+    defs["audit_document"] = std::move(audit);
     schema["$defs"] = std::move(defs);
     schema["$ref"] = "#/$defs/outbound";
     return schema;

@@ -1,6 +1,7 @@
 #include "platform/network.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
 
 #if defined(_WIN32)
@@ -213,5 +214,23 @@ std::string host_name() {
 }
 
 #endif
+
+bool set_exclusive_address(std::intptr_t socket) noexcept {
+    int on = 1;
+#if defined(_WIN32)
+    return setsockopt(static_cast<SOCKET>(socket), SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
+                      reinterpret_cast<const char*>(&on), sizeof(on)) == 0;
+#else
+    return setsockopt(static_cast<int>(socket), SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on)) == 0;
+#endif
+}
+
+bool last_error_address_in_use() noexcept {
+#if defined(_WIN32)
+    return WSAGetLastError() == WSAEADDRINUSE;
+#else
+    return errno == EADDRINUSE;
+#endif
+}
 
 }  // namespace apogee::platform

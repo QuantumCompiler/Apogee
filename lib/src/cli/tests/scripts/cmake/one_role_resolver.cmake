@@ -53,6 +53,10 @@ endif()
 #   scope/scope.cpp -- an app's view (59f) rewrites each pointer AS WRITTEN
 #                           so none names a backend outside the scope; the
 #                           resolver then runs over the narrowed config
+#   contracts/config_diff.cpp -- a reload's diff (62b) compares each pointer
+#                           and suite member AS WRITTEN, the served file
+#                           against the file on disk; it resolves nothing,
+#                           and the rebuilt server resolves through the chain
 set(allowed
     "business/harness/roles.cpp"
     "data/contracts/config.cpp"
@@ -67,6 +71,7 @@ set(allowed
     "presentation/cli/provider_offer.cpp"
     "presentation/operations/backend_fields.cpp"
     "business/scope/scope.cpp"
+    "data/contracts/config_diff.cpp"
 )
 
 # Every allowance names a file that exists: one left behind by a move would

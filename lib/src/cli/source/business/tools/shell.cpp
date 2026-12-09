@@ -215,6 +215,8 @@ ShellResult run_shell(std::string_view command, const std::filesystem::path& cwd
 void register_shell_tool(agent::ToolRegistry& registry, const std::filesystem::path& default_cwd,
                          std::chrono::milliseconds timeout) {
     agent::Tool tool;
+    // Its ACP kind (60a).
+    tool.kind = "execute";
     tool.name = "run_command";
     tool.description =
         "Run a shell command and return its output. Commands run through the system shell "

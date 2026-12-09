@@ -101,8 +101,13 @@ namespace apogee::operations {
 
 /// The cycle's history with `active`, whether a pass holds the lock now --
 /// `GET /v1/admin/training/cycle`'s body and `train cycle status
-/// --output-format json` (55h). None until the first pass has written the
-/// history, and none with `error` set when the history cannot be read.
-[[nodiscard]] std::optional<nlohmann::json> training_cycle_document(std::string& error);
+/// --output-format json` (55h), with `recorded`: false until the first pass
+/// has written the history, when it is an empty history (65a) -- `backend`
+/// the config's `training.cycle.backend` (empty when none), every count 0,
+/// `runs` empty -- and true after, the history as written. Never creates a
+/// file. Null with `error` set only when a history that is there cannot be
+/// read: a failure is never an empty history.
+[[nodiscard]] nlohmann::json training_cycle_document(const harness::Config& config,
+                                                     std::string& error);
 
 }  // namespace apogee::operations

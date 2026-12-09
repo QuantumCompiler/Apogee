@@ -274,6 +274,50 @@ TEST_CASE(
           R"("promoted_at":"2026-10-21T12:00:00Z","run_id":"r1","version":1}]})");
 }
 
+TEST_CASE("one row builder: a ledger's rows are version_entry_to_json's, byte for byte",
+          "[training][store][ledger][65d]") {
+    // 65d: `train promote` and `train rollback` print the row `train
+    // versions` prints, from the one builder the ledger's own JSON calls.
+    VersionLedger ledger;
+    ledger.backend = "tuned";
+    ledger.active_version = 3;
+    VersionEntry gguf;
+    gguf.version = 1;
+    gguf.run_id = "r1";
+    gguf.gguf_path = "/models/m/gguf/abcdef012345/tuned-v1.gguf";
+    gguf.promoted_at = "2026-10-21T12:00:00Z";
+    gguf.pruned_at = "2026-10-21T14:00:00Z";
+    gguf.fused_path = "/models/m/safetensors/0123456789ab";
+    VersionEntry mlx;
+    mlx.version = 2;
+    mlx.run_id = "r2";
+    mlx.mlx_path = "/models/m/mlx/abcdef012345";
+    mlx.promoted_at = "2026-10-21T13:00:00Z";
+    mlx.eval_score = 0.5;
+    mlx.eval_passed = false;
+    VersionEntry adapter;
+    adapter.version = 3;
+    adapter.run_id = "r3";
+    adapter.adapter_path = "/v/based/v3.lora.gguf";
+    adapter.base_sha256 = std::string(64, 'c');
+    adapter.promoted_at = "2026-10-21T14:00:00Z";
+    adapter.eval_score = 1.0;
+    adapter.eval_passed = true;
+    adapter.eval_scored_on = "the base's Q4_K_M";
+    ledger.versions = {gguf, mlx, adapter};
+    const nlohmann::json json = apogee::training::ledger_to_json(ledger);
+    REQUIRE(json["versions"].size() == 3);
+    for (std::size_t i = 0; i < ledger.versions.size(); ++i) {
+        CHECK(apogee::training::version_entry_to_json(ledger.versions[i]).dump() ==
+              json["versions"][i].dump());
+    }
+    CHECK(apogee::training::version_entry_to_json(gguf).dump() ==
+          R"({"fused_path":"/models/m/safetensors/0123456789ab",)"
+          R"("gguf_path":"/models/m/gguf/abcdef012345/tuned-v1.gguf",)"
+          R"("promoted_at":"2026-10-21T12:00:00Z","pruned_at":"2026-10-21T14:00:00Z",)"
+          R"("run_id":"r1","version":1})");
+}
+
 TEST_CASE(
     "a version gated on its serving base round-trips where it was scored; one gated on its "
     "run's eval is written as before",

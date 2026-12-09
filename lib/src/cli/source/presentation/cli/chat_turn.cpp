@@ -381,6 +381,12 @@ ChatTurnResult run_chat_turn(
     } catch (const harness::CancelledError&) {
         notice("cancelled");
         outcome.cancelled = true;
+    } catch (const harness::AllowanceExhaustedError& e) {
+        // A person's cloud allowance used up (63c): the turn ends with what
+        // it has, said; a task halts on it rather than failing.
+        notice(e.what());
+        outcome.error = e.what();
+        outcome.allowance = true;
     } catch (const harness::HarnessError& e) {
         logger::log(logger::Level::Error, "chat", e.what());
         notice(e.what());

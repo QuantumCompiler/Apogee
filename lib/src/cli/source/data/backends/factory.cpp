@@ -289,6 +289,16 @@ BuildResult build_providers(harness::ProviderRegistry& harness, const BuildOptio
         BackendStatus status;
         status.name = name;
 
+        // An unchanged entry's provider, carried over a reload (62b).
+        if (options.reuse) {
+            if (std::shared_ptr<harness::LLMProvider> kept = options.reuse(name)) {
+                harness.register_provider(name, std::move(kept));
+                status.constructed = true;
+                result.statuses.push_back(std::move(status));
+                continue;
+            }
+        }
+
         // The entry as the active suite runs it (27d): a member's window pin
         // is the window the backend is built at. With no suite active it is
         // the entry as written.

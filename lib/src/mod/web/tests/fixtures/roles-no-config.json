@@ -1,0 +1,9 @@
+{
+ "command": "apogee models status --output-format json",
+ "document": null,
+ "exit_code": 1,
+ "name": "roles",
+ "source": "recorded from the branch build, apogee 0.2.4 (1ddeb899, 2026-12-08, macos-arm64), in a throwaway home (no config: exits 1), its paths rewritten to /Users/someone",
+ "stderr": "apogee models: /Users/someone/.apogee/config/config.json: cannot open config file (run 'apogee config init' to create one)\n",
+ "text": null
+}

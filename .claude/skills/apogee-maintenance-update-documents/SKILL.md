@@ -19,7 +19,7 @@ git diff --stat stable...HEAD
 
 plus `git status` for anything uncommitted. The diff is the audit scope: every claim the docs make about changed areas gets checked; docs about untouched areas are left alone (no drive-by rewrites — small diffs review better).
 
-Where the branch touched the **CLI**, the audit includes the completion surface (its ADR 0007): any new or changed verb, flag, value set or name kind must be accurately tab-completable in this same branch — a verb reachable but not completable is a finding to fix, not a footnote. Where it touched the **GUI**, the audit includes its own laws: the machine-mode-client invariant (nothing linked, nothing reimplemented, unknown events tolerated) and its ADRs.
+Where the branch touched the **CLI**, the audit includes the completion surface (its ADR 0007): any new or changed verb, flag, value set or name kind must be accurately tab-completable in this same branch — a verb reachable but not completable is a finding to fix, not a footnote. Where it touched a command, a read, a tool or the protocol, the audit includes the app integration (its ADR 0013 (`lib/documentation/adrs/cli/apps-as-clients.md`)): the command's census row in `tests/presentation/httpserver/parity_test.cpp`, its scope class, its discovery entry, both doors (or the recorded reason one lacks it), the guide for app builders (`lib/documentation/reference/cli/apps.md`) and ApogeeKit's support -- a capability a person can use that no app can reach, with no reason said, is a finding to fix. Where it touched the **GUI**, the audit includes its own laws: the machine-mode-client invariant (nothing linked, nothing reimplemented, unknown events tolerated) and its ADRs.
 
 ## 2. Walk the documents against the diff
 

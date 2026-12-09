@@ -69,6 +69,14 @@ enum VideoPreview {
         connected(home(name), starter: starter)
     }
 
+    /// The place on a server (GUI 7c): the media note, generate still offered.
+    static func onServer(_ name: String, starter: PreviewJobs = PreviewJobs()) -> VideoViewModel {
+        let model = VideoViewModel(starter: starter, preferences: Preferences(store: MemoryStore()), home: home(name))
+        model.serverVersion = { "0.2.4" }
+        model.connect(binary: URL(string: "apogee-server://studio")!)
+        return model
+    }
+
     private static func connected(_ home: URL, starter: any JobStarting) -> VideoViewModel {
         let model = VideoViewModel(starter: starter, preferences: Preferences(store: MemoryStore()), home: home)
         model.connect(binary: previewBinary)

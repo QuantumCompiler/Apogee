@@ -5,10 +5,13 @@
 #include <algorithm>
 #include <exception>
 #include <optional>
+#include <stdexcept>
+#include <string>
 #include <system_error>
 #include <utility>
 
 #include "contracts/errors.h"
+#include "contracts/layout.h"
 #include "embedstore/store.h"
 
 namespace apogee::agentloop {
@@ -209,7 +212,12 @@ bool RecallIndex::put(const RecallEntry& entry, const harness::CancellationToken
     }
     try {
         std::error_code code;
-        fs::create_directories(store_path_.parent_path(), code);
+        // Its folder made owner-only by this writer (63g); the store, made
+        // in it, is then 0600 from its first byte (`embedstore::Store`).
+        if (const std::string made = harness::create_private_folders(store_path_.parent_path());
+            !made.empty()) {
+            throw std::runtime_error(made);
+        }
         make_private(store_path_.parent_path(), fs::perms::owner_all);
         embedstore::Store store{store_path_};
         if (!vectors.empty() && !store.embedding_model().recorded()) {

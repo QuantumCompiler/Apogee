@@ -1,0 +1,30 @@
+{
+  "data": [
+    {
+      "level": "ask",
+      "tool": "write_file"
+    },
+    {
+      "level": "allow",
+      "tool": "edit_file"
+    },
+    {
+      "level": "ask",
+      "tool": "delete_file"
+    },
+    {
+      "level": "ask",
+      "tool": "run_command"
+    },
+    {
+      "level": "ask",
+      "tool": "write_note"
+    },
+    {
+      "level": "ask",
+      "tool": "delete_note"
+    }
+  ],
+  "drift": [],
+  "object": "list"
+}

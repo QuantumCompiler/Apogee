@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -36,6 +37,10 @@ struct WatchedGate {
 class TurnRecorder {
 public:
     TurnRecorder();
+    /// `answerer` (63d): who the attended prompt is, where a server knows --
+    /// a served task's person and device. Every `person` entry carries it as
+    /// `answered_by`; without one, none does, as before.
+    explicit TurnRecorder(std::optional<Actor> answerer);
 
     /// `registry` with each tool's run watched: a call that reaches its
     /// tool -- past the gate -- is recorded with its fingerprint. The tools,

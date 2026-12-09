@@ -1,0 +1,10 @@
+{
+  "applied": [],
+  "at": "2026-12-08T08:55:35Z",
+  "held_by_flag": [],
+  "needs_restart": [],
+  "object": "reload",
+  "refused": null,
+  "reloaded": true,
+  "trigger": "verb"
+}

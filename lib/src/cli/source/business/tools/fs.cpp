@@ -615,6 +615,12 @@ void register_fs_tools(agent::ToolRegistry& registry, const std::filesystem::pat
         R"({"type":"object","properties":{"path":{"type":"string","description":"Absolute path, ~ path, or a path relative to the root"}},"required":["path"]})";
 
     agent::Tool read;
+
+    // Its ACP kind, and its target is a path (60a).
+
+    read.kind = "read";
+
+    read.target_is_path = true;
     read.name = "read_file";
     read.description =
         "Read a file and return its contents as text. A file larger than " +
@@ -681,6 +687,12 @@ void register_fs_tools(agent::ToolRegistry& registry, const std::filesystem::pat
     registry.add(read);
 
     agent::Tool write;
+
+    // Its ACP kind, and its target is a path (60a).
+
+    write.kind = "edit";
+
+    write.target_is_path = true;
     write.name = "write_file";
     write.description =
         "Write text to a file, creating it and any missing parent directories. Overwrites "
@@ -756,6 +768,12 @@ void register_fs_tools(agent::ToolRegistry& registry, const std::filesystem::pat
     registry.add(write);
 
     agent::Tool edit;
+
+    // Its ACP kind, and its target is a path (60a).
+
+    edit.kind = "edit";
+
+    edit.target_is_path = true;
     edit.name = "edit_file";
     edit.description =
         "Replace exact text in an existing file, leaving the rest of it byte for byte as it "
@@ -807,6 +825,12 @@ void register_fs_tools(agent::ToolRegistry& registry, const std::filesystem::pat
     registry.add(edit);
 
     agent::Tool remove;
+
+    // Its ACP kind, and its target is a path (60a).
+
+    remove.kind = "delete";
+
+    remove.target_is_path = true;
     remove.name = "delete_file";
     remove.description =
         "Delete a single file permanently. Directories are not accepted -- use the shell tool "
@@ -849,6 +873,12 @@ void register_fs_tools(agent::ToolRegistry& registry, const std::filesystem::pat
     registry.add(remove);
 
     agent::Tool list;
+
+    // Its ACP kind, and its target is a path (60a).
+
+    list.kind = "read";
+
+    list.target_is_path = true;
     list.name = "list_directory";
     list.description =
         "List a directory: subdirectories first, then files with their sizes." + restricted;
@@ -905,6 +935,10 @@ void register_fs_tools(agent::ToolRegistry& registry, const std::filesystem::pat
     registry.add(list);
 
     agent::Tool search;
+
+    // Its ACP kind (60a).
+
+    search.kind = "search";
     search.name = "search_files";
     search.description =
         "Find files whose name matches a shell-style pattern (*, ?, [abc]) under a directory, "
@@ -970,6 +1004,10 @@ void register_fs_tools(agent::ToolRegistry& registry, const std::filesystem::pat
     registry.add(search);
 
     agent::Tool grep;
+
+    // Its ACP kind (60a).
+
+    grep.kind = "search";
     grep.name = "grep_files";
     grep.description =
         "Search the contents of files for a regular expression (ECMAScript syntax), "

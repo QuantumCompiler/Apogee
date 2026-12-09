@@ -123,7 +123,32 @@ def main():
         failures.append(f"kChannelOutbound declares '{kind}' but nothing emits it")
     for kind in sorted(declared_channel & declared_out):
         failures.append(f"'{kind}' is declared in both kOutbound and kChannelOutbound")
-    for kind in sorted(accepted ^ declared_in):
+    # Device tools' lines (60b): declared apart, announced only by a session
+    # offering them. The session writes `tool_request`/`tool_cancel` and reads
+    # the device's `tools`/`tool_progress`/`tool_result`; the device's host
+    # (`__device-tools`) the other way round -- one parser reads all five.
+    declared_dev_out = declared("kDeviceOutbound")
+    declared_dev_in = declared("kDeviceInbound")
+    device_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(source))),
+                              "business", "devicetools")
+    host_cmd = os.path.join(os.path.dirname(os.path.dirname(source)), "cli",
+                            "device_tools_cmd.cpp")
+    device_code = {}
+    for name, path in (("server", os.path.join(device_dir, "remote.cpp")),
+                       ("host", os.path.join(device_dir, "host.cpp")),
+                       ("host_cmd", host_cmd)):
+        with open(path, encoding="utf-8") as handle:
+            device_code[name] = handle.read()
+    for kind in sorted(declared_dev_out):
+        if f'"{kind}"' not in device_code["server"]:
+            failures.append(f"kDeviceOutbound declares '{kind}' but the session never writes it")
+    for kind in sorted(declared_dev_in):
+        if f'"{kind}"' not in device_code["host"] + device_code["host_cmd"]:
+            failures.append(f"kDeviceInbound declares '{kind}' but the device's host never "
+                            f"writes it")
+    for kind in sorted((declared_dev_in | declared_dev_out) - accepted):
+        failures.append(f"the device line '{kind}' is declared but the parser never reads it")
+    for kind in sorted((accepted - declared_dev_in - declared_dev_out) ^ declared_in):
         failures.append(f"'{kind}' is in one of kInbound and the parser but not the other")
 
     # The schema the binary prints (28g): exactly the declaration, a valid
@@ -139,9 +164,9 @@ def main():
             defs = schema.get("$defs", {})
             schema_out = {k[len("event_"):] for k in defs if k.startswith("event_")}
             schema_in = {k[len("line_"):] for k in defs if k.startswith("line_")}
-            for kind in sorted(schema_out ^ (emitted | net_emitted)):
+            for kind in sorted(schema_out ^ (emitted | net_emitted | declared_dev_out)):
                 failures.append(f"the schema and the emitters disagree on '{kind}'")
-            for kind in sorted(schema_in ^ (accepted | net_accepted)):
+            for kind in sorted(schema_in ^ ((accepted - declared_dev_out) | net_accepted)):
                 failures.append(f"the schema and the parser disagree on inbound '{kind}'")
             for kind in sorted((schema_out | schema_in) - documented):
                 failures.append(f"the schema names '{kind}' but {document} never describes it")
@@ -164,6 +189,29 @@ def main():
                     failures.append("the schema accepts a result with no text")
                 if ok({"type": "answer_delta", "text": 7}):
                     failures.append("the schema accepts an answer_delta whose text is a number")
+                # One tool, described (60a): a definition validates against
+                # its $def, a later field included, and one with no name or
+                # a schema that is no object does not.
+                definition = defs.get("tool_definition")
+                if definition is None:
+                    failures.append("the schema has no $defs/tool_definition")
+                else:
+                    tool = Draft202012Validator({**schema, "$ref": "#/$defs/tool_definition"})
+                    sample = {"name": "read_file", "description": "Reads a file.",
+                              "input_schema": {"type": "object"},
+                              "hints": {"read_only": True, "destructive": False,
+                                        "open_world": False},
+                              "permission": "read", "kind": "read", "target_is_path": True,
+                              "runs": "harness", "origin": {"kind": "native"},
+                              "from_a_later_build": 1}
+                    if list(tool.iter_errors(sample)):
+                        failures.append("the schema rejects a native tool's definition")
+                    if not list(tool.iter_errors({k: v for k, v in sample.items()
+                                                  if k != "name"})):
+                        failures.append("the schema accepts a tool definition with no name")
+                    if not list(tool.iter_errors({**sample, "input_schema": "{}"})):
+                        failures.append("the schema accepts a tool definition whose input "
+                                        "schema is no object")
 
         # The reads (28h, M27): every command that prints a JSON document is
         # named in the document as `apogee <command>`, so a host knows each

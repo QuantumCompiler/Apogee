@@ -172,6 +172,9 @@ void to_json(nlohmann::json& out, const Record& record) {
     if (!record.raw_ref.empty()) {
         out["raw_ref"] = record.raw_ref;
     }
+    if (!record.person.empty()) {
+        out["person"] = record.person;
+    }
     if (!record.supersedes.empty()) {
         out["supersedes"] = record.supersedes;
     }
@@ -191,6 +194,7 @@ void from_json(const nlohmann::json& in, Record& record) {
     record.raw_ref = string_or_empty(in, "raw_ref");
     record.timestamp = string_or_empty(in, "timestamp");
     record.supersedes = string_or_empty(in, "supersedes");
+    record.person = string_or_empty(in, "person");
     if (const auto provenance = in.find("provenance");
         provenance != in.end() && provenance->is_object()) {
         record.provenance.source = string_or_empty(*provenance, "source");

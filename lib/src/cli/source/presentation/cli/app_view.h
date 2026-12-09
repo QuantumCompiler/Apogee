@@ -22,6 +22,11 @@ namespace apogee::commands {
 /// The grant this process runs under, or null.
 [[nodiscard]] const httpserver::ScopeGrant* app_grant() noexcept;
 
+/// Who `serve` started this process for (62f): the app's grant or a
+/// device's caller file read from `--scope-file`, or null on a standalone
+/// run. Its kind, name and door are the audit's actor for every act here.
+[[nodiscard]] const httpserver::ScopeGrant* scope_caller() noexcept;
+
 /// Reads `path` and holds the process to it, or returns why not (nothing
 /// held). An empty path lets go of any grant held, so an in-process run
 /// after it starts clean.
@@ -30,7 +35,8 @@ namespace apogee::commands {
 /// `registry` narrowed to the grant's classes, or itself when there is none.
 [[nodiscard]] agent::ToolRegistry narrowed_for_app(agent::ToolRegistry registry);
 
-/// `checker` as the grant's standing grant, or itself when there is none.
+/// `checker` as the grant's standing grant, or itself when there is none; a
+/// member's own device's (63d) offered only, its asks left to the person.
 [[nodiscard]] agent::PermissionChecker scoped_for_app(agent::PermissionChecker checker);
 
 /// Who a task started in this process is recorded as started by: `app:<name>`

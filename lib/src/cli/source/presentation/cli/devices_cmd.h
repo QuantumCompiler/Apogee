@@ -23,7 +23,14 @@
 /// minted over HTTP: it is said here, on the server's own terminal, or to a
 /// local front end over pipes (`--json`). `devices list` and `devices
 /// revoke` are the admin plane's `GET /v1/admin/devices` and `POST
-/// /v1/admin/devices/revoke`, views only.
+/// /v1/admin/devices/revoke`, views only. `devices admin NAME on|off` (62g)
+/// marks a device as one that may administer the server through the command
+/// door: made here alone, never over HTTP or through a door, like a pairing
+/// code. Since 62h `devices pending [cancel ID|--all]` lists and withdraws
+/// the codes still waiting (`GET /v1/admin/pairings`, `DELETE
+/// /v1/admin/pairings[/{id}]`), `devices rename OLD NEW` renames a device
+/// (`POST /v1/admin/devices/rename`), and every verb that prints a document
+/// takes `--output-format json`, its route's very body.
 namespace apogee::commands {
 
 /// What `devices pair` offers a device.
@@ -38,6 +45,8 @@ struct PairingOffer {
     /// The operator's name for the device, or empty.
     std::string name{};
     std::string expires_at{};
+    /// The pending row the offer waits as (62h): its id, state and times.
+    std::optional<secrets::PendingView> pending{};
 };
 
 /// `count` characters of Crockford base32 from mbedTLS's generator.
@@ -55,17 +64,32 @@ struct PairingOffer {
 /// modules drawn and a quiet zone of two around it.
 [[nodiscard]] std::string render_qr(std::string_view text);
 
-/// `devices pair`'s text face; the QR code drawn when `draw_qr`.
+/// `devices pair`'s text face; the QR code drawn when `draw_qr` (and a
+/// secret was minted), and since 62h a last line naming the cancel.
 [[nodiscard]] std::string render_pairing(const PairingOffer& offer, bool draw_qr);
 
-/// `devices pair --json`: the offer, its QR payload among it.
+/// `devices pair --output-format json` (and 59a's `--json`): the offer -- the
+/// code, the addresses, port and pin -- and since 62h `pending` (the row's
+/// view), `expires`, and `qr_payload`, the exact string the terminal's QR
+/// encodes (`qr_payload` above, one function); with no secret minted
+/// (`--no-qr`), `secret` and `qr_payload` are null. The code and the secret
+/// appear here, on the minting `pair`'s stdout, and nowhere else.
 [[nodiscard]] nlohmann::json pairing_document(const PairingOffer& offer);
+
+/// `devices pending`'s text face (62h): each row kept, its id, kind, name,
+/// state and expiry -- never a code.
+[[nodiscard]] std::string render_pairings(const std::vector<secrets::PendingView>& pairings);
+
+/// `devices list`'s block after the paired rows (62h): the codes still
+/// waiting, by id; empty when none.
+[[nodiscard]] std::string render_waiting(const std::vector<secrets::PendingView>& pairings);
+
+/// `devices admin NAME on|off`'s text face (62g): what the device may now do,
+/// or no longer do, and the line that undoes it.
+[[nodiscard]] std::string render_admin_mark(const secrets::AdminMark& mark, bool on);
 
 /// `devices list`'s text face.
 [[nodiscard]] std::string render_device_list(const std::vector<secrets::DeviceView>& devices);
-
-/// `devices list --json`, the body `GET /v1/admin/devices` serves.
-[[nodiscard]] nlohmann::json devices_document(const std::vector<secrets::DeviceView>& devices);
 
 /// The pair the person supplies -- the flags, else the config's
 /// `serve.tls_cert`/`serve.tls_key` -- or nullopt for the self-signed one.

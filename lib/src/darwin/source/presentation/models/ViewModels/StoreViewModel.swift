@@ -252,6 +252,10 @@ public final class StoreViewModel {
 
     private let runner: any CommandRunning
     private var binary: URL?
+
+    /// Where the place's reads and runs go (GUI 7c): on a server its paths
+    /// are the server's, never shown in this Mac's Finder.
+    public var reach: Reach { Reach(binary: binary) }
     /// The registered sets' handles, by their backend.
     private var registered: [String: String] = [:]
     /// The `mlx` backends, in the list's order: where a drafter can pair.

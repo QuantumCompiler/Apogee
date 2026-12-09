@@ -27,6 +27,9 @@ public final class SessionViewModel {
 
     public private(set) var connection: Connection = .idle
     public private(set) var transcript = Transcript()
+    /// A served session's ask for the folder it opened in (GUI 7b): the
+    /// grant sheet, until the person answers it or the session ends.
+    public private(set) var grantRequest: GrantRequest?
     /// What the user is typing.
     public var draft = ""
     /// The conversation this is, by its id: the one it resumed, the one its
@@ -113,6 +116,11 @@ public final class SessionViewModel {
     /// too.
     private var launching: Int?
     private var launches = 0
+    /// The launch whose child `session` and `outbox` are, by its number: a
+    /// child's leaving clears them only while they are still its own -- a
+    /// newer launch may have opened its child while the old one's last
+    /// events were still being read (CI fix, 2026-12-08).
+    private var childLaunch: Int?
     /// Whether any child of this session has spoken: until one has, a line
     /// held is sent once the session starts, not "once it is back" (GUI 6a).
     private var everSpoke = false
@@ -399,6 +407,16 @@ public final class SessionViewModel {
     /// Begins a launch -- the binary located, then its child opened -- by its
     /// own number, superseding any launch still locating.
     private func beginLaunch() {
+        // A launch begins only once the last child has ended: its input is
+        // let go now, though its last events may still be being read, so no
+        // line made from here reaches it (CI fix, 2026-12-08).
+        if outbox != nil || session != nil {
+            outbox?.finish()
+            outbox = nil
+            session = nil
+            childLaunch = nil
+            grantRequest = nil
+        }
         launches += 1
         let number = launches
         launching = number
@@ -432,6 +450,12 @@ public final class SessionViewModel {
             connection = .missing(
                 hint: channel.installHint,
                 places: skipped.map { "\($0.candidate.url.path): \($0.reason)" })
+        case .unreachable(let server, let reason):
+            // A paired server in use did not answer (GUI 7a): said, with how
+            // to get on -- never a fall back to this Mac.
+            connection = .missing(
+                hint: "\(server) is unreachable. The app never falls back to this Mac: Try again, or choose This Mac from the connection in the toolbar.",
+                places: [reason])
         case .found(let found, _):
             connection = .connected(binary: found.url.path, version: found.version)
             var launch = self.launch
@@ -444,6 +468,14 @@ public final class SessionViewModel {
             var earlier = readsEarlier ? readEarlier(binary: found.url) : nil
             let session = starter.openChat(binary: found.url, launch: launch)
             self.session = session
+            childLaunch = number
+            if let asking = session as? any GrantAsking {
+                // A served session that may offer this Mac's folder (GUI 7b):
+                // its ask is the grant sheet.
+                Task { [weak self] in
+                    for await ask in asking.grantRequests { self?.grantRequest = ask }
+                }
+            }
             let (lines, outbox) = AsyncStream.makeStream(of: Outbound.self)
             self.outbox = outbox
             let unsent: @MainActor (String) -> Void = { [weak self] text in self?.transcript.notSent(text) }
@@ -489,8 +521,12 @@ public final class SessionViewModel {
                 observer?(event)
             }
             outbox.finish()
-            self.outbox = nil
-            self.session = nil
+            if childLaunch == number {
+                childLaunch = nil
+                self.outbox = nil
+                self.session = nil
+                grantRequest = nil
+            }
             if let refusal, let before = switching { putSuiteBack(before, refusal: refusal) }
         }
     }
@@ -769,8 +805,10 @@ public final class SessionViewModel {
     /// nor with no binary found (GUI 6a).
     private var childToCome: Bool {
         guard !isShutDown else { return false }
-        if outbox != nil { return true }
+        // Ended is ended, though its last events are still being read to the
+        // end of its stream: no line reaches the child that died.
         if transcript.status == .ended { return false }
+        if outbox != nil { return true }
         if case .missing = connection { return false }
         return true
     }
@@ -1190,6 +1228,18 @@ public final class SessionViewModel {
         for answer in answers {
             outbox.yield(.answer(answer))
         }
+    }
+
+    /// The person's answer to the grant sheet (GUI 7b): Allow keeps the
+    /// grant and offers the folder, Not now offers nothing. A folder that can
+    /// never be granted is never allowed, whatever was pressed. The sheet
+    /// hands the ask it showed (M20): an answer to an ask no longer standing
+    /// does nothing.
+    public func decideGrant(_ ask: GrantRequest, allow: Bool) async {
+        guard grantRequest == ask else { return }
+        grantRequest = nil
+        guard let asking = session as? any GrantAsking else { return }
+        _ = await asking.decideGrant(allow: allow && ask.refusal == nil)
     }
 
     /// Stops the turn in flight through the protocol: it ends in its own

@@ -70,12 +70,18 @@ struct ShellSurface {
 struct ShellRefusal {
     std::string_view words;
     std::string_view reason;
+    /// Refuses the command itself, never a verb under it (62a): `serve`
+    /// serves and is refused, `serve status` asks and runs. A verb under an
+    /// exact refusal is matched by the word right after `words`; any other
+    /// word there -- a flag included -- is still refused.
+    bool exact = false;
 };
 
 /// Every refusal: the doors the shell already is (`chat`, `execute`, `tui`),
 /// the `$EDITOR` verbs (the editor needs the terminal the shell holds), and
 /// the three that would pull the ground from under it (`reset`, `uninstall`,
-/// `serve` -- the user's call, 2026-10-10).
+/// `serve` -- the user's call, 2026-10-10; since 62a bare `serve` alone, its
+/// `status` running).
 [[nodiscard]] std::span<const ShellRefusal> shell_refusals() noexcept;
 
 /// What breaks the law over `root`'s registered subcommands, one line each,

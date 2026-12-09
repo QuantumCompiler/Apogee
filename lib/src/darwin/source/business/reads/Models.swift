@@ -107,6 +107,19 @@ public struct ModelRow: Sendable, Equatable, Identifiable {
     /// one). The places that show backends -- the Backends tab, Roles,
     /// Settings -- keep every entry whatever its kind: nothing the CLI lists
     /// is hidden, only the choices narrow (Roles' chat role asks `chats` too).
+    /// Whether the entry runs a vendor's own CLI (`claude-cli`, `codex-cli`,
+    /// `gemini-cli`, `ollama-cli`): on a personal subscription, never served
+    /// (`http-api.md`), so never a server session's choice (GUI 7c).
+    public var isVendorCLI: Bool { Self.vendorCLITypes.contains(backendType) }
+
+    public static let vendorCLITypes: Set<String> = ["claude-cli", "codex-cli", "gemini-cli", "ollama-cli"]
+
+    /// The chat choices on a server (GUI 7c): `chatBackends` less every
+    /// vendor-CLI entry, which the server refuses by name.
+    public static func chatBackends(_ rows: [ModelRow], onServer: Bool) -> [String] {
+        chatBackends(onServer ? rows.filter { !$0.isVendorCLI } : rows)
+    }
+
     public static func chatBackends(_ rows: [ModelRow]) -> [String] {
         var names: [String] = []
         for row in rows where !row.isStored && row.chats && !names.contains(row.backend) {

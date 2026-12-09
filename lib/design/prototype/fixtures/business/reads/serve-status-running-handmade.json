@@ -1,0 +1,185 @@
+{
+  "running": true,
+  "schema": 1,
+  "servers": [
+    {
+      "drift": [],
+      "live": {
+        "backends": [
+          {
+            "default": true,
+            "name": "local",
+            "state": "loaded"
+          },
+          {
+            "default": false,
+            "name": "claude",
+            "state": "nothing_to_load"
+          }
+        ],
+        "connections": {
+          "in_flight": 2,
+          "open": 4
+        },
+        "instance": "7c1e04a9d2b35f60e8a14c9b2d7f3e51",
+        "jobs": {
+          "running": 0
+        },
+        "sessions": {
+          "live": 2
+        },
+        "started": "2026-11-14T08:30:00Z",
+        "uptime_seconds": 12600,
+        "version": "0.2.4"
+      },
+      "problem": null,
+      "record": {
+        "address": {
+          "host": "0.0.0.0",
+          "loopback": false,
+          "port": 8080,
+          "scheme": "https",
+          "url": "https://studio.local:8080"
+        },
+        "admin": {
+          "token_file": "/Users/owner/.apogee/config/admin-token",
+          "url": "https://127.0.0.1:8080/v1/admin"
+        },
+        "backends": {
+          "default": "local",
+          "served": [
+            "local",
+            "claude"
+          ]
+        },
+        "channel": "release",
+        "config": "/Users/owner/.apogee/config/config.json",
+        "file": "/Users/owner/.apogee/config/servers/4127.json",
+        "flags": {
+          "all_backends": false,
+          "allow_remote": true,
+          "bind": "0.0.0.0",
+          "cloud_parallel": 4,
+          "default": "local",
+          "devices_only": true,
+          "ignore_timeout": false,
+          "max_sessions": 16,
+          "model": "",
+          "openai_door": true,
+          "port": 8080,
+          "port_requested": 8080,
+          "preload": false,
+          "queue_limit": 16,
+          "rag": "",
+          "rag_limit": 4,
+          "rag_source": "off",
+          "rerank": "",
+          "retriever": "auto",
+          "search": false,
+          "served": [
+            "local",
+            "claude"
+          ],
+          "session_ttl": 60,
+          "sources": {
+            "allow_remote": "config",
+            "bind": "config",
+            "devices_only": "config",
+            "openai_door": "default",
+            "port": "default",
+            "session_ttl": "default",
+            "tls": "default",
+            "tls_cert": "default",
+            "tls_key": "default",
+            "tools": "default"
+          },
+          "tls": "auto",
+          "tools": true,
+          "verbose": false,
+          "workspaces": []
+        },
+        "hangup_reloads": true,
+        "instance": "7c1e04a9d2b35f60e8a14c9b2d7f3e51",
+        "last_reload": null,
+        "managed_by": "com.quantumcompiler.apogee.serve",
+        "pid": 4127,
+        "schema": 1,
+        "snapshot": "3b1f9e0c4a7d2b68",
+        "started": "2026-11-14T08:30:00Z",
+        "version": "0.2.4"
+      },
+      "served": {
+        "allowed_hosts": [],
+        "backends": [
+          {
+            "api_key_set": false,
+            "default": true,
+            "model": "qwen3.8-8b-q4_k_m.gguf",
+            "name": "local",
+            "type": "llama"
+          },
+          {
+            "api_key_set": true,
+            "default": false,
+            "model": "claude-sonnet-5",
+            "name": "claude",
+            "type": "anthropic"
+          }
+        ],
+        "default": "local",
+        "flags": {
+          "all_backends": false,
+          "allow_remote": true,
+          "bind": "0.0.0.0",
+          "cloud_parallel": 4,
+          "default": "local",
+          "devices_only": true,
+          "ignore_timeout": false,
+          "max_sessions": 16,
+          "model": "",
+          "openai_door": true,
+          "port": 8080,
+          "port_requested": 8080,
+          "preload": false,
+          "queue_limit": 16,
+          "rag": "",
+          "rag_limit": 4,
+          "rag_source": "off",
+          "rerank": "",
+          "retriever": "auto",
+          "search": false,
+          "served": [
+            "local",
+            "claude"
+          ],
+          "session_ttl": 60,
+          "sources": {
+            "allow_remote": "config",
+            "bind": "config",
+            "devices_only": "config",
+            "openai_door": "default",
+            "port": "default",
+            "session_ttl": "default",
+            "tls": "default",
+            "tls_cert": "default",
+            "tls_key": "default",
+            "tools": "default"
+          },
+          "tls": "auto",
+          "tools": true,
+          "verbose": false,
+          "workspaces": []
+        },
+        "mcp_servers": [],
+        "permissions": {},
+        "rag": "",
+        "roles": {},
+        "snapshot": "3b1f9e0c4a7d2b68",
+        "suite": "",
+        "tools": 14,
+        "unavailable": {}
+      }
+    }
+  ],
+  "unreadable": []
+}

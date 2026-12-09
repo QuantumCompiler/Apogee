@@ -278,6 +278,38 @@ private:
 /// `<apogee_home()>/config`.
 [[nodiscard]] std::filesystem::path config_dir();
 
+/// **Whose process this is** (63b). Empty -- the owner's -- unless `serve`
+/// handed this process a member: set once at startup from the person in the
+/// child's `--scope-file` (59f's grant, which 63a carries it in), never from
+/// argv or the environment. Standalone use never sets it, so nothing new is
+/// read.
+[[nodiscard]] std::string process_person();
+
+/// Sets the process's person -- the root's one call, as the scope file is
+/// adopted (empty: the owner's again).
+void set_process_person(std::string person);
+
+/// The root of this process's personal rows (layout.h's
+/// `LayoutScope::Personal`): `apogee_home()`, unless this process runs as a
+/// member, whose is `person_home(id)`.
+[[nodiscard]] std::filesystem::path personal_home();
+
+/// Puts `person` in force for the scope's lifetime and the previous one back
+/// after -- a test's way to be a member's process.
+class ProcessPersonScope {
+public:
+    explicit ProcessPersonScope(std::string person);
+    ~ProcessPersonScope();
+
+    ProcessPersonScope(const ProcessPersonScope&) = delete;
+    ProcessPersonScope& operator=(const ProcessPersonScope&) = delete;
+    ProcessPersonScope(ProcessPersonScope&&) = delete;
+    ProcessPersonScope& operator=(ProcessPersonScope&&) = delete;
+
+private:
+    std::string previous_;
+};
+
 /// The config file's name in a root's `config/` directory (28i): JSONC.
 inline constexpr std::string_view kConfigFileName = "config.json";
 

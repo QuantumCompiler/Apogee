@@ -33,7 +33,19 @@ struct KeyMapTests {
         #expect(KeyMap.reference.contains(KeyReference("New execute session", "⌥⌘N")))
         #expect(KeyMap.reference.contains(KeyReference("Review", "⇧⌘R")))
         #expect(Destination.review.key.symbols == "⇧⌘R", "the eleventh place, the number keys spent")
-        #expect(KeyMap.reference.count == 23)
+        #expect(KeyMap.reference.count == 24)
+        #expect(KeyMap.reference.last == KeyReference("Apogee Server window, on the Mac that serves", "⌥⌘S"), "10a's list, the way in last (GUI 10b)")
+    }
+
+    @Test("the shell's keys are live only while no window with keys of its own is the key window (GUI 10b)")
+    func liveOnlyWhileActive() {
+        for binding in KeyMap.shell {
+            #expect(KeyMap.live(binding, active: true))
+            #expect(!KeyMap.live(binding, active: false))
+        }
+        // The harness's keys are today's: ten places on ⌘1–⌘0, Review on ⇧⌘R.
+        #expect(KeyMap.shell.filter(\.isPlace).count == Destination.allCases.count)
+        #expect(!KeyMap.shell.contains { $0.chord.symbols == "⌥⌘S" }, "the way in is the server window's, never a harness key")
     }
 
     @Test("chords are written as the Mac's menus write them")

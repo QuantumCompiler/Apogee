@@ -4,6 +4,7 @@
 
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -22,6 +23,9 @@
 /// package is as socket-free as the rest of the library.
 namespace apogee::httpserver {
 
+class ActivityEntry;
+class RequestAudit;
+
 struct HttpRequest {
     /// Upper-case, as received: `GET`, `POST`, `DELETE`.
     std::string method;
@@ -36,6 +40,13 @@ struct HttpRequest {
     /// mux's gate resolved it, or nullopt for an anonymous caller. Set by
     /// the mux alone, never read off the wire.
     std::optional<secrets::DeviceView> caller{};
+    /// The activity table's entry for this request (62e), set by the mux
+    /// alone when a table is mounted; null otherwise. A handler reports its
+    /// backend, session, turn and tools to it, and a streamed body holds it.
+    std::shared_ptr<ActivityEntry> activity{};
+    /// The audit's entry for this request (62f), set by the mux alone: a
+    /// route names what it acted on, and the handler what it served.
+    std::shared_ptr<RequestAudit> audit{};
 
     [[nodiscard]] bool has_query(std::string_view key) const;
     /// The query value, or empty when absent.
@@ -76,10 +87,14 @@ inline constexpr std::string_view kBackendUnavailable = "backend_unavailable";
 /// come free in time (59c): `503`, try again.
 inline constexpr std::string_view kServerBusy = "server_busy";
 inline constexpr std::string_view kServerError = "server_error";
+/// A member's metered call past their allowance (63c): `429`, with
+/// `Retry-After` set to the seconds until the period resets.
+inline constexpr std::string_view kAllowanceExhausted = "allowance_exhausted";
 
 /// Whether `host` -- a bind host or a peer address -- can only be this machine:
-/// `127.x.x.x`, `::1` (bracketed or not), `localhost`. Fail-closed: anything
-/// unrecognisable is not loopback.
+/// `127.x.x.x`, `::1` (bracketed or not), `localhost`, and since 62g the
+/// IPv4-mapped `::ffff:127.x.x.x` a dual-stack socket reports for a local
+/// caller. Fail-closed: anything unrecognisable is not loopback.
 [[nodiscard]] bool is_loopback_host(std::string_view host);
 
 [[nodiscard]] HttpResponse json_response(int status, const nlohmann::json& body);
@@ -103,6 +118,8 @@ struct HttpError {
     std::string type{kInvalidRequestError};
     /// Extra fields beside `message` and `type` -- the session id on a 404.
     nlohmann::json extra = nlohmann::json::object();
+    /// Response headers beside the body -- `Retry-After` on a `429` (63c).
+    std::map<std::string, std::string> headers{};
 };
 
 /// The error envelope for `error`, extras included.
@@ -110,5 +127,10 @@ struct HttpError {
 
 /// `error` as a response.
 [[nodiscard]] HttpResponse to_response(const HttpError& error);
+
+/// The `429 allowance_exhausted` a door answers for `error`: its words, the
+/// backend and the reset day beside them, and `Retry-After`.
+[[nodiscard]] HttpError allowance_error(std::string_view message, std::string_view backend,
+                                        long long retry_after_seconds, std::string_view resets_on);
 
 }  // namespace apogee::httpserver

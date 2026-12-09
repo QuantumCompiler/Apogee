@@ -1,6 +1,7 @@
 #include "cli/chat_session.h"
 
 #include <CLI/CLI.hpp>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -59,6 +60,7 @@
 #include "contracts/paths.h"
 #include "contracts/suggested_command.h"
 #include "contracts/utf8.h"
+#include "devicetools/remote.h"
 #include "harness/context_windows.h"
 #include "harness/roles.h"
 #include "knowledge/clerk.h"
@@ -1680,7 +1682,11 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
         start.has_value()) {
         approvals->mode = *start;
     }
-    const agent::PermissionChecker permission = make_permission_checker(config, approvals);
+    // Whose consent this session's answers are (63d): a served child's
+    // person's -- their grants a layer of the checker, their `always` kept
+    // as theirs -- else the config's, as always.
+    const ConsentHome consent = process_consent_home(config_path);
+    const agent::PermissionChecker permission = make_permission_checker(config, approvals, consent);
     // The session's answers, given at launch (26o): exactly the `session`
     // answer, given before the prompt would ask.
     const std::vector<std::string> gated =
@@ -1855,7 +1861,13 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
                 .ask = flags->tools,
                 .served = flags->model_channel,
                 // A user line may carry a schema for its turn (59h).
-                .structured_output = true},
+                .structured_output = true,
+                // A network session's child (60b): its devices may offer
+                // their own tools. A local driver's work unannounced.
+                .device_tools = flags->tools && flags->device_tools,
+                // A client app driving it may declare its own tools (60c),
+                // with no server, wherever the session has tools.
+                .client_tools = flags->tools},
             next_turn, flags->private_chat, session.chat_id, config.models.default_suite,
             mode == SessionMode::Execute ? std::optional<bool>{orchestrates()} : std::nullopt);
         // A chat deleted outside while this session runs stays deleted
@@ -1882,10 +1894,58 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
         for (const std::string& note : opening_notes) {
             machine_reporter.on_notice(note);
         }
+
+        // A connected device's own tools (60b): declared and answered by its
+        // lines, called through this session's own stdout, decided on the
+        // device. Shared with the reader's thread, which may outlive this
+        // scope on a stdin left open.
+        struct ReporterLink final : devicetools::Link {
+            explicit ReporterLink(JsonReporter& reporter) : reporter_{reporter} {}
+
+            bool send(const nlohmann::json& line) override {
+                reporter_.emit_device_line(line);
+                return true;
+            }
+
+        private:
+            JsonReporter& reporter_;
+        };
+
+        ReporterLink device_link{machine_reporter};
+        const bool log_devices = !flags->private_chat;
+        const auto devices = std::make_shared<devicetools::RemoteDevices>(
+            device_link,
+            devicetools::RemoteOptions{
+                .on_progress =
+                    [&machine_reporter](std::string_view device, std::string_view text) {
+                        machine_reporter.on_tool_status(std::string{device} + ": " +
+                                                        std::string{text});
+                    },
+                .on_log =
+                    [log_devices, mode](std::string_view line) {
+                        if (log_devices) {
+                            logger::log(logger::Level::Info, std::string{session_command(mode)},
+                                        std::string{line});
+                        }
+                    }});
+        DriverInputOptions driver_options;
+        if (flags->tools) {
+            driver_options.device_lines = [devices](const std::string& text) {
+                const nlohmann::json line = nlohmann::json::parse(text, nullptr, false);
+                if (!line.is_object()) {
+                    return;
+                }
+                if (line.value("type", std::string{}) == "tools") {
+                    devices->declare(line);
+                } else {
+                    devices->deliver(line);
+                }
+            };
+        }
         // The driver's lines, read while a turn runs, so a `cancel` reaches
         // it (28f); the loop, a question and the permission prompt all take
         // their lines from this one reader.
-        DriverInput driver{std::cin};
+        DriverInput driver{std::cin, std::move(driver_options)};
         // A signal ends the driver's input as its closing would (57a).
         const SessionEnd::Wake driver_wake{session_end, [&driver]() { driver.end(); }};
 
@@ -2048,6 +2108,14 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
                 }
                 continue;
             }
+            if (message.kind == DriverMessage::Kind::Tools) {
+                // Only a session with tools takes a device's (60b) or a
+                // driver's own (60c).
+                machine_reporter.on_notice(
+                    "tools: a device's tools, or a driver's own, are offered to a session run "
+                    "with --tools -- nothing was offered");
+                continue;
+            }
             if (message.kind != DriverMessage::Kind::User || message.text.empty()) {
                 // Unknown types are ignored rather than fatal: the same
                 // tolerance this protocol asks of its own drivers. An empty
@@ -2139,6 +2207,21 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
                 [&machine_reporter](const std::string& note) { machine_reporter.on_notice(note); });
             attached.settle();
             rescope_tools(attached);
+            if (flags->tools) {
+                // The devices' tools as declared since the last turn (60b):
+                // in, or out for a device gone, and the offer rebuilt.
+                devices->set_turn(got->turn);
+                const devicetools::RemoteDevices::Applied applied = devices->apply(registry);
+                for (const std::string& note : applied.notes) {
+                    machine_reporter.on_notice(note);
+                }
+                if (applied.changed) {
+                    if (offered_scope.has_value()) {
+                        scoped_registry = attachment_graph_tools(registry, *offered_scope);
+                    }
+                    offer_tools();
+                }
+            }
 
             // The driver reads structured input, so there IS someone to
             // answer a question -- the loop's "nil AskFn <=> never
@@ -2147,9 +2230,9 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
                 harness, session, message.text, tools_on() ? offered : nullptr, selection.get(),
                 member_calls.get(), driver_ask,
                 ToolGate{permission,
-                         flags->tools ? make_driver_confirm_fn(machine_reporter, driver,
-                                                               config_path, approvals)
-                                      : agent::ConfirmFn{},
+                         flags->tools
+                             ? make_driver_confirm_fn(machine_reporter, driver, consent, approvals)
+                             : agent::ConfirmFn{},
                          approvals},
                 machine_reporter, machine_notice, rag_settings, review_note, &attached, &recall,
                 got->turn, /*summarize_reasoning=*/false, standing, schema.text);

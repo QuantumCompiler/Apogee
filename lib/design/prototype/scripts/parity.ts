@@ -745,6 +745,57 @@ export const reachedByClick: Readonly<Record<string, { start: string; click: str
   'training:regimes': { start: 'training', click: 'Regimes' },
 }
 
+/**
+ * The presets with no old side: screens the old prototype has no
+ * counterpart for, so it draws an error or another screen at their start,
+ * and nothing is compared. The Apple apps' APP-7a's Settings › Connections
+ * and its pair sheet -- the old `applyStart()` sets `settingsPane` to
+ * their sub (`main.html:2843` at `b375fac9`), a pane it has none of, and
+ * support.js draws its error box -- and APP-10a's server window, a second
+ * window the old prototype never drew, whose start it ignores and opens the
+ * chat -- and design 2a's Claude mod surfaces, the browser page and the
+ * pane's glance, another app's the old prototype never drew. Each is held
+ * instead by its own tests and previews (10a's call, which 2a follows,
+ * recorded in the design's MILESTONES).
+ */
+export const noOldSide: readonly string[] = [
+  'settings:connections',
+  'settings:connections-empty',
+  'settings:pair-code',
+  'settings:pair-qr',
+  'settings:pair-confirm',
+  'settings:pair-wrong-channel',
+  'settings:pair-own-mac',
+  'server:menu',
+  'server',
+  'server:stopped',
+  'server:pending',
+  'server:devices',
+  'server:pair',
+  'server:apps',
+  'server:scope',
+  'server:activity',
+  'server:audit',
+  'server:people',
+  'server:member',
+  'server:older',
+  'web',
+  'web:fresh',
+  'web:stale',
+  'web:older',
+  'web:training-live',
+  'web:training-elsewhere',
+  'web:ledger',
+  'web:confirm-promote',
+  'web:confirm-rollback',
+  'web:rolled-back',
+  'web:graph',
+  'web:knowledge-search',
+  'pane:glance',
+  'pane:glance-starting',
+  'pane:classic',
+]
+
 /** The 10 boards rebuilt in the gallery (1q's foundations, 1r's Build pages): Exploration's five have no new side. */
 export const rebuiltBoards = ['BuildContract', 'BuildLayout', 'BuildProcesses', 'ColorTokens', 'TypeSpace', 'ComponentsModel', 'ComponentsTurn', 'ComponentsPrompts', 'ComponentsMedia', 'Logo'] as const
 
@@ -770,9 +821,10 @@ export interface Pair {
 /**
  * Every pair: each preset in baseline.json in each `apogee` mode 1c kept,
  * then each preset the new app adds at `installed` (1c kept no other mode of
- * it), then the 10 rebuilt boards at each prop value 1c shot them in, the
- * gallery's focused board in the theme that value names (a board with no
- * prop menu is dark, the Build boards' only theme).
+ * it) but those with no old side (`noOldSide`), then the 10 rebuilt boards
+ * at each prop value 1c shot them in, the gallery's focused board in the
+ * theme that value names (a board with no prop menu is dark, the Build
+ * boards' only theme).
  */
 export function pairsOf(baseline: Pick<Baseline, 'presets' | 'modes'>, presets: readonly string[]): Pair[] {
   const pairs: Pair[] = []
@@ -788,7 +840,7 @@ export function pairsOf(baseline: Pick<Baseline, 'presets' | 'modes'>, presets: 
       })
     }
   }
-  for (const preset of presets.filter((each) => !baseline.presets.includes(each))) {
+  for (const preset of presets.filter((each) => !baseline.presets.includes(each) && !noOldSide.includes(each))) {
     const click = reachedByClick[preset]
     pairs.push({ id: `${preset}@installed`, kind: 'screen', preset, mode: 'installed', old: click ? { start: click.start, click: click.click } : { start: preset }, now: { start: preset } })
   }

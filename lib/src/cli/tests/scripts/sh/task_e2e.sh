@@ -570,8 +570,12 @@ kill -TERM "$RUNNER"
 wait "$RUNNER"
 CODE=$?
 [ "$CODE" = 143 ] || fail "a run killed in its setup exited $CODE: $(cat "$WORK_DIR/setup-killed.txt")"
-[ "$(ls "$APOGEE_HOME/tasks/$SETUP_KILLED")" = request ] \
-    || fail "the killed run's directory is not its unread stop alone: $(ls -A "$APOGEE_HOME/tasks/$SETUP_KILLED")"
+# Since 63e the run's writer lock sits in the task's folder too, and a run
+# killed before its handlers are up leaves it -- naming the dead run, so stale.
+[ "$(ls "$APOGEE_HOME/tasks/$SETUP_KILLED" | tr '\n' ' ')" = "request run.lock " ] \
+    || fail "the killed run's directory is not its unread stop and dead lock alone: $(ls -A "$APOGEE_HOME/tasks/$SETUP_KILLED")"
+[ "$(sed -n 1p "$APOGEE_HOME/tasks/$SETUP_KILLED/run.lock")" = "$RUNNER" ] \
+    || fail "the killed run's writer lock does not name it: $(cat "$APOGEE_HOME/tasks/$SETUP_KILLED/run.lock")"
 "$APOGEE_BIN" task list </dev/null >"$WORK_DIR/setup-killed-list.txt" 2>&1 \
     || fail "task list after a run killed in its setup: $(cat "$WORK_DIR/setup-killed-list.txt")"
 grep -q "$SETUP_KILLED" "$WORK_DIR/setup-killed-list.txt" \

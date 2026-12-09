@@ -17,6 +17,7 @@
 #include "contracts/config.h"
 #include "machine/json_reporter.h"
 #include "platform/child_process.h"
+#include "secrets/grants.h"
 #include "views/status_line.h"
 
 /// The permission gate's two halves, as every surface wires them.
@@ -240,9 +241,11 @@ struct SeededPresets {
 /// from -- the config, this session, the mode, or the default -- then the
 /// websites the session answered and the ones the config lists. Outside
 /// manual the mode leads (39b); `edits` are the gated tools that edit.
+/// `grants`, when given, are the person's own (63d), said `yours, always`.
 [[nodiscard]] std::vector<std::string> describe_permissions(
     const harness::Config& config, const SessionApprovals& approvals,
-    const std::vector<std::string>& gated, const std::vector<std::string>& edits = {});
+    const std::vector<std::string>& gated, const std::vector<std::string>& edits = {},
+    const secrets::PersonGrants* grants = nullptr);
 
 /// The hosts the gate lets through without asking: `tools.allowed_hosts` as
 /// written, then the host of the search instance `tools.search` names when
@@ -250,6 +253,43 @@ struct SeededPresets {
 /// The checker judges by this list, and `--deny`'s and `/deny`'s completion
 /// offers from it (CLI-M36), each entry as `name_gated` reads it.
 [[nodiscard]] std::vector<std::string> listed_hosts(const harness::Config& config);
+
+/// Where an `always` lands (63d).
+enum class ConsentPlace : std::uint8_t {
+    /// The config, through the one editor: the owner's own answer at the
+    /// server Mac's terminal or over its pipes -- today's, unchanged.
+    Config,
+    /// The answering person's own grants (`secrets/grants.h`): any answer
+    /// over the network, the owner's included. Never the config.
+    Grants,
+    /// Nowhere past the session: a person whose access keeps nothing (a
+    /// guest), whose `always` is held as `session`.
+    Session,
+};
+
+/// Whose consent a session's answers are, and where its `always` lands.
+struct ConsentHome {
+    ConsentPlace place = ConsentPlace::Config;
+    std::filesystem::path config_path{};
+    /// The person's grants file, for `Grants`.
+    std::filesystem::path grants_path{};
+    /// The person's id (`owner` for the owner's devices), for a served one.
+    std::string person{};
+    /// True in a child `serve` started for a device: each answer is then
+    /// audited with the person and the device (62f's entries).
+    bool served = false;
+};
+
+/// The owner's local home: the config.
+[[nodiscard]] ConsentHome config_consent_home(std::filesystem::path config_path);
+/// A person's: their grants under `config_path`'s folder, or the session
+/// alone when they keep nothing (`keeps` false).
+[[nodiscard]] ConsentHome person_consent_home(const std::filesystem::path& config_path,
+                                              std::string_view person, bool keeps);
+/// This process's: in a child `serve` started for a device (`--scope-file`),
+/// its person's -- the owner's own `owner` grants for an owner's device, a
+/// member's theirs -- else the config. A standalone run reads nothing new.
+[[nodiscard]] ConsentHome process_consent_home(const std::filesystem::path& config_path);
 
 /// The checker. For a tool that writes: the config's level for the tool, then
 /// the session's answers, then the session's mode (39b: plan refuses every
@@ -260,6 +300,16 @@ struct SeededPresets {
 /// be null (nothing is remembered).
 [[nodiscard]] agent::PermissionChecker make_permission_checker(
     const harness::Config& config, std::shared_ptr<SessionApprovals> approvals);
+
+/// The same, with the person's grants as one layer (63d) when `home` is a
+/// person's: after the config's `deny`, a session's `/deny`, plan mode and
+/// the config's `allow`, and before the session's answers and the mode --
+/// a grant only answers an ask in advance. Read fresh at each check, so an
+/// `always` given in another session reaches this one. The config's home
+/// adds nothing: the owner's local checker is today's.
+[[nodiscard]] agent::PermissionChecker make_permission_checker(
+    const harness::Config& config, std::shared_ptr<SessionApprovals> approvals,
+    const ConsentHome& home);
 
 /// The permission prompt's first line: the tag, the tool, and `-> <target>`
 /// when there is one -- for a file writer the file the call writes (57o).
@@ -299,12 +349,27 @@ struct SeededPresets {
                                      const std::shared_ptr<SessionApprovals>& approvals,
                                      std::string& note);
 
+/// The same answer, landing at `home` (63d): `always` writes the config for
+/// `Config`, the person's grants for `Grants` (`<tool>: always allowed for
+/// you on this server`), and nothing past the session for `Session`. A
+/// served home's answer is audited: the person, the device, the tool and
+/// the answer word, never the target.
+[[nodiscard]] bool answer_permission(std::string_view text, const agent::GateRequest& request,
+                                     const ConsentHome& home,
+                                     const std::shared_ptr<SessionApprovals>& approvals,
+                                     std::string& note);
+
 /// Machine mode's prompt: a `question` event with `"kind": "permission"`,
 /// answered by an ordinary `answer` line -- `yes`, `no`, `always`, `session`.
 /// A driver that closes stdin with the prompt outstanding fails the turn,
 /// the way an unanswered question does.
+/// An `always`'s note -- where it landed -- is said as a `notice` (63d).
 [[nodiscard]] agent::ConfirmFn make_driver_confirm_fn(JsonReporter& reporter, DriverInput& input,
                                                       std::filesystem::path config_path,
+                                                      std::shared_ptr<SessionApprovals> approvals);
+/// The same, landing at `home`; the question's `always` option says where.
+[[nodiscard]] agent::ConfirmFn make_driver_confirm_fn(JsonReporter& reporter, DriverInput& input,
+                                                      ConsentHome home,
                                                       std::shared_ptr<SessionApprovals> approvals);
 
 /// Plan mode's note for a turn's system prompt (39b), or empty in any other

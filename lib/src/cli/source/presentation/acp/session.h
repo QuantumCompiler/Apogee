@@ -112,6 +112,10 @@ struct AgentSetup {
     /// The saved chats `session/list` and `session/load` read (56c); unset,
     /// there are none.
     SavedChats chats{};
+    /// The tools' definitions (60a): what each call's card is drawn as --
+    /// its ACP kind, and whether its target is a location. A name none holds
+    /// is drawn as `other`.
+    std::vector<agent::ToolDefinition> tools{};
 };
 
 /// What the host said of itself at `initialize`.

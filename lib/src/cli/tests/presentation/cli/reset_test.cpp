@@ -24,10 +24,13 @@
 #include "contracts/layout.h"
 #include "modelstore/sidecar.h"
 #include "modelstore/store.h"
+#include "operations/serve_service.h"
+#include "platform/launchd.h"
 #include "platform/platform.h"
 #include "secrets/store.h"
 #include "support/cli_home.h"
 #include "support/env_guard.h"
+#include "support/fake_launchd.h"
 #include "support/file_link.h"
 #include "support/gguf_builder.h"
 
@@ -44,6 +47,7 @@ namespace {
 using apogee::commands::PlannedRow;
 using apogee::commands::ResetPlan;
 using apogee::harness::LayoutEntry;
+using apogee::harness::LayoutScope;
 
 constexpr std::string_view kModelFile = "models/org--m/gguf/0123456789ab/m.gguf";
 
@@ -138,7 +142,8 @@ struct UserHome {
 [[nodiscard]] std::vector<LayoutEntry> layout_with_fixture_row() {
     std::vector<LayoutEntry> rows{apogee::harness::data_directories().begin(),
                                   apogee::harness::data_directories().end()};
-    rows.push_back({"fixture-row", "a row added to the layout after reset shipped", false, true});
+    rows.push_back({"fixture-row", "a row added to the layout after reset shipped", false, true,
+                    LayoutScope::Shared});
     return rows;
 }
 
@@ -198,12 +203,12 @@ TEST_CASE("the reset plan, word for word", "[commands][reset][plan]") {
     // The golden, over FIXTURE rows handed in place of the layout -- so it pins
     // the prompt's wording without becoming a second list of the real rows.
     const std::array<LayoutEntry, 6> rows{{
-        {"vault", "secrets", true, true},
-        {"chats", "conversations", true, true},
-        {"weights", "models", false, true},
-        {"scratch", "safe to delete", false, false},
-        {"empty", "nothing yet", false, true},
-        {"gone", "never created", false, true},
+        {"vault", "secrets", true, true, LayoutScope::Shared},
+        {"chats", "conversations", true, true, LayoutScope::Shared},
+        {"weights", "models", false, true, LayoutScope::Shared},
+        {"scratch", "safe to delete", false, false, LayoutScope::Shared},
+        {"empty", "nothing yet", false, true, LayoutScope::Shared},
+        {"gone", "never created", false, true, LayoutScope::Shared},
     }};
     const Home home;
     write(home.path / "vault" / "credentials.json", "{}");
@@ -591,4 +596,64 @@ TEST_CASE("reset --keep completes to exactly the layout's rows", "[commands][res
         REQUIRE(kept != plan.rows.end());
         CHECK(kept->kept);
     }
+}
+
+TEST_CASE("reset stops this root's background service first and leaves it installed",
+          "[commands][reset][serve_service]") {
+    const apogee::testing::TempDir dir{"reset-service-" + std::to_string(std::random_device{}())};
+    const std::filesystem::path root = dir.path() / "root";
+    const std::filesystem::path agents = dir.path() / "LaunchAgents";
+    std::filesystem::create_directories(root);
+    std::filesystem::create_directories(agents);
+    const std::string label = apogee::operations::service_label(apogee::harness::baked_channel());
+    apogee::platform::LaunchAgent agent;
+    agent.label = label;
+    agent.program_arguments = {"/bin/apogee", "serve"};
+    agent.working_directory = root;
+    std::ofstream{agents / (label + ".plist")} << apogee::platform::render_plist(agent);
+
+    apogee::testing::FakeLaunchd launchd;
+    launchd.loaded[label] = 99;
+    const std::string line = apogee::commands::stop_service_for_reset(root, agents, launchd);
+    CHECK(line.find("stopped the background service " + label) != std::string::npos);
+    CHECK(line.find("serve service start") != std::string::npos);
+    CHECK(launchd.acts() ==
+          std::vector<std::string>{"bootout gui/501/" + label, "disable gui/501/" + label});
+    CHECK(std::filesystem::exists(agents / (label + ".plist")));
+
+    // Another root's service, or none, is left alone.
+    launchd.calls.clear();
+    CHECK(apogee::commands::stop_service_for_reset(dir.path() / "elsewhere", agents, launchd)
+              .empty());
+    CHECK(apogee::commands::stop_service_for_reset(root, dir.path() / "none", launchd).empty());
+    CHECK(launchd.calls.empty());
+}
+
+TEST_CASE("reset treats each member's personal rows as the owner's: kept when the row is kept",
+          "[commands][reset][63b]") {
+    const Home home;
+    populate(home.path);
+    const std::filesystem::path alice = home.path / "people" / "p_a11ce00000000001";
+    write(alice / "sessions" / "20261206-100000-a11c.json", "{}");
+    write(alice / "notes" / "n.md", "a note");
+    write(alice / "embeddings" / "x", "a store");
+
+    // Nothing kept: the people folder goes whole, said as people's data.
+    const ResetPlan none = apogee::commands::plan_reset(home.path, {}, store_in(home.path));
+    CHECK(std::ranges::find(none.unlisted, "people") == none.unlisted.end());
+    const auto people_row = std::ranges::find(none.rows, "people", &PlannedRow::name);
+    REQUIRE(people_row != none.rows.end());
+    CHECK_FALSE(people_row->kept);
+    CHECK(people_row->user_data);
+    CHECK(contains(apogee::commands::describe_plan(none), "people/"));
+
+    // --keep sessions keeps every member's sessions too, and nothing else of theirs.
+    const ResetPlan kept =
+        apogee::commands::plan_reset(home.path, {"sessions"}, store_in(home.path));
+    std::vector<std::string> errors;
+    (void)apogee::commands::execute_reset(kept, errors);
+    CHECK(errors.empty());
+    CHECK(read(alice / "sessions" / "20261206-100000-a11c.json") == "{}");
+    CHECK_FALSE(std::filesystem::exists(alice / "notes"));
+    CHECK_FALSE(std::filesystem::exists(alice / "embeddings"));
 }

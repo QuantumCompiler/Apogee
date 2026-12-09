@@ -14,13 +14,13 @@ enum MonitorPreview {
     static let runner = PreviewRunner(reads: [(["system"], system)])
 
     /// A local session's child, and what it holds, as the tests give them.
-    static let session: [(label: String, pid: Int32)] = [("Session: local", 4242)]
+    static let session: [(label: String, pid: Int32?)] = [("Session: local", 4242)]
 
     /// The session's child and the heaviest runs beside it -- a clip, a
     /// composition, a speech and a training run -- each listed as the
     /// children registry labels the command the app ran
     /// (`ChildRegistry.label(for:)`, over the argv the places' tests run).
-    static let studio: [(label: String, pid: Int32)] = session + [
+    static let studio: [(label: String, pid: Int32?)] = session + [
         ("apogee video generate A lighthouse at dusk", 4301),
         ("apogee video compose Tides, explained", 4302),
         ("apogee voice say Hello there. How are you?", 4303),
@@ -35,7 +35,7 @@ enum MonitorPreview {
 
     /// The monitor over `system`, the app's live children `children`, each
     /// child's memory the tests' figure rather than the system's count.
-    static func monitor(binary: URL? = previewBinary, children: [(label: String, pid: Int32)] = []) -> MonitorViewModel {
+    static func monitor(binary: URL? = previewBinary, children: [(label: String, pid: Int32?)] = []) -> MonitorViewModel {
         let monitor = MonitorViewModel(runner: runner)
         monitor.connect(binary: binary)
         monitor.liveChildren = { children }

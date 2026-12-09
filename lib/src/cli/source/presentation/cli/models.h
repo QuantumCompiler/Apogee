@@ -284,9 +284,12 @@ struct ModelGroup {
                                              const MachineBudgetSource& machine = {});
 
 /// `models status --output-format json`: the record as `fields`, each label
-/// as `render_role_status` prints it (28h) -- and, with a suite active, its
-/// footprint typed beside them (M31, `footprint_document`), from the same
-/// reading as the `footprint` field's text, which stays word for word.
+/// as `render_role_status` prints it (28h); `roles`, the six roles in the
+/// text's order as data (65b, `operations::role_entry`: backend, the rung's
+/// word, configured, helper), from the same resolutions as the text -- and,
+/// with a suite active, `suite`, its name, and its footprint typed beside
+/// them (M31, `footprint_document`), from the same reading as the
+/// `footprint` field's text, which stays word for word.
 [[nodiscard]] nlohmann::json role_status_document(const harness::Config& config,
                                                   const BusyProgress& progress = {},
                                                   const MachineBudgetSource& machine = {});

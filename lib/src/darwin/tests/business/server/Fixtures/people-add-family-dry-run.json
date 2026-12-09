@@ -1,0 +1,46 @@
+{
+  "access": {
+    "backends": [
+      "actor"
+    ],
+    "collections": [],
+    "commands": [
+      "models list",
+      "models status",
+      "embed list",
+      "embed query",
+      "graph list",
+      "graph query"
+    ],
+    "tasks": [
+      "goal"
+    ],
+    "tools": [
+      "read",
+      "outbound"
+    ]
+  },
+  "added_at": null,
+  "apps": [],
+  "cloud": [],
+  "devices": [],
+  "disk": "Apogee never shows you bob's chats, but whoever controls this Mac can still read its disk -- including whatever is kept here of theirs.",
+  "dry_run": true,
+  "edited": false,
+  "files_root": null,
+  "id": null,
+  "keeps": true,
+  "kept": {
+    "collections": 0,
+    "collections_bytes": 0,
+    "notes": 0
+  },
+  "limit": null,
+  "name": "bob",
+  "notes_root": null,
+  "object": "person",
+  "owner": false,
+  "preset": "family",
+  "shell_from_write": false,
+  "words": "bob may use backend 'actor' for completions, tools that read files under their own files folder and reach the hosts in tools.allowed_hosts, without asking, the commands 'models list', 'models status', 'embed list', 'embed query', 'graph list', and 'graph query', and tasks of kind goal. They may not read collections."
+}

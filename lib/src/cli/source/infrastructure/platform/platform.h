@@ -326,6 +326,30 @@ struct LocalDate {
 [[nodiscard]] bool write_new_file(const std::filesystem::path& path, std::string_view content,
                                   std::filesystem::perms mode, std::string& error);
 
+/// Appends `bytes` to the file at `path` (62f), creating it owner-only
+/// (`0600`) from its first instant when absent: `O_WRONLY|O_APPEND|O_CREAT|
+/// O_CLOEXEC|O_NOFOLLOW` with the mode, the sibling of `write_new_file` for a
+/// record that only grows. One `write` per call (repeated only for a short
+/// write), so two processes appending whole lines never interleave inside
+/// one. A file already there keeps its mode. False, with `error` saying why,
+/// when it cannot be opened or written. Windows opens it for
+/// `FILE_APPEND_DATA` and modes are skipped.
+[[nodiscard]] bool append_private(const std::filesystem::path& path, std::string_view bytes,
+                                  std::string& error);
+
+/// Who this process runs as (62f): the OS account's name and id.
+struct OsUser {
+    /// The account name, or `unknown` when the lookup fails.
+    std::string name = "unknown";
+    /// The numeric id on POSIX (`geteuid`); empty on Windows and when unknown.
+    std::string id{};
+};
+
+/// The account this process runs as: `getpwuid_r(geteuid())` on POSIX,
+/// `GetUserNameW` on Windows; `unknown` when the lookup fails. It names the
+/// person at a terminal or behind a pipe in the audit, and nothing else.
+[[nodiscard]] OsUser current_user();
+
 /// Creates the directory `path` only if nothing is there yet, readable,
 /// writable and searchable by its owner alone (0700) from its first instant
 /// -- one atomic create-or-fail (`mkdir`; `CreateDirectory` on Windows,
@@ -334,6 +358,19 @@ struct LocalDate {
 /// (57a: a private chat's attachment index). False when something is there
 /// or the directory cannot be made; `exists` says which.
 [[nodiscard]] bool create_private_directory(const std::filesystem::path& path, bool& exists);
+
+/// Creates `path` and every folder above it that is not there yet, each one
+/// made owner-only (0700) from its first instant through
+/// `create_private_directory` (63g: a writer that keeps a person's file makes
+/// its own folders private, never at the umask's mode and narrowed after). A
+/// folder already there is left as it is -- `check --fix` tightens a row,
+/// never a writer -- and a folder made between the look and the create by
+/// another run is taken as there. False, with `error` naming the folder,
+/// when one cannot be made or something other than a folder is in the way.
+/// Windows, where modes do not exist, makes them as `create_directories`
+/// does.
+[[nodiscard]] bool create_private_directories(const std::filesystem::path& path,
+                                              std::string& error);
 
 /// Whether `path` itself -- a link, never what it points at -- belongs to the
 /// user this process runs as: what a sweep of a shared temporary directory

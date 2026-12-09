@@ -38,8 +38,9 @@
 # or newer).
 #
 # The artifact: the plugin a person loads, zipped by `npm run package` --
-# .claude-plugin/plugin.json, hooks/, src/ and types/ at its top, as the
-# engine's own plugin files have them -- kept as `apogee-mod`. It is the zip
+# .claude-plugin/plugin.json, hooks/, src/, types/ and web/ (the browser UI's
+# server and page, never its tests) at its top, as the engine's own plugin
+# files have them -- kept as `apogee-mod`. It is the zip
 # validate unpacked, wherever validate ran. No release carries it yet:
 # release attachment and distribution are later items.
 
@@ -140,6 +141,14 @@ jobs:
         if: needs.changes.outputs.mod == 'true'
         working-directory: lib/src/mod
         run: npm run test:node
+
+      # The web server's unittest suite (web/tests, the mod's 3a), by the
+      # runner's own python3 (Ubuntu 24.04's): standard library only, so no
+      # setup step and no install.
+      - name: The Python tests
+        if: needs.changes.outputs.mod == 'true'
+        working-directory: lib/src/mod
+        run: npm run test:python
 
       # build/apogee-mod.zip: the plugin a person loads.
       - name: Package

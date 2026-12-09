@@ -24,6 +24,8 @@
     "presentation/tasks": ["infrastructure/clock", "infrastructure/process", "data/protocol", "business/jobs", "business/reads", "presentation/shell", "presentation/styles"],
     "presentation/video": ["infrastructure/clock", "infrastructure/process", "data/protocol", "business/jobs", "business/media", "business/reads", "presentation/shell", "presentation/styles"],
     "presentation/voice": ["infrastructure/clock", "infrastructure/process", "business/jobs", "business/media", "business/reads", "presentation/shell", "presentation/styles"],
+    "presentation/server": ["infrastructure/clock", "infrastructure/process", "data/protocol", "business/reads", "presentation/shell", "presentation/styles"],
+    "presentation/mod": ["infrastructure/clock", "infrastructure/process", "data/protocol", "business/jobs", "business/reads", "presentation/styles"],
     "presentation/monitor": ["infrastructure/clock", "infrastructure/process", "business/reads", "presentation/shell", "presentation/styles"],
     "presentation/gallery": ["presentation/styles"],
     "presentation/app": [
@@ -50,6 +52,8 @@
       "presentation/tasks",
       "presentation/video",
       "presentation/voice",
+      "presentation/server",
+      "presentation/mod",
       "presentation/monitor",
       "presentation/gallery"
     ]

@@ -11,18 +11,7 @@ import { apogee, either, served } from '../../support/apogee'
 import { GRAPH_LIST_REFUSED_OLDER_HANDMADE, KNOWLEDGE_LIST_EMPTY_HANDMADE } from '../../support/handmade'
 import { BIN, RELEASE_VERSION, START, machine } from '../../support/machine'
 import type { Machine } from '../../support/machine'
-import {
-  GRAPH_LIST as GRAPH_LIST_WORDS,
-  KNOWLEDGE_LIST as KNOWLEDGE_LIST_WORDS,
-  MODELS_STATUS,
-  SURFACES,
-  TRAIN_STATUS,
-  buttons,
-  lines,
-  mountPane,
-  paneReads,
-  ranCount,
-} from '../../support/pane'
+import { DETAILED, GRAPH_LIST as GRAPH_LIST_WORDS, KNOWLEDGE_LIST as KNOWLEDGE_LIST_WORDS, MODELS_STATUS, SURFACES, TRAIN_STATUS, buttons, lines, mountPane, paneReads, ranCount } from '../../support/pane'
 import type { MountedPane } from '../../support/pane'
 import {
   GRAPH_LIST,
@@ -64,7 +53,7 @@ async function opened($: Parameters<typeof apogee>[0], made: Machine): Promise<v
   await made.clock.settle()
 }
 
-test('the Knowledge section shows every graph with its kind and size, and the five newest records with their branch and date, on every surface', async ($, on) => {
+test('the Knowledge section shows every graph with its kind and size, and the five newest records with their branch and date, on every surface', DETAILED, async ($, on) => {
   const made = machine(on, FOUND, undefined, { script: either(served(), reads({ stdout: GRAPH_LIST }, { stdout: KNOWLEDGE_LIST })) })
   await opened($, made)
 
@@ -96,7 +85,7 @@ test('the Knowledge section shows every graph with its kind and size, and the fi
   }
 })
 
-test('the section reads graph list and knowledge list once at the open and on Read again, never on the poll', async ($, on) => {
+test('the section reads graph list and knowledge list once at the open and on Read again, never on the poll', DETAILED, async ($, on) => {
   const made = machine(on, FOUND, undefined, { script: either(served(), reads({ stdout: GRAPH_LIST }, { stdout: KNOWLEDGE_LIST })) })
   await opened($, made)
   expect([ranCount(made, GRAPH_LIST_WORDS), ranCount(made, KNOWLEDGE_LIST_WORDS)]).toEqual([1, 1])
@@ -113,7 +102,7 @@ test('the section reads graph list and knowledge list once at the open and on Re
   await ui.unmount()
 })
 
-test("a graph whose store could not be read is said in its row's words", async ($, on) => {
+test("a graph whose store could not be read is said in its row's words", DETAILED, async ($, on) => {
   const made = machine(on, FOUND, undefined, { script: either(served(), reads({ stdout: GRAPH_LIST_UNREADABLE }, { stdout: KNOWLEDGE_LIST })) })
   await opened($, made)
 
@@ -125,7 +114,7 @@ test("a graph whose store could not be read is said in its row's words", async (
   }
 })
 
-test('no graph and no record are said in plain words', async ($, on) => {
+test('no graph and no record are said in plain words', DETAILED, async ($, on) => {
   const made = machine(on, FOUND, undefined, { script: either(served(), reads({ stdout: GRAPH_LIST_EMPTY }, { stdout: KNOWLEDGE_LIST_EMPTY_HANDMADE })) })
   await opened($, made)
 
@@ -137,7 +126,7 @@ test('no graph and no record are said in plain words', async ($, on) => {
   }
 })
 
-test("a home where no record was ever captured says the CLI's refusal in its words", async ($, on) => {
+test("a home where no record was ever captured says the CLI's refusal in its words", DETAILED, async ($, on) => {
   const made = machine(on, FOUND, undefined, { script: either(served(), reads({ stdout: GRAPH_LIST }, { exitCode: 1, stderr: KNOWLEDGE_NO_COLLECTION_ERR })) })
   await opened($, made)
 
@@ -152,7 +141,7 @@ test("a home where no record was ever captured says the CLI's refusal in its wor
   }
 })
 
-test('on a binary without graph list, the section says it is too old and how to update it, and the rest of the pane is drawn', async ($, on) => {
+test('on a binary without graph list, the section says it is too old and how to update it, and the rest of the pane is drawn', DETAILED, async ($, on) => {
   const made = machine(on, FOUND, undefined, { script: either(served(), reads(GRAPH_LIST_REFUSED_OLDER_HANDMADE, { stdout: KNOWLEDGE_LIST })) })
   await opened($, made)
 
@@ -174,7 +163,7 @@ test('on a binary without graph list, the section says it is too old and how to 
   }
 })
 
-test('a later failure that is no refusal of the words is said as itself, never as too old', async ($, on) => {
+test('a later failure that is no refusal of the words is said as itself, never as too old', DETAILED, async ($, on) => {
   let graphs: Answer = GRAPH_LIST_REFUSED_OLDER_HANDMADE
   const made = machine(on, FOUND, undefined, {
     script: either(served(), (args, init) => (args.join(' ') === GRAPH_LIST_WORDS ? graphs : reads(graphs, { stdout: KNOWLEDGE_LIST })(args, init))),
@@ -194,7 +183,7 @@ test('a later failure that is no refusal of the words is said as itself, never a
   }
 })
 
-test('before the section is read, each half says it is reading', async ($, on) => {
+test('before the section is read, each half says it is reading', DETAILED, async ($, on) => {
   let isSlow = false
   const made = machine(on, FOUND, undefined, {
     script: either(served(), async (args, init) => {

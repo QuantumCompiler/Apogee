@@ -4,6 +4,8 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -76,7 +78,8 @@ public:
     Registry(Registry&&) = delete;
     Registry& operator=(Registry&&) = delete;
 
-    /// Dials every enabled server in order. Never throws for a bad one.
+    /// Dials every enabled server in order. Never throws for a bad one. A
+    /// server this registry already holds (`adopt`) is passed over.
     void connect_all(const std::vector<ServerSpec>& servers, const RegistryOptions& options);
 
     [[nodiscard]] std::vector<ServerStatus> status() const;
@@ -100,9 +103,21 @@ public:
 
     void close_all();
 
+    /// Takes `name`'s live connection over from `previous` (62b: a reload
+    /// keeps the connection of a server whose entry did not change): the
+    /// same client and its status, so a turn on either registry reaches the
+    /// one child. `previous` then hands it on -- its own `close_all`, and its
+    /// destruction once its last turn ends, leave that client to this
+    /// registry. False when `previous` holds no connection by that name;
+    /// nothing is taken then.
+    bool adopt(const Registry& previous, std::string_view name);
+
 private:
     std::map<std::string, std::shared_ptr<Client>> clients_;
     std::vector<ServerStatus> statuses_;
+    /// The clients a later registry adopted: never closed from here.
+    mutable std::mutex handed_on_mutex_;
+    mutable std::set<std::string, std::less<>> handed_on_;
 };
 
 }  // namespace apogee::mcp

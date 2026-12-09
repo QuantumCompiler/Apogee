@@ -22,11 +22,12 @@ describe('the places and their keys, as Destination.swift and KeyMap.swift hold 
     expect(symbols(of('openSettings')?.chord ?? keyOf('sessions'))).toBe('⌘,')
   })
 
-  test("the design's keyboard list as data: 23 lines, in its order and words, each shell key among them", () => {
-    expect(KeyMap.reference).toHaveLength(23)
+  test("the design's keyboard list as data: 24 lines, in its order and words -- the old 23 and the server window's way in (APP-10a) -- each shell key among them", () => {
+    expect(KeyMap.reference).toHaveLength(24)
     expect(KeyMap.reference[0]).toEqual({ label: 'New session', keys: '⌘N' })
     expect(KeyMap.reference).toContainEqual({ label: 'Sessions, Models, Suites, Tasks, Code graph, Video, Voice, Knowledge, Training, Library', keys: '⌘1 – ⌘9, ⌘0' })
-    expect(KeyMap.reference.at(-1)).toEqual({ label: 'Hide the sidebar', keys: '⌃⌘S' })
+    expect(KeyMap.reference.at(-2)).toEqual({ label: 'Hide the sidebar', keys: '⌃⌘S' })
+    expect(KeyMap.reference.at(-1)).toEqual({ label: 'Apogee Server window, on the Mac that serves', keys: '⌥⌘S' })
     const listed = new Set(KeyMap.reference.map((line) => line.keys))
     for (const binding of KeyMap.shell) {
       if (binding.command.kind !== 'go') expect(listed.has(symbols(binding.chord)), binding.label).toBe(true)
@@ -63,10 +64,10 @@ describe('the keyboard list Settings › Keyboard draws (design 1i)', () => {
     expect(chordsNamed('1 – 4')).toEqual(['1', '2', '3', '4'])
   })
 
-  test("checked once against the frozen prototype: its 23 rows are the map's lines, in its order and words", () => {
+  test("checked once against the frozen prototype: its 23 rows are the map's lines, in its order and words, before the server window's way in (APP-10a)", () => {
     const old = (frozenComponent({ start: 'settings:keyboard', still: true }) as unknown as { renderVals(): { set: { keys: Array<{ label: string; keys: string }> } } }).renderVals().set.keys
     expect(old).toHaveLength(23)
-    expect(KeyMap.reference.map((line) => ({ label: line.label, keys: line.keys }))).toEqual(old)
+    expect(KeyMap.reference.slice(0, 23).map((line) => ({ label: line.label, keys: line.keys }))).toEqual(old)
   })
 
   test("every key the shell binds, and every key the places bind (Sessions' five), is named by a line: nothing is added", () => {

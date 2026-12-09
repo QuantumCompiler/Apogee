@@ -229,4 +229,30 @@ export const iconSet: Readonly<Record<IconName, Glyph>> = {
       </>
     ),
   },
+  laptop: {
+    paths: (
+      <>
+        <rect x="3.5" y="3.5" width="9" height="6.5" rx="1" />
+        <path d="M1.5 12.5h13" />
+      </>
+    ),
+  },
+  server: {
+    paths: (
+      <>
+        <rect x="3" y="2.5" width="10" height="4.5" rx="1" />
+        <rect x="3" y="9" width="10" height="4.5" rx="1" />
+        <path d="M5.5 4.75h.01M5.5 11.25h.01M8.5 4.75h2.5M8.5 11.25h2.5" />
+      </>
+    ),
+  },
+  warning: { paths: p('M8 2.5l6 10.5H2z', 'M8 6.5v3', 'M8 11.25h.01') },
+  desktop: {
+    paths: (
+      <>
+        <rect x="2" y="2.5" width="12" height="8.5" rx="1" />
+        <path d="M6.5 11v2.5M9.5 11v2.5M5 13.5h6" />
+      </>
+    ),
+  },
 }

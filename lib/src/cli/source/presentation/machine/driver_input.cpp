@@ -25,15 +25,29 @@ struct DriverInput::State {
     std::thread reader;
 };
 
-DriverInput::DriverInput(std::istream& in) : state_{std::make_shared<State>()} {
+DriverInput::DriverInput(std::istream& in, DriverInputOptions options)
+    : state_{std::make_shared<State>()} {
     // The reader owns a share of the state, so a reader left blocked on an
     // open stdin outlives this object safely.
-    state_->reader = std::thread([state = state_, &in]() {
+    state_->reader = std::thread([state = state_, &in, options = std::move(options)]() {
         std::string text;
         while (std::getline(in, text)) {
             const DriverMessage message = parse_driver_line(text);
+            const bool device_line = message.kind == DriverMessage::Kind::Tools ||
+                                     message.kind == DriverMessage::Kind::ToolResult ||
+                                     message.kind == DriverMessage::Kind::ToolProgress;
+            if (device_line && options.device_lines) {
+                options.device_lines(text);
+                continue;
+            }
+            const bool cancels =
+                message.kind == DriverMessage::Kind::Cancel ||
+                (options.device_host && message.kind == DriverMessage::Kind::ToolCancel);
+            const bool opens =
+                message.kind == DriverMessage::Kind::User ||
+                (options.device_host && message.kind == DriverMessage::Kind::ToolRequest);
             const std::lock_guard lock{state->mutex};
-            if (message.kind == DriverMessage::Kind::Cancel) {
+            if (cancels) {
                 if (state->open.has_value()) {
                     state->open->turn.cancel();
                 }
@@ -44,7 +58,7 @@ DriverInput::DriverInput(std::istream& in) : state_{std::make_shared<State>()} {
                 continue;  // asked to end: nothing more is handed out
             }
             DriverLine line{std::move(text), {}, 0};
-            if (message.kind == DriverMessage::Kind::User) {
+            if (opens) {
                 line.turn = harness::CancellationToken::create();
                 line.sequence = state->next_sequence++;
                 state->open = line;

@@ -9,9 +9,14 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 /** The committed build, lib/design/main.html. */
 const built = readFileSync(resolve(root, '../main.html'), 'utf8')
 
-/** The stylesheets the built file carries inline. */
+/**
+ * The stylesheets the built file carries inline: its own `<style>` elements,
+ * never text inside its script -- the CLI's exported graph page the mod's
+ * board embeds (design 2a) is a string there, its own stylesheet with it.
+ */
 function styles(html: string): string {
-  return [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((match) => match[1] ?? '').join('\n')
+  const outside = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, '')
+  return [...outside.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((match) => match[1] ?? '').join('\n')
 }
 
 /** Every url() the stylesheets name that is not a data: URI: what would load another file. */

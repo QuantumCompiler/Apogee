@@ -1,5 +1,8 @@
 #include "mcp/registry.h"
 
+#include <mutex>
+#include <set>
+#include <string>
 #include <utility>
 
 #include "events/bus.h"
@@ -17,6 +20,9 @@ void Registry::connect_all(const std::vector<ServerSpec>& servers, const Registr
         }
     };
     for (const ServerSpec& server : servers) {
+        if (clients_.contains(server.name)) {
+            continue;  // adopted from the registry a reload replaced (62b)
+        }
         ServerStatus status;
         status.name = server.name;
         status.enabled = server.enabled;
@@ -102,6 +108,17 @@ void Registry::register_into(agent::ToolRegistry& registry,
             tool.description =
                 info.description.empty() ? "(" + server + ") " + info.name : info.description;
             tool.parameters_schema = info.input_schema.dump();
+            // The definition (60a): what its server said of it, MCP's own
+            // defaults where it said nothing -- a hint, never the gate's
+            // reading, which is `writes` below.
+            tool.title = info.title;
+            tool.hints = agent::ToolHints{.read_only = info.read_only_hint.value_or(false),
+                                          .destructive = info.destructive_hint.value_or(true),
+                                          .open_world = info.open_world_hint.value_or(true)};
+            // MCP has no kind; guessing one from a hint would change cards
+            // ACP hosts already draw.
+            tool.kind = "other";
+            tool.origin = agent::ToolOrigin{.kind = agent::ToolOriginKind::Mcp, .server = server};
             // A `deny` or `ask` the person set outranks the server's hint
             // (57o): the tool is gated, and the checker decides it by that
             // level.
@@ -145,8 +162,34 @@ ToolCallResult Registry::call(std::string_view namespaced, std::string_view argu
     return it->second->call_tool(tool, arguments, harness::CancellationToken{});
 }
 
+bool Registry::adopt(const Registry& previous, std::string_view name) {
+    const auto found = previous.clients_.find(std::string{name});
+    if (found == previous.clients_.end()) {
+        return false;
+    }
+    {
+        const std::lock_guard<std::mutex> lock{previous.handed_on_mutex_};
+        previous.handed_on_.insert(std::string{name});
+    }
+    clients_[found->first] = found->second;
+    for (const ServerStatus& status : previous.statuses_) {
+        if (status.name == name) {
+            statuses_.push_back(status);
+        }
+    }
+    return true;
+}
+
 void Registry::close_all() {
+    std::set<std::string, std::less<>> handed_on;
+    {
+        const std::lock_guard<std::mutex> lock{handed_on_mutex_};
+        handed_on = handed_on_;
+    }
     for (auto& [name, client] : clients_) {
+        if (handed_on.contains(name)) {
+            continue;  // a later registry's now
+        }
         client->close();
         events::emit("mcp.server.disconnected", {{"name", name}});
     }

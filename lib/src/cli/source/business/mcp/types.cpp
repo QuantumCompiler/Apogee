@@ -1,5 +1,7 @@
 #include "mcp/types.h"
 
+#include "contracts/utf8.h"
+
 namespace apogee::mcp {
 
 std::optional<IncomingMessage> parse_incoming(std::string_view line) {
@@ -71,6 +73,25 @@ nlohmann::json initialize_params(std::string_view client_version) {
          {{"name", std::string{kClientName}}, {"version", std::string{client_version}}}}};
 }
 
+namespace {
+
+/// A string field, or empty for one absent or not a string.
+[[nodiscard]] std::string text_of(const nlohmann::json& object, const char* key) {
+    const auto found = object.find(key);
+    return found != object.end() && found->is_string() ? found->get<std::string>() : std::string{};
+}
+
+/// A boolean hint, or nullopt: a hint that is not a boolean is no hint.
+[[nodiscard]] std::optional<bool> hint_of(const nlohmann::json& annotations, const char* key) {
+    const auto found = annotations.find(key);
+    if (found == annotations.end() || !found->is_boolean()) {
+        return std::nullopt;
+    }
+    return found->get<bool>();
+}
+
+}  // namespace
+
 std::vector<ToolInfo> parse_tools_list(const nlohmann::json& result) {
     std::vector<ToolInfo> tools;
     const auto list = result.find("tools");
@@ -83,7 +104,9 @@ std::vector<ToolInfo> parse_tools_list(const nlohmann::json& result) {
         }
         ToolInfo tool;
         tool.name = entry["name"].get<std::string>();
-        tool.description = entry.value("description", std::string{});
+        // A server's words enter here, so they are made text here (60a).
+        tool.description = harness::valid_utf8(text_of(entry, "description"));
+        tool.title = harness::valid_utf8(text_of(entry, "title"));
         if (const auto schema = entry.find("inputSchema");
             schema != entry.end() && schema->is_object()) {
             tool.input_schema = *schema;
@@ -92,9 +115,12 @@ std::vector<ToolInfo> parse_tools_list(const nlohmann::json& result) {
         }
         if (const auto annotations = entry.find("annotations");
             annotations != entry.end() && annotations->is_object()) {
-            if (const auto hint = annotations->find("readOnlyHint");
-                hint != annotations->end() && hint->is_boolean()) {
-                tool.read_only_hint = hint->get<bool>();
+            tool.read_only_hint = hint_of(*annotations, "readOnlyHint");
+            tool.destructive_hint = hint_of(*annotations, "destructiveHint");
+            tool.idempotent_hint = hint_of(*annotations, "idempotentHint");
+            tool.open_world_hint = hint_of(*annotations, "openWorldHint");
+            if (tool.title.empty()) {
+                tool.title = harness::valid_utf8(text_of(*annotations, "title"));
             }
         }
         tools.push_back(std::move(tool));

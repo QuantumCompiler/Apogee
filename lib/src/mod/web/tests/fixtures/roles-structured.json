@@ -1,0 +1,77 @@
+{
+ "command": "apogee models status --output-format json",
+ "document": {
+  "fields": [
+   {
+    "field": "chat",
+    "value": "clerk"
+   },
+   {
+    "field": "embedding",
+    "value": "clerk   (via models.default)"
+   },
+   {
+    "field": "extraction",
+    "value": "clerk   (via models.default)"
+   },
+   {
+    "field": "vision",
+    "value": "(unset -- the chat's own backend)"
+   },
+   {
+    "field": "transcription",
+    "value": "(unset -- the chat's own backend)"
+   },
+   {
+    "field": "utility",
+    "value": "(unset -- the chat's own backend)"
+   }
+  ],
+  "roles": [
+   {
+    "backend": "clerk",
+    "configured": true,
+    "from": "default",
+    "role": "chat"
+   },
+   {
+    "backend": "clerk",
+    "configured": true,
+    "from": "default",
+    "role": "embedding"
+   },
+   {
+    "backend": "clerk",
+    "configured": true,
+    "from": "default",
+    "role": "extraction"
+   },
+   {
+    "backend": "clerk",
+    "configured": true,
+    "from": "default",
+    "helper": true,
+    "role": "vision"
+   },
+   {
+    "backend": "clerk",
+    "configured": true,
+    "from": "default",
+    "helper": true,
+    "role": "transcription"
+   },
+   {
+    "backend": "clerk",
+    "configured": true,
+    "from": "default",
+    "helper": true,
+    "role": "utility"
+   }
+  ]
+ },
+ "exit_code": 0,
+ "name": "roles",
+ "source": "recorded from the branch build, apogee 0.2.4 (1ddeb899, 2026-12-08, macos-arm64), in a throwaway home (apogee config init, then config add-backend clerk --type mock and config set-default clerk), its paths rewritten to /Users/someone",
+ "stderr": "",
+ "text": null
+}

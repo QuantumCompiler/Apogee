@@ -19,7 +19,7 @@ public struct SettingsView: View {
     public var body: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
-                ForEach(SettingsViewModel.Pane.allCases) { pane in
+                ForEach(model.panes) { pane in
                     Button {
                         model.pane = pane
                     } label: {
@@ -44,16 +44,36 @@ public struct SettingsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: Spacing.xl) {
                     Text(model.pane.title).font(.apogeeHeading)
+                    if let owner = model.owner(of: model.pane) {
+                        Label(owner, systemImage: "server.rack").font(.apogeeSmall).foregroundStyle(Palette.textSecondary)
+                    }
                     if let failure = model.failure {
                         Text(failure).font(.apogeeSmall).foregroundStyle(Palette.error).textSelection(.enabled)
                     }
                     switch model.pane {
                     case .general: GeneralPane(model: model)
+                    case .connections:
+                        if let connections = model.connections {
+                            ConnectionsPane(model: connections)
+                        } else {
+                            Text("Connections are not available here.").font(.apogeeSmall).foregroundStyle(Palette.textTertiary)
+                        }
                     case .appearance: AppearancePane(theme: model.theme)
                     case .backends: BackendsPane(model: model)
                     case .media: MediaPane(model: model)
                     case .permissions: PermissionsPane(model: model)
-                    case .xcode: XcodePane(xcode: model.xcode)
+                    case .thisMac:
+                        if let thisMac = model.thisMac {
+                            ThisMacPane(model: thisMac)
+                        } else {
+                            Text("This Mac offers nothing here.").font(.apogeeSmall).foregroundStyle(Palette.textTertiary)
+                        }
+                    case .xcode:
+                        if let note = model.xcodeNote {
+                            NotOnServerNote(note.text)
+                        } else {
+                            XcodePane(xcode: model.xcode)
+                        }
                     }
                 }
                 .padding(Spacing.xl)
@@ -99,7 +119,13 @@ struct GeneralPane: View {
 
     var body: some View {
         SettingRow(label: "Command-line tool") {
-            Text(model.binary ?? "not found").font(.apogeeCode).textSelection(.enabled)
+            if let note = model.binaryNote {
+                // The handle is the connection, not a file to show (GUI 7c).
+                Text("On " + (model.serverInUse ?? "the server")).font(.apogeeCode)
+                NotOnServerNote(note.text)
+            } else {
+                Text(model.binary ?? "not found").font(.apogeeCode).textSelection(.enabled)
+            }
             if let version = model.version {
                 Text("apogee \(version)").font(.apogeeMeta).foregroundStyle(Palette.textSecondary)
             }
@@ -115,6 +141,7 @@ struct GeneralPane: View {
                 .foregroundStyle(Palette.textTertiary)
             HStack {
                 Button("Use another apogee…") { locating = true }
+                    .help("This Mac's apogee: a server runs its own")
                 if model.binaryOverride != nil {
                     Button("Use the installed one") { model.setBinaryOverride(nil) }
                 }
@@ -214,11 +241,16 @@ struct BackendsPane: View {
                         .font(.apogeeMeta)
                         .foregroundStyle(model.keyed.contains(provider) ? Palette.api : Palette.textTertiary)
                     Spacer()
-                    Button(model.keyed.contains(provider) ? "Replace key…" : "Add key…") { keyFor = provider }
-                    if model.keyed.contains(provider) {
+                    if model.keyNote == nil && model.serverInUse == nil {
+                        Button(model.keyed.contains(provider) ? "Replace key…" : "Add key…") { keyFor = provider }
+                    }
+                    if model.keyed.contains(provider), model.removesKeys {
                         Button("Remove") { Task { await model.removeKey(for: provider) } }
                     }
                 }
+            }
+            if let note = model.keyNote {
+                NotOnServerNote(note.text)
             }
             Text("A key goes to apogee on its standard input and is kept by apogee alone; the app holds no copy.")
                 .font(.apogeeMeta)

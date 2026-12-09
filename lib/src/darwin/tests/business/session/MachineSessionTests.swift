@@ -1,6 +1,5 @@
 import BusinessJobs
 import BusinessSession
-import DataPreferences
 import DataProtocol
 import Foundation
 import InfrastructureProcess
@@ -14,6 +13,10 @@ struct EventReader {
 
     init(_ session: MachineSession) {
         iterator = session.events.makeAsyncIterator()
+    }
+
+    init(_ events: AsyncStream<SessionEvent>) {
+        iterator = events.makeAsyncIterator()
     }
 
     /// Events up to and including the first that `stop` accepts.
@@ -284,9 +287,8 @@ struct MachineSessionRegistryTests {
     func clientLists() async throws {
         let fake = try FakeApogee()
         let registry = ChildRegistry()
-        let preferences = Preferences(store: MemoryStore())
         let listing = ApogeeClient(
-            identity: ClientIdentity(version: "test"), spawner: ProcessSpawner(), preferences: preferences,
+            identity: ClientIdentity(name: "Apogee", version: "test"), spawner: ProcessSpawner(), binaryOverride: { nil },
             home: fake.directory, children: registry)
         let session = listing.startChat(binary: fake.executable, environment: ["FAKE_SCENARIO": "conversation"])
         #expect(registry.children.count == 1)
@@ -319,7 +321,7 @@ final class StubbornChild: RunningChild, @unchecked Sendable {
     func say(_ line: String) { continuation.yield(line) }
 
     var stderrTail: BoundedTail { BoundedTail() }
-    var processIdentifier: Int32 { 4343 }
+    var processIdentifier: Int32? { 4343 }
     func write(_ data: Data) throws {}
     func closeInput() { log.withLock { $0.append("closeInput") } }
     func interrupt() { log.withLock { $0.append("interrupt") } }

@@ -345,13 +345,17 @@ describe('a command recipe: one plain read recorded from the branch build, in a 
     expect(existsSync(join(base, 'escaped.txt'))).toBe(false)
   })
 
-  test("its recipes: the web search address set and unset, and recall's flag on a fresh config, each under fixtures/business/reads/", () => {
-    expect(Object.keys(commandRecipes)).toEqual(['config-get-search-url', 'config-get-search-url-unset', 'config-get-memory-recall'])
+  test("its recipes: the web search address set and unset, and recall's flag on a fresh config, each under fixtures/business/reads/; the server window's four reads of a fresh home, as JSON (APP-10a); and the browser page's fresh home and its roles as data (design 2a)", () => {
+    expect(Object.keys(commandRecipes)).toEqual(['config-get-search-url', 'config-get-search-url-unset', 'config-get-memory-recall', 'config-get-serve', 'serve-status-none', 'devices-list-none', 'apps-list-none', 'models-list-fresh', 'models-status-fresh', 'models-status-roles', 'train-status-fresh', 'train-versions-none', 'graph-list-none', 'knowledge-list-empty'])
     for (const [name, entry] of Object.entries(commandRecipes)) {
       expect(entry.name).toBe(name)
-      expect(entry.output).toBe(`business/reads/${name}.txt`)
-      expect(entry.command.slice(0, 2)).toEqual(['config', 'get'])
+      const json = entry.command.at(-1) === 'json'
+      expect(entry.output).toBe(`business/reads/${name}.${json ? 'json' : 'txt'}`)
+      if (!json) expect(entry.command.slice(0, 2)).toEqual(['config', 'get'])
     }
+    expect(commandRecipes['serve-status-none']?.command).toEqual(['serve', 'status', '--output-format', 'json'])
     expect(commandRecipes['config-get-search-url']?.setup).toEqual([['config', 'set', 'tools.search.url', 'http://searx.home.arpa:8080']])
+    expect(commandRecipes['models-status-roles']?.setup).toEqual([['config', 'add-backend', 'clerk', '--type', 'mock'], ['config', 'set-default', 'clerk']])
+    expect(commandRecipes['knowledge-list-empty']?.command).toEqual(['knowledge', 'list', '--output-format', 'json'])
   })
 })

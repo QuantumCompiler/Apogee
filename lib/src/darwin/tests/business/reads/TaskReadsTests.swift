@@ -4,11 +4,10 @@ import Foundation
 import Testing
 
 /// What `apogee-dev` printed over a sandbox home on the mock backend, the
-/// home written `/Users/someone` (beside the Tasks tests',
-/// `tests/presentation/tasks/Fixtures`).
+/// home written `/Users/someone` (`Fixtures/`; the Tasks screen's tests read
+/// them here too, GUI 7d).
 private func printed(_ name: String) -> String {
-    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-        .appendingPathComponent("../../presentation/tasks/Fixtures/\(name)")
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/\(name)")
     return (try? String(contentsOf: url, encoding: .utf8)) ?? ""
 }
 

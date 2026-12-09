@@ -9,8 +9,11 @@
 #include <string>
 #include <vector>
 
+#include "cli/app_view.h"
 #include "cli/helpers.h"
 #include "contracts/config.h"
+#include "contracts/layout.h"
+#include "contracts/paths.h"
 #include "httpserver/device_auth.h"
 #include "httpserver/scope_file.h"
 #include "scope/scope.h"
@@ -294,4 +297,172 @@ TEST_CASE("standalone verbs read no registry: absent, unreadable, or full of app
     std::string kept;
     std::getline(in, kept);
     CHECK(kept == "{not json");
+}
+
+TEST_CASE("apps pair --output-format json carries its pending row; apps list says what it asks for",
+          "[cli][apps][62h]") {
+    const apogee::testing::CliHome home{std::string{kConfig}};
+    std::string out;
+    std::string err;
+    REQUIRE(home.run({"apps", "pair", "--name", "portfolio", "--on", "this machine",
+                      "--output-format", "json"},
+                     &out, &err) == 0);
+    const nlohmann::json offer = nlohmann::json::parse(out);
+    CHECK(offer["object"] == "app.pairing_offer");
+    CHECK(offer["pending"]["kind"] == "app");
+    CHECK(offer["pending"]["on"] == "this machine");
+    CHECK(offer["pending"]["state"] == "waiting");
+    CHECK(offer["expires"].is_string());
+    REQUIRE(offer["qr_payload"].is_string());
+    CHECK(nlohmann::json::parse(offer["qr_payload"].get<std::string>())["apogee_pair"] == 1);
+    out.clear();
+    REQUIRE(home.run({"apps", "list", "--output-format", "json"}, &out, &err) == 0);
+    CHECK(nlohmann::json::parse(out)["pending"].size() == 1);
+
+    // The exchange carries a requested scope wider than the approved one.
+    const std::string code = offer["code"].get<std::string>();
+    const std::string pin = offer["pin"].get<std::string>();
+    apogee::secrets::DeviceRegistry registry{apogee::secrets::devices_path(home.config_path())};
+    apogee::secrets::AppScope asked;
+    asked.backends = {"mock", "other"};
+    asked.tools = {"read"};
+    REQUIRE(registry
+                .redeem(
+                    [&](std::string_view verifier) {
+                        return apogee::tls::hmac_sha256_hex(verifier, pin) ==
+                               apogee::httpserver::pairing_proof(code, pin);
+                    },
+                    apogee::secrets::RedeemOffer{.requested = asked},
+                    [](bool) { return std::string{"apa_portfolio_62h"}; })
+                .paired);
+    out.clear();
+    REQUIRE(home.run({"apps", "list", "--output-format", "json"}, &out, &err) == 0);
+    const nlohmann::json listed = nlohmann::json::parse(out);
+    REQUIRE(listed["data"].size() == 1);
+    const nlohmann::json& app = listed["data"][0];
+    CHECK(app["scope"]["backends"] == nlohmann::json::array({"mock"}));
+    CHECK(app["requested"]["backends"] == nlohmann::json::array({"mock", "other"}));
+    CHECK(app["asks_for"]["backends"] == nlohmann::json::array({"other"}));
+    CHECK(app["asks_for"]["tools"] == nlohmann::json::array({"read"}));
+    CHECK(listed["pending"][0]["state"] == "redeemed");
+    CHECK(listed["pending"][0]["paired_as"] == "portfolio");
+    std::string legacy;
+    REQUIRE(home.run({"apps", "list", "--json"}, &legacy, &err) == 0);
+    CHECK(legacy == out);
+    out.clear();
+    REQUIRE(home.run({"apps", "scope", "portfolio", "--output-format", "json"}, &out, &err) == 0);
+    CHECK(nlohmann::json::parse(out)["asks_for"]["backends"] == nlohmann::json::array({"other"}));
+}
+
+TEST_CASE("apps rename keeps the token, refuses a held name and this machine", "[cli][apps][62h]") {
+    const apogee::testing::CliHome home{std::string{kConfig}};
+    std::string out;
+    std::string err;
+    REQUIRE(home.run({"apps", "pair", "--name", "portfolio", "--print-token"}, &out, &err) == 0);
+    const std::string token = out.substr(0, out.find('\n'));
+    REQUIRE(home.run({"apps", "pair", "--name", "notes", "--print-token"}, &out, &err) == 0);
+    err.clear();
+    CHECK(home.run({"apps", "rename", "portfolio", "NOTES"}, &out, &err) != 0);
+    CHECK(has(err, "held by 'notes'"));
+    CHECK(home.run({"apps", "rename", "portfolio", "this machine"}, &out, &err) != 0);
+    out.clear();
+    REQUIRE(home.run({"apps", "rename", "portfolio", "job-hunter"}, &out, &err) == 0);
+    CHECK(has(out, "renamed portfolio to job-hunter"));
+    apogee::secrets::DeviceRegistry registry{apogee::secrets::devices_path(home.config_path())};
+    CHECK(registry.authenticate(token)->name == "job-hunter");
+    // The old name is the row's still: another app cannot take it.
+    CHECK(home.run({"apps", "rename", "notes", "portfolio"}, &out, &err) != 0);
+}
+
+TEST_CASE(
+    "a member's child runs as their person: their root seeded, their recall kept, an "
+    "app's still off",
+    "[cli][apps][scope_file][63b]") {
+    const apogee::testing::CliHome home{std::string{kConfig} + "memory:\n  recall: true\n"};
+    const std::string alice = "p_a11ce00000000001";
+    const auto adopt = [&](apogee::httpserver::ScopeGrant grant) {
+        std::string error;
+        const std::unique_ptr<apogee::httpserver::ScopeFile> file =
+            apogee::httpserver::ScopeFile::write(grant, home.home(), error);
+        REQUIRE(file != nullptr);
+        REQUIRE(apogee::commands::adopt_scope_file(file->path()).empty());
+    };
+    const auto recall = [&] {
+        return apogee::harness::load_config(home.home() / "config" / "config.yaml").memory.recall;
+    };
+    // A member's device, kept: their root, private, and their own recall.
+    adopt(apogee::httpserver::ScopeGrant{.device = "Alice's phone",
+                                         .scope = {.backends = {"mock"}},
+                                         .kind = "device",
+                                         .person = alice,
+                                         .held = true});
+    CHECK(apogee::harness::process_person() == alice);
+    CHECK(apogee::harness::sessions_dir() == home.home() / "people" / alice / "sessions");
+    CHECK(std::filesystem::is_directory(home.home() / "people" / alice / "memory"));
+    CHECK(recall());
+    // A member's app: their person, recall still off (59f).
+    adopt(apogee::httpserver::ScopeGrant{.app = "portfolio",
+                                         .device = "Alice's phone",
+                                         .scope = {.backends = {"mock"}},
+                                         .person = alice});
+    CHECK(apogee::harness::process_person() == alice);
+    CHECK_FALSE(recall());
+    // A guest: their person -- never the owner's folder -- and nothing seeded.
+    const std::string guest = "p_9e5700000000001";
+    adopt(apogee::httpserver::ScopeGrant{.device = "Guest's phone",
+                                         .kind = "device",
+                                         .person = guest,
+                                         .held = true,
+                                         .keeps = false});
+    CHECK(apogee::harness::process_person() == guest);
+    CHECK_FALSE(std::filesystem::exists(home.home() / "people" / guest));
+    CHECK_FALSE(recall());
+    // Handed nothing: the owner's again.
+    REQUIRE(apogee::commands::adopt_scope_file({}).empty());
+    CHECK(apogee::harness::process_person().empty());
+    CHECK(recall());
+}
+
+TEST_CASE("a member's child reaches their own collections and the shared ones handed out",
+          "[cli][apps][scope_file][63f]") {
+    const apogee::testing::CliHome home{std::string{kConfig} +
+                                        "auto_rag: recipes\nembeddings:\n  handbook: {}\n  "
+                                        "payroll: {}\n"};
+    const std::string bob = "p_b0b0000000000001";
+    const auto store_at = [](const std::filesystem::path& path) {
+        std::filesystem::create_directories(path.parent_path());
+        std::ofstream{path} << "x";
+    };
+    store_at(home.home() / "embeddings" / "handbook.db");
+    store_at(home.home() / "embeddings" / "payroll.db");
+    store_at(home.home() / "people" / bob / "embeddings" / "recipes.db");
+    std::string error;
+    const std::unique_ptr<apogee::httpserver::ScopeFile> file =
+        apogee::httpserver::ScopeFile::write(
+            apogee::httpserver::ScopeGrant{
+                .device = "Bob's phone",
+                .scope = {.backends = {"mock"}, .collections = {"handbook"}},
+                .kind = "device",
+                .person = bob,
+                .held = true},
+            home.home(), error);
+    REQUIRE(file != nullptr);
+    REQUIRE(apogee::commands::adopt_scope_file(file->path()).empty());
+    const apogee::harness::Config config =
+        apogee::harness::load_config(home.home() / "config" / "config.yaml");
+    // His own collection keeps the config's auto_rag through the narrowing.
+    CHECK(config.auto_rag == "recipes");
+    CHECK(apogee::harness::collection_store_path("recipes") ==
+          home.home() / "people" / bob / "embeddings" / "recipes.db");
+    CHECK(apogee::harness::collection_store_path("handbook") ==
+          home.home() / "embeddings" / "handbook.db");
+    CHECK(apogee::harness::collection_store_path("payroll") ==
+          home.home() / "people" / bob / "embeddings" / "payroll.db");
+    CHECK(apogee::harness::reachable_collection_names() ==
+          std::vector<std::string>{"handbook", "recipes"});
+    // Handed nothing: the owner's again, every shared store reached.
+    REQUIRE(apogee::commands::adopt_scope_file({}).empty());
+    CHECK_FALSE(apogee::harness::collection_reach().has_value());
+    CHECK(apogee::harness::collection_store_path("payroll") ==
+          home.home() / "embeddings" / "payroll.db");
 }

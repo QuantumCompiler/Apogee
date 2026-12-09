@@ -1,0 +1,1 @@
+{"attempts":1,"conforms":true,"errors":[],"finish_reason":"stop","json":{"company":"Acme","title":"Engineer"},"model":"claude","text":"{\"title\": \"Engineer\", \"company\": \"Acme\"}"}

@@ -6,6 +6,7 @@
 
 #include "contracts/config.h"
 #include "events/bus.h"
+#include "httpserver/activity.h"
 #include "httpserver/admin_agents.h"
 #include "httpserver/admin_auth_routes.h"
 #include "httpserver/admin_config.h"
@@ -16,6 +17,8 @@
 #include "httpserver/admin_graph_navigate.h"
 #include "httpserver/admin_graphs.h"
 #include "httpserver/admin_knowledge.h"
+#include "httpserver/admin_people.h"
+#include "httpserver/admin_status.h"
 #include "httpserver/admin_suites.h"
 #include "httpserver/admin_symphonies.h"
 #include "httpserver/admin_tasks.h"
@@ -38,8 +41,14 @@ class Handler;
 
 struct AdminOptions {
     std::filesystem::path config_path;
-    /// The config this server started from -- for `restart_required`.
+    /// The config this server started from -- for `restart_required` where
+    /// no holder is given.
     harness::Config startup;
+    /// The running server's set (62b): reloaded by every write, measured
+    /// against by every read's `drift`, and what `POST /v1/admin/reload`
+    /// and `GET /v1/admin/served` act on. Null on a plane that never
+    /// reloads; non-owning, it outlives the handler.
+    SnapshotHolder* served = nullptr;
     EventStreamOptions events;
     /// The environment the credential listing reports against; null means
     /// the process-wide snapshot.
@@ -50,11 +59,20 @@ struct AdminOptions {
     /// The device registry `serve` keeps (59a), whose in-memory last-seen
     /// times a listing includes; null reads the file beside the config.
     secrets::DeviceRegistry* devices = nullptr;
+    /// The people registry `serve` keeps (63a); null reads the file beside
+    /// the config.
+    const secrets::PeopleRegistry* people = nullptr;
     /// Whether words name a command family the network door classifies,
     /// and whether a task recipe exists: what an app's scope is approved
     /// against beyond the config (59f). `serve` hands down the CLI's.
     std::function<bool(std::string_view)> is_command{};
     std::function<bool(std::string_view)> recipe_exists{};
+    /// Who this server is and its listener's counters (62a): what
+    /// `GET /v1/admin/status` answers.
+    ServerFacts server{};
+    /// The activity table `GET /v1/admin/activity` reads (62e); null on a
+    /// plane with none, where the route answers `501`.
+    const ActivityTable* activity = nullptr;
 };
 
 class AdminHandler {
@@ -169,12 +187,13 @@ public:
     [[nodiscard]] HttpResponse get_training_run(const HttpRequest& request, std::string_view id);
     [[nodiscard]] HttpResponse list_training_versions(const HttpRequest& request);
     [[nodiscard]] HttpResponse training_cycle(const HttpRequest& request);
+    [[nodiscard]] HttpResponse pipeline_events(const HttpRequest& request, std::string_view id);
 
     /// The tasks slice (27j) -- reads only; `task run|resume|halt|cancel` are
     /// parity carve-outs with no route. Off the ledgers alone: nothing of the
     /// handler's is read.
-    [[nodiscard]] static HttpResponse list_tasks(const HttpRequest& request);
-    [[nodiscard]] static HttpResponse get_task(const HttpRequest& request, std::string_view id);
+    [[nodiscard]] HttpResponse list_tasks(const HttpRequest& request) const;
+    [[nodiscard]] HttpResponse get_task(const HttpRequest& request, std::string_view id) const;
 
     [[nodiscard]] HttpResponse list_permissions(const HttpRequest& request);
     [[nodiscard]] HttpResponse put_permission(const HttpRequest& request, std::string_view tool);
@@ -192,6 +211,11 @@ public:
 
     /// The device slice (59a): views only, and revoke by name in the body.
     [[nodiscard]] HttpResponse list_devices(const HttpRequest& request);
+    /// The people slice (63a): views, add, rename and access, remove.
+    [[nodiscard]] HttpResponse list_people(const HttpRequest& request);
+    [[nodiscard]] HttpResponse add_person(const HttpRequest& request);
+    [[nodiscard]] HttpResponse patch_person(const HttpRequest& request, std::string_view name);
+    [[nodiscard]] HttpResponse delete_person(const HttpRequest& request, std::string_view name);
     [[nodiscard]] HttpResponse revoke_device(const HttpRequest& request);
 
     /// The app slice (59f): views, the scope edit `apps scope` makes, and
@@ -199,6 +223,14 @@ public:
     [[nodiscard]] HttpResponse list_apps(const HttpRequest& request);
     [[nodiscard]] HttpResponse scope_app(const HttpRequest& request);
     [[nodiscard]] HttpResponse revoke_app(const HttpRequest& request);
+
+    /// What a local admin screen reads (62h): the pending pairings, a cancel
+    /// of one or all, and the renames -- never a mint.
+    [[nodiscard]] HttpResponse list_pairings(const HttpRequest& request);
+    [[nodiscard]] HttpResponse cancel_pairing(const HttpRequest& request, const std::string& id);
+    [[nodiscard]] HttpResponse cancel_pairings(const HttpRequest& request);
+    [[nodiscard]] HttpResponse rename_device(const HttpRequest& request);
+    [[nodiscard]] HttpResponse rename_app(const HttpRequest& request);
 
     [[nodiscard]] HttpResponse events_stream(const HttpRequest& request);
 

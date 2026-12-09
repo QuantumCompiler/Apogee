@@ -13,4 +13,4 @@ The standing rules of the GUI's architecture, each written once, dated, and kept
 | [0001](layer-enforcement.md) | Four layers, dependencies point down — regardless of language and framework |
 | [0003](parity.md) | Every CLI capability has a classified place in the GUI — a screen, the console, or a carve-out with its reason — held to the binary's own command words |
 
-The series is shared: **0002** and **0004** bind the Apple apps alone, and their records are in [`adrs/darwin/`](../darwin/README.md).
+The series is shared: **0002**, **0004** and **0005** bind the Apple apps alone, and their records are in [`adrs/darwin/`](../darwin/README.md).

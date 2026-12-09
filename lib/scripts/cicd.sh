@@ -88,7 +88,7 @@ Options:
                        names its own application.
   -c, --clean          Remove the target's build directory before building
   -t, --test           Run the test suite after a successful build (ctest
-                       for the CLI, the Xcode scheme's tests for darwin) (host-native target
+                       for the CLI, the Xcode scheme's and ApogeeKit's tests for darwin) (host-native target
                        only — cross-built binaries can't run here)
   -u, --unit-tests     Build ONLY the tests and run them: for the CLI the
                        source-level suite, with no apogee executable built and

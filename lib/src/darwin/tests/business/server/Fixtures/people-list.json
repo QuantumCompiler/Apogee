@@ -1,0 +1,209 @@
+{
+  "data": [
+    {
+      "access": null,
+      "added_at": null,
+      "apps": [
+        "Shortcuts",
+        "Notes"
+      ],
+      "devices": [
+        "Sam's iPhone",
+        "iPad"
+      ],
+      "edited": false,
+      "id": "owner",
+      "keeps": true,
+      "name": "Owner",
+      "object": "person",
+      "owner": true,
+      "preset": null
+    },
+    {
+      "access": {
+        "backends": [
+          "actor"
+        ],
+        "collections": [],
+        "commands": [
+          "models list",
+          "models status",
+          "embed list",
+          "embed query",
+          "graph list",
+          "graph query"
+        ],
+        "tasks": [
+          "goal"
+        ],
+        "tools": [
+          "outbound"
+        ]
+      },
+      "added_at": "2026-12-08T12:01:07Z",
+      "apps": [
+        "Bob's Shortcuts"
+      ],
+      "cloud": [
+        "household"
+      ],
+      "devices": [
+        "Bob's phone"
+      ],
+      "edited": true,
+      "files_root": "/Users/someone/.apogee/people/p_0f1f5e4c4994799e/files",
+      "id": "p_0f1f5e4c4994799e",
+      "keeps": true,
+      "kept": {
+        "collections": 0,
+        "collections_bytes": 0,
+        "notes": 0
+      },
+      "limit": {
+        "amount": 1000.0,
+        "period": "month",
+        "text": "tokens:1000/month",
+        "unit": "tokens"
+      },
+      "name": "bob",
+      "notes_root": "/Users/someone/.apogee/people/p_0f1f5e4c4994799e/notes",
+      "object": "person",
+      "owner": false,
+      "preset": "family",
+      "shell_from_write": false
+    },
+    {
+      "access": {
+        "backends": [
+          "actor"
+        ],
+        "collections": [],
+        "commands": [],
+        "tasks": [],
+        "tools": []
+      },
+      "added_at": "2026-12-08T12:01:07Z",
+      "apps": [],
+      "cloud": [],
+      "devices": [],
+      "edited": false,
+      "files_root": "/Users/someone/.apogee/people/p_be59cac491a2a8f8/files",
+      "id": "p_be59cac491a2a8f8",
+      "keeps": false,
+      "kept": {
+        "collections": 0,
+        "collections_bytes": 0,
+        "notes": 0
+      },
+      "limit": null,
+      "name": "carol",
+      "notes_root": "/Users/someone/.apogee/people/p_be59cac491a2a8f8/notes",
+      "object": "person",
+      "owner": false,
+      "preset": "limited",
+      "preset_adds": {
+        "backends": [],
+        "collections": [],
+        "commands": [],
+        "tasks": [],
+        "tools": []
+      },
+      "shell_from_write": false
+    },
+    {
+      "access": {
+        "backends": [
+          "actor"
+        ],
+        "collections": [],
+        "commands": [
+          "models list",
+          "models status",
+          "embed list",
+          "embed query",
+          "graph list",
+          "graph query"
+        ],
+        "tasks": [
+          "goal"
+        ],
+        "tools": [
+          "read"
+        ]
+      },
+      "added_at": "2026-12-08T12:01:07Z",
+      "apps": [],
+      "cloud": [],
+      "devices": [
+        "Dave's iPad"
+      ],
+      "edited": true,
+      "files_root": "/Users/someone/.apogee/people/p_5b566773c514e587/files",
+      "id": "p_5b566773c514e587",
+      "keeps": true,
+      "kept": {
+        "collections": 0,
+        "collections_bytes": 0,
+        "notes": 0
+      },
+      "limit": null,
+      "name": "dave",
+      "notes_root": "/Users/someone/.apogee/people/p_5b566773c514e587/notes",
+      "object": "person",
+      "owner": false,
+      "preset": "family",
+      "shell_from_write": false
+    },
+    {
+      "access": {
+        "backends": [
+          "actor"
+        ],
+        "collections": [],
+        "commands": [
+          "models list",
+          "models status",
+          "embed list",
+          "embed query",
+          "graph list",
+          "graph query"
+        ],
+        "tasks": [
+          "goal"
+        ],
+        "tools": [
+          "read",
+          "outbound"
+        ]
+      },
+      "added_at": "2026-12-08T12:01:07Z",
+      "apps": [],
+      "cloud": [],
+      "devices": [],
+      "edited": false,
+      "files_root": "/Users/someone/.apogee/people/p_e412a72411f33f78/files",
+      "id": "p_e412a72411f33f78",
+      "keeps": true,
+      "kept": {
+        "collections": 0,
+        "collections_bytes": 0,
+        "notes": 0
+      },
+      "limit": null,
+      "name": "erin",
+      "notes_root": "/Users/someone/.apogee/people/p_e412a72411f33f78/notes",
+      "object": "person",
+      "owner": false,
+      "preset": "family",
+      "preset_adds": {
+        "backends": [],
+        "collections": [],
+        "commands": [],
+        "tasks": [],
+        "tools": []
+      },
+      "shell_from_write": false
+    }
+  ],
+  "object": "list"
+}

@@ -17,7 +17,7 @@ public struct MonitorView: View {
     public var body: some View {
         VStack(spacing: 0) {
             ScreenHeader(title: "System monitor") {
-                Text("every 2 s while open").font(.apogeeMeta).foregroundStyle(Palette.textTertiary)
+                Text(model.machine + " · every 2 s while open").font(.apogeeMeta).foregroundStyle(Palette.textTertiary)
                 Button("Close", action: close).keyboardShortcut(.cancelAction)
             }
             Divider()
@@ -51,8 +51,12 @@ public struct MonitorView: View {
                                 .truncationMode(.middle)
                                 .help(child.label)
                             Spacer()
-                            Text(MonitorViewModel.size(child.bytes)).font(.apogeeMeta.monospacedDigit())
-                            Text("pid " + String(child.pid)).font(.apogeeMeta.monospaced()).foregroundStyle(Palette.textTertiary)
+                            if let pid = child.pid {
+                                Text(MonitorViewModel.size(child.bytes)).font(.apogeeMeta.monospacedDigit())
+                                Text("pid " + String(pid)).font(.apogeeMeta.monospaced()).foregroundStyle(Palette.textTertiary)
+                            } else {
+                                Text("runs on the server").font(.apogeeMeta).foregroundStyle(Palette.textTertiary)
+                            }
                         }
                     }
                 }
@@ -99,6 +103,10 @@ public struct MonitorView: View {
 
 #Preview("The machine, no children running") {
     MonitorView(model: MonitorPreview.monitor()) {}
+}
+
+#Preview("A server's machine, a session running there") {
+    MonitorView(model: MonitorPreview.monitor(binary: URL(string: "apogee-server://lab")!, children: [("Session: lab", nil)])) {}
 }
 
 #Preview("Apogee isn't installed") {

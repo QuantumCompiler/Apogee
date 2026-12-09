@@ -122,6 +122,10 @@ public:
     /// Removes a chat's file and its record.
     void remove_chat(std::string_view chat_id) const;
 
+    /// Where states are walked for the cap and the usage: the root, then
+    /// every member's own chat folder (63g).
+    [[nodiscard]] std::vector<std::filesystem::path> roots() const;
+
     /// A state file just written: made private, and moved into place from
     /// `written` (its temporary name) when that differs.
     [[nodiscard]] static bool settle(const std::filesystem::path& written,

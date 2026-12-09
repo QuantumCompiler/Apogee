@@ -573,3 +573,29 @@ TEST_CASE("a tool that reaches a host while it runs asks about it as a website, 
     ToolRegistry refusing;
     CHECK_THROWS_AS(refusing.add(gateless), std::invalid_argument);
 }
+
+TEST_CASE("what a model is shown is the name, description and schema alone", "[tool][60a]") {
+    // A planted tool, its hash pinned to the value it had before the
+    // definition grew (60a): the title, hints, class, kind and origin are
+    // never part of what a model is shown, so a cached tool vector stays
+    // valid.
+    Tool tool = simple_tool("read_file");
+    tool.description = "Read a file.";
+    tool.parameters_schema = R"({"type":"object","properties":{"path":{"type":"string"}}})";
+    tool.title = "Read a file";
+    tool.kind = "read";
+    tool.target_is_path = true;
+    tool.origin = {.kind = apogee::agent::ToolOriginKind::Mcp, .server = "files"};
+    tool.hints = {.read_only = false, .destructive = true, .open_world = true};
+    ToolRegistry registry;
+    registry.add(tool);
+    const std::vector<apogee::harness::Tool> shown = registry.definitions();
+    REQUIRE(shown.size() == 1);
+    CHECK(shown.front().name == "read_file");
+    CHECK(shown.front().description == "Read a file.");
+    CHECK(shown.front().parameters_schema == tool.parameters_schema);
+    CHECK(apogee::agent::definition_hash(shown.front()) ==
+          "321113ee6e5f214a037e7ad923ea822905d5b1c9144f399a3ec6aa9793bcdc09");
+    CHECK(registry.definition_hashes().at("read_file") ==
+          "321113ee6e5f214a037e7ad923ea822905d5b1c9144f399a3ec6aa9793bcdc09");
+}

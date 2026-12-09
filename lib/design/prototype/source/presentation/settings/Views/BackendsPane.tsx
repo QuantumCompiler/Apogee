@@ -40,6 +40,7 @@ function BackendRow({ model, row, draft = '', empty = true }: { readonly model: 
         ))}
       </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, justifyContent: 'flex-end' }}>
+        {key && key.remote !== '' ? <span style={{ maxWidth: 300, fontSize: 'var(--t-small)', color: 'var(--text-secondary)', textAlign: 'right' }}>{key.remote}</span> : null}
         {row.actions.map((action) => (
           <button key={action.label} type="button" className={action.kind} onClick={() => {
               const act = action.act

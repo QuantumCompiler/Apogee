@@ -24,3 +24,4 @@ The standing rules of the CLI's architecture, each written once, dated, and kept
 | [0010](the-shell-is-a-mode.md) | The shell is a mode: every subcommand's place in it is classified |
 | [0011](one-session-opening.md) | A mode is opened by its command's own path, every front end's door included |
 | [0012](doors-are-reachable.md) | A classified door is reachable on a fresh install |
+| [0013](apps-as-clients.md) | Every capability reaches an outside app through both doors, inside its scope |

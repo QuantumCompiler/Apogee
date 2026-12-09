@@ -120,5 +120,14 @@ public enum KeyMap {
         KeyReference("Play or pause the focused player", "space"),
         KeyReference("Generate, Speak, Plan or Render, from its form", "⌘⏎"),
         KeyReference("Hide the sidebar", "⌃⌘S"),
+        // 10a's design lists the server window's way in last (GUI 10b).
+        KeyReference("Apogee Server window, on the Mac that serves", "⌥⌘S"),
     ]
+
+    /// Whether `binding` is live: every one of the shell's while the harness
+    /// window takes keys -- `active`, no window with keys of its own being
+    /// the key window -- and none while the Apogee Server window is (GUI 10b).
+    public static func live(_ binding: KeyBinding, active: Bool) -> Bool {
+        active && shell.contains(binding)
+    }
 }

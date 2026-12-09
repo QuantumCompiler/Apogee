@@ -18,10 +18,15 @@ import PresentationShell
 public final class SettingsViewModel {
     public enum Pane: String, CaseIterable, Identifiable, Sendable {
         case general
+        /// This Mac and the paired servers (GUI 7a): second, after General.
+        case connections
         case appearance
         case backends
         case media
         case permissions
+        /// The folders this Mac offers its paired servers (GUI 7b): listed
+        /// only while a server is paired or a grant is held.
+        case thisMac
         /// Apogee and Xcode (GUI 5a): `check`'s Xcode rows, Xcode's tools for
         /// Apogee's agents, and the fields Xcode's Add an Agent takes. Always
         /// listed, last: how a person finds the route.
@@ -32,10 +37,12 @@ public final class SettingsViewModel {
         public var title: String {
             switch self {
             case .general: "General"
+            case .connections: "Connections"
             case .appearance: "Appearance"
             case .backends: "Backends & keys"
             case .media: "Video & voice"
             case .permissions: "Permissions"
+            case .thisMac: "This Mac"
             case .xcode: "Xcode"
             }
         }
@@ -43,10 +50,12 @@ public final class SettingsViewModel {
         public var symbol: String {
             switch self {
             case .general: "gearshape"
+            case .connections: "network"
             case .appearance: "paintpalette"
             case .backends: "key"
             case .media: "film"
             case .permissions: "hand.raised"
+            case .thisMac: "laptopcomputer"
             case .xcode: "hammer"
             }
         }
@@ -217,6 +226,12 @@ public final class SettingsViewModel {
     /// The Xcode pane's reads and changes (GUI 5a), its `check` rows this
     /// view-model's own.
     public let xcode: XcodeSettings
+    /// Settings › Connections (GUI 7a), handed in by the composition; `nil`
+    /// where nothing was (a preview of another pane).
+    public private(set) var connections: ConnectionsSettings?
+    /// Settings › This Mac (GUI 7b), handed in by the composition; `nil`
+    /// where nothing was.
+    public private(set) var thisMac: ThisMacSettings?
     private let runner: any CommandRunning
     private let starter: any JobStarting
     private let preferences: Preferences
@@ -246,6 +261,52 @@ public final class SettingsViewModel {
         xcode.rereadCheck = { [weak self] in await self?.rereadCheck() }
         xcode.say = { [weak self] in self?.tell($0) }
     }
+
+    /// Hands in the Connections pane's view-model; its lines are this
+    /// window's, as every pane's.
+    public func attach(_ connections: ConnectionsSettings) {
+        self.connections = connections
+        connections.say = { [weak self] in self?.tell($0) }
+        connections.reloaded = { [weak self] in self?.thisMac?.reload() }
+    }
+
+    /// Hands in the This Mac pane's view-model; its lines are this window's.
+    public func attach(_ thisMac: ThisMacSettings) {
+        self.thisMac = thisMac
+        thisMac.say = { [weak self] in self?.tell($0) }
+    }
+
+    /// The panes Settings lists: every one, but This Mac only while a server
+    /// is paired or a grant is held (GUI 7b) -- with no server configured,
+    /// Settings is as it was.
+    public var panes: [Pane] {
+        Pane.allCases.filter { $0 != .thisMac || thisMac?.listed == true }
+    }
+
+    /// The server in use, by name, while one is: the key rows say a key is
+    /// this Mac's alone for now (7c carries them).
+    public var serverInUse: String? { connections?.serverInUse }
+
+    /// Where the panes over the CLI read and write (GUI 7c): the binary
+    /// handed in is the connection, a server's handle while one is in use.
+    public var reach: Reach { Reach(binary: binaryURL) }
+
+    /// The line under a pane's title naming whose settings it shows, for the
+    /// panes over `config`, `check`, `providers`, `auth` and `bootstrap`
+    /// while a server is in use; nil for the app's own panes and on This Mac.
+    public func owner(of pane: Pane) -> String? {
+        guard reach.onServer, [.backends, .media, .permissions].contains(pane) else { return nil }
+        return "The server's settings" + (serverInUse.map { " -- \($0)" } ?? "") + ": read from it, and every change made there."
+    }
+
+    /// Why a pane, or a row in one, is not offered on a server (GUI 7c).
+    /// Whether Remove reaches the keys the panes show: never this Mac's
+    /// binary while a server is in use but not yet handed in.
+    public var removesKeys: Bool { serverInUse == nil || reach.onServer }
+
+    public var keyNote: NotOnServer? { reach.onServer ? NotOnServer(reason: NotOnServer.addKey) : nil }
+    public var binaryNote: NotOnServer? { reach.onServer ? NotOnServer(reason: NotOnServer.binaryOverride) : nil }
+    public var xcodeNote: NotOnServer? { reach.onServer ? NotOnServer(reason: NotOnServer.xcode) : nil }
 
     /// The binary this launch found, and -- when discovery passed the
     /// person's override over for it -- that override's path and why (4c).
@@ -329,6 +390,7 @@ public final class SettingsViewModel {
 
     /// Every pane's reads, again.
     public func refresh() async {
+        thisMac?.reload()
         guard let binary = binaryURL else {
             failure = "Apogee isn't installed, so there are no settings to read."
             return
@@ -510,7 +572,9 @@ public final class SettingsViewModel {
     /// standard input and nowhere else. The key is a parameter, used once and
     /// dropped: nothing here keeps it.
     public func addKey(_ key: String, for provider: String) async {
-        guard let binary = binaryURL, Self.keyProviders.contains(provider) else { return }
+        // A key is never sent to a server: it is added at the server itself
+        // (GUI 7c, `NotOnServer.addKey`).
+        guard let binary = binaryURL, Self.keyProviders.contains(provider), keyNote == nil, serverInUse == nil else { return }
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         await change(
@@ -524,9 +588,11 @@ public final class SettingsViewModel {
         Argv.line(["auth", "add"], options: [.flag("--stdin")], names: [provider])
     }
 
-    /// Removes a stored key: `auth clear -- <provider>`.
+    /// Removes a stored key: `auth clear -- <provider>` -- on a server, the
+    /// server's key, through its command door (GUI 7c), refused there in its
+    /// words where the device may not administer it.
     public func removeKey(for provider: String) async {
-        guard let binary = binaryURL else { return }
+        guard let binary = binaryURL, removesKeys else { return }
         await change(binary, Argv.line(["auth", "clear"], names: [provider]), done: "\(provider) key removed")
     }
 

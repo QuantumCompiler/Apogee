@@ -1,0 +1,216 @@
+{
+  "running": true,
+  "schema": 1,
+  "servers": [
+    {
+      "drift": [
+        {
+          "field": "serve.session_ttl",
+          "on_disk": 5,
+          "served": 60,
+          "status": "restart",
+          "why": "serve reads how clients connect when it starts -- stop and start serve"
+        }
+      ],
+      "live": {
+        "backends": [
+          {
+            "default": true,
+            "name": "actor",
+            "state": "nothing_to_load"
+          }
+        ],
+        "connections": {
+          "in_flight": 1,
+          "open": 1
+        },
+        "instance": "41b28fbd48e23c8a0bb3bc88847606f9",
+        "jobs": {
+          "running": 0
+        },
+        "sessions": {
+          "live": 0
+        },
+        "started": "2026-12-08T08:55:34Z",
+        "uptime_seconds": 0,
+        "version": "0.2.4"
+      },
+      "problem": null,
+      "record": {
+        "address": {
+          "host": "127.0.0.1",
+          "loopback": true,
+          "port": 64661,
+          "scheme": "http",
+          "url": "http://127.0.0.1:64661"
+        },
+        "admin": {
+          "token_file": "/Users/someone/.apogee/config/admin-token",
+          "url": "http://127.0.0.1:64661/v1/admin"
+        },
+        "backends": {
+          "default": "actor",
+          "served": [
+            "actor"
+          ]
+        },
+        "channel": "release",
+        "config": "/Users/someone/.apogee/config/config.json",
+        "file": "/Users/someone/.apogee/config/servers/35279.json",
+        "flags": {
+          "all_backends": false,
+          "allow_remote": false,
+          "bind": "127.0.0.1",
+          "cloud_parallel": 4,
+          "default": "actor",
+          "devices_only": false,
+          "ignore_timeout": false,
+          "max_sessions": 16,
+          "model": "",
+          "openai_door": true,
+          "port": 64661,
+          "port_requested": 0,
+          "preload": false,
+          "queue_limit": 16,
+          "rag": "",
+          "rag_limit": 4,
+          "rag_source": "off",
+          "rerank": "",
+          "retriever": "auto",
+          "search": false,
+          "served": [
+            "actor"
+          ],
+          "session_ttl": 60,
+          "sources": {
+            "allow_remote": "default",
+            "bind": "flag",
+            "devices_only": "default",
+            "openai_door": "default",
+            "port": "flag",
+            "session_ttl": "default",
+            "tls": "default",
+            "tls_cert": "default",
+            "tls_key": "default",
+            "tools": "default"
+          },
+          "tls": "auto",
+          "tools": false,
+          "verbose": false,
+          "workspaces": []
+        },
+        "hangup_reloads": true,
+        "instance": "41b28fbd48e23c8a0bb3bc88847606f9",
+        "last_reload": {
+          "applied": [],
+          "at": "2026-12-08T08:55:35Z",
+          "held_by_flag": [],
+          "needs_restart": [
+            "serve.session_ttl"
+          ],
+          "refused": null,
+          "trigger": "cli"
+        },
+        "managed_by": null,
+        "pid": 35279,
+        "schema": 1,
+        "snapshot": "056a70280364078f",
+        "started": "2026-12-08T08:55:34Z",
+        "version": "0.2.4"
+      },
+      "served": {
+        "allowed_hosts": [],
+        "backends": [
+          {
+            "api_key_set": false,
+            "default": true,
+            "model": "/Users/someone/.apogee/actor.json",
+            "name": "actor",
+            "type": "mock"
+          }
+        ],
+        "default": "actor",
+        "flags": {
+          "all_backends": false,
+          "allow_remote": false,
+          "bind": "127.0.0.1",
+          "cloud_parallel": 4,
+          "default": "actor",
+          "devices_only": false,
+          "ignore_timeout": false,
+          "max_sessions": 16,
+          "model": "",
+          "openai_door": true,
+          "port": 64661,
+          "port_requested": 0,
+          "preload": false,
+          "queue_limit": 16,
+          "rag": "",
+          "rag_limit": 4,
+          "rag_source": "off",
+          "rerank": "",
+          "retriever": "auto",
+          "search": false,
+          "served": [
+            "actor"
+          ],
+          "session_ttl": 60,
+          "sources": {
+            "allow_remote": "default",
+            "bind": "flag",
+            "devices_only": "default",
+            "openai_door": "default",
+            "port": "flag",
+            "session_ttl": "default",
+            "tls": "default",
+            "tls_cert": "default",
+            "tls_key": "default",
+            "tools": "default"
+          },
+          "tls": "auto",
+          "tools": false,
+          "verbose": false,
+          "workspaces": []
+        },
+        "mcp_servers": [],
+        "permissions": {
+          "delete_file": "ask",
+          "delete_note": "ask",
+          "edit_file": "ask",
+          "run_command": "ask",
+          "write_file": "ask",
+          "write_note": "ask"
+        },
+        "rag": "",
+        "roles": {
+          "default_embedding": {
+            "backend": "actor",
+            "from": "default"
+          },
+          "default_extraction": {
+            "backend": "actor",
+            "from": "default"
+          },
+          "default_transcription": {
+            "backend": "actor",
+            "from": "default"
+          },
+          "default_utility": {
+            "backend": "actor",
+            "from": "default"
+          },
+          "default_vision": {
+            "backend": "actor",
+            "from": "default"
+          }
+        },
+        "snapshot": "056a70280364078f",
+        "suite": "",
+        "tools": 0,
+        "unavailable": {}
+      },
+      "state": "running"
+    }
+  ],
+  "unreadable": []
+}

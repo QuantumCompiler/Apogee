@@ -9,6 +9,7 @@
 #include "agent/tool.h"
 #include "contracts/layout.h"
 #include "support/env_guard.h"
+#include "support/temp_mode_watch.h"
 
 /// The notes toolset: keys that can never be paths, and the four tools.
 namespace {
@@ -72,9 +73,39 @@ TEST_CASE("notes/ is declared once, in the layout, so every install path seeds i
     for (const apogee::harness::LayoutEntry& entry : apogee::harness::data_directories()) {
         if (entry.relative_path == "notes") {
             declared = true;
-            CHECK_FALSE(entry.private_mode);
+            // A person's own words, private by the row (63g).
+            CHECK(entry.private_mode);
         }
     }
     CHECK(declared);
     CHECK(apogee::harness::notes_dir().filename() == "notes");
+}
+
+TEST_CASE("a note is written 0600 in a notes folder made 0700", "[tools][notes][63g]") {
+    // 63g: a note is the person's own words -- private before its first
+    // byte, its folder made owner-only by the tool that writes it.
+#if defined(_WIN32)
+    SKIP("no file modes on Windows");
+#else
+    const apogee::testing::UmaskGuard umask;
+    const apogee::testing::TempDir temp{"tools-notes-mode-" +
+                                        std::to_string(std::random_device{}())};
+    const std::filesystem::path dir = temp.path() / "home" / "notes";  // neither exists
+    ToolRegistry registry;
+    apogee::tools::register_notes_tools(registry, dir);
+    const ToolOutcome wrote =
+        registry.find("write_note")->run(R"({"key":"todo","content":"buy milk"})");
+    REQUIRE_FALSE(wrote.is_error);
+    const auto mode = [](const std::filesystem::path& path) {
+        return std::filesystem::status(path).permissions() & std::filesystem::perms::all;
+    };
+    CHECK(mode(dir) == std::filesystem::perms::owner_all);
+    CHECK(mode(dir / "todo.txt") ==
+          (std::filesystem::perms::owner_read | std::filesystem::perms::owner_write));
+    // Overwritten, still the owner's.
+    REQUIRE_FALSE(
+        registry.find("write_note")->run(R"({"key":"todo","content":"oat milk"})").is_error);
+    CHECK(mode(dir / "todo.txt") ==
+          (std::filesystem::perms::owner_read | std::filesystem::perms::owner_write));
+#endif
 }

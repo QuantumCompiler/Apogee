@@ -160,6 +160,11 @@ struct SessionFilter {
     /// `YYYY-MM-DD`, inclusive both ends; empty means unbounded.
     std::string since{};
     std::string until{};
+    /// Whose chats (63g): empty for the run's own -- the owner's on a
+    /// standalone run -- or a member's `p_` id, read only with that member's
+    /// recorded `datasets consent`. The miner never reads it: the caller
+    /// loads that person's sessions.
+    std::string person{};
 };
 
 /// The filter's dates are well-formed. Empty when so.

@@ -77,7 +77,7 @@ final class FedChild: RunningChild, @unchecked Sendable {
     func finish() { continuation.finish() }
 
     var stderrTail: BoundedTail { BoundedTail() }
-    var processIdentifier: Int32 { 4242 }
+    var processIdentifier: Int32? { 4242 }
     func write(_ data: Data) throws {}
     func closeInput() { finish() }
     func interrupt() { finish() }

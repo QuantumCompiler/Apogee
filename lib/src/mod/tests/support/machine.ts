@@ -4,7 +4,7 @@
 // registered, the questions asked and the clock. Every test of the mod runs
 // over this, never a real binary (the item's Testing: hermetic, over scripted
 // $.process results).
-import type { CommandSpec, On, PaneOpenArgs, ProcessRunInit, ToolSpec, UiPane } from 'claude-code'
+import type { CommandSpec, On, PaneOpenArgs, ProcessRunInit, SessionInfo, ToolSpec, UiCopyResult, UiPane } from 'claude-code'
 import { mock } from 'claude-code/testing'
 import type { MockClock } from 'claude-code/testing'
 
@@ -75,6 +75,16 @@ export type Machine = {
   panes: UiPane[]
   /** How many times the mod asked which panes are open. */
   paneLooks: () => number
+  /**
+   * The files `$.fs.read` reads, by path (since 3d: the web server's
+   * `web.json`); a test writes, changes or deletes one as the server would.
+   * A path here exists for `$.fs.exists` too.
+   */
+  files: Record<string, string>
+  /** Every text put on a clipboard (`$.ui.copy`), with the surface named. */
+  copies: { text: string; surface: string | undefined }[]
+  /** Every path `$.fs.read` was asked for, in order. */
+  reads: string[]
 }
 
 /**
@@ -92,7 +102,26 @@ export type World = {
   paneWaits?: string
   /** Why `$.ui.open` is refused (another plugin holds the id), when it is. */
   paneRefusal?: string
+  /**
+   * Programs other than the binaries (since 3d: python3, xcode-select, the
+   * opener), by path: what each answers to its arguments; a path here
+   * exists. `main.py`'s runs are its python's, `main.py` the first argument
+   * after `-E -s`.
+   */
+  programs?: Readonly<Record<string, Script>>
+  /** The files there at the start (`files` on the machine). */
+  files?: Readonly<Record<string, string>>
+  /** The platform `$.session.info()` says: macOS unless the test says otherwise; `hosted` says a hosted session. */
+  platform?: NonNullable<SessionInfo['platform']>
+  isHosted?: boolean
+  /** The plugin's data folder (`CLAUDE_PLUGIN_DATA`); null: `hookEnv` rejects, as when it cannot make it. */
+  pluginData?: string | null
+  /** What `$.ui.copy` answers when it does not copy. */
+  copyRefusal?: Extract<UiCopyResult, { isCopied: false }>['reason']
 }
+
+/** The plugin's data folder the machine names, as Claude Code keys it by plugin id. */
+export const PLUGIN_DATA = `${HOME}/.claude/plugins/data/apogee-inline`
 
 /**
  * Scripts the machine. `binaries` maps a path to what it answers to
@@ -112,8 +141,12 @@ export function machine(on: On, binaries: Readonly<Record<string, Answer>>, home
     opens: [],
     panes: [],
     paneLooks: () => looks,
+    files: { ...(world.files ?? {}) },
+    copies: [],
+    reads: [],
   }
   let looks = 0
+  const programs = world.programs ?? {}
   mock.env(on, home === null ? {} : { HOME: home })
   on('fs.exists', (_, e) => {
     const answer = Object.hasOwn(binaries, e.path) ? binaries[e.path] : undefined
@@ -121,13 +154,34 @@ export function machine(on: On, binaries: Readonly<Record<string, Answer>>, home
       return { deny: answer.unreadable }
     }
 
-    return { value: answer !== undefined }
+    return { value: answer !== undefined || Object.hasOwn(programs, e.path) || Object.hasOwn(made.files, e.path) }
+  })
+  on('fs.read', (_, e) => {
+    made.reads.push(e.path)
+    const text = Object.hasOwn(made.files, e.path) ? made.files[e.path] : undefined
+
+    return text === undefined ? { deny: `ENOENT: no such file or directory, open '${e.path}'` } : { value: text }
+  })
+  on('process.hookEnv', () => (world.pluginData === null ? { deny: 'the data folder could not be made' } : { value: { CLAUDE_PLUGIN_DATA: world.pluginData ?? PLUGIN_DATA } }))
+  on('session.info', () => ({ value: { transcriptPath: '', platform: world.platform ?? 'macos', isHosted: world.isHosted ?? false } }))
+  on('ui.copy', (_, e) => {
+    made.copies.push({ text: e.text, surface: e.surface })
+
+    return { value: world.copyRefusal === undefined ? { isCopied: true as const } : { isCopied: false as const, reason: world.copyRefusal } }
   })
   on('process.run', async (_, e) => {
     made.runs.push({ argv: [...e.argv], init: e.init })
     const path = e.argv[0] ?? ''
     const args = e.argv.slice(1)
-    const answer = args.length === 1 && args[0] === 'version' ? binaries[path] : Object.hasOwn(binaries, path) ? await world.script?.(args, e.init) : undefined
+    const program = Object.hasOwn(programs, path) ? programs[path] : undefined
+    const answer =
+      program !== undefined
+        ? await program(args, e.init)
+        : args.length === 1 && args[0] === 'version'
+          ? binaries[path]
+          : Object.hasOwn(binaries, path)
+            ? await world.script?.(args, e.init)
+            : undefined
     if (answer === undefined) {
       return { deny: `${e.argv.join(' ')}: not scripted` }
     }

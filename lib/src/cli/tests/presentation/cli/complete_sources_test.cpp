@@ -51,6 +51,8 @@
 #include "operations/collections.h"
 #include "platform/child_process.h"
 #include "platform/pid_lock.h"
+#include "secrets/grants.h"
+#include "secrets/people.h"
 #include "secrets/resolve.h"
 #include "support/draft_head_configs.h"
 #include "support/env_guard.h"
@@ -2264,4 +2266,59 @@ TEST_CASE("the --mcp-serve flags declare their kinds, shown in --help",
         CHECK(said.find("--mcp-serve " + flag_of(path).type) != std::string::npos);
         CHECK(said.find("--mcp-serve TEXT") == std::string::npos);
     }
+}
+
+TEST_CASE("the people kinds offer what their verbs accept: the owner never to remove or access",
+          "[commands][completion][sources][people][63a][63c]") {
+    // The offer is a contract (ADR 0007): `people remove` and `people access`
+    // refuse the owner, so MEMBER offers the members alone; `usage --person`
+    // takes `anonymous`, the open plane's callers, so USAGE_PERSON offers it.
+    const Home home;
+    const std::filesystem::path config_path = home.home / "config" / "config.json";
+    c::CompletionContext context;
+    context.config = &home.config;
+    context.config_path = config_path;
+    const c::NameList nobody = c::list_names(c::kMemberValue, context);
+    CHECK(nobody.names.empty());
+    CHECK(nobody.none == "no members -- 'apogee people add NAME' adds one");
+
+    apogee::secrets::PeopleRegistry people{apogee::secrets::people_path(config_path)};
+    (void)people.add("Alice", "family", apogee::secrets::AppScope{}, true);
+    CHECK(c::list_names(c::kMemberValue, context).names == std::vector<std::string>{"Alice"});
+    CHECK(c::list_names(c::kPersonValue, context).names ==
+          std::vector<std::string>{"owner", "Alice"});
+    CHECK(c::list_names(c::kPersonOrAllValue, context).names ==
+          std::vector<std::string>{"all", "owner", "Alice"});
+    CHECK(c::list_names(c::kUsagePersonValue, context).names ==
+          std::vector<std::string>{"all", "owner", "anonymous", "Alice"});
+}
+
+TEST_CASE("people grants --forget offers a member's tools, and the owner's own in full",
+          "[commands][completion][sources][people][63d]") {
+    const Home home;
+    const std::filesystem::path config_path = home.home / "config" / "config.json";
+    apogee::secrets::PeopleRegistry people{apogee::secrets::people_path(config_path)};
+    const apogee::secrets::Person alice =
+        people.add("Alice", "family", apogee::secrets::AppScope{}, true);
+    {
+        apogee::secrets::GrantsStore hers{apogee::secrets::grants_path(config_path, alice.id)};
+        (void)hers.add_tool("write_file");
+        (void)hers.add_host("alice-site.example.com");
+        apogee::secrets::GrantsStore mine{apogee::secrets::grants_path(config_path, "owner")};
+        (void)mine.add_tool("edit_file");
+        (void)mine.add_host("owner-site.example.com");
+    }
+    c::CompletionContext context;
+    context.config = &home.config;
+    context.config_path = config_path;
+    context.positionals = {"Alice"};
+    // Hers: the tools alone -- a website of hers is forgotten by name by her.
+    CHECK(c::list_names(c::kGrantValue, context).names == std::vector<std::string>{"write_file"});
+    context.positionals.clear();
+    CHECK(c::list_names(c::kGrantValue, context).names ==
+          std::vector<std::string>{"edit_file", "owner-site.example.com"});
+    context.positionals = {"Nobody"};
+    const c::NameList none = c::list_names(c::kGrantValue, context);
+    CHECK(none.names.empty());
+    CHECK(none.none == "no standing answers to forget");
 }

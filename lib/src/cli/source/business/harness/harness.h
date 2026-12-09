@@ -180,6 +180,17 @@ public:
     /// `chat`, `stream_chat` or `complete` that returns.
     void observe_turns(TurnObserver observer) override;
 
+    /// Installs this Harness's call gate (63c): asked before every model call
+    /// -- `chat`, `stream_chat`, `complete`, an embedding through
+    /// `embedder_for` -- and told what each used after it returns, the
+    /// unreported estimated. A thread's `CallGateScope` wins over it. With
+    /// none in force, nothing changes. A refusal throws
+    /// `AllowanceExhaustedError` before the call is made.
+    void set_call_gate(std::shared_ptr<CallGate> gate);
+
+    /// The gate a call made on this thread now asks, or null.
+    [[nodiscard]] std::shared_ptr<CallGate> active_gate() const;
+
     void set_router(std::unique_ptr<ModelRouter> router);
 
     [[nodiscard]] const Config& config() const noexcept override {
@@ -192,6 +203,11 @@ public:
     /// The provider registered under `name`.
     /// Throws ProviderNotRegisteredError when there is none.
     [[nodiscard]] LLMProvider& provider(std::string_view name) const;
+
+    /// The provider registered under `name`, shared, or null when there is
+    /// none (62b): what a reloaded server's next Harness carries over for an
+    /// entry that did not change, so a loaded model stays loaded.
+    [[nodiscard]] std::shared_ptr<LLMProvider> shared_provider(std::string_view name) const;
 
     /// The provider that serves `model`. Throws NoAvailableBackendError.
     [[nodiscard]] LLMProvider& route(std::string_view model) const;
@@ -438,6 +454,19 @@ private:
     class LanedEmbedder;
     class Residents;
 
+    /// The gate in force for one call, asked already.
+    struct Gated {
+        std::shared_ptr<CallGate> gate;
+        std::string backend;
+        bool metered = false;
+    };
+
+    /// Asks the gate in force before a generation on `provider`, `sent`
+    /// filled with the request so the gate may lower its bound; throws
+    /// `AllowanceExhaustedError` on a refusal. An empty `Gated` with none.
+    [[nodiscard]] Gated gate_call(const LLMProvider& provider, const ChatRequest& request,
+                                  std::optional<ChatRequest>& sent) const;
+
     /// The name `provider` is registered under, or its own.
     [[nodiscard]] std::string registered_name(const LLMProvider& provider) const;
 
@@ -458,6 +487,8 @@ private:
     std::map<std::string, std::string, std::less<>> unpinned_;
     /// The turn observer (28c), when one is installed.
     TurnObserver turn_observer_;
+    /// This Harness's call gate (63c), when one is installed.
+    std::shared_ptr<CallGate> call_gate_;
     /// Tells the observer `provider`'s turn succeeded, by its registered
     /// name. Never throws: a record is never worth a turn.
     void heard(const LLMProvider& provider) const noexcept;

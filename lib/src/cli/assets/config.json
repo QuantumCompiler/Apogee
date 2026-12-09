@@ -329,6 +329,12 @@
     //   // "embedding_model": "gemini-embedding-001"
     // },
 
+    // Any API entry above may also carry a price: what you pay its vendor per
+    // million tokens, in usage.currency. A member's cost limit is estimated
+    // from it, never a bill, and Apogee carries no price list.
+    // `apogee config set-backend <name> --price 3/15` writes it:
+    //   "price": {"input_per_million": 3, "output_per_million": 15}
+
     // ── Claude through the official CLI (subscription plan) ────────────────────
     // The subscription-auth path: Apogee spawns the `claude` binary you already
     // installed and logged into, as a long-lived child process. It never reads
@@ -678,6 +684,60 @@
   // and `/private` keeps a chat from ever being summarised.
   // "memory": {
   //   "recall": true
+  // },
+
+  // ── Audit (who changed, approved or used what) ───────────────────────────────
+  // Every config change, admin write, refusal and served request is recorded
+  // under audit/, one private file per day, as names and outcomes -- never a
+  // prompt, a key or a token. `apogee audit list` reads it. keep_days is how
+  // many days are kept (1 to 3650); there is no off switch.
+  // "audit": {
+  //   "keep_days": 90
+  // },
+
+  // ── Tasks (how many run at once on a server with people) ─────────────────────
+  // owner_slots are yours alone: no member's task ever takes one, so your own
+  // `apogee task run` never waits behind a member's. Members share
+  // member_slots (0 refuses their tasks), each running at most per_member.
+  // On `apogee serve` a task with no free slot waits its turn -- members' in a
+  // fair order between people -- and at most queue_per_member wait per person.
+  // At a terminal a busy slot refuses, as one task at a time always did.
+  // "tasks": {
+  //   "owner_slots": 1,
+  //   "member_slots": 1,
+  //   "per_member": 1,
+  //   "queue_per_member": 10
+  // },
+
+  // ── Usage (what each person served used) ─────────────────────────────────────
+  // `apogee serve` counts what each person it serves used, one private file a
+  // month under usage/, and holds a member to the cloud limit you grant
+  // (`apogee people access NAME --cloud BACKEND --limit tokens:N/day`).
+  // `apogee usage` reads it. currency labels every price; it is never
+  // converted.
+  // "usage": {
+  //   "currency": "USD"
+  // },
+
+  // ── Serving (apogee serve) ───────────────────────────────────────────────────
+  // How clients connect to `apogee serve`, the one command that listens on a
+  // port. Every key is serve's default until a flag replaces it for one run
+  // (each key's flag is named beside it), and nothing else reads the section.
+  // `apogee config set serve.<key> <value>` writes one; `apogee config get
+  // serve` reads them all. A running serve applies a change the next time it
+  // starts. A non-loopback bind needs allow_remote, as --bind needs
+  // --allow-remote: the inference plane is unauthenticated by design.
+  // "serve": {
+  //   "bind": "127.0.0.1",      // --bind: the host serve listens on
+  //   "port": 8080,             // --port: 0 picks a free one
+  //   "allow_remote": false,    // --allow-remote: permit a non-loopback bind
+  //   "tls": "auto",            // --tls: auto (on off loopback), on, or off
+  //   "tls_cert": "/path/cert.pem",  // --tls-cert: in place of the self-signed one
+  //   "tls_key": "/path/key.pem",    // --tls-key: its private key, owner-only
+  //   "devices_only": false,    // --devices-only: inference for paired devices only
+  //   "openai_door": true,      // --no-openai-door: off, the OpenAI routes answer 404
+  //   "tools": false,           // --tools: let a served model call tools
+  //   "session_ttl": 60         // --session-ttl: idle minutes (0 keeps sessions)
   // },
 
   // ── Training (fine-tuning local models) ──────────────────────────────────────

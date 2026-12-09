@@ -31,14 +31,44 @@ struct Liveness {
     bool interrupted = false;
 };
 
-[[nodiscard]] Liveness liveness(const Task& task, const std::optional<LockHolder>& holder) {
+///
+/// Since 63e several tasks run at once: a task runs when any live slot names
+/// it for its person (`started_by`, empty for the owner), so a second runner
+/// is never shown interrupted. A queued task waits; it is never interrupted.
+[[nodiscard]] Liveness liveness(const Task& task, const std::vector<LockHolder>& running) {
     Liveness out;
     if (task.status == kPlanning || task.status == kRunning) {
-        if (holder.has_value() && holder->running && holder->task_id == task.id) {
-            out.process = holder->pid;
+        const auto found = std::ranges::find_if(running, [&task](const LockHolder& holder) {
+            return holder.running && holder.task_id == task.id &&
+                   holder.person == task.policy.started_by;
+        });
+        if (found != running.end()) {
+            out.process = found->pid;
         } else {
             out.interrupted = true;
         }
+    }
+    return out;
+}
+
+/// The 63e fields, each written only when it says something, so an owner's
+/// task that never waited reads byte for byte as before: `person` for a
+/// member's, `queued` and `ahead` for a waiting one.
+void add_queue_fields(nlohmann::json& out, const std::string& person, bool queued,
+                      const std::optional<int>& ahead) {
+    if (!person.empty()) {
+        out["person"] = person;
+    }
+    if (queued) {
+        out["queued"] = true;
+        out["ahead"] = ahead.has_value() ? nlohmann::json(*ahead) : nlohmann::json();
+    }
+}
+
+[[nodiscard]] std::vector<LockHolder> as_running(const std::optional<LockHolder>& holder) {
+    std::vector<LockHolder> out;
+    if (holder.has_value()) {
+        out.push_back(*holder);
     }
     return out;
 }
@@ -94,10 +124,16 @@ std::vector<CheckView> make_check_views(const Task& task) {
 }
 
 TaskView make_task_view(const Task& task, const std::optional<LockHolder>& holder) {
+    return make_task_view(task, as_running(holder));
+}
+
+TaskView make_task_view(const Task& task, const std::vector<LockHolder>& running) {
     TaskView view;
     view.id = task.id;
     view.status = task.status;
-    const Liveness live = liveness(task, holder);
+    view.person = task.policy.started_by;
+    view.queued = task.status == kQueued;
+    const Liveness live = liveness(task, running);
     view.process = live.process;
     view.interrupted = live.interrupted;
     view.goal = task.goal;
@@ -126,12 +162,46 @@ TaskView make_task_view(const Task& task, const std::optional<LockHolder>& holde
 }
 
 TaskSummary make_task_summary(const Task& task, const std::optional<LockHolder>& holder) {
+    return make_task_summary(task, as_running(holder));
+}
+
+TaskSummary make_task_summary(const Task& task, const std::vector<LockHolder>& running) {
     return TaskSummary{.id = task.id,
                        .status = task.status,
-                       .interrupted = liveness(task, holder).interrupted,
+                       .interrupted = liveness(task, running).interrupted,
                        .rounds_used = rounds_used(task),
                        .rounds_budget = task.rounds_budget,
-                       .goal = task.goal};
+                       .goal = task.goal,
+                       .person = task.policy.started_by,
+                       .queued = task.status == kQueued};
+}
+
+TaskMetaView make_task_meta(const Task& task, const std::optional<LockHolder>& holder,
+                            std::string backend) {
+    return make_task_meta(task, as_running(holder), std::move(backend));
+}
+
+TaskMetaView make_task_meta(const Task& task, const std::vector<LockHolder>& running,
+                            std::string backend) {
+    return TaskMetaView{
+        .id = task.id,
+        .person = task.policy.started_by.empty() ? std::string{"owner"} : task.policy.started_by,
+        .status = task.status,
+        .interrupted = liveness(task, running).interrupted,
+        .rounds_used = rounds_used(task),
+        .rounds_budget = task.rounds_budget,
+        .backend = std::move(backend),
+        .created_at = task.created_at,
+        .updated_at = task.updated_at};
+}
+
+nlohmann::json to_json(const TaskMetaView& view) {
+    return nlohmann::json{{"object", "task.meta"},           {"id", view.id},
+                          {"person", view.person},           {"person_name", view.person_name},
+                          {"status", view.status},           {"interrupted", view.interrupted},
+                          {"rounds_used", view.rounds_used}, {"rounds_budget", view.rounds_budget},
+                          {"backend", view.backend},         {"created_at", view.created_at},
+                          {"updated_at", view.updated_at}};
 }
 
 nlohmann::json to_json(const CheckView& view) {
@@ -176,7 +246,7 @@ nlohmann::json to_json(const TaskView& view) {
                                 {"grants", view.policy->grants},
                                 {"on_question", view.policy->on_question}};
     }
-    return nlohmann::json{
+    nlohmann::json out{
         {"id", view.id},
         {"status", view.status},
         {"process", view.process.has_value() ? nlohmann::json(*view.process) : nlohmann::json()},
@@ -195,19 +265,28 @@ nlohmann::json to_json(const TaskView& view) {
         {"self_report", view.self_report},
         {"plan", view.plan},
         {"turns", std::move(turns)}};
+    add_queue_fields(out, view.person, view.queued, view.ahead);
+    return out;
 }
 
 nlohmann::json to_json(const TaskSummary& summary) {
-    return nlohmann::json{{"id", summary.id},
-                          {"status", summary.status},
-                          {"interrupted", summary.interrupted},
-                          {"rounds_used", summary.rounds_used},
-                          {"rounds_budget", summary.rounds_budget},
-                          {"goal", summary.goal}};
+    nlohmann::json out{{"id", summary.id},
+                       {"status", summary.status},
+                       {"interrupted", summary.interrupted},
+                       {"rounds_used", summary.rounds_used},
+                       {"rounds_budget", summary.rounds_budget},
+                       {"goal", summary.goal}};
+    add_queue_fields(out, summary.person, summary.queued, summary.ahead);
+    return out;
 }
 
 TaskListView make_task_list(const std::vector<Task>& tasks, bool all,
                             const std::optional<LockHolder>& holder) {
+    return make_task_list(tasks, all, as_running(holder));
+}
+
+TaskListView make_task_list(const std::vector<Task>& tasks, bool all,
+                            const std::vector<LockHolder>& holder) {
     TaskListView list;
     list.total = tasks.size();
     const std::size_t shown = all ? tasks.size() : std::min(tasks.size(), kListLimit);

@@ -255,6 +255,18 @@ HttpResponse CurlTransport::send(const HttpRequest& request, const BodySink& sin
     // Platform trust store; no bundled CA list. See the header.
     curl_easy_setopt(handle.get(), CURLOPT_SSL_VERIFYPEER, 1L);
     curl_easy_setopt(handle.get(), CURLOPT_SSL_VERIFYHOST, 2L);
+    if (!request.pinned_public_key.empty()) {
+        // The pin is the whole trust (59a's, as `curl --pinnedpubkey -k`): a
+        // self-signed identity is in no store, and its key is what is known.
+        curl_easy_setopt(handle.get(), CURLOPT_SSL_VERIFYPEER, 0L);
+        curl_easy_setopt(handle.get(), CURLOPT_SSL_VERIFYHOST, 0L);
+        curl_easy_setopt(handle.get(), CURLOPT_PINNEDPUBLICKEY, request.pinned_public_key.c_str());
+    }
+    if (request.no_proxy) {
+        // An empty proxy switches the environment's off for this handle.
+        curl_easy_setopt(handle.get(), CURLOPT_PROXY, "");
+        curl_easy_setopt(handle.get(), CURLOPT_NOPROXY, "*");
+    }
     curl_easy_setopt(handle.get(), CURLOPT_ACCEPT_ENCODING, "");
 
     const CURLcode code = curl_easy_perform(handle.get());

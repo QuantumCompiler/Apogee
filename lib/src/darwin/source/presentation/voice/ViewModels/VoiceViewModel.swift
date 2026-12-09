@@ -70,6 +70,20 @@ public final class VoiceViewModel {
     /// The refused speech, spoken again once its install is in -- and only then.
     private var retry: [String]?
 
+    /// The server's `apogee` version, for the media note (GUI 7c).
+    public var serverVersion: @MainActor () -> String? = { nil }
+    /// The clock a server's output name is stamped by.
+    public var now: @MainActor () -> Date = { Date() }
+
+    /// Where the place's runs go (GUI 7c): this Mac, or the server.
+    public var reach: Reach { Reach(binary: binary) }
+
+    /// What the library says on a server (GUI 7c): the server lists no
+    /// speeches yet -- say still runs there. `nil` on this Mac.
+    public var serverNote: NotOnServer? {
+        reach.onServer ? NotOnServer(reason: NotOnServer.mediaList, version: serverVersion()) : nil
+    }
+
     public init(runner: any CommandRunning, starter: any JobStarting, preferences: Preferences, home: URL) {
         self.runner = runner
         self.starter = starter
@@ -94,10 +108,18 @@ public final class VoiceViewModel {
 
     /// The records, read again; and the voice model's voices.
     public func refresh() async {
-        let scan = MediaLibrary.speeches(in: folders)
-        speeches = scan.records
-        skipped = scan.skipped
-        if let selected, !speeches.contains(where: { $0.output == selected }) { self.selected = nil }
+        if reach.onServer {
+            // The server's speeches are the server's: nothing of this Mac's
+            // folders stands for them (GUI 7c).
+            speeches = []
+            skipped = []
+            selected = nil
+        } else {
+            let scan = MediaLibrary.speeches(in: folders)
+            speeches = scan.records
+            skipped = scan.skipped
+            if let selected, !speeches.contains(where: { $0.output == selected }) { self.selected = nil }
+        }
         await readVoices()
     }
 
@@ -202,8 +224,18 @@ public final class VoiceViewModel {
     // MARK: - Saying
 
     public var plannedOutput: URL {
+        MediaLibrary.freePath(in: outputFolder, base: plannedBase, ext: "wav")
+    }
+
+    private var plannedBase: String {
         let stem = MediaLibrary.stem(text, words: 4)
-        return MediaLibrary.freePath(in: outputFolder, base: stem.isEmpty ? "speech" : stem, ext: "wav")
+        return stem.isEmpty ? "speech" : stem
+    }
+
+    /// The output the sheet's command names: a free name in `~/Music/Apogee`
+    /// here, a bare name the server reads in its own folder there (GUI 7c).
+    public var plannedOutputPath: String {
+        reach.onServer ? MediaLibrary.serverName(base: plannedBase, ext: "wav", at: now()) : plannedOutput.path
     }
 
     /// `voice say -o <wav> -- <text>`, with the voice and speed when chosen
@@ -215,7 +247,7 @@ public final class VoiceViewModel {
     public var plannedArguments: [String]? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
-        var options: [Argv.Option] = [.value("-o", plannedOutput.path)]
+        var options: [Argv.Option] = [.value("-o", plannedOutputPath)]
         if models.count > 1, let voiceModel {
             options.append(.value("-m", voiceModel))
             if let engine = chosenEngine { options.append(.value("--engine", engine.word)) }
@@ -240,7 +272,7 @@ public final class VoiceViewModel {
             say?("Installing first: the speech can be spoken once \(installing.command) has finished")
             return
         }
-        try? FileManager.default.createDirectory(at: outputFolder, withIntermediateDirectories: true)
+        if !reach.onServer { try? FileManager.default.createDirectory(at: outputFolder, withIntermediateDirectories: true) }
         sheetOpen = false
         start(arguments)
     }
@@ -260,8 +292,12 @@ public final class VoiceViewModel {
             switch run?.status {
             case .done:
                 if let output = arguments.firstIndex(of: "-o").map({ arguments[$0 + 1] }) {
-                    selected = output
-                    say?("Spoke \((output as NSString).lastPathComponent)")
+                    if reach.onServer {
+                        say?("Spoke \((output as NSString).lastPathComponent) on the server")
+                    } else {
+                        selected = output
+                        say?("Spoke \((output as NSString).lastPathComponent)")
+                    }
                 }
             case .failed(let message):
                 // Refused for its runtime -- named in the stream's error

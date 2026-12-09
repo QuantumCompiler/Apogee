@@ -95,6 +95,25 @@ void JsonReporter::begin_session(std::string_view model, const MachineCapabiliti
     announced["tools"] = capabilities.tools;
     announced["ask"] = capabilities.ask;
     announced["structured_output"] = capabilities.structured_output;
+    if (capabilities.device_tools) {
+        // A network session's child (60b): its device may offer its own
+        // tools. Said only there, so a stdio session's bytes are unchanged.
+        announced["device_tools"] = true;
+    }
+    if (capabilities.client_tools) {
+        // A session with tools (60c): its driver may declare its own tools,
+        // on stdio with no server as over the network.
+        announced["client_tools"] = true;
+    }
+    if (capabilities.device_tools || capabilities.client_tools) {
+        // The lines both share, announced once.
+        for (const LineSpec& line : machine_device_events()) {
+            announced["events"].push_back(std::string{line.type});
+        }
+        for (const LineSpec& line : machine_device_inbound()) {
+            announced["accepts"].push_back(std::string{line.type});
+        }
+    }
     announced["schema"] = std::string{kMachineSchemaVersion};
     object["capabilities"] = std::move(announced);
     if (next_turn.has_value()) {
@@ -220,7 +239,17 @@ void JsonReporter::on_tool_call(const agent::ToolCallReport& report) {
     if (!report.target.empty()) {
         object["target"] = std::string{report.target};
     }
+    if (!report.device.empty()) {
+        // Where the call ran (60b): a connected device's tool.
+        object["device"] = std::string{report.device};
+    }
     write(object);
+}
+
+void JsonReporter::emit_device_line(nlohmann::json line) {
+    // A line addressed to one device (60b): `tool_request` or `tool_cancel`,
+    // built by the session's devices, written as every event is.
+    write(std::move(line));
 }
 
 void JsonReporter::on_clear_status() {
@@ -312,7 +341,7 @@ void JsonReporter::emit_question(const agentloop::QuestionRequest& request) {
     write(object);
 }
 
-void JsonReporter::emit_permission_question(const agent::GateRequest& request) {
+void JsonReporter::emit_permission_question(const agent::GateRequest& request, bool personal) {
     const std::string tool{request.tool};
     const std::string target{request.target};
     nlohmann::json object = event("question");
@@ -339,8 +368,12 @@ void JsonReporter::emit_permission_question(const agent::GateRequest& request) {
         {{{"label", "yes"}, {"description", "Allow this once"}},
          {{"label", "no"}, {"description", "Deny"}},
          {{"label", "always"},
-          {"description", request.outbound ? "Allow, and add the website to tools.allowed_hosts"
-                                           : "Allow, and remember it in the config"}},
+          {"description",
+           personal ? (request.outbound ? "Allow, and remember this website for you on this "
+                                          "server"
+                                        : "Allow, and remember it for you on this server")
+           : request.outbound ? "Allow, and add the website to tools.allowed_hosts"
+                              : "Allow, and remember it in the config"}},
          {{"label", "session"},
           {"description", request.outbound ? "Allow this website for the rest of this session"
                                            : "Allow for the rest of this session"}}});
@@ -496,6 +529,24 @@ void JsonReporter::emit_document(const nlohmann::json& document) {
 
 void JsonReporter::emit_task_transition(const tasks::Task& task, std::size_t index,
                                         const std::optional<tasks::LockHolder>& holder) {
+    std::vector<tasks::LockHolder> running;
+    if (holder.has_value()) {
+        running.push_back(*holder);
+    }
+    emit_task_transition(task, index, running);
+}
+
+void JsonReporter::emit_task_queued(std::string_view task_id, const std::optional<int>& ahead,
+                                    std::string_view queued_at) {
+    nlohmann::json object = event("task_queued");
+    object["task_id"] = std::string{task_id};
+    object["ahead"] = ahead.has_value() ? nlohmann::json(*ahead) : nlohmann::json();
+    object["queued_at"] = std::string{queued_at};
+    write(object);
+}
+
+void JsonReporter::emit_task_transition(const tasks::Task& task, std::size_t index,
+                                        const std::vector<tasks::LockHolder>& holder) {
     if (index >= task.transitions.size()) {
         return;
     }
@@ -569,11 +620,23 @@ void JsonReporter::emit_task_grant(const tasks::Task& task, int round,
 void JsonReporter::emit_task_attached(const tasks::Task& task, std::int64_t after, bool logged,
                                       std::int64_t last_seq,
                                       const std::optional<tasks::LockHolder>& holder) {
+    std::vector<tasks::LockHolder> running;
+    if (holder.has_value()) {
+        running.push_back(*holder);
+    }
+    emit_task_attached(task, after, logged, last_seq, running);
+}
+
+void JsonReporter::emit_task_attached(const tasks::Task& task, std::int64_t after, bool logged,
+                                      std::int64_t last_seq,
+                                      const std::vector<tasks::LockHolder>& holder) {
     nlohmann::json object = event("task_attached");
     object["task_id"] = task.id;
     object["after"] = after;
     object["status"] = task.status;
-    object["live"] = holder.has_value() && holder->running && holder->task_id == task.id;
+    object["live"] = std::ranges::any_of(holder, [&task](const tasks::LockHolder& one) {
+        return one.running && one.task_id == task.id && one.person == task.policy.started_by;
+    });
     object["logged"] = logged;
     object["last_seq"] = last_seq;
     object["task"] = tasks::to_json(tasks::make_task_view(task, holder));
@@ -584,6 +647,20 @@ void JsonReporter::emit_task_attached(const tasks::Task& task, std::int64_t afte
         }
         object["history"] = std::move(history);
     }
+    write(object);
+}
+
+void JsonReporter::emit_pipeline_attached(std::string_view pipeline_id, std::int64_t after,
+                                          std::string_view status, bool live, bool logged,
+                                          std::int64_t last_seq, const nlohmann::json& pipeline) {
+    nlohmann::json object = event("pipeline_attached");
+    object["pipeline_id"] = std::string{pipeline_id};
+    object["after"] = after;
+    object["status"] = std::string{status};
+    object["live"] = live;
+    object["logged"] = logged;
+    object["last_seq"] = last_seq;
+    object["pipeline"] = pipeline;
     write(object);
 }
 
@@ -702,6 +779,16 @@ DriverMessage parse_driver_line(std::string_view line) {
         message.kind = DriverMessage::Kind::Answer;
     } else if (type == "cancel") {
         message.kind = DriverMessage::Kind::Cancel;
+        return message;
+    } else if (type == "tools" || type == "tool_result" || type == "tool_progress" ||
+               type == "tool_request" || type == "tool_cancel") {
+        // Device tools (60b): read whole by the one who takes them -- the
+        // session's devices, or a device's host.
+        message.kind = type == "tools"           ? DriverMessage::Kind::Tools
+                       : type == "tool_result"   ? DriverMessage::Kind::ToolResult
+                       : type == "tool_progress" ? DriverMessage::Kind::ToolProgress
+                       : type == "tool_request"  ? DriverMessage::Kind::ToolRequest
+                                                 : DriverMessage::Kind::ToolCancel;
         return message;
     } else if (type == "hello") {
         // A driver introducing itself (28d): recorded, never acted on in this

@@ -16,7 +16,8 @@ const twoUp: CSSProperties = { ...section, display: 'flex', flexWrap: 'wrap', ga
  * The layout page (design 1r): the old BuildLayout board, "layout, navigation
  * and native controls" -- the window at three quarters, the regions and their
  * sizes, the keys, the states every screen draws, the native controls, the
- * type sizes and space, shape and motion -- every size read from the tokens
+ * type sizes and space, shape and motion, and the second window, Apogee
+ * Server (APP-10a) -- every size read from the tokens
  * and every key from the key map, through its view-model.
  */
 export function BuildLayoutPage({ model }: { readonly model: BuildLayoutViewModel }) {
@@ -79,6 +80,52 @@ export function BuildLayoutPage({ model }: { readonly model: BuildLayoutViewMode
           <h2 style={h2}>{words.states}</h2>
           <p style={intro}>{words.statesIntro}</p>
           {face.states.map((state) => (
+            <div key={state.name} style={pair}>
+              <b>{state.name}</b>
+              <span style={{ color: 'var(--text-secondary)' }}>{state.words}</span>
+            </div>
+          ))}
+        </section>
+      </div>
+
+      <div style={twoUp}>
+        <section data-window="server" style={{ flex: '1 1 640px', minWidth: 0 }}>
+          <h2 style={h2}>{words.server}</h2>
+          <p style={intro}>{words.serverIntro}</p>
+          {face.server.regions.map((region) => (
+            <div key={region.name} style={{ ...ruled, display: 'grid', gridTemplateColumns: '110px 150px minmax(0, 1fr)', gap: '4px 16px', alignItems: 'baseline' }}>
+              <b>{region.name}</b>
+              <span style={mono}>{region.size}</span>
+              <span style={{ color: 'var(--text-secondary)' }}>{region.words}</span>
+            </div>
+          ))}
+        </section>
+        <section style={{ flex: '1 1 440px', minWidth: 0 }}>
+          <h2 style={h2}>{words.serverStates}</h2>
+          {face.server.states.map((state) => (
+            <div key={state.name} style={pair}>
+              <b>{state.name}</b>
+              <span style={{ color: 'var(--text-secondary)' }}>{state.words}</span>
+            </div>
+          ))}
+        </section>
+      </div>
+
+      <div style={twoUp}>
+        <section data-window="browser" style={{ flex: '1 1 640px', minWidth: 0 }}>
+          <h2 style={h2}>{words.browser}</h2>
+          <p style={intro}>{words.browserIntro}</p>
+          {face.browser.regions.map((region) => (
+            <div key={region.name} style={{ ...ruled, display: 'grid', gridTemplateColumns: '110px 150px minmax(0, 1fr)', gap: '4px 16px', alignItems: 'baseline' }}>
+              <b>{region.name}</b>
+              <span style={mono}>{region.size}</span>
+              <span style={{ color: 'var(--text-secondary)' }}>{region.words}</span>
+            </div>
+          ))}
+        </section>
+        <section style={{ flex: '1 1 440px', minWidth: 0 }}>
+          <h2 style={h2}>{words.browserStates}</h2>
+          {face.browser.states.map((state) => (
             <div key={state.name} style={pair}>
               <b>{state.name}</b>
               <span style={{ color: 'var(--text-secondary)' }}>{state.words}</span>

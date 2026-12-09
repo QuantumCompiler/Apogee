@@ -194,6 +194,8 @@ public final class SessionLibraryViewModel {
     private var kinds: [String: ModelKind] = [:]
     /// The configured backends a chat runs on, from `models list` (M4).
     private var backends: [String] = []
+    /// The server's vendor-CLI entries, not offered to chat there (GUI 7c).
+    public private(set) var notServed: [String] = []
     private var modelsRead = false
     /// The line types the last session announced: whether this build has
     /// the CLI's 52d (`set`, `detach`, `compact` -- and `chat --private`).
@@ -304,7 +306,10 @@ public final class SessionLibraryViewModel {
         listing = .reading
         let outcome = await starter.locateBinary()
         switch outcome {
-        case .notFound:
+        case .notFound, .unreachable:
+            // Nothing found now is nothing held: a binary found before -- on
+            // the connection used before (GUI 7a) -- is never run in its place.
+            found = nil
             listing = .missing
             await replace(with: .new, starter: starter)
             return
@@ -512,7 +517,11 @@ public final class SessionLibraryViewModel {
         guard let found, let models = await runner.read(binary: found.url, ["models", "list"]).document else { return }
         modelsRead = true
         kinds = ModelKind.byBackend(from: models)
-        backends = ModelRow.chatBackends(ModelRow.list(from: models))
+        // On a server a vendor CLI's entry is never offered to chat: the
+        // server refuses it by name (GUI 7c); it stays listed in Models.
+        let rows = ModelRow.list(from: models)
+        backends = ModelRow.chatBackends(rows, onServer: Reach(binary: found.url).onServer)
+        notServed = Reach(binary: found.url).onServer ? rows.filter(\.isVendorCLI).map(\.backend) : []
         current.modelChoices = backends
     }
 
@@ -758,6 +767,10 @@ public final class SessionLibraryViewModel {
 
     /// The found binary's version, as `apogee version` said it.
     public var binaryVersion: String? { found?.version }
+
+    /// The found binary's whole version line, as `apogee version` printed it:
+    /// the Apogee Server window's subtitle (GUI 10b).
+    public var binaryVersionLine: String? { found?.versionLine }
 
     /// The binary the library found, for the other places' reads.
     public var binaryURL: URL? { found?.url }

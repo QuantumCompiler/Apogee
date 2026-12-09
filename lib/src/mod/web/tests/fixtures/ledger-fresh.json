@@ -1,0 +1,12 @@
+{
+ "command": "apogee train versions --output-format json",
+ "document": {
+  "data": [],
+  "object": "list"
+ },
+ "exit_code": 0,
+ "name": "ledger",
+ "source": "recorded from the branch build, apogee 0.2.4 (1ddeb899, 2026-12-08, macos-arm64), in a throwaway home (apogee config init), its paths rewritten to /Users/someone",
+ "stderr": "",
+ "text": null
+}

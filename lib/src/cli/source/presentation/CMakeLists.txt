@@ -101,6 +101,8 @@ apogee_add_module(operations
     operations/code_exec_server.cpp
     operations/mcp_presets.h
     operations/mcp_presets.cpp
+    operations/person_meta.h
+    operations/person_meta.cpp
     operations/read_views.h
     operations/renames.h
     operations/renames.cpp
@@ -109,6 +111,10 @@ apogee_add_module(operations
     operations/retrieval.cpp
     operations/run_settings.h
     operations/run_settings.cpp
+    operations/serve_settings.h
+    operations/serve_settings.cpp
+    operations/serve_service.h
+    operations/serve_service.cpp
     operations/store_references.h
     operations/store_references.cpp
     operations/suites.h
@@ -117,6 +123,10 @@ apogee_add_module(operations
     operations/system_view.cpp
     operations/training_reads.h
     operations/training_reads.cpp
+    operations/usage_view.h
+    operations/usage_view.cpp
+    operations/pipeline_events.h
+    operations/pipeline_events.cpp
 )
 target_link_libraries(apogee_presentation_operations PUBLIC nlohmann_json::nlohmann_json)
 
@@ -124,6 +134,8 @@ apogee_add_module(httpserver
     httpserver/httpserver.h
     httpserver/http_types.h
     httpserver/http_types.cpp
+    httpserver/admin_usage.h
+    httpserver/admin_usage.cpp
     httpserver/sse_writer.h
     httpserver/sse_writer.cpp
     httpserver/sse_reporter.h
@@ -158,6 +170,23 @@ apogee_add_module(httpserver
     httpserver/admin_graphs.cpp
     httpserver/admin_suites.h
     httpserver/admin_suites.cpp
+    httpserver/admin_served.h
+    httpserver/admin_served.cpp
+    httpserver/admin_status.h
+    httpserver/admin_status.cpp
+    httpserver/admin_activity.h
+    httpserver/admin_activity.cpp
+    httpserver/activity.h
+    httpserver/activity.cpp
+    httpserver/caller.h
+    httpserver/caller.cpp
+    httpserver/request_audit.h
+    httpserver/request_audit.cpp
+    httpserver/admin_audit.h
+    httpserver/admin_audit.cpp
+    httpserver/served.h
+    httpserver/served.cpp
+    httpserver/serve_counters.h
     httpserver/admin_datasets.h
     httpserver/admin_datasets.cpp
     httpserver/admin_training.h
@@ -170,6 +199,8 @@ apogee_add_module(httpserver
     httpserver/admin_auth_routes.cpp
     httpserver/admin_devices.h
     httpserver/admin_devices.cpp
+    httpserver/admin_people.h
+    httpserver/admin_people.cpp
     httpserver/device_auth.h
     httpserver/device_auth.cpp
     httpserver/machine_link.h
@@ -246,6 +277,8 @@ apogee_add_module(cli
     cli/model_chain.cpp
     cli/job_stream.h
     cli/job_stream.cpp
+    cli/event_log_tee.h
+    cli/event_log_tee.cpp
     cli/notes.h
     cli/notes.cpp
     cli/models_pull.h
@@ -289,8 +322,26 @@ apogee_add_module(cli
     cli/tool_vectors.cpp
     cli/interrupt.h
     cli/interrupt.cpp
+    cli/serve_build.h
+    cli/serve_build.cpp
     cli/serve_cmd.h
     cli/serve_cmd.cpp
+    cli/serve_reload.h
+    cli/serve_reload.cpp
+    cli/served_notice.h
+    cli/served_notice.cpp
+    cli/serve_status.h
+    cli/serve_status.cpp
+    cli/serve_activity.h
+    cli/serve_activity.cpp
+    cli/audit_scope.h
+    cli/audit_scope.cpp
+    cli/audit_cmd.h
+    cli/audit_cmd.cpp
+    cli/usage_cmd.h
+    cli/usage_cmd.cpp
+    cli/serve_service_cmd.h
+    cli/serve_service_cmd.cpp
     cli/mcp_cmd.h
     cli/mcp_cmd.cpp
     cli/mcp_serve.h
@@ -307,6 +358,8 @@ apogee_add_module(cli
     cli/capabilities_cmd.cpp
     cli/quantize_child_cmd.h
     cli/quantize_child_cmd.cpp
+    cli/device_tools_cmd.h
+    cli/device_tools_cmd.cpp
     cli/provider_offer.h
     cli/provider_offer.cpp
     cli/providers_cmd.h
@@ -367,6 +420,8 @@ apogee_add_module(cli
     cli/devices_cmd.cpp
     cli/apps_cmd.h
     cli/apps_cmd.cpp
+    cli/people_cmd.h
+    cli/people_cmd.cpp
     cli/app_view.h
     cli/app_view.cpp
     cli/train.h

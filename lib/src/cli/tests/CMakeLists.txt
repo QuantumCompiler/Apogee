@@ -21,8 +21,10 @@ include(Catch)
 
 add_library(apogee_tests_infrastructure OBJECT
     infrastructure/platform/platform_test.cpp
+    infrastructure/platform/current_user_test.cpp
     infrastructure/platform/replace_binary_test.cpp
     infrastructure/platform/pid_lock_test.cpp
+    infrastructure/platform/launchd_test.cpp
     infrastructure/platform/file_lock_test.cpp
     infrastructure/platform/network_test.cpp
     infrastructure/platform/child_process_test.cpp
@@ -49,6 +51,7 @@ add_library(apogee_tests_infrastructure OBJECT
     support/fake_mlx_driver.h
     support/fake_ffmpeg.h
     support/fake_xcode.h
+    support/fake_launchd.h
     support/gguf_builder.h
     support/mlx_model.h
     support/pipeline_model.h
@@ -71,6 +74,8 @@ target_link_libraries(apogee_tests_infrastructure PRIVATE apogee_infrastructure 
 add_library(apogee_tests_data OBJECT
     data/contracts/config_test.cpp
     data/contracts/config_edit_test.cpp
+    data/contracts/config_edit_observer_test.cpp
+    data/contracts/config_diff_test.cpp
     data/contracts/jsonc_test.cpp
     data/contracts/config_migrate_test.cpp
     data/contracts/config_jsonc_test.cpp
@@ -90,6 +95,7 @@ add_library(apogee_tests_data OBJECT
     data/contracts/video_project_test.cpp
     data/contracts/todo_test.cpp
     data/contracts/text_diff_test.cpp
+    data/contracts/layout_test.cpp
     data/contracts/paths_test.cpp
     data/contracts/types_test.cpp
     support/channel_guard.h
@@ -149,7 +155,12 @@ add_library(apogee_tests_data OBJECT
     data/logger/session_test.cpp
     data/secrets/store_test.cpp
     data/secrets/devices_test.cpp
+    data/secrets/people_test.cpp
+    data/secrets/grants_test.cpp
     data/tls/identity_test.cpp
+    data/runtime/serve_record_test.cpp
+    data/audit/audit_test.cpp
+    data/usage/ledger_test.cpp
     data/secrets/resolve_test.cpp
     data/contracts/assets_test.cpp
     data/embedstore/metadata_test.cpp
@@ -172,6 +183,7 @@ target_link_libraries(apogee_tests_data PRIVATE apogee_data apogee_infrastructur
 
 add_library(apogee_tests_business OBJECT
     business/harness/harness_test.cpp
+    business/harness/call_gate_test.cpp
     business/harness/lanes_test.cpp
     business/harness/admission_test.cpp
     business/harness/factory_harness_test.cpp
@@ -202,6 +214,9 @@ add_library(apogee_tests_business OBJECT
     business/agentloop/reasoning_summary_test.cpp
     business/agentloop/conformance_test.cpp
     business/agent/tool_test.cpp
+    business/agent/tool_definition_test.cpp
+    business/devicetools/remote_test.cpp
+    business/devicetools/host_test.cpp
     business/agent/fetch_url_test.cpp
     business/agent/web_search_test.cpp
     business/agent/readable_test.cpp
@@ -296,6 +311,7 @@ add_library(apogee_tests_business OBJECT
     business/training/cycle_test.cpp
     business/tasks/task_test.cpp
     business/tasks/ledger_test.cpp
+    business/tasks/queue_test.cpp
     business/tasks/event_log_test.cpp
     business/tasks/policy_test.cpp
     business/tasks/unattended_test.cpp
@@ -303,6 +319,7 @@ add_library(apogee_tests_business OBJECT
     business/tasks/view_test.cpp
     business/tasks/recipe_test.cpp
     business/scope/scope_test.cpp
+    business/scope/meter_test.cpp
     business/symphony/definition_test.cpp
     business/symphony/runner_test.cpp
     business/symphony/tools_test.cpp
@@ -323,7 +340,13 @@ add_library(apogee_tests_presentation OBJECT
     presentation/cli/mcp_presets_cmd_test.cpp
     presentation/cli/mcp_serve_test.cpp
     presentation/cli/acp_cmd_test.cpp
+    presentation/cli/serve_build_test.cpp
     presentation/cli/serve_cmd_test.cpp
+    presentation/cli/serve_status_test.cpp
+    presentation/cli/audit_cmd_test.cpp
+    presentation/cli/serve_activity_cmd_test.cpp
+    presentation/cli/serve_service_cmd_test.cpp
+    presentation/cli/served_notice_test.cpp
     presentation/cli/host_mcp_servers_test.cpp
     presentation/acp/jsonrpc_test.cpp
     presentation/acp/server_test.cpp
@@ -371,6 +394,8 @@ add_library(apogee_tests_presentation OBJECT
     presentation/cli/config_lifecycle_test.cpp
     presentation/cli/attachment_guard_test.cpp
     presentation/operations/retrieval_test.cpp
+    presentation/operations/serve_settings_test.cpp
+    presentation/operations/serve_service_test.cpp
     presentation/operations/backend_names_test.cpp
     presentation/operations/suites_test.cpp
     presentation/operations/system_view_test.cpp
@@ -397,6 +422,9 @@ add_library(apogee_tests_presentation OBJECT
     presentation/cli/apps_cmd_test.cpp
     presentation/cli/capabilities_cmd_test.cpp
     presentation/cli/devices_cmd_test.cpp
+    presentation/cli/people_cmd_test.cpp
+    presentation/cli/usage_cmd_test.cpp
+    presentation/cli/private_writers_test.cpp
     presentation/cli/lifecycle_test.cpp
     presentation/cli/reset_test.cpp
     presentation/cli/update_cmd_test.cpp
@@ -414,7 +442,10 @@ add_library(apogee_tests_presentation OBJECT
     presentation/operations/backend_fields_test.cpp
     presentation/operations/mcp_presets_test.cpp
     presentation/operations/training_reads_test.cpp
+    presentation/operations/dataset_core_test.cpp
+    presentation/operations/pipeline_events_test.cpp
     presentation/operations/capabilities_test.cpp
+    presentation/operations/read_views_test.cpp
     presentation/cli/chat_completer_test.cpp
     presentation/cli/chat_roster_test.cpp
     presentation/cli/chat_session_test.cpp
@@ -428,8 +459,18 @@ add_library(apogee_tests_presentation OBJECT
     presentation/httpserver/serve_test.cpp
     presentation/httpserver/mux_test.cpp
     presentation/httpserver/admin_auth_test.cpp
+    presentation/httpserver/admin_served_test.cpp
+    presentation/httpserver/admin_status_test.cpp
+    presentation/httpserver/activity_test.cpp
+    presentation/httpserver/admin_activity_test.cpp
+    presentation/httpserver/admin_audit_test.cpp
+    presentation/httpserver/request_audit_test.cpp
+    presentation/httpserver/activity_contents_test.cpp
     presentation/httpserver/admin_devices_test.cpp
     presentation/httpserver/app_scope_test.cpp
+    presentation/httpserver/person_access_test.cpp
+    presentation/httpserver/person_notes_test.cpp
+    presentation/httpserver/person_sessions_test.cpp
     presentation/httpserver/capabilities_route_test.cpp
     presentation/httpserver/device_auth_test.cpp
     presentation/httpserver/command_door_test.cpp
@@ -1056,6 +1097,97 @@ if(UNIX)
     )
     set_tests_properties(cli.serve_tls PROPERTIES TIMEOUT 120)
 
+    # `serve status` (62a) on the real binary, the admin-mode spike's probe as
+    # its fixture: a home that never served left byte-identical, a running
+    # serve's 0600 record and its live answer (pid, the start line's port, a
+    # served session counted), two servers listed, SIGTERM removing the
+    # record, kill -9 leaving it stale for check to warn of and --fix to
+    # remove, the next serve sweeping one, a TLS serve asked with its pin,
+    # chat and complete answering with config/servers absent and unreadable,
+    # and no admin token in any output or -v log. Skips (77) without curl or
+    # python3.
+    add_test(NAME cli.serve_status
+        COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sh/serve_status.sh"
+            $<TARGET_FILE:apogee>
+            ${CMAKE_CURRENT_BINARY_DIR}/serve-status-home
+    )
+    set_tests_properties(cli.serve_status PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
+
+    # Who is connected and what each credential is doing (62e) on the real
+    # binary, the admin-mode spike's probe (wall A3) as its fixture: a paired
+    # device and app and an anonymous caller chatting under a loopback serve,
+    # serve activity's rows, sessions, outcomes and estimated tokens and the
+    # route's own document, NAME and an unknown name, a revoked app's row
+    # kept, caller on every request-caused event and usage on
+    # agent.run.completed, a planted prompt and every token in no output,
+    # event or log, and no server running said in 62a's words with chat and
+    # complete unchanged. Skips (77) without curl or python3.
+    add_test(NAME cli.serve_activity
+        COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sh/serve_activity.sh"
+            $<TARGET_FILE:apogee>
+            ${CMAKE_CURRENT_BINARY_DIR}/serve-activity-home
+    )
+    set_tests_properties(cli.serve_activity PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
+
+    # The audit log (62f) on the real binary: seven config edits as the
+    # local user, a loopback serve's two chats, two refused admin requests,
+    # one admin read and two admin writes, each recorded once as it happened
+    # (the read not at all), the verb's document the route's, the files 0600
+    # in a 0700 directory, and no prompt, token or query string in them.
+    # Skips (77) without curl or python3.
+    add_test(NAME cli.audit_probe
+        COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sh/audit_probe.sh"
+            $<TARGET_FILE:apogee>
+            ${CMAKE_CURRENT_BINARY_DIR}/audit-probe-home
+    )
+    set_tests_properties(cli.audit_probe PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
+
+    # Reloading a running server (62b) on the real binary, the spike's probe
+    # as its fixture: the four config changes each applied on the spot with
+    # the stderr notice and no drift after, a hand edit in serve status's
+    # drift applied by serve reload, a broken file refused (non-zero, 409)
+    # with the old set answering, a default -m holds said as held, and on
+    # POSIX SIGHUP reloading a serve whose stderr is a file and stopping one
+    # on a pseudo-terminal. Skips (77) without curl or python3.
+    # Administering is local, plus the devices you mark (62g), on the real
+    # binary: the admin-mode spike's probe as its fixture. The admin token's
+    # six writes answer from loopback as before; an unmarked device's config
+    # write through the command door is 403 refused_remotely with config.json
+    # untouched, a mark flips it to 200 and an unmark back at the next
+    # request; an app's administering is refused; check says the remote
+    # administering in force; the audit names the marks and decisions, no
+    # token. Loopback only. Skips (77) without curl or python3.
+    add_test(NAME cli.admin_local_only
+        COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sh/admin_local_only.sh"
+            $<TARGET_FILE:apogee>
+            ${CMAKE_CURRENT_BINARY_DIR}/admin-local-only-home
+    )
+    set_tests_properties(cli.admin_local_only PROPERTIES TIMEOUT 180 SKIP_RETURN_CODE 77)
+
+    add_test(NAME cli.serve_reload
+        COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sh/serve_reload.sh"
+            $<TARGET_FILE:apogee>
+            ${CMAKE_CURRENT_BINARY_DIR}/serve-reload-home
+    )
+    set_tests_properties(cli.serve_reload PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
+
+    # The background service (62d) on the real binary through a FAKE launchd
+    # the script writes into its sandbox (APOGEE_LAUNCHCTL), with HOME a
+    # directory of its own -- a guard refuses the real home or launchctl: a
+    # root with no config or a refused bind refused with no launchctl call;
+    # install's plist, the server it starts answering /health at 62a's
+    # address; a hand-started serve on the root refused and a second listener
+    # on the port failing "address already in use"; restart's new pid and its
+    # warning of an environment-only key reaching no plist, document or log;
+    # stop's clean exit and "stopped"; start; uninstall; each repeat exit 0.
+    # Off macOS, every verb refuses. Skips (77) without curl or python3.
+    add_test(NAME cli.serve_service
+        COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sh/serve_service.sh"
+            $<TARGET_FILE:apogee>
+            ${CMAKE_CURRENT_BINARY_DIR}/serve-service-home
+    )
+    set_tests_properties(cli.serve_service PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
+
     # A paired app held to its scope (59f) on the real binary: `apps pair
     # --print-token` saying the scope and the token once, the app over
     # `serve --tls on --devices-only` listing and reaching its own backend
@@ -1069,6 +1201,47 @@ if(UNIX)
             ${CMAKE_CURRENT_BINARY_DIR}/apps-scope-home
     )
     set_tests_properties(cli.apps_scope PROPERTIES TIMEOUT 120)
+
+    # People on one server (63a) on the real binary: a member's device paired
+    # with `devices pair --for` held over the wire to their access and refused
+    # past it naming the `people access` line, a change seen at the next
+    # request, sessions their person's (the owner's and a member's each 404
+    # to the other), a Limited member's session never written, a row naming
+    # an unknown person 401 and named by `check`, `people remove` making the
+    # next request 401, and no token in -v's log. Needs curl and python3.
+    add_test(NAME cli.people_access
+        COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sh/people_access.sh"
+            $<TARGET_FILE:apogee>
+            ${CMAKE_CURRENT_BINARY_DIR}/people-access-home
+    )
+    set_tests_properties(cli.people_access PROPERTIES TIMEOUT 120)
+
+    # What each person may use (63c) on the real binary: a metered backend
+    # refused as plain access and a cloud grant without a limit, the grant
+    # said in plain words, a member's calls on a metered mock answered until
+    # the day's tokens pass the limit and then 429 allowance_exhausted with
+    # Retry-After, the free mock still his and the owner never refused, and
+    # `usage --output-format json`, GET /v1/admin/usage and his own
+    # GET /v1/harness/usage saying the same. Needs curl and python3.
+    add_test(NAME cli.allowance_limits
+        COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sh/allowance_limits.sh"
+            $<TARGET_FILE:apogee>
+            ${CMAKE_CURRENT_BINARY_DIR}/allowance-limits-home
+    )
+    set_tests_properties(cli.allowance_limits PROPERTIES TIMEOUT 120)
+
+    # Sessions carry their person (63b) on the real binary: a member's served
+    # chat written to people/<id>/sessions at 0600 under a 0700 root and never
+    # the owner's folder, another member and the owner's device 404 on it,
+    # `chats list --person` showing it as metadata with no word of it, a
+    # Limited member's chat leaving no file, the owner's device ending it
+    # (204), and serve's log never carrying it. Needs curl and python3.
+    add_test(NAME cli.personal_sessions
+        COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sh/personal_sessions.sh"
+            $<TARGET_FILE:apogee>
+            ${CMAKE_CURRENT_BINARY_DIR}/personal-sessions-home
+    )
+    set_tests_properties(cli.personal_sessions PROPERTIES TIMEOUT 120)
 
     # What may I use (59g) on the real binary: __capabilities listing both
     # mock backends and the ingested collections on stdout alone, an app
@@ -1090,7 +1263,8 @@ if(UNIX)
     # an edit's config byte-identical, the ground under the server refused with
     # the data directory untouched, a video generate job over the seeded driver
     # (its event types the local stream's, seq, net_exit, a reconnect after a
-    # cursor, a cancel ending on 130), no socket in a door child's tree, 401
+    # cursor, a cancel ending on 130), a train rollback job's relayed JSON
+    # document (65d), no socket in a door child's tree, 401
     # unpaired on every door path, no token in the log. Skips (77) without
     # python3.
     add_test(NAME cli.command_door_lifecycle
@@ -1183,7 +1357,9 @@ if(UNIX)
     # The knowledge layer on the real binary: capture on the scripted mock,
     # --dry-run's zero footprint, overrides, a supersede, the raw archive
     # present and the index text free of the attribution, the doctor's rows,
-    # a vendor CLI refused, and chat's /capture through the same core.
+    # a vendor CLI refused, and chat's /capture through the same core; and,
+    # first, a fresh home's empty knowledge list and cycle history answered
+    # as documents that create nothing (65a).
     add_test(NAME cli.knowledge_lifecycle
         COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sh/knowledge_e2e.sh"
             $<TARGET_FILE:apogee>
@@ -1435,6 +1611,67 @@ if(UNIX)
                 ${CMAKE_CURRENT_BINARY_DIR}/machine-network-home
         )
         set_tests_properties(cli.machine_network PROPERTIES TIMEOUT 180)
+
+        # Consent goes to the session's person (63d) on the real binary: a
+        # member's card offers always for her, her always lands in her own
+        # grants (0600) and never the shared config, her next call is
+        # answered by it, the owner's listing names no target, and the owner
+        # reads and clears her grants at the prompt, each audited.
+        add_test(NAME cli.consent_per_person
+            COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/py/consent_per_person_check.py"
+                $<TARGET_FILE:apogee>
+                ${CMAKE_CURRENT_BINARY_DIR}/consent-per-person-home
+        )
+        set_tests_properties(cli.consent_per_person PROPERTIES TIMEOUT 120)
+
+        # Device tools (60b) on the real binary: two homes, serve --port 0, a
+        # paired device whose bridge carries `__device-tools --grant` over a
+        # stdlib WebSocket -- the device's file read, its folder written and
+        # the server's untouched, the device's own person asked and `always`
+        # in its config alone, the device killed mid-call failing the call
+        # with its outcome unknown and the session alive, a stdio driver
+        # playing the device, and no token or key in anything said.
+        add_test(NAME cli.device_tools
+            COMMAND "${Python3_EXECUTABLE}" -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/py/device_tools_check.py"
+                $<TARGET_FILE:apogee>
+                ${CMAKE_CURRENT_BINARY_DIR}/device-tools-home
+        )
+        set_tests_properties(cli.device_tools PROPERTIES TIMEOUT 180)
+
+        # An app's own tools (60c) on the real binary, never run on Apogee's
+        # side: a stdio driver declaring and answering `search_postings`, its
+        # cancel sending tool_cancel; the OpenAI door under serve --port 0
+        # handing a call back (streamed and not, then continued) with a
+        # planted marker untouched; a paired app over 59b killed mid-call,
+        # the outcome said unknown and the next turn alive; a task the app
+        # started calling its tool, then going on with the server's once the
+        # app is gone; and the app's token in nothing anyone saw.
+        add_test(NAME cli.client_tools
+            COMMAND "${Python3_EXECUTABLE}" -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/py/client_tools_check.py"
+                $<TARGET_FILE:apogee>
+                ${CMAKE_CURRENT_BINARY_DIR}/client-tools-home
+        )
+        set_tests_properties(cli.client_tools PROPERTIES TIMEOUT 180)
+
+        # The app builders' guide (60d), reference/cli/apps.md, run against
+        # the real binary: every example it marks runs in a throwaway home on
+        # the mock backend -- the local ones with no device registry or TLS
+        # identity, then with both unreadable; the remote ones against serve
+        # on loopback --port 0 with an app paired in the sandbox -- and its
+        # output is held to the expected block beside it. The Swift example
+        # is held to its file byte for byte; a token-shaped string in the
+        # guide, a chapter with no example, or serve outliving it fails.
+        add_test(NAME cli.apps_guide_conformance
+            COMMAND "${Python3_EXECUTABLE}" -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/py/apps_guide_conformance.py"
+                $<TARGET_FILE:apogee>
+                ${CMAKE_CURRENT_BINARY_DIR}/apps-guide-home
+                ${CMAKE_CURRENT_SOURCE_DIR}/../../../documentation/reference/cli/apps.md
+        )
+        set_tests_properties(cli.apps_guide_conformance PROPERTIES TIMEOUT 180)
 
         # `apogee acp` (56a) driven as an ACP host drives it -- Xcode's Add an
         # Agent -- over pipes: the protocol, a session in a project folder,

@@ -338,7 +338,7 @@ struct ModelDetails: View {
                 if row.section == "local" {
                     Button("Check its files") { model.repair(row) }
                 }
-                if let path = model.path {
+                if let path = model.path, !model.reach.onServer {
                     Button("Show in Finder") {
                         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
                     }

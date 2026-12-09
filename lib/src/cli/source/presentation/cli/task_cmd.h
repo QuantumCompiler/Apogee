@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <functional>
 #include <iosfwd>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -26,6 +27,10 @@
 #include "tasks/policy.h"
 #include "tasks/recipe.h"
 #include "tasks/task.h"
+
+namespace apogee::devicetools {
+class AppToolHub;
+}  // namespace apogee::devicetools
 
 /// `apogee task` -- a goal in, the application drives it (27h).
 ///
@@ -88,6 +93,10 @@ struct ServedTaskServer {
     std::filesystem::path config_path{};
     harness::Harness* harness = nullptr;
     const backends::BuildResult* built = nullptr;
+    /// An app's own tools for the tasks it started (60c): a task of an app
+    /// whose scope grants `tools:client` offers them while the app's
+    /// connection lives. Null, none.
+    devicetools::AppToolHub* app_tools = nullptr;
 };
 
 /// What a run asks for: a new task -- its goal and its whole policy, as
@@ -134,6 +143,8 @@ struct TaskRunRequest {
     /// config narrowed to its scope, its tools its classes alone, recorded
     /// as the app's.
     std::optional<httpserver::ScopeGrant> grant{};
+    /// `serve`'s dispatcher starting a waiting task (63e).
+    bool from_queue = false;
 };
 
 /// `task run …` or `task resume …` -- the words after `apogee`, as a paired
@@ -174,9 +185,13 @@ struct TaskRunRequest {
 /// run before the log existed gets `task_attached` alone, its ledger's
 /// history in it. Returns why it is refused -- no such task, a cursor past
 /// the log's end naming its last `seq` -- or empty once it ran.
+///
+/// `root` is the ledgers' folder (63b): a served caller's person's, or --
+/// empty -- this process's own.
 [[nodiscard]] std::string attach_task_stream(const std::string& id, std::int64_t after,
                                              const std::function<bool(std::string_view)>& emit,
-                                             const std::function<bool()>& stop = {});
+                                             const std::function<bool()>& stop = {},
+                                             const std::filesystem::path& root = {});
 
 /// `task status <id>` as the command prints it (37e): the Task view's card.
 /// Throws std::runtime_error in the command's words for a task not found.
@@ -191,7 +206,46 @@ struct TaskRunRequest {
 /// before any model call. An empty `id` is the running task, or else the
 /// newest. Throws std::runtime_error in the command's words for a task it
 /// refuses.
+///
+/// Who asks (63d) is `by`, or this process's caller: a member reaches their
+/// own tasks alone, and is told "no task '<id>' of yours" for any other id,
+/// real or made up; the owner reaches their own and -- to halt or cancel
+/// only -- a member's, found in `people/<id>/tasks`. The request file and
+/// the ledger keep who sent it (`stopped_by`), and the reason names them,
+/// except the owner at the server Mac, whose stop reads as it always did.
 [[nodiscard]] std::string request_task_stop(const std::string& id, tasks::Request request);
+
+/// A waiting task the queue says may start now (63e): its person (empty for
+/// the owner's), its id, and the credential that started it (`started_via`),
+/// so `serve` can start it as that credential would.
+struct QueuedStart {
+    std::string person{};
+    std::string id{};
+    std::string started_via{};
+};
+
+/// One look at the install's task queue (63e), as `serve`'s dispatcher takes
+/// it: each waiting task whose place changed since the last look (`told`,
+/// kept by the caller across looks) has its new place said in its event log
+/// under its writer lock -- a task seen for the first time was told its
+/// place when it joined -- and the waiting tasks that may start now are
+/// returned, in the order they start.
+[[nodiscard]] std::vector<QueuedStart> queue_pass(const tasks::SlotLimits& limits,
+                                                  std::map<std::string, std::optional<int>>& told);
+
+/// A waiting task that cannot be started (63e) -- its credential gone, or
+/// its start refused -- ends `failed` with `why`, under its writer lock, so
+/// it never holds the line. Resumable, as any failed task. False when it is
+/// no longer waiting, or another process holds it.
+bool fail_queued_task(const std::string& person, const std::string& id, const std::string& why);
+[[nodiscard]] std::string request_task_stop(const std::string& id, tasks::Request request,
+                                            const tasks::Actor& by);
+
+/// Who controls a task from this process (63d): a served child's caller --
+/// its person, their name and the device -- or the owner at the server Mac
+/// (`tasks::kThisMac`).
+using TaskController = tasks::Actor;
+[[nodiscard]] TaskController process_task_controller();
 
 /// Whether `task halt` (`request` Halt) or `task cancel` takes `task`:
 /// never a finished one, and a halt only one still holding its session --

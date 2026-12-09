@@ -19,6 +19,26 @@ void write_frame(std::ostream& out, const nlohmann::json& frame) {
     out.flush();
 }
 
+/// One `tools/list` entry (60a): the definition at MCP's edge, its hints in
+/// MCP's camelCase -- `title`, in the annotations as 2025-03-26 has it, only
+/// when one is set.
+[[nodiscard]] nlohmann::json listed(const ServedTool& tool) {
+    nlohmann::json schema = nlohmann::json::parse(tool.parameters_schema, nullptr, false);
+    if (schema.is_discarded() || !schema.is_object()) {
+        schema = nlohmann::json{{"type", "object"}};
+    }
+    nlohmann::json annotations{{"readOnlyHint", tool.hints.read_only},
+                               {"destructiveHint", tool.hints.destructive},
+                               {"openWorldHint", tool.hints.open_world}};
+    if (!tool.title.empty()) {
+        annotations["title"] = harness::valid_utf8(tool.title);
+    }
+    return nlohmann::json{{"name", tool.name},
+                          {"description", tool.description},
+                          {"inputSchema", std::move(schema)},
+                          {"annotations", std::move(annotations)}};
+}
+
 }  // namespace
 
 int serve_stdio(std::istream& in, std::ostream& out, std::string_view server_name,
@@ -54,12 +74,7 @@ int serve_stdio(std::istream& in, std::ostream& out, std::string_view server_nam
         } else if (method == "tools/list") {
             nlohmann::json list = nlohmann::json::array();
             for (const ServedTool& tool : tools) {
-                list.push_back({{"name", tool.name},
-                                {"description", tool.description},
-                                {"inputSchema", tool.input_schema.is_null()
-                                                    ? nlohmann::json{{"type", "object"}}
-                                                    : tool.input_schema},
-                                {"annotations", {{"readOnlyHint", tool.read_only}}}});
+                list.push_back(listed(tool));
             }
             if (has_id) {
                 write_frame(out, make_result(id, {{"tools", std::move(list)}}));
@@ -89,6 +104,17 @@ int serve_stdio(std::istream& in, std::ostream& out, std::string_view server_nam
     return 0;
 }
 
+agent::ToolDefinition served_definition(std::string name, std::string description,
+                                        const nlohmann::json& input_schema) {
+    agent::ToolDefinition definition;
+    definition.name = std::move(name);
+    definition.description = std::move(description);
+    definition.parameters_schema =
+        input_schema.is_object() ? input_schema.dump() : std::string{R"({"type":"object"})"};
+    definition.origin.kind = agent::ToolOriginKind::Served;
+    return definition;
+}
+
 std::vector<ServedTool> read_only_tools(const agent::ToolRegistry& registry) {
     std::vector<ServedTool> out;
     for (const std::string& name : registry.names()) {
@@ -96,15 +122,9 @@ std::vector<ServedTool> read_only_tools(const agent::ToolRegistry& registry) {
         if (tool == nullptr || tool->writes) {
             continue;
         }
-        ServedTool served;
-        served.name = tool->name;
-        served.description = tool->description;
-        served.input_schema = nlohmann::json::parse(tool->parameters_schema, nullptr, false);
-        if (served.input_schema.is_discarded()) {
-            served.input_schema = nlohmann::json{{"type", "object"}};
-        }
-        served.read_only = true;
-        out.push_back(std::move(served));
+        // The tool's own definition (60a): read-only, its open-world hint
+        // from what it reaches.
+        out.push_back(agent::definition_of(*tool));
     }
     return out;
 }
@@ -146,24 +166,30 @@ namespace {
     for (const ServedTool& tool : tools) {
         names.insert(tool.name);
     }
-    for (const ServedRead& answer : answers) {
-        if (!names.insert(answer.name).second) {
+    for (ServedRead& answer : answers) {
+        if (!names.insert(answer.definition.name).second) {
             throw std::invalid_argument("the " + std::string{read_only ? "read" : "call"} + " '" +
-                                        answer.name + "' would shadow a tool of the same name");
+                                        answer.definition.name +
+                                        "' would shadow a tool of the same name");
         }
-        ServedTool served;
-        served.name = answer.name;
-        served.description = answer.description;
-        served.input_schema = answer.input_schema.is_object() ? answer.input_schema
-                                                              : nlohmann::json{{"type", "object"}};
-        served.read_only = read_only;
-        tools.push_back(std::move(served));
+        // The one place a served read or call is classified (60a): a read
+        // never asks and changes nothing; a call is the config's to list,
+        // never prompted, and destroys nothing.
+        agent::ToolDefinition& definition = answer.definition;
+        definition.origin.kind = agent::ToolOriginKind::Served;
+        definition.runs = agent::ToolRuns::Harness;
+        definition.hints =
+            agent::ToolHints{.read_only = read_only, .destructive = false, .open_world = false};
+        definition.permission =
+            read_only ? agent::ToolPermission::Read : agent::ToolPermission::Listed;
+        definition.kind = read_only ? "read" : "other";
+        tools.push_back(definition);
     }
     auto shared = std::make_shared<const std::vector<ServedRead>>(std::move(answers));
     Dispatch dispatched = [shared, fallback = std::move(dispatch)](std::string_view name,
                                                                    const nlohmann::json& args) {
         for (const ServedRead& answer : *shared) {
-            if (answer.name != name) {
+            if (answer.definition.name != name) {
                 continue;
             }
             ToolCallResult result;

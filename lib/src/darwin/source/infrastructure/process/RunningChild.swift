@@ -7,6 +7,10 @@ public struct ChildExit: Sendable, Equatable, CustomStringConvertible {
         case exited
         /// Signal `status` ended it.
         case signalled
+        /// The connection that carried it, to a paired server, was lost and
+        /// could not be had back (GUI 7a): neither a crash nor a success. A
+        /// session goes on at the server; `status` is 0.
+        case disconnected
     }
 
     public let reason: Reason
@@ -23,6 +27,7 @@ public struct ChildExit: Sendable, Equatable, CustomStringConvertible {
         switch reason {
         case .exited: "exited with status \(status)"
         case .signalled: "ended by signal \(status)"
+        case .disconnected: "lost its connection to the server"
         }
     }
 }
@@ -67,7 +72,9 @@ public protocol RunningChild: AnyObject, Sendable {
     /// `waitForExit` answers (GUI M22).
     var errorLines: AsyncStream<String>? { get }
 
-    var processIdentifier: Int32 { get }
+    /// Its process id -- `nil` for a run carried over a connection to a
+    /// server (GUI 7a), which has no process here.
+    var processIdentifier: Int32? { get }
 
     /// Writes `data` to its stdin. Throws `ChildError.inputClosed` once the
     /// input is closed or the child stopped reading -- never a signal that

@@ -8,6 +8,7 @@
 #include <random>
 #include <sstream>
 #include <stdexcept>
+#include <system_error>
 
 #include "contracts/config_edit.h"
 #include "contracts/suggested_command.h"
@@ -68,6 +69,24 @@ std::string load_or_create_admin_token(const std::filesystem::path& config_path)
     } catch (const std::exception& e) {
         throw std::runtime_error("could not write the admin token at " + path.string() + ": " +
                                  e.what());
+    }
+    return token;
+}
+
+std::optional<std::string> read_admin_token(const std::filesystem::path& config_path) {
+    const std::filesystem::path path = admin_token_path(config_path);
+    std::error_code code;
+    if (!std::filesystem::is_regular_file(path, code)) {
+        return std::nullopt;
+    }
+    std::ifstream in{path};
+    std::string token;
+    if (!in || !std::getline(in, token)) {
+        return std::nullopt;
+    }
+    token = trim(token);
+    if (token.empty()) {
+        return std::nullopt;
     }
     return token;
 }

@@ -44,7 +44,7 @@ inline constexpr int kMachineProtocolVersion = 1;
 /// tell two builds' streams apart without diffing them. Unlike
 /// `protocol_version` it says nothing about compatibility: every growth is
 /// additive under the stability promise.
-inline constexpr std::string_view kMachineSchemaVersion = "2026-11-30";
+inline constexpr std::string_view kMachineSchemaVersion = "2026-12-05";
 
 struct FieldSpec;
 
@@ -123,15 +123,26 @@ struct LineSpec {
 /// session, so a standalone one announces exactly what it did.
 [[nodiscard]] std::span<const LineSpec> machine_channel_events() noexcept;
 
-/// The line only `task attach` writes (59e): `task_attached`, before the
-/// task's logged lines. In the schema; announced in no session's
-/// `capabilities`, since no session writes it.
+/// The lines only an attach writes: `task_attached` (59e), before a task's
+/// logged lines, and `pipeline_attached` (65c), before a pipeline's. In the
+/// schema; announced in no session's `capabilities`, since no session writes
+/// them.
 [[nodiscard]] std::span<const LineSpec> machine_attach_events() noexcept;
 
 /// The network transport's own lines (59b): what a device sends the relay
 /// beside the session's lines, which the relay reads and never writes to the
 /// child.
 [[nodiscard]] std::span<const LineSpec> machine_network_inbound() noexcept;
+
+/// Device tools' lines the child writes (60b): `tool_request` and
+/// `tool_cancel`, each addressed to one connected device. In the schema;
+/// announced only by a network session's child (`capabilities.device_tools`).
+[[nodiscard]] std::span<const LineSpec> machine_device_events() noexcept;
+
+/// Device tools' lines a device sends (60b): `tools`, `tool_progress` and
+/// `tool_result`. Read on both transports; announced in `accepts` only where
+/// `device_tools` is.
+[[nodiscard]] std::span<const LineSpec> machine_device_inbound() noexcept;
 
 /// The `type`s of `machine_events()`, in order.
 [[nodiscard]] std::span<const std::string_view> machine_event_types() noexcept;
@@ -144,6 +155,13 @@ struct LineSpec {
 /// stream, so it is `$defs/capability_document` and neither direction's.
 /// Every list is required (`[]` when empty) and every entry an open object.
 [[nodiscard]] std::span<const FieldSpec> capability_document_fields() noexcept;
+
+/// A tool definition's fields (60a, `agent::to_json`): `$defs/tool_definition`,
+/// which a device's `tools` line carries (60b).
+[[nodiscard]] std::span<const FieldSpec> tool_definition_fields() noexcept;
+
+/// The audit log's document (62f), `$defs/audit_document`.
+[[nodiscard]] std::span<const FieldSpec> audit_document_fields() noexcept;
 
 /// The declaration as a JSON Schema (draft 2020-12): the root validates one
 /// line the child writes -- or, on the network transport (59b), the relay --

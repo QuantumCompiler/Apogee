@@ -7,6 +7,7 @@
 #include <random>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 #include "agent/tool.h"
@@ -109,4 +110,65 @@ TEST_CASE("the git tools are bounded by the file tools' root", "[tools][toolsets
     CHECK(registry.find("git_status")
               ->run(R"({"repo":".."})")
               .content.find("outside the allowed root") != std::string::npos);
+}
+
+TEST_CASE("every native tool is defined once: its kind, its class and where it runs",
+          "[tools][toolsets][tool_definition][60a]") {
+    // The one table (60a), over every native tool -- the shell and git ones
+    // whatever this host can run, and the loop's own (fetch_url, web_search,
+    // todo_write, consult, delegate). A new tool with no kind fails here, as
+    // a missing ACP row once did.
+    const std::vector<apogee::agent::ToolDefinition> definitions =
+        apogee::tools::native_tool_definitions();
+    // ACP's kinds as the retired KindRow table drew them (56a), unchanged.
+    const std::vector<std::tuple<std::string_view, std::string_view, bool>> expected{
+        {"read_file", "read", true},           {"write_file", "edit", true},
+        {"edit_file", "edit", true},           {"delete_file", "delete", true},
+        {"list_directory", "read", true},      {"search_files", "search", false},
+        {"grep_files", "search", false},       {"run_command", "execute", false},
+        {"git_status", "read", false},         {"git_log", "read", false},
+        {"git_diff", "read", false},           {"git_show", "read", false},
+        {"read_note", "read", false},          {"list_notes", "read", false},
+        {"write_note", "edit", false},         {"delete_note", "delete", false},
+        {"search_documents", "search", false}, {"list_collections", "read", false},
+        {"collection_info", "read", false},    {"graph_query", "search", false},
+        {"graph_path", "search", false},       {"graph_explain", "read", false},
+        {"graph_neighbors", "read", false},    {"todo_write", "think", false},
+        {"fetch_url", "fetch", false},         {"web_search", "fetch", false},
+        {"consult", "think", false},           {"delegate", "other", false},
+    };
+    CHECK(definitions.size() == expected.size());
+    for (const auto& [name, kind, path] : expected) {
+        INFO(name);
+        const auto found =
+            std::ranges::find(definitions, name, &apogee::agent::ToolDefinition::name);
+        REQUIRE(found != definitions.end());
+        CHECK(found->kind == kind);
+        CHECK(found->target_is_path == path);
+    }
+    // Each validates, runs in the harness, is native, and its class is the
+    // gate's own reading of the flags the tool sets.
+    apogee::agent::ToolRegistry registry;
+    apogee::tools::register_every_native_tool(registry);
+    for (const apogee::agent::ToolDefinition& definition : definitions) {
+        INFO(definition.name);
+        CHECK(apogee::agent::validate(definition).empty());
+        CHECK(definition.runs == apogee::agent::ToolRuns::Harness);
+        CHECK(definition.origin.kind == apogee::agent::ToolOriginKind::Native);
+        const apogee::agent::Tool* tool = registry.find(definition.name);
+        REQUIRE(tool != nullptr);
+        CHECK(apogee::agent::gated(*tool) ==
+              (definition.permission != apogee::agent::ToolPermission::Read));
+        CHECK((definition.permission == apogee::agent::ToolPermission::Edit) == tool->edits);
+        CHECK((definition.permission == apogee::agent::ToolPermission::Outbound) == tool->outbound);
+        CHECK(definition.hints.read_only == !tool->writes);
+        CHECK(definition.hints.destructive == tool->writes);
+        CHECK(definition.hints.open_world == (tool->outbound || tool->reaches_hosts));
+    }
+    // check's permissions rows, read off the same definitions: the six
+    // writers, in the order they are made.
+    const auto destructive = apogee::tools::destructive_tool_names();
+    CHECK(std::vector<std::string_view>(destructive.begin(), destructive.end()) ==
+          std::vector<std::string_view>{"write_file", "edit_file", "delete_file", "run_command",
+                                        "write_note", "delete_note"});
 }

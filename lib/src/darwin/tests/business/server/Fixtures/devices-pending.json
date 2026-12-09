@@ -1,0 +1,19 @@
+{
+  "data": [
+    {
+      "attempts_left": 5,
+      "created": "2026-12-08T09:26:05Z",
+      "expires": "2026-12-08T09:36:05Z",
+      "id": "cd692d4f",
+      "kind": "device",
+      "name": "Work Mac",
+      "object": "pairing",
+      "on": null,
+      "paired_as": null,
+      "person": null,
+      "scope": null,
+      "state": "waiting"
+    }
+  ],
+  "object": "list"
+}

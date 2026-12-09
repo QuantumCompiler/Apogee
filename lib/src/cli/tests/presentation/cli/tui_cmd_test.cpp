@@ -213,10 +213,11 @@ TEST_CASE("apogee tui takes the session table: every flag execute takes, nothing
     // Execute's plumbing for `apogee acp` -- the handover of a host's MCP
     // servers (56b), and who began a chat and where (56c) -- is execute's
     // alone: the shell's door never takes it.
-    // And serve's model channel (59c) is chat's and execute's alone too.
+    // And serve's model channel (59c) and device tools (60b) are chat's and
+    // execute's alone too.
     CHECK(option_spellings(root.app(), "execute", true) ==
           std::set<std::string>{"--acp-host-servers", "--acp-origin", "--acp-cwd",
-                                "--model-channel"});
+                                "--model-channel", "--device-tools"});
     CHECK(option_spellings(root.app(), "tui", true).empty());
 }
 

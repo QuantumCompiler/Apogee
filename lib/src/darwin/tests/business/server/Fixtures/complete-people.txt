@@ -1,0 +1,6 @@
+add
+list
+rename
+remove
+grants
+access

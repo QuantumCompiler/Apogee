@@ -246,3 +246,30 @@ export const GraphReport = {
     }
   },
 }
+
+/** One graph `graph list --output-format json` names (the CLI's 58b): a named graph or a collection holding one, with its size. */
+export interface GraphListEntry {
+  readonly name: string
+  /** `named` for a `graphs:` entry, `collection` for a collection's own graph. */
+  readonly kind: string
+  readonly built: boolean
+  readonly nodes: number
+  readonly edges: number
+  /** When it was last built, as the CLI printed it (UTC); empty when never. */
+  readonly lastBuild: string
+  readonly sources: readonly string[]
+  readonly collections: readonly string[]
+}
+
+export const GraphListEntry = {
+  /** Every graph the list names, in its order; one with no name is passed over. */
+  list(document: ReadDocument): GraphListEntry[] {
+    const strings = (value: JSONValue | undefined): string[] => (JSONValue.array(value ?? null) ?? []).flatMap((each) => (typeof each === 'string' ? [each] : []))
+    return (document.entries ?? []).flatMap((entry) => {
+      const row = JSONValue.object(entry)
+      const name = text(row?.name)
+      if (!row || name === '') return []
+      return [{ name, kind: text(row.kind), built: JSONValue.bool(row.built) ?? false, nodes: JSONValue.int(row.nodes) ?? 0, edges: JSONValue.int(row.edges) ?? 0, lastBuild: text(row.last_build), sources: strings(row.sources), collections: strings(row.collections) }]
+    })
+  },
+}

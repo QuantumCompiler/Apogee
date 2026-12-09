@@ -14,9 +14,11 @@
 #include "agentloop/loop.h"
 #include "agentloop/reporter.h"
 #include "backends/factory.h"
+#include "cli/app_view.h"
 #include "cli/helpers.h"
 #include "cli/interrupt.h"
 #include "cli/job_stream.h"
+#include "cli/people_cmd.h"
 #include "cli/train.h"
 #include "contracts/assets.h"
 #include "contracts/errors.h"
@@ -29,6 +31,7 @@
 #include "models/source_hf.h"
 #include "operations/dataset_core.h"
 #include "platform/platform.h"
+#include "secrets/people.h"
 #include "training/datasets.h"
 #include "training/python_env.h"
 #include "training/script_runner.h"
@@ -407,8 +410,14 @@ void DatasetsCommand::bind(CLI::App& root, const RootContext& context) {
     create->add_option("--since", *create_since, "sessions: on or after YYYY-MM-DD");
     create->add_option("--until", *create_until, "sessions: on or before YYYY-MM-DD");
     create->add_flag("-f,--force", *create_force, "Overwrite an existing dataset");
-    create->callback([create_name, create_from, create_backend, create_since, create_until,
-                      create_force]() {
+    auto create_person = std::make_shared<std::string>();
+    create
+        ->add_option("--person", *create_person,
+                     "sessions: a member's chats instead of your own -- read only once they have "
+                     "turned on 'datasets consent' themselves")
+        ->type_name(kPersonValue);
+    create->callback([&context, create_name, create_from, create_backend, create_since,
+                      create_until, create_force, create_person]() {
         const std::optional<training::CreateSource> source =
             training::create_source_from_string(*create_from);
         if (!source.has_value()) {
@@ -419,6 +428,32 @@ void DatasetsCommand::bind(CLI::App& root, const RootContext& context) {
         request.source = *source;
         request.filter = {*create_backend, *create_since, *create_until};
         request.force = *create_force;
+        if (!create_person->empty()) {
+            // Whose chats (63g): the owner's word alone, at the server's own
+            // prompt -- never a member's run, nor one held to an app's grant.
+            if (!harness::process_person().empty() ||
+                (scope_caller() != nullptr && scope_caller()->is_held())) {
+                fail_user(
+                    "--person is the owner's: it names whose chats a dataset reads, at the "
+                    "server's own prompt");
+            }
+            if (*source != training::CreateSource::Sessions) {
+                fail_user("--person names whose chats --from sessions reads");
+            }
+            std::string error;
+            std::filesystem::path config_path;
+            try {
+                config_path = harness::resolve_config_path(context.config_path);
+            } catch (const std::exception& e) {
+                fail_user(e.what());
+            }
+            const std::optional<std::string> id = person_for(config_path, *create_person, error);
+            if (!id.has_value()) {
+                fail_user(error);
+            }
+            request.filter.person = *id;
+            request.person_name = secrets::clean_person_name(*create_person);
+        }
         const training::DatasetStore store{harness::training_datasets_dir()};
         DatasetCreateResult result;
         try {
@@ -434,6 +469,40 @@ void DatasetsCommand::bind(CLI::App& root, const RootContext& context) {
             }
         }
         std::cout << "\n";
+    });
+
+    // ---- consent -----------------------------------------------------------
+    // A member's own say over their chats (63g): run as them, through the
+    // command door from their own device. Never an entry in the shared
+    // config -- a file in their own root.
+    auto consent_word = std::make_shared<std::string>();
+    CLI::App* consent = cmd->add_subcommand(
+        "consent",
+        "Let the owner read your chats into a training dataset when they name you, or "
+        "stop them (a member's own)");
+    consent
+        ->add_option("state", *consent_word,
+                     "on: the owner may read your chats into a dataset by naming you; off: never")
+        ->type_name(words_value(consent_states()))
+        ->required();
+    consent->callback([consent_word]() {
+        if (*consent_word != "on" && *consent_word != "off") {
+            fail_user("datasets consent takes on or off (got '" + *consent_word + "')");
+        }
+        const bool on = *consent_word == "on";
+        try {
+            set_datasets_consent(on);
+        } catch (const std::exception& e) {
+            fail_user(e.what());
+        }
+        std::cout << (on ? "datasets consent: on -- the owner may now read your chats into a "
+                           "training dataset when they name you; '" +
+                               harness::render(
+                                   harness::SuggestedCommand{.verbs = {"datasets", "consent"},
+                                                             .parts = {harness::operand("off")}}) +
+                               "' withdraws it\n"
+                         : std::string{"datasets consent: off -- your chats are not read into "
+                                       "any dataset\n"});
     });
 
     // ---- synth -------------------------------------------------------------

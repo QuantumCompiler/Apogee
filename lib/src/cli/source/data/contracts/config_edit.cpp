@@ -12,6 +12,7 @@
 #include <fstream>
 #include <functional>
 #include <initializer_list>
+#include <mutex>
 #include <optional>
 #include <random>
 #include <span>
@@ -2337,6 +2338,36 @@ std::vector<std::string_view> backend_text_fields() {
             "host",          "draft"};
 }
 
+/// `value`, `IN/OUT` -- what the owner pays per million input and output
+/// tokens (63c) -- as the YAML flow mapping a `price:` line holds. Each half
+/// a plain number, 0 or more; the loader checks it again on the re-parse.
+std::string price_mapping(std::string_view value) {
+    const std::size_t slash = value.find('/');
+    const auto plain_number = [](std::string_view text) {
+        if (text.empty() || text.size() > 32) {
+            return false;
+        }
+        bool dot = false;
+        for (const char c : text) {
+            if (c == '.' && !dot) {
+                dot = true;
+            } else if (c < '0' || c > '9') {
+                return false;
+            }
+        }
+        return text != ".";
+    };
+    if (slash == std::string_view::npos || !plain_number(value.substr(0, slash)) ||
+        !plain_number(value.substr(slash + 1))) {
+        throw ConfigEditError(
+            "price: expected INPUT/OUTPUT per million tokens, each a number 0 "
+            "or more (3/15), got '" +
+            std::string{value} + "'");
+    }
+    return "{input_per_million: " + std::string{value.substr(0, slash)} +
+           ", output_per_million: " + std::string{value.substr(slash + 1)} + "}";
+}
+
 /// `value`, a comma-separated list of names (`web_search,code_execution`),
 /// as the YAML flow list a `server_tools:` or `mcp_serve:` (54b) line holds.
 /// Each name is a bare word, so the list needs no quoting; whether it names
@@ -2456,6 +2487,9 @@ std::string set_backend_field(std::string_view content, std::string_view name,
     }
     if (field == "server_tools" || field == "mcp_serve") {
         return set_backend_path_field(content, name, field, "", flow_list_of_names(field, value));
+    }
+    if (field == "price") {
+        return set_backend_path_field(content, name, field, "", price_mapping(value));
     }
     if (field == "adapters") {
         // The list as given, pinned to nothing: `config set-backend` records
@@ -4066,12 +4100,82 @@ std::vector<SettableScalar> settable_scalars() {
         {.key = "update.check",
          .kind = ScalarKind::Boolean,
          .about = "say once a day, at a terminal, when a newer release is out (64a)"},
+        {.key = "audit.keep_days",
+         .kind = ScalarKind::Integer,
+         .min = kAuditKeepDaysMin,
+         .max = kAuditKeepDaysMax,
+         .about = "how many days of the audit log are kept (62f; default 90)"},
+        {.key = "tasks.owner_slots",
+         .kind = ScalarKind::Integer,
+         .min = 1,
+         .max = kTaskSlotsMax,
+         .about =
+             "how many of the owner's tasks run at once; no member takes one (63e; default 1)"},
+        {.key = "tasks.member_slots",
+         .kind = ScalarKind::Integer,
+         .min = 0,
+         .max = kMemberSlotsMax,
+         .about = "how many members' tasks the server runs at once; 0 refuses them (63e; default "
+                  "1)"},
+        {.key = "tasks.per_member",
+         .kind = ScalarKind::Integer,
+         .min = 1,
+         .max = kTaskSlotsMax,
+         .about = "how many tasks one member runs at once (63e; default 1)"},
+        {.key = "tasks.queue_per_member",
+         .kind = ScalarKind::Integer,
+         .min = 0,
+         .max = kQueuePerMemberMax,
+         .about = "how many tasks one person may have waiting for a slot (63e; default 10)"},
+        {.key = "usage.currency",
+         .kind = ScalarKind::Text,
+         .about = "the currency every backend's price is stated in, a label for estimated "
+                  "cost (63c; default USD)"},
+        // How clients connect to `serve` (62c): each mirrors its flag, which
+        // wins for one run.
+        {.key = "serve.bind",
+         .kind = ScalarKind::Text,
+         .about = "the host serve listens on (--bind; default 127.0.0.1, a non-loopback host "
+                  "needs serve.allow_remote)",
+         .listener = true},
+        {.key = "serve.port",
+         .kind = ScalarKind::Integer,
+         .min = 0,
+         .max = 65535,
+         .about = "the port serve listens on (--port; default 8080, 0 picks a free one)",
+         .listener = true},
+        {.key = "serve.allow_remote",
+         .kind = ScalarKind::Boolean,
+         .about = "permit a non-loopback serve.bind: a server deployment (--allow-remote)",
+         .listener = true},
+        {.key = "serve.tls",
+         .kind = ScalarKind::Word,
+         .words = "auto|on|off",
+         .about = "TLS on serve's listener (--tls; default auto, on off loopback)",
+         .listener = true},
         {.key = "serve.tls_cert",
          .kind = ScalarKind::Text,
-         .about = "the certificate serve presents in place of its self-signed one (59a)"},
+         .about = "the certificate serve presents in place of its self-signed one (59a)",
+         .listener = true},
         {.key = "serve.tls_key",
          .kind = ScalarKind::Text,
-         .about = "that certificate's private key, readable by its owner alone (59a)"},
+         .about = "that certificate's private key, readable by its owner alone (59a)",
+         .listener = true},
+        {.key = "serve.devices_only",
+         .kind = ScalarKind::Boolean,
+         .about = "put serve's inference plane behind the device gate (--devices-only)"},
+        {.key = "serve.openai_door",
+         .kind = ScalarKind::Boolean,
+         .about = "serve the OpenAI-compatible routes (--openai-door; default true)"},
+        {.key = "serve.tools",
+         .kind = ScalarKind::Boolean,
+         .about = "let a served model call tools server-side (--tools)"},
+        {.key = "serve.session_ttl",
+         .kind = ScalarKind::Integer,
+         .min = 0,
+         .max = kServeSessionTtlMax,
+         .about = "minutes a served session may sit idle (--session-ttl; default 60, 0 keeps "
+                  "them)"},
     };
 }
 
@@ -4464,9 +4568,19 @@ void write_file_atomically(const std::filesystem::path& path, std::string_view c
     const fs::path directory = path.has_parent_path() ? path.parent_path() : fs::path{"."};
 
     std::error_code ec;
-    fs::create_directories(directory, ec);
-    if (ec) {
-        throw ConfigEditError(directory.string() + ": cannot create directory: " + ec.message());
+    if (private_mode) {
+        // A private file's folders are private too (63g): any the write has
+        // to make is owner-only from its first instant; one already there
+        // keeps its mode.
+        if (std::string error; !platform::create_private_directories(directory, error)) {
+            throw ConfigEditError(directory.string() + ": cannot create directory: " + error);
+        }
+    } else {
+        fs::create_directories(directory, ec);
+        if (ec) {
+            throw ConfigEditError(directory.string() +
+                                  ": cannot create directory: " + ec.message());
+        }
     }
 
     // A unique sibling name, so two concurrent writers cannot collide on it,
@@ -4529,6 +4643,55 @@ void write_file_atomically(const std::filesystem::path& path, std::string_view c
         fs::remove(temp_path, cleanup);
         throw ConfigEditError(path.string() + ": cannot replace file: " + ec.message());
     }
+}
+
+namespace {
+
+std::mutex& observer_mutex() {
+    static std::mutex mutex;
+    return mutex;
+}
+
+ConfigEditObserver& observer_slot() {
+    static ConfigEditObserver observer;
+    return observer;
+}
+
+}  // namespace
+
+ConfigEditObserver set_config_edit_observer(ConfigEditObserver observer) {
+    const std::lock_guard lock{observer_mutex()};
+    ConfigEditObserver previous = std::move(observer_slot());
+    observer_slot() = std::move(observer);
+    return previous;
+}
+
+void notify_config_edit(const ConfigEditEvent& event) noexcept {
+    try {
+        ConfigEditObserver observer;
+        {
+            const std::lock_guard lock{observer_mutex()};
+            observer = observer_slot();
+        }
+        if (observer) {
+            observer(event);
+        }
+    } catch (...) {  // NOLINT(bugprone-empty-catch): watching an edit never fails it
+    }
+}
+
+std::string config_edit_reason(const std::exception_ptr& error) noexcept {
+    try {
+        if (error) {
+            std::rethrow_exception(error);
+        }
+    } catch (const ConfigEditError&) {
+        return "config_edit_refused";
+    } catch (const ConfigError&) {
+        return "config_invalid";
+    } catch (...) {  // NOLINT(bugprone-empty-catch): any other failure is an error
+    }
+    return "error";
 }
 
 }  // namespace apogee::harness

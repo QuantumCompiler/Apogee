@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "cli/helpers.h"
+#include "cli/models.h"
 #include "cli/registry.h"
 #include "cli/root.h"
 #include "contracts/assets.h"
@@ -414,6 +415,44 @@ TEST_CASE("the config slice refuses what the CLI refuses, in the error envelope"
     CHECK(listed["data"].size() == 1);
     CHECK(listed["roles"]["default"].contains("backend"));
     CHECK(listed["roles"]["default"].contains("from"));
+}
+
+TEST_CASE("the listing's roles say each role's backend and rung as models status does",
+          "[httpserver][admin][roles][parity][65b]") {
+    // One builder for a role's view (65b): over the same config, each of the
+    // route's roles carries the backend and the rung the CLI's `roles` names
+    // -- the route's empty key where the CLI says null -- and its keys stay.
+    const Fixture fixture;
+    const std::vector<std::string> homes{
+        "",
+        "models:\n  default: clerk\nbackends:\n  clerk:\n    type: mock\n",
+        "models:\n  default: clerk\n  default_extraction: ghost\n  default_utility: clerk\n"
+        "backends:\n  clerk:\n    type: mock\n",
+        "models:\n  default: clerk\n  default_suite: s\nbackends:\n  clerk:\n    type: mock\n"
+        "  helper:\n    type: mock\nsuites:\n  s:\n    members:\n      chat: helper\n"
+        "      utility: helper\n",
+    };
+    const std::vector<std::string> keys{
+        "default",        "default_embedding",     "default_extraction",
+        "default_vision", "default_transcription", "default_utility"};
+    for (const std::string& home : homes) {
+        INFO(home);
+        std::ofstream{fixture.http_config, std::ios::binary | std::ios::trunc} << home;
+        const nlohmann::json listed = parsed(admin_list_backends(fixture.context()));
+        const nlohmann::json document = apogee::commands::role_status_document(
+            apogee::harness::load_config(fixture.http_config));
+        const nlohmann::json& roles = document.at("roles");
+        REQUIRE(roles.size() == keys.size());
+        REQUIRE(listed.at("roles").size() == keys.size());
+        for (std::size_t i = 0; i < keys.size(); ++i) {
+            const nlohmann::json& served = listed.at("roles").at(keys[i]);
+            INFO(keys[i]);
+            CHECK(served.size() == 2);
+            CHECK(served.at("from") == roles.at(i).at("from"));
+            const nlohmann::json& backend = roles.at(i).at("backend");
+            CHECK(served.at("backend") == (backend.is_null() ? nlohmann::json("") : backend));
+        }
+    }
 }
 
 TEST_CASE("restart_required says when the file no longer matches what the server started with",
@@ -1309,4 +1348,51 @@ TEST_CASE("an HTTP delete-backend clears the roles that named the entry, as the 
                 .status == 201);
     CHECK(parsed(admin_delete_backend(fixture.context(), "spare"))["said"] ==
           nlohmann::json::array());
+}
+
+TEST_CASE("the twin writes a serve key as the CLI does; a widening write needs a loopback peer",
+          "[httpserver][admin][config-set][serve][62c]") {
+    const Fixture fixture;
+    HttpRequest put;
+    put.method = "PUT";
+    put.body = R"({"value":5})";
+    REQUIRE(admin_put_config_value(fixture.context(), "serve.session_ttl", put).status == 200);
+    fixture.cli({"config", "set", "serve.session_ttl", "5"});
+    CHECK(Fixture::bytes(fixture.http_config) == Fixture::bytes(fixture.cli_config));
+
+    // Opening the server up: from the server's own machine alone.
+    const std::string before = Fixture::bytes(fixture.http_config);
+    for (const auto& [key, body] : std::vector<std::pair<std::string, std::string>>{
+             {"serve.allow_remote", R"({"value":true})"},
+             {"serve.bind", R"({"value":"0.0.0.0"})"},
+             {"serve.tls", R"({"value":"off"})"},
+             {"serve.devices_only", R"({"value":false})"},
+             {"serve.openai_door", R"({"value":true})"}}) {
+        INFO(key);
+        HttpRequest remote = put;
+        remote.body = body;
+        remote.remote_address = "192.168.1.20";
+        remote.headers["x-forwarded-for"] = "127.0.0.1";  // a header decides nothing
+        const HttpResponse refused = admin_put_config_value(fixture.context(), key, remote);
+        CHECK(refused.status == 403);
+        CHECK(parsed(refused)["error"]["type"] == "forbidden");
+    }
+    CHECK(Fixture::bytes(fixture.http_config) == before);
+
+    // Narrowing writes and the per-client settings follow the plane's access.
+    HttpRequest narrow = put;
+    narrow.remote_address = "192.168.1.20";
+    narrow.body = R"({"value":false})";
+    CHECK(admin_put_config_value(fixture.context(), "serve.allow_remote", narrow).status == 200);
+    narrow.body = R"({"value":9000})";
+    CHECK(admin_put_config_value(fixture.context(), "serve.port", narrow).status == 200);
+
+    HttpRequest local = put;
+    local.remote_address = "127.0.0.1";
+    local.body = R"({"value":true})";
+    const HttpResponse opened =
+        admin_put_config_value(fixture.context(), "serve.allow_remote", local);
+    CHECK(opened.status == 200);
+    CHECK(parsed(opened)["restart_required"] == true);
+    CHECK(apogee::harness::load_config(fixture.http_config).serve.allow_remote == true);
 }

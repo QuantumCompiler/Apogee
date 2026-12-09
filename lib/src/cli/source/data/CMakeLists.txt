@@ -18,6 +18,8 @@ apogee_add_module(contracts
     contracts/config_template.cpp
     contracts/config_edit.h
     contracts/config_edit.cpp
+    contracts/config_diff.h
+    contracts/config_diff.cpp
     contracts/config_migrate.h
     contracts/config_migrate.cpp
     contracts/config_yaml.h
@@ -131,8 +133,27 @@ apogee_add_module(secrets
     secrets/devices.cpp
     secrets/app_scope.h
     secrets/app_scope.cpp
+    secrets/people.h
+    secrets/people.cpp
+    secrets/grants.h
+    secrets/grants.cpp
 )
 target_link_libraries(apogee_data_secrets PRIVATE nlohmann_json::nlohmann_json)
+
+# The audit log (62f), on the contracts and the platform alone.
+apogee_add_module(audit
+    audit/audit.h
+    audit/audit.cpp
+)
+target_link_libraries(apogee_data_audit PRIVATE nlohmann_json::nlohmann_json)
+
+# The usage ledger (63c): what each person served used, one private file per
+# month.
+apogee_add_module(usage
+    usage/ledger.h
+    usage/ledger.cpp
+)
+target_link_libraries(apogee_data_usage PRIVATE nlohmann_json::nlohmann_json)
 
 apogee_add_module(embedstore
     embedstore/embedstore.h
@@ -297,6 +318,14 @@ apogee_add_module(tls
 )
 target_link_libraries(apogee_data_tls PRIVATE MbedTLS::mbedtls MbedTLS::mbedx509
                       MbedTLS::mbedcrypto)
+
+# The runtime record (62a): one private file per running serve, beside the
+# config, read by `serve status` and `check`. Linked by `cli` alone.
+apogee_add_module(runtime
+    runtime/serve_record.h
+    runtime/serve_record.cpp
+)
+target_link_libraries(apogee_data_runtime PRIVATE nlohmann_json::nlohmann_json)
 
 apogee_add_layer()
 

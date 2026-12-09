@@ -1,6 +1,7 @@
 #include "httpserver/model_channel.h"
 
 #include <algorithm>
+#include <optional>
 #include <utility>
 
 #include "contracts/errors.h"
@@ -18,11 +19,13 @@ constexpr std::chrono::milliseconds kSlice{50};
 }  // namespace
 
 ModelChannelHost::ModelChannelHost(const harness::Harness& harness, backends::channel::Pipe pipe,
-                                   std::string caller, std::vector<std::string> backends)
+                                   std::string caller, std::vector<std::string> backends,
+                                   std::shared_ptr<harness::CallGate> gate)
     : harness_{harness},
       pipe_{std::move(pipe)},
       caller_{std::move(caller)},
-      backends_{std::move(backends)} {
+      backends_{std::move(backends)},
+      gate_{std::move(gate)} {
     (void)send(backends::channel::describe_line(describe(harness_, backends_)));
     reader_ = std::thread{[this] { read_lines(); }};
 }
@@ -139,6 +142,12 @@ void ModelChannelHost::answer(nlohmann::json line, harness::CancellationToken ca
     const std::string type = line.value("type", std::string{});
     // Every call of this child is this child's, on every lane (59c).
     const harness::CallerScope scope{caller_};
+    // The session's meter (63c), when it has one: every call of this child
+    // is its person's.
+    std::optional<harness::CallGateScope> gated;
+    if (gate_ != nullptr) {
+        gated.emplace(gate_);
+    }
     std::string backend;
     try {
         if (type == "chat" || type == "count") {
@@ -206,6 +215,14 @@ void ModelChannelHost::answer(nlohmann::json line, harness::CancellationToken ca
         nlohmann::json out = frame("error", id);
         out["kind"] = "busy";
         out["message"] = e.what();
+        (void)send(out);
+    } catch (const harness::AllowanceExhaustedError& e) {
+        // A member's allowance used up (63c): the child's turn ends with it.
+        nlohmann::json out = frame("error", id);
+        out["kind"] = "allowance";
+        out["message"] = e.what();
+        out["retry_after"] = e.retry_after_seconds();
+        out["resets_on"] = e.resets_on();
         (void)send(out);
     } catch (const std::exception& e) {
         nlohmann::json out = frame("error", id);

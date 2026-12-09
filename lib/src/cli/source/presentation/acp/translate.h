@@ -12,6 +12,8 @@
 #include <string_view>
 #include <vector>
 
+#include "agent/tool_definition.h"
+
 /// The translator (56a), the heart of `apogee acp`: pure functions between
 /// the Agent Client Protocol and machine mode, both ways. An ACP session is a
 /// captured child of the binary's own `execute` in machine mode, so ACP can
@@ -69,25 +71,19 @@ struct EventRule {
 /// later child's event, dropped as a driver must.
 [[nodiscard]] const EventRule* event_rule(std::string_view type) noexcept;
 
-/// The ACP kind a tool is drawn as: one row per native tool.
-struct KindRow {
-    std::string_view tool;
-    std::string_view kind;
-    /// Whether the target the tool names is a path, so it is drawn as the
-    /// call's location: the file tools'. Decided per tool, never by kind --
-    /// a note tool is an edit or a delete whose target is the note's key.
-    bool path = false;
-};
+/// The ACP kind `tool` is drawn as, read off its definition among `tools`
+/// (60a) -- a session's: every native tool states its own where it is made
+/// -- or `other` for a name none of them holds (an MCP tool, a symphony
+/// played as a tool, a replayed call to a tool no longer offered).
+[[nodiscard]] std::string_view tool_kind(std::span<const agent::ToolDefinition> tools,
+                                         std::string_view tool) noexcept;
 
-/// The native tools' kinds. A tool no row names -- an MCP tool, a symphony
-/// played as a tool -- is `other`.
-[[nodiscard]] std::span<const KindRow> tool_kinds() noexcept;
-[[nodiscard]] std::string_view tool_kind(std::string_view tool) noexcept;
-
-/// Whether `tool`'s target is a path, so it is the call's location:
-/// `read_file`, `write_file`, `edit_file`, `delete_file`, `list_directory`.
-/// No tool a row does not name.
-[[nodiscard]] bool tool_takes_path(std::string_view tool) noexcept;
+/// Whether `tool`'s target is a path, so it is the call's location: its
+/// definition says so (`target_is_path`), as the file tools' do. Decided per
+/// tool, never by kind -- a note tool is an edit or a delete whose target is
+/// the note's key. No tool none of `tools` holds.
+[[nodiscard]] bool tool_takes_path(std::span<const agent::ToolDefinition> tools,
+                                   std::string_view tool) noexcept;
 
 /// A `result`'s `finish_reason` as a stop reason: `stop` → `end_turn`,
 /// `length` → `max_tokens`, `content_filter` → `refusal`, `cancelled` →
@@ -122,7 +118,10 @@ public:
     /// `cwd` is the session's folder: a relative path a tool names is a
     /// location under it. `home` is the folder a `~` path names, as the file
     /// tools expand it; empty, a `~` target is drawn with no location.
-    explicit Translator(std::filesystem::path cwd, std::filesystem::path home = {});
+    /// `tools` are the session's definitions (60a): what each call's card
+    /// is drawn as.
+    Translator(std::filesystem::path cwd, std::vector<agent::ToolDefinition> tools,
+               std::filesystem::path home = {});
 
     /// The session updates `event` becomes, in order -- the `update` of each
     /// `session/update` -- for an event of disposition `Update`; empty for
@@ -155,6 +154,7 @@ private:
 
     std::filesystem::path cwd_;
     std::filesystem::path home_;
+    std::vector<agent::ToolDefinition> tools_;
     /// Every card drawn, by its ACP id.
     std::map<std::string, Card, std::less<>> cards_;
     /// The model's id for a call → the card it last opened.
@@ -308,7 +308,9 @@ struct SavedEntry {
 /// `messageId` is distinct: `entry-<i>-user`, `entry-<i>-compaction`,
 /// `entry-<i>-agent-<n>` and `toolCallId` `entry-<i>-tool-<n>`, `n` from 1.
 /// Nothing hidden is replayed: a saved chat holds no thinking and no
-/// injected context.
-[[nodiscard]] std::vector<nlohmann::json> replay_updates(const std::vector<SavedEntry>& entries);
+/// injected context. Each call's kind is read off `tools`, the session's
+/// definitions (60a).
+[[nodiscard]] std::vector<nlohmann::json> replay_updates(
+    const std::vector<SavedEntry>& entries, std::span<const agent::ToolDefinition> tools);
 
 }  // namespace apogee::acp

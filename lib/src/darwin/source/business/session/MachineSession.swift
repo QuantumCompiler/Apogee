@@ -42,6 +42,8 @@ public actor MachineSession {
     /// The model its registry place names: the one the `session` event
     /// named, then each one a `result` says answered.
     private var labelled: String?
+    /// Who waits for the `session` event (`sessionInfo()`).
+    private var infoWaiters: [CheckedContinuation<SessionInfo?, Never>] = []
 
     /// What the registry shows a session as before it has said its model.
     static let startingLabel = "Session: starting"
@@ -112,6 +114,9 @@ public actor MachineSession {
             }
             info = session
             relabel(session.model)
+            let waiters = infoWaiters
+            infoWaiters = []
+            for waiter in waiters { waiter.resume(returning: session) }
         }
         if case .result(let result) = event.kind, let answered = result.model, !answered.isEmpty {
             // The CLI's word for the model that answered: a switch by `set`
@@ -133,6 +138,9 @@ public actor MachineSession {
     private func finish(exit: ChildExit, tail: BoundedTail) {
         guard !ended else { return }
         ended = true
+        let waiters = infoWaiters
+        infoWaiters = []
+        for waiter in waiters { waiter.resume(returning: info) }
         registration.withLock { registration in
             registration?.leave()
             registration = nil
@@ -155,6 +163,28 @@ public actor MachineSession {
     public func send(user text: String) throws -> Int {
         try write(.user(text))
         return tracker.sent()
+    }
+
+    /// Sends a turn held to `schema`, a JSON Schema (draft-07) its answer
+    /// must satisfy (the CLI's 59h): its `result` carries the verdict
+    /// (`TurnResult.verdict`). Refused, nothing sent, when the session said
+    /// it takes no schema -- a binary before 59h, `KitUnavailable` naming the
+    /// date it needs. Sent before the `session` event, the child judges it.
+    @discardableResult
+    public func send(user text: String, schema: JSONValue) throws -> Int {
+        if let capabilities = info?.capabilities, !capabilities.structuredOutput {
+            throw KitUnavailable(feature: .structuredOutput, binarySchema: capabilities.schema)
+        }
+        try write(.user(text, schema: schema))
+        return tracker.sent()
+    }
+
+    /// The `session` event's facts, waited for: `nil` when the session ended
+    /// before saying them.
+    public func sessionInfo() async -> SessionInfo? {
+        if let info { return info }
+        if ended { return nil }
+        return await withCheckedContinuation { infoWaiters.append($0) }
     }
 
     /// Answers the standing question's next item; a permission question takes
@@ -182,6 +212,24 @@ public actor MachineSession {
     /// Compacts the conversation now (52d).
     public func compact() throws {
         try write(.compact)
+    }
+
+    /// Writes a device's own line (the CLI's 60b) -- the offer, a call's
+    /// progress or its result -- for the relay that offers this Mac's files
+    /// to a served session (GUI 7b).
+    public func sendDevice(_ line: DriverLine) throws {
+        try write(line)
+    }
+
+    /// Offers the driver's own tools (the CLI's 60c): their definitions,
+    /// each marked `runs: client`; none withdraws them. `ClientToolHost`'s.
+    public func offerClientTools(_ definitions: [JSONValue]) throws {
+        try write(.clientTools(definitions))
+    }
+
+    /// Answers a client tool's call (60c): what the model reads.
+    public func answerClientCall(_ callID: String, content: String, isError: Bool) throws {
+        try write(.toolResult(callID: callID, content: content, isError: isError))
     }
 
     /// Stops the turn in flight the protocol's way: it still ends in its one

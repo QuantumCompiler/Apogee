@@ -1,0 +1,9 @@
+{
+ "command": "apogee graph list --output-format json",
+ "document": null,
+ "exit_code": 106,
+ "name": "graphs",
+ "source": "design 2a's lib/design/prototype/fixtures/business/reads/graph-list-older-handmade.err (hand-made): apogee 0.2.1 refusing graph list, exit 106 and CLI11's words",
+ "stderr": "A subcommand is required\nRun with --help for more information.\n",
+ "text": null
+}

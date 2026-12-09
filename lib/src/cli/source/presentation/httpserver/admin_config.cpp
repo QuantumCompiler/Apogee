@@ -8,13 +8,17 @@
 #include <utility>
 #include <vector>
 
+#include "contracts/config_diff.h"
 #include "contracts/config_edit.h"
 #include "contracts/host.h"
+#include "contracts/utf8.h"
 #include "harness/roles.h"
+#include "httpserver/served.h"
 #include "operations/backend_fields.h"
 #include "operations/mcp_presets.h"
 #include "operations/read_views.h"
 #include "operations/renames.h"
+#include "operations/serve_settings.h"
 #include "scaffold/mcp_server.h"
 #include "tools/toolsets.h"
 
@@ -51,38 +55,8 @@ std::string join_names(const std::vector<std::string>& names) {
     return out;
 }
 
-nlohmann::json role_view(const harness::Config& config, harness::ModelRole role) {
-    const harness::Resolution resolution =
-        harness::resolve_backend(config, harness::RoleRequest{.role = role});
-    std::string_view from;
-    switch (resolution.from) {
-        case harness::ResolvedFrom::Nothing:
-            from = "nothing";
-            break;
-        case harness::ResolvedFrom::Override:
-            from = "override";
-            break;
-        case harness::ResolvedFrom::EntryBackend:
-            from = "entry";
-            break;
-        case harness::ResolvedFrom::Suite:
-            from = "suite";
-            break;
-        case harness::ResolvedFrom::RolePointer:
-            from = "role_pointer";
-            break;
-        case harness::ResolvedFrom::Conversation:
-            from = "conversation";
-            break;
-        case harness::ResolvedFrom::Default:
-            from = "default";
-            break;
-    }
-    return nlohmann::json{{"backend", resolution.key}, {"from", std::string{from}}};
-}
-
 bool drifted(const AdminConfigContext& context, const harness::Config& now) {
-    return context.startup != nullptr && config_drifted(*context.startup, now);
+    return restart_owed(context, now);
 }
 
 std::optional<std::string> optional_string(const nlohmann::json& in, const char* key,
@@ -202,6 +176,64 @@ bool config_drifted(const harness::Config& startup, const harness::Config& now) 
     return !(startup.models == now.models) || startup.suites != now.suites;
 }
 
+bool restart_owed(const AdminConfigContext& context, const harness::Config& now) {
+    if (context.served != nullptr && context.served->reloads()) {
+        for (const DriftEntry& entry : context.served->drift_against(now)) {
+            if (entry.state.standing == FieldStanding::Restart) {
+                return true;
+            }
+        }
+        return false;
+    }
+    return context.startup != nullptr && config_drifted(*context.startup, now);
+}
+
+nlohmann::json settle_write(const AdminConfigContext& context, nlohmann::json out, bool legacy) {
+    if (context.served == nullptr || !context.served->reloads()) {
+        out["restart_required"] = legacy;
+        return out;
+    }
+    const ReloadReport report = context.served->reload("admin");
+    nlohmann::json applied = nlohmann::json::array();
+    for (const FieldState& state : report.fields) {
+        if (state.standing == FieldStanding::Applied) {
+            applied.push_back(harness::to_json(state.change));
+        }
+    }
+    out["applied"] = std::move(applied);
+    if (report.refused.has_value()) {
+        out["refused"] = nlohmann::json{{"why", *report.refused}};
+    }
+    bool restart = false;
+    for (const DriftEntry& entry : context.served->drift()) {
+        restart = restart || entry.state.standing == FieldStanding::Restart;
+    }
+    out["restart_required"] = restart;
+    return out;
+}
+
+nlohmann::json drift_for(const AdminConfigContext& context, const harness::Config& now,
+                         std::initializer_list<std::string_view> prefixes) {
+    std::vector<DriftEntry> entries;
+    if (context.served != nullptr && context.served->reloads()) {
+        entries = context.served->drift_against(now);
+    } else if (context.startup != nullptr) {
+        for (FieldState& state : classify(harness::diff_configs(*context.startup, now), {})) {
+            entries.push_back(DriftEntry{.state = std::move(state)});
+        }
+    }
+    nlohmann::json out = nlohmann::json::array();
+    for (const DriftEntry& entry : entries) {
+        for (const std::string_view prefix : prefixes) {
+            if (entry.state.change.field.starts_with(prefix)) {
+                out.push_back(to_json(entry));
+                break;
+            }
+        }
+    }
+    return out;
+}
+
 bool is_literal_api_key(std::string_view api_key) noexcept {
     if (api_key.empty()) {
         return false;
@@ -224,14 +256,18 @@ HttpResponse admin_list_backends(const AdminConfigContext& context) {
             {"object", "list"},
             {"data", std::move(data)},
             {"roles",
-             {{"default", role_view(*loaded.config, harness::ModelRole::Chat)},
-              {"default_embedding", role_view(*loaded.config, harness::ModelRole::Embedding)},
-              {"default_extraction", role_view(*loaded.config, harness::ModelRole::Extraction)},
-              {"default_vision", role_view(*loaded.config, harness::ModelRole::Vision)},
+             {{"default", operations::role_view(*loaded.config, harness::ModelRole::Chat)},
+              {"default_embedding",
+               operations::role_view(*loaded.config, harness::ModelRole::Embedding)},
+              {"default_extraction",
+               operations::role_view(*loaded.config, harness::ModelRole::Extraction)},
+              {"default_vision", operations::role_view(*loaded.config, harness::ModelRole::Vision)},
               {"default_transcription",
-               role_view(*loaded.config, harness::ModelRole::Transcription)},
-              {"default_utility", role_view(*loaded.config, harness::ModelRole::Utility)}}},
-            {"restart_required", drifted(context, *loaded.config)}});
+               operations::role_view(*loaded.config, harness::ModelRole::Transcription)},
+              {"default_utility",
+               operations::role_view(*loaded.config, harness::ModelRole::Utility)}}},
+            {"restart_required", drifted(context, *loaded.config)},
+            {"drift", drift_for(context, *loaded.config, {"backends.", "models.", "suites."})}});
 }
 
 HttpResponse admin_create_backend(const AdminConfigContext& context, const HttpRequest& request) {
@@ -360,9 +396,9 @@ HttpResponse admin_create_backend(const AdminConfigContext& context, const HttpR
         return loaded.failure;
     }
     nlohmann::json out = backend_view(name, backend);
-    out["restart_required"] = drifted(context, *loaded.config);
     out["said"] = default_set ? commands::default_set_words(name) : std::string{};
-    return json_response(201, out);
+    return json_response(201,
+                         settle_write(context, std::move(out), drifted(context, *loaded.config)));
 }
 
 HttpResponse admin_get_backend(const AdminConfigContext& context, std::string_view name) {
@@ -404,10 +440,10 @@ HttpResponse admin_delete_backend(const AdminConfigContext& context, std::string
     if (!after.config.has_value()) {
         return after.failure;
     }
-    return json_response(200,
-                         nlohmann::json{{"deleted", std::string{name}},
-                                        {"said", cleared},
-                                        {"restart_required", drifted(context, *after.config)}});
+    return json_response(
+        200,
+        settle_write(context, nlohmann::json{{"deleted", std::string{name}}, {"said", cleared}},
+                     drifted(context, *after.config)));
 }
 
 HttpResponse admin_rename_backend(const AdminConfigContext& context, std::string_view name,
@@ -440,11 +476,11 @@ HttpResponse admin_rename_backend(const AdminConfigContext& context, std::string
     if (!after.config.has_value()) {
         return after.failure;
     }
-    return json_response(200,
-                         nlohmann::json{{"renamed", std::string{name}},
-                                        {"to", renamed},
-                                        {"said", outcome.said},
-                                        {"restart_required", drifted(context, *after.config)}});
+    return json_response(200, settle_write(context,
+                                           nlohmann::json{{"renamed", std::string{name}},
+                                                          {"to", renamed},
+                                                          {"said", outcome.said}},
+                                           drifted(context, *after.config)));
 }
 
 HttpResponse admin_set_backend_fields(const AdminConfigContext& context, std::string_view name,
@@ -477,10 +513,10 @@ HttpResponse admin_set_backend_fields(const AdminConfigContext& context, std::st
     if (!after.config.has_value()) {
         return after.failure;
     }
-    return json_response(200,
-                         nlohmann::json{{"edited", std::string{name}},
-                                        {"said", outcome.said},
-                                        {"restart_required", drifted(context, *after.config)}});
+    return json_response(
+        200,
+        settle_write(context, nlohmann::json{{"edited", std::string{name}}, {"said", outcome.said}},
+                     drifted(context, *after.config)));
 }
 
 HttpResponse admin_format_config(const AdminConfigContext& context) {
@@ -497,31 +533,9 @@ HttpResponse admin_format_config(const AdminConfigContext& context) {
     if (!after.config.has_value()) {
         return after.failure;
     }
-    return json_response(
-        200,
-        nlohmann::json{{"formatted", true}, {"restart_required", drifted(context, *after.config)}});
+    return json_response(200, settle_write(context, nlohmann::json{{"formatted", true}},
+                                           drifted(context, *after.config)));
 }
-
-namespace {
-
-nlohmann::json permissions_view(const harness::Config& config) {
-    nlohmann::json data = nlohmann::json::array();
-    std::vector<std::string> listed;
-    for (const std::string_view tool : tools::destructive_tool_names()) {
-        data.push_back(
-            {{"tool", std::string{tool}},
-             {"level", std::string{harness::to_string(config.permissions.level(tool))}}});
-        listed.emplace_back(tool);
-    }
-    for (const auto& [tool, level] : config.permissions.levels) {
-        if (std::find(listed.begin(), listed.end(), tool) == listed.end()) {
-            data.push_back({{"tool", tool}, {"level", std::string{harness::to_string(level)}}});
-        }
-    }
-    return data;
-}
-
-}  // namespace
 
 namespace {
 
@@ -539,8 +553,11 @@ HttpResponse admin_list_mcp_servers(const AdminConfigContext& context) {
     if (!loaded.config.has_value()) {
         return loaded.failure;
     }
-    // The entries `mcp list --output-format json` starts from too (28h).
-    return json_response(200, operations::mcp_servers_document(*loaded.config));
+    // The entries `mcp list --output-format json` starts from too (28h),
+    // and what of them the server does not serve (62b).
+    nlohmann::json out = operations::mcp_servers_document(*loaded.config);
+    out["drift"] = drift_for(context, *loaded.config, {"mcp_servers."});
+    return json_response(200, out);
 }
 
 HttpResponse admin_create_mcp_server(const AdminConfigContext& context,
@@ -617,8 +634,7 @@ HttpResponse admin_create_mcp_server(const AdminConfigContext& context,
     nlohmann::json view = entry != nullptr ? mcp_server_view(result.name, *entry)
                                            : nlohmann::json{{"name", result.name}};
     view["directory"] = result.directory.string();
-    view["restart_required"] = true;
-    return json_response(201, view);
+    return json_response(201, settle_write(context, std::move(view), true));
 }
 
 HttpResponse admin_get_mcp_server(const AdminConfigContext& context, std::string_view name) {
@@ -653,7 +669,7 @@ HttpResponse admin_delete_mcp_server(const AdminConfigContext& context, std::str
         return error_response(400, e.what(), kConfigError);
     }
     return json_response(
-        200, nlohmann::json{{"deleted", std::string{name}}, {"restart_required", true}});
+        200, settle_write(context, nlohmann::json{{"deleted", std::string{name}}}, true));
 }
 
 HttpResponse admin_set_mcp_server_enabled(const AdminConfigContext& context, std::string_view name,
@@ -689,8 +705,7 @@ HttpResponse admin_set_mcp_server_enabled(const AdminConfigContext& context, std
     }
     const harness::McpServerConfig* entry = after.config->find_mcp_server(name);
     nlohmann::json view = entry != nullptr ? mcp_server_view(name, *entry) : nlohmann::json{};
-    view["restart_required"] = true;
-    return json_response(200, view);
+    return json_response(200, settle_write(context, std::move(view), true));
 }
 
 HttpResponse admin_list_permissions(const AdminConfigContext& context) {
@@ -698,8 +713,10 @@ HttpResponse admin_list_permissions(const AdminConfigContext& context) {
     if (!loaded.config.has_value()) {
         return loaded.failure;
     }
-    return json_response(
-        200, nlohmann::json{{"object", "list"}, {"data", permissions_view(*loaded.config)}});
+    // One builder with `config get permissions --output-format json` (62h).
+    return json_response(200, operations::permissions_document(
+                                  *loaded.config, tools::destructive_tool_names(),
+                                  drift_for(context, *loaded.config, {"permissions."})));
 }
 
 HttpResponse admin_put_permission(const AdminConfigContext& context, std::string_view tool,
@@ -729,15 +746,16 @@ HttpResponse admin_put_permission(const AdminConfigContext& context, std::string
     if (!after.config.has_value()) {
         return after.failure;
     }
-    // A served run reads its levels once at startup, so a change here is
-    // honoured by the CLI now and by this server after a restart.
+    // A server that never reloads reads its levels once at startup; a
+    // server's own plane reloads them here (62b).
     const bool restart = context.startup != nullptr && context.startup->permissions.level(tool) !=
                                                            after.config->permissions.level(tool);
     return json_response(
-        200, nlohmann::json{
-                 {"tool", std::string{tool}},
-                 {"level", std::string{harness::to_string(after.config->permissions.level(tool))}},
-                 {"restart_required", restart}});
+        200, settle_write(context,
+                          nlohmann::json{{"tool", std::string{tool}},
+                                         {"level", std::string{harness::to_string(
+                                                       after.config->permissions.level(tool))}}},
+                          restart));
 }
 
 HttpResponse admin_put_config_value(const AdminConfigContext& context, std::string_view key,
@@ -757,6 +775,24 @@ HttpResponse admin_put_config_value(const AdminConfigContext& context, std::stri
     } else {
         return error_response(400, "value must be a string, a boolean or a whole number");
     }
+    // Text arriving over the network is mended where it enters: a host or a
+    // path is stored and printed as UTF-8.
+    value = harness::valid_utf8(value);
+    // A write that opens the server up (62c) is accepted from the server's
+    // own machine alone, judged from the socket's address as a literal key
+    // is: a device may close the server down, never open it up.
+    if (key.starts_with("serve.")) {
+        if (const std::string exposes =
+                operations::serve_exposure(key, value, is_loopback_host(value));
+            !exposes.empty() && !is_loopback_host(request.remote_address)) {
+            return error_response(403,
+                                  std::string{key} + " = " + value +
+                                      " widens what this server exposes, and is accepted from "
+                                      "the server's own machine only -- " +
+                                      exposes,
+                                  kForbidden);
+        }
+    }
     try {
         harness::edit_config_file(context.config_path, [&](std::string_view content) {
             return harness::set_scalar(content, key, value);
@@ -770,11 +806,11 @@ HttpResponse admin_put_config_value(const AdminConfigContext& context, std::stri
     if (!after.config.has_value()) {
         return after.failure;
     }
-    // A served run reads its config once at startup: a value set here is the
-    // CLI's now and this server's after a restart.
-    return json_response(200, nlohmann::json{{"key", std::string{key}},
-                                             {"value", value},
-                                             {"restart_required", context.startup != nullptr}});
+    // A server that never reloads reads its config once at startup; a
+    // server's own plane reloads it here (62b).
+    return json_response(
+        200, settle_write(context, nlohmann::json{{"key", std::string{key}}, {"value", value}},
+                          context.startup != nullptr));
 }
 
 HttpResponse admin_list_allowed_hosts(const AdminConfigContext& context) {
@@ -782,11 +818,11 @@ HttpResponse admin_list_allowed_hosts(const AdminConfigContext& context) {
     if (!loaded.config.has_value()) {
         return loaded.failure;
     }
-    nlohmann::json data = nlohmann::json::array();
-    for (const std::string& host : loaded.config->tools.allowed_hosts) {
-        data.push_back({{"host", host}, {"valid", harness::canonical_host(host).has_value()}});
-    }
-    return json_response(200, nlohmann::json{{"object", "list"}, {"data", data}});
+    // One builder with `config get tools.allowed_hosts --output-format json`
+    // (62h).
+    return json_response(
+        200, operations::allowed_hosts_document(
+                 *loaded.config, drift_for(context, *loaded.config, {"tools.allowed_hosts"})));
 }
 
 HttpResponse admin_put_allowed_host(const AdminConfigContext& context, std::string_view host) {
@@ -805,12 +841,13 @@ HttpResponse admin_put_allowed_host(const AdminConfigContext& context, std::stri
     } catch (const harness::ConfigError& e) {
         return error_response(400, e.what(), kConfigError);
     }
-    // A served run reads the list once at startup, as it does the levels.
+    // A server that never reloads reads the list once at startup, as it
+    // does the levels; a server's own plane reloads it here (62b).
     const bool restart = context.startup != nullptr &&
                          !harness::host_listed(context.startup->tools.allowed_hosts, *canonical);
     return json_response(
         200,
-        nlohmann::json{{"host", *canonical}, {"allowed", true}, {"restart_required", restart}});
+        settle_write(context, nlohmann::json{{"host", *canonical}, {"allowed", true}}, restart));
 }
 
 HttpResponse admin_delete_allowed_host(const AdminConfigContext& context, std::string_view host) {
@@ -845,7 +882,8 @@ HttpResponse admin_delete_allowed_host(const AdminConfigContext& context, std::s
     const bool restart = context.startup != nullptr && canonical.has_value() &&
                          harness::host_listed(context.startup->tools.allowed_hosts, *canonical);
     return json_response(
-        200, nlohmann::json{{"deleted", canonical.value_or(entry)}, {"restart_required", restart}});
+        200,
+        settle_write(context, nlohmann::json{{"deleted", canonical.value_or(entry)}}, restart));
 }
 
 HttpResponse admin_set_role(const AdminConfigContext& context, std::string_view field,
@@ -895,10 +933,9 @@ HttpResponse admin_set_role(const AdminConfigContext& context, std::string_view 
     if (!after.config.has_value()) {
         return after.failure;
     }
-    return json_response(200,
-                         nlohmann::json{{"field", std::string{field}},
-                                        {"name", name},
-                                        {"restart_required", drifted(context, *after.config)}});
+    return json_response(
+        200, settle_write(context, nlohmann::json{{"field", std::string{field}}, {"name", name}},
+                          drifted(context, *after.config)));
 }
 
 }  // namespace apogee::httpserver

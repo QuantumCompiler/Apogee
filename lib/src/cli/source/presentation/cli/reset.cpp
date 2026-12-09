@@ -3,9 +3,11 @@
 #include <CLI/CLI.hpp>
 
 #include <algorithm>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <system_error>
@@ -14,6 +16,9 @@
 #include "cli/helpers.h"
 #include "contracts/paths.h"
 #include "contracts/suggested_command.h"
+#include "operations/serve_service.h"
+#include "platform/launchd.h"
+#include "platform/platform.h"
 #include "secrets/store.h"
 
 namespace apogee::commands {
@@ -74,12 +79,46 @@ ResetPlan plan_reset(const std::filesystem::path& home, const std::vector<std::s
     if (std::filesystem::is_directory(home, code)) {
         for (const auto& item : std::filesystem::directory_iterator(home, code)) {
             std::string name = item.path().filename().string();
-            if (!contains(keepable, name)) {
+            // Each member's root (63b) is planned below, by the layout's rows.
+            if (!contains(keepable, name) && name != harness::kPeopleDir) {
                 plan.unlisted.push_back(std::move(name));
             }
         }
         // Directory order is the filesystem's; the prompt's is stable.
         std::ranges::sort(plan.unlisted);
+    }
+
+    // The members' roots (63b): a personal row kept is kept under every
+    // person too, and everything else of theirs goes; with none kept, the
+    // people folder goes whole. User data either way.
+    const std::filesystem::path people = home / harness::kPeopleDir;
+    if (std::filesystem::is_directory(people, code)) {
+        std::vector<std::string> personal_kept;
+        for (const harness::LayoutEntry& entry : harness::personal_rows()) {
+            if (contains(keep, std::string{entry.relative_path})) {
+                personal_kept.emplace_back(entry.relative_path);
+            }
+        }
+        if (personal_kept.empty()) {
+            plan.rows.push_back(PlannedRow{
+                .name = std::string{harness::kPeopleDir}, .present = true, .user_data = true});
+        } else {
+            std::vector<PlannedRow> theirs;
+            for (const auto& person : std::filesystem::directory_iterator(people, code)) {
+                for (const auto& item : std::filesystem::directory_iterator(person.path(), code)) {
+                    const std::string child = item.path().filename().string();
+                    theirs.push_back(
+                        PlannedRow{.name = (std::filesystem::path{harness::kPeopleDir} /
+                                            person.path().filename() / child)
+                                               .generic_string(),
+                                   .present = true,
+                                   .user_data = true,
+                                   .kept = contains(personal_kept, child)});
+                }
+            }
+            std::ranges::sort(theirs, {}, &PlannedRow::name);
+            plan.rows.insert(plan.rows.end(), theirs.begin(), theirs.end());
+        }
     }
 
     // The secrets store, by the row it lives in -- asked of where the store
@@ -159,6 +198,35 @@ std::vector<std::string> execute_reset(const ResetPlan& plan, std::vector<std::s
     return removed;
 }
 
+std::string stop_service_for_reset(const std::filesystem::path& home,
+                                   const std::filesystem::path& agents_dir,
+                                   platform::LaunchControl& control) {
+    if (agents_dir.empty()) {
+        return {};
+    }
+    const std::string label = operations::service_label(harness::baked_channel());
+    const std::filesystem::path plist = agents_dir / (label + ".plist");
+    std::ifstream in(plist, std::ios::binary);
+    if (!in) {
+        return {};
+    }
+    std::ostringstream text;
+    text << in.rdbuf();
+    const std::optional<platform::LaunchAgent> agent = platform::read_plist(text.str());
+    if (!agent.has_value() || !harness::same_path(agent->working_directory, home)) {
+        return {};
+    }
+    if (control.print(label).ok()) {
+        if (const platform::LaunchResult out = control.bootout(label); !out.ok()) {
+            return "could not stop the background service " + label + ": " + out.error;
+        }
+    }
+    (void)control.disable(label);
+    return "stopped the background service " + label + "; it stays installed -- '" +
+           harness::render(harness::SuggestedCommand{.verbs = {"serve", "service", "start"}}) +
+           "' brings it back once a backend is configured";
+}
+
 std::string_view ResetCommand::name() const noexcept {
     return "reset";
 }
@@ -216,6 +284,20 @@ void ResetCommand::bind(CLI::App& root, const RootContext& context) {
                 return;
             case Confirmation::Proceed:
                 break;
+        }
+
+        // The background service stands on this root (62d): stopped first,
+        // so nothing serves from a directory being removed under it.
+        std::string service_line;
+        if (const std::optional<std::string> user_home = platform::home_directory();
+            user_home.has_value() && !user_home->empty()) {
+            platform::LaunchctlRunner control{platform::launchctl_program(),
+                                              platform::user_domain()};
+            service_line = stop_service_for_reset(
+                home, platform::path_from_utf8(*user_home) / "Library" / "LaunchAgents", control);
+        }
+        if (!service_line.empty()) {
+            std::cout << service_line << "\n";
         }
 
         std::vector<std::string> errors;

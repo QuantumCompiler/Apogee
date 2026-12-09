@@ -4155,3 +4155,46 @@ TEST_CASE("a driven cancel while a side call runs ends the turn in a cancelled r
         CHECK(session.compactions == 0);
     }
 }
+
+TEST_CASE("the owner's always on stdio edits the config as before, whatever grants/ holds",
+          "[chat][cli][machine][permissions][63d]") {
+    // The anti-goal (63d): standalone use reads no grants and writes none.
+    // With no grants folder, and with one holding a file it cannot read, the
+    // owner's `always` lands in the config through the one editor, said as a
+    // notice, and grants/ is left exactly as it was.
+    for (const bool planted : {false, true}) {
+        INFO("grants/ planted: " << planted);
+        const nlohmann::json turns = nlohmann::json::array(
+            {{{"tool_calls",
+               {{{"name", "write_file"}, {"arguments", {{"path", "a.txt"}, {"content", "x"}}}}}}},
+             {{"text", "written"}}});
+        HelperChat chat{turns, {}};
+        const std::filesystem::path work = chat.home.path() / "work";
+        std::filesystem::create_directories(work);
+        std::ofstream{chat.config_path, std::ios::binary | std::ios::app}
+            << "tools:\n  fs_root: " << work.string() << "\n";
+        const std::filesystem::path grants = chat.config_path.parent_path() / "grants";
+        if (planted) {
+            std::filesystem::create_directories(grants);
+            std::ofstream{grants / "owner.json"} << "{ not json";
+        }
+        const std::string input = std::string{R"({"type":"user","text":"write it"})"} + "\n" +
+                                  R"({"type":"answer","text":"always"})" + "\n";
+        INFO(chat.out << chat.err);
+        REQUIRE(chat.run({"chat", "--tools", "--input-format", "stream-json", "--output-format",
+                          "stream-json"},
+                         input) == 0);
+        CHECK(chat.out.find("remember it in the config") != std::string::npos);
+        CHECK(chat.out.find("permissions.write_file = allow written to") != std::string::npos);
+        std::ifstream config{chat.config_path};
+        const std::string text{std::istreambuf_iterator<char>{config}, {}};
+        CHECK(text.find("write_file: allow") != std::string::npos);
+        CHECK(std::filesystem::exists(work / "a.txt"));
+        if (planted) {
+            std::ifstream kept{grants / "owner.json"};
+            CHECK(std::string{std::istreambuf_iterator<char>{kept}, {}} == "{ not json");
+        } else {
+            CHECK_FALSE(std::filesystem::exists(grants));
+        }
+    }
+}

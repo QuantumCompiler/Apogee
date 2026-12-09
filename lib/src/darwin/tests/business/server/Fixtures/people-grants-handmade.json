@@ -1,0 +1,16 @@
+{
+  "object": "person.grants",
+  "own": false,
+  "person": "bob",
+  "tools": [
+    {
+      "granted_at": "2026-12-07T18:20:11Z",
+      "name": "edit_file"
+    },
+    {
+      "granted_at": "2026-12-08T09:02:45Z",
+      "name": "web_fetch"
+    }
+  ],
+  "websites": 3
+}

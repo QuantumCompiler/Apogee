@@ -133,6 +133,9 @@ function Header({ model, face }: { readonly model: SessionViewModel; readonly fa
           </span>
         ) : null}
         <h1 style={{ margin: 0, minWidth: 0, fontSize: 'var(--t-title)', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{face.title}</h1>
+        {face.runsOn !== '' ? (
+          <span style={{ flex: '0 0 auto', fontSize: 'var(--t-meta)', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>{face.runsOn}</span>
+        ) : null}
         {face.banner !== '' ? (
           <span className="mono" title="Opened as apogee execute: its suite’s symphonies play with /play" style={{ flex: '0 1 auto', minWidth: 0, fontSize: 'var(--t-meta)', color: 'var(--text-secondary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
             {face.banner}

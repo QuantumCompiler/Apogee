@@ -472,7 +472,12 @@ under the knowledge profile, [below](#a-lighter-set-for-a-coding-host---profile-
 same.
 
 **What it serves.** Two kinds of tool, every one read-only
-(`readOnlyHint: true`), and the calls you switch on yourself. Nothing asks a
+(`readOnlyHint: true`), and the calls you switch on yourself. Since 60a
+(2026-12-05) every entry's `annotations` also carry `destructiveHint` (false
+for everything served, the calls included) and `openWorldHint` (true only for
+`git_log` and `git_diff`, whose review fetch may reach a host), each read off
+the tool's [one definition](#one-definition-for-every-tool) -- so a host never
+falls back on MCP's default, which reads a missing `destructiveHint` as true. Nothing asks a
 question, since a server has nobody to ask, and nothing writes but the
 refreshes your config lists, each over what Apogee already records
 ([*Refreshing what you list*](#refreshing-what-you-list-graph_update-and-collection_refresh),
@@ -829,6 +834,126 @@ is never served. Neither the admin plane's graph routes nor its collection
 routes write or show a listing: a `PUT /v1/admin/graphs/{id}` replaces an
 entry whole and so takes its listing back, as `config add-graph --force`
 does.
+
+## One definition for every tool
+
+*Since 60a (2026-12-05).* Every tool Apogee offers -- a native one, one
+imported from an MCP server, a read or call `mcp serve` serves, a symphony
+played as a tool -- is described by one definition, `agent::ToolDefinition`
+(`business/agent/tool_definition.h`). It says what the tool is, what it may
+do, what the permission gate does with it, and where it runs. The native
+registry, MCP import, `mcp serve`, `acp` and the machine schema all read it;
+none keeps a table of its own. No tool was renamed, and what a model is shown
+-- the name, the description and the argument schema, and so
+`definition_hash` -- did not change.
+
+**The fields**, and their JSON form (snake_case, as the machine protocol
+spells it; `$defs/tool_definition` in `apogee __machine-schema`):
+
+| Field | JSON | What it is |
+|---|---|---|
+| name | `name` | What a model calls it |
+| title | `title` | A human title (an MCP server's); absent when none was given |
+| description | `description` | What a model is shown |
+| input schema | `input_schema` | The arguments' JSON Schema, an object |
+| hints | `hints.read_only`, `hints.destructive`, `hints.open_world` | What it says of itself: changes nothing; may change or delete what is there; reaches beyond the machine. Hints, never trusted for safety |
+| permission class | `permission` | What the gate does: `read` (never asks), `edit` (accept-edits runs it), `write` (any other writer), `outbound` (asked per host), `listed` (a served call: allowed only where the config lists it, never prompted), `client` (since 60c: an app's own tool -- no gate here, the app decides each call) |
+| ACP kind | `kind` | ACP's ToolKind word: `read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode` or `other` |
+| path target | `target_is_path` | The target it names is a path, drawn as the call's location |
+| where it runs | `runs` | `harness` -- the process whose loop calls it: the CLI itself when it runs alone, `serve`, `acp` -- or `device`, a connected desktop's own, run there ([Tools a connected device offers](#tools-a-connected-device-offers)) -- or, since 60c, `client`: a driving app's own, run in its code and never by Apogee ([An app's own tools](#an-apps-own-tools)) |
+| origin | `origin.kind`, `origin.server` | `native`, `mcp` (with its server), `served`, `symphony`, `device` or `client` (with the app's name, or `stdio`) |
+
+A definition has no field for how to start a tool: an MCP server's command,
+arguments and environment, and a backend with its key, stay in the config,
+so serving a definition or sending one anywhere cannot leak them. Building
+one reads no network, no pairing and no account.
+
+**How the class and hints are derived.** A native tool states its kind (and
+whether its target is a path) where it is made, and the flags the gate has
+always read; the class and hints are read off those flags, so no tool is
+classified twice:
+
+| The tool | Class | `read_only` | `destructive` | `open_world` |
+|---|---|---|---|---|
+| reads (no flag) | `read` | true | false | false |
+| reaches a host while it runs (`git_log`, `git_diff`'s review fetch) | `read` | true | false | true |
+| edits a file or a note (`write_file`, `edit_file`, `delete_file`, `write_note`, `delete_note`) | `edit` | false | true | false |
+| any other writer (`run_command`) | `write` | false | true | false |
+| sends data off the machine (`fetch_url`, `web_search`) | `outbound` | true | false | true |
+| an imported MCP tool its server marks `readOnlyHint: true` | `read` | as its server said | | |
+| any other imported MCP tool -- unmarked, `readOnlyHint: false`, or `destructiveHint: false` alone | `write` | as its server said, MCP's defaults where it said nothing (`false`, `true`, `true`) | | |
+| a read `mcp serve` serves | `read` | true | false | false |
+| a call `mcp serve` serves (`complete`, `graph_update`, `collection_refresh`) | `listed` | false | false | false |
+
+A level in `permissions:` still binds an imported tool whatever its hints say
+(57o), and its class with it. `check`'s `permissions.<tool>` rows are the
+native definitions whose class is `edit` or `write`.
+
+**Where each field goes.**
+
+| Surface | What it reads |
+|---|---|
+| The model (every provider) | `name`, `description`, `input_schema` -- the IR, unchanged |
+| `mcp serve`'s `tools/list` | `name`, `description`, `inputSchema`, and `annotations`: `readOnlyHint`, `destructiveHint`, `openWorldHint` from the hints, `title` when one is set |
+| MCP import | the server's `title` and its four hints (`idempotentHint` kept on the import, never on the definition: no rule reads it); the kind `other` (MCP has no kind) |
+| `apogee acp`'s cards | `kind` and `target_is_path`; a name no definition holds -- an imported tool, a symphony, a replayed call to a tool no longer offered -- is `other` |
+| The machine schema | the whole definition, `$defs/tool_definition`; a device's `tools` line carries a list of them (60b), and an app's its own, each `runs: client` (60c) |
+
+## Tools a connected device offers
+
+*Since 60b (2026-12-05).* A session `serve` runs for a paired device's
+connection takes that device's **own** tools beside the server's: the files
+under a folder the device's person granted, its shell and its git, so a
+model on the server changes a project on the laptop it is driven from. The
+device runs `apogee __device-tools --grant <folder>` under its own home and
+offers its native toolsets there, less its `tools.disabled`:
+
+| The device's tool | In the server's session |
+|---|---|
+| `read_file`, `list_directory`, `grep_files`, … (the file tools, rooted at the grant) | `device__<device>__read_file`, … |
+| `write_file`, `edit_file`, `delete_file` | `device__<device>__write_file`, … |
+| `run_command` (run in the grant) | `device__<device>__run_command` |
+| the git tools (in the grant) | `device__<device>__git_status`, … |
+
+`<device>` is its paired name, each byte outside `[A-Za-z0-9-]` a `-` (an
+MCP server's rule). Notes, retrieval, the graph and the web stay the
+server's: a device never offers them. Each description is prefixed with the
+device and the folder, and the session tells the model those tools act on
+the device and not on the server.
+
+**The device's gate decides every call** -- its `permissions:`, its mode, its
+person -- and `always` is written to the device's config. The server asks
+nothing for a device's tool, and no mode of its (accept-edits, bypass)
+reaches one; it may only narrow, leaving a device's writer out as a
+read-only scope or a pinned toolset leaves out its own. A grant of the
+file-system root, the home folder, or a folder holding or inside the
+device's Apogee root -- where its `secrets/` are -- is refused. A call whose
+device drops fails with the outcome said unknown, and the device's tools
+leave the session until it reconnects. The lines are in
+[machine-mode.md → Device tools](machine-mode.md#device-tools-a-connected-device-offers-its-own-files-and-shell).
+
+## An app's own tools
+
+*Since 60c (2026-12-05).* An app that uses Apogee as its AI back end may
+offer the model tools it implements itself, marked `runs: client`, with the
+permission class `client` and the origin `client` (the app's paired name, or
+`stdio` for a local driver). **Apogee never runs one**: on a live
+connection -- a driven `chat` or `execute` over stdio, or a paired app's
+connection to `serve` -- the call goes out as a `tool_request` and the app's
+`tool_result` comes back; on the OpenAI door the call is handed back in the
+response (`finish_reason: "tool_calls"`) and the client sends its result on
+the next request. No gate here asks about one and no mode reaches one: the
+app decides each call, in its own code. A definition has no field for a
+command, a URL or a script, so nothing an app declares can run on Apogee's
+side.
+
+The tools keep the app's own names, always offered, never ranked or
+embedded. A name follows OpenAI's rule (`^[A-Za-z0-9_-]{1,64}$`) and may not
+be `ask_user` or `find_tools` nor start with `mcp__`, `device__` or `app__`;
+at most 128 a declaration, 64 KB a definition. A paired app offers them only
+where its scope grants `tools:client`, which a new scope does. The lines are
+in [machine-mode.md → Your own tools](machine-mode.md#your-own-tools), the
+OpenAI shape in [http-api.md → Client tools](http-api.md#client-tools).
 
 ## Running code: the code-execution server
 

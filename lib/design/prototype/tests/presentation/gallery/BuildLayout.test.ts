@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, test } from 'vitest'
 import { windowKeys } from '../../../source/presentation/app/ViewModels/AppViewModel'
 import { keyRows } from '../../../source/presentation/gallery/Models/layout'
+import { serverKeyLines } from '../../../source/presentation/server/ViewModels/ServerKeys'
 import { nativeControls, nativeControlsHead } from '../../../source/presentation/gallery/Models/nativeControls'
 import { BuildLayoutViewModel, layoutTokens } from '../../../source/presentation/gallery/ViewModels/BuildLayoutViewModel'
 import type { BuildLayoutFace, KeyLine, LayoutTokens } from '../../../source/presentation/gallery/ViewModels/BuildLayoutViewModel'
@@ -14,7 +15,8 @@ import { tokensFile } from '../../../tooling/tokens'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 
 /** The key map `app` hands the gallery: Settings › Keyboard's lines. */
-const keyMap: readonly KeyLine[] = keyboardLines(KeyMap.reference, windowKeys)
+/** The key map app hands the gallery: Settings › Keyboard's lines, then the server window's own (APP-10a). */
+const keyMap: readonly KeyLine[] = [...keyboardLines(KeyMap.reference, windowKeys), ...serverKeyLines]
 
 const layout = (tokens: LayoutTokens = layoutTokens(), keys: readonly KeyLine[] = keyMap) => new BuildLayoutViewModel(keys, tokens)
 
@@ -158,7 +160,7 @@ describe("the layout page's sizes (design 1r): every one from the tokens", () =>
 })
 
 describe("the layout page's keys (design 1r): every one from the key map app hands it", () => {
-  test("Navigation and keys: BuildLayout's 13 rows in its words, each row's keys drawn from the key map", () => {
+  test("Navigation and keys: BuildLayout's 13 rows in its words, then the server window's two (APP-10a), each row's keys drawn from the key map", () => {
     expect(layout().face().keys.map((row) => [row.words, row.keys])).toEqual([
       ['Sessions, Models, Suites, Tasks, Code graph, Video, Voice, Knowledge, Training, Library', '⌘1 – ⌘9, ⌘0'],
       ['Review, the eleventh place', '⇧⌘R'],
@@ -173,18 +175,20 @@ describe("the layout page's keys (design 1r): every one from the key map app han
       ['Play or pause the focused player', 'space'],
       ['Generate, Speak, Plan or Render, from its form', '⌘⏎'],
       ['Hide the sidebar', '⌃⌘S'],
+      ['The Apogee Server window, on the Mac that serves (APP-10a)', '⌥⌘S'],
+      ['In the server window: Server, Devices, Apps, Activity, Audit, People', '⌘1 – ⌘6'],
     ])
     expect(layout().face().words.keysIntro).toBe('Every destination and overlay has a key, and nothing needs the pointer. Space and ⌘⏎ are new in the media screens.')
   })
 
   test('every key-map entry appears in a key row: the real map leaves none out', () => {
-    expect(keyMap).toHaveLength(23)
+    expect(keyMap).toHaveLength(25)
     expect(layout().keyProblems()).toEqual([])
-    expect(new Set(keyRows.flatMap((row) => row.lines)).size).toBe(23)
+    expect(new Set(keyRows.flatMap((row) => row.lines)).size).toBe(25)
   })
 
   test('a planted extra key in the map fails until a row names it', () => {
-    const extra = keyboardLines(KeyMap.reference, [...windowKeys, { chord: chord('j', 'control', 'command'), label: 'Jump to the latest turn' }])
+    const extra = [...keyboardLines(KeyMap.reference, [...windowKeys, { chord: chord('j', 'control', 'command'), label: 'Jump to the latest turn' }]), ...serverKeyLines]
     expect(layout(layoutTokens(), extra).keyProblems()).toEqual(['the key map’s line "Jump to the latest turn" (⌃⌘J) is on no row of Navigation and keys'])
     const named = new BuildLayoutViewModel(extra, layoutTokens(), [...keyRows, { words: 'Jump to the latest turn', lines: ['Jump to the latest turn'] }])
     expect(named.keyProblems()).toEqual([])
@@ -212,7 +216,7 @@ function floorProblems(header: string, pbxproj: string): string[] {
 
 describe('the native controls (design 1r)', () => {
   test("the board's 16 rows, SwiftUI, Qt Quick and WinUI 3, under its headers", () => {
-    expect(nativeControls).toHaveLength(16)
+    expect(nativeControls).toHaveLength(18)
     expect(nativeControls[0]).toEqual({ design: 'Sidebar and content', swiftui: 'NavigationSplitView', qtQuick: 'SplitView and ListView', winui: 'NavigationView, left' })
     expect(layout().face().controls.rows).toEqual(nativeControls)
     expect(layout().face().controls.head).toEqual({ design: 'THE DESIGN', swiftui: 'SWIFTUI · MACOS 27', qtQuick: 'QT QUICK · LINUX', winui: 'WINUI 3 · WINDOWS' })
@@ -246,5 +250,17 @@ describe("the layout page's introduction (design 1t)", () => {
       'The measurements behind every screen, how a person moves between them, the states each one draws, and what each piece of the design becomes in SwiftUI first, then Qt Quick and WinUI. The numbers are the prototype’s own; with the tokens they are in `lib/design/tokens.json`.',
     )
     expect(intro).not.toContain('canvas')
+  })
+})
+
+describe('the mod’s surfaces on the layout page (design 2a)', () => {
+  test('the browser page’s and the pane’s regions, their sizes read from the tokens, and the states they draw', () => {
+    const real = layoutTokens()
+    const px = (name: string) => real.layout.find((size) => size.name === name)?.px
+    const browser = layout().face().browser
+    expect(browser.regions.map((region) => region.name)).toEqual(['Tab', 'Header', 'Sections', 'Dialog', 'Pane'])
+    expect(browser.regions.find((region) => region.name === 'Dialog')?.size).toBe(String(px('dialog.download')))
+    expect(browser.regions.find((region) => region.name === 'Pane')?.size).toBe(String(px('inspector')))
+    expect(browser.states.map((state) => state.name)).toEqual(['A read gone stale', 'An older apogee', 'Followed live', 'Asked first', 'The glance'])
   })
 })

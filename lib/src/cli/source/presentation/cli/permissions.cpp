@@ -14,7 +14,9 @@
 #include "agentloop/question.h"
 #include "agentloop/tool_selection.h"
 #include "ansi/inert.h"
+#include "audit/audit.h"
 #include "cli/app_view.h"
+#include "cli/served_notice.h"
 #include "contracts/config_edit.h"
 #include "contracts/errors.h"
 #include "contracts/host.h"
@@ -23,6 +25,7 @@
 #include "machine/driver_input.h"
 #include "mcp/types.h"
 #include "platform/platform.h"
+#include "secrets/people.h"
 #include "tools/toolsets.h"
 
 namespace apogee::commands {
@@ -70,10 +73,75 @@ void remember(const agent::GateRequest& request,
     approvals->tools.insert(std::string{request.tool});
 }
 
-/// Applies an answer: remembers it, persists `always`, and says whether the
-/// operation may run. Returns what to tell the user about persistence.
-bool apply_answer(Answer answer, const agent::GateRequest& request,
-                  const std::filesystem::path& config_path,
+/// `always` written to the config through the one editor: the owner's own
+/// answer at the server Mac (today's, unchanged).
+void always_into_config(const agent::GateRequest& request, const std::filesystem::path& config_path,
+                        std::string& note) {
+    if (config_path.empty()) {
+        return;
+    }
+    try {
+        if (request.outbound) {
+            harness::edit_config_file(config_path,
+                                      [host = request.target](std::string_view content) {
+                                          return harness::add_allowed_host(content, host);
+                                      });
+            note = std::string{request.target} + " added to tools.allowed_hosts in " +
+                   config_path.string();
+        } else {
+            harness::edit_config_file(config_path, [tool = request.tool](std::string_view content) {
+                return harness::set_permission(content, tool, "allow");
+            });
+            note = "permissions." + std::string{request.tool} + " = allow written to " +
+                   config_path.string();
+        }
+        // The running server told at once (62b), and the
+        // command's end not asked again.
+        if (const std::string told = served_notice(); !told.empty()) {
+            note += " -- " + told;
+        }
+    } catch (const std::exception& e) {
+        // The answer still allows this run; only the memory failed.
+        note = std::string{"could not write the config: "} + e.what() +
+               " -- allowed for this session only";
+    }
+}
+
+/// What an answer is about, said: the tool, or a website by its canonical
+/// host.
+std::string answered_about(const agent::GateRequest& request) {
+    if (request.outbound) {
+        if (const std::optional<std::string> host = harness::canonical_host(request.target);
+            host.has_value()) {
+            return *host;
+        }
+        return std::string{request.target};
+    }
+    return std::string{request.tool};
+}
+
+/// `always` into the person's own grants (63d): never the config.
+void always_into_grants(const agent::GateRequest& request, const ConsentHome& home,
+                        std::string& note) {
+    const std::string about = answered_about(request);
+    try {
+        secrets::GrantsStore store{home.grants_path};
+        if (request.outbound) {
+            (void)store.add_host(request.target);
+        } else {
+            (void)store.add_tool(request.tool);
+        }
+        note = about + ": always allowed for you on this server";
+    } catch (const std::exception& e) {
+        note = "could not keep it for you: " + std::string{e.what()} +
+               " -- allowed for this session only";
+    }
+}
+
+/// Applies an answer: remembers it, persists `always` at `home`, and says
+/// whether the operation may run. Returns what to tell the user about
+/// persistence.
+bool apply_answer(Answer answer, const agent::GateRequest& request, const ConsentHome& home,
                   const std::shared_ptr<SessionApprovals>& approvals, std::string& note) {
     switch (answer) {
         case Answer::Deny:
@@ -85,32 +153,50 @@ bool apply_answer(Answer answer, const agent::GateRequest& request,
             return true;
         case Answer::Always:
             remember(request, approvals);
-            if (!config_path.empty()) {
-                try {
-                    if (request.outbound) {
-                        harness::edit_config_file(
-                            config_path, [host = request.target](std::string_view content) {
-                                return harness::add_allowed_host(content, host);
-                            });
-                        note = std::string{request.target} + " added to tools.allowed_hosts in " +
-                               config_path.string();
-                    } else {
-                        harness::edit_config_file(
-                            config_path, [tool = request.tool](std::string_view content) {
-                                return harness::set_permission(content, tool, "allow");
-                            });
-                        note = "permissions." + std::string{request.tool} + " = allow written to " +
-                               config_path.string();
-                    }
-                } catch (const std::exception& e) {
-                    // The answer still allows this run; only the memory failed.
-                    note = std::string{"could not write the config: "} + e.what() +
-                           " -- allowed for this session only";
-                }
+            switch (home.place) {
+                case ConsentPlace::Config:
+                    always_into_config(request, home.config_path, note);
+                    break;
+                case ConsentPlace::Grants:
+                    always_into_grants(request, home, note);
+                    break;
+                case ConsentPlace::Session:
+                    note = answered_about(request) +
+                           ": remembered for this session only -- nothing is kept for you on "
+                           "this server";
+                    break;
             }
             return true;
     }
     return false;
+}
+
+std::string_view answer_word(Answer answer) {
+    switch (answer) {
+        case Answer::Once:
+            return "yes";
+        case Answer::Always:
+            return "always";
+        case Answer::Session:
+            return "session";
+        case Answer::Deny:
+            break;
+    }
+    return "no";
+}
+
+/// One audit entry per answer given in a served child (63d): the person and
+/// the device are the process's actor; the tool and the answer word, never
+/// the target, the detail or a host.
+void audit_answer(const agent::GateRequest& request, Answer answer) {
+    audit::AuditEntry entry;
+    entry.action = "permission answer";
+    entry.target = {std::string{request.tool}};
+    entry.detail["answer"] = std::string{answer_word(answer)};
+    if (request.outbound) {
+        entry.detail["website"] = "true";
+    }
+    audit::record_in_scope(std::move(entry));
 }
 
 }  // namespace
@@ -244,15 +330,62 @@ std::vector<std::string> listed_hosts(const harness::Config& config) {
     return hosts;
 }
 
+ConsentHome config_consent_home(std::filesystem::path config_path) {
+    return ConsentHome{.place = ConsentPlace::Config,
+                       .config_path = std::move(config_path),
+                       .grants_path = {},
+                       .person = {},
+                       .served = false};
+}
+
+ConsentHome person_consent_home(const std::filesystem::path& config_path, std::string_view person,
+                                bool keeps) {
+    ConsentHome home{
+        .place = keeps ? ConsentPlace::Grants : ConsentPlace::Session,
+        .config_path = config_path,
+        .grants_path = keeps ? secrets::grants_path(config_path, person) : std::filesystem::path{},
+        .person = std::string{person},
+        .served = false};
+    if (home.place == ConsentPlace::Grants && home.grants_path.empty()) {
+        home.place = ConsentPlace::Session;  // an id that could be a path keeps nothing
+    }
+    return home;
+}
+
+ConsentHome process_consent_home(const std::filesystem::path& config_path) {
+    const httpserver::ScopeGrant* caller = scope_caller();
+    if (caller == nullptr) {
+        return config_consent_home(config_path);
+    }
+    ConsentHome home = person_consent_home(
+        config_path,
+        caller->person.empty() ? secrets::kOwnerWord : std::string_view{caller->person},
+        caller->keeps);
+    home.served = true;
+    return home;
+}
+
 agent::PermissionChecker make_permission_checker(const harness::Config& config,
                                                  std::shared_ptr<SessionApprovals> approvals) {
+    return make_permission_checker(config, std::move(approvals), ConsentHome{});
+}
+
+agent::PermissionChecker make_permission_checker(const harness::Config& config,
+                                                 std::shared_ptr<SessionApprovals> approvals,
+                                                 const ConsentHome& home) {
+    // The person's grants (63d), read fresh at each check by mtime; none for
+    // the config's home, so the owner's local checker reads nothing new.
+    std::shared_ptr<const secrets::GrantsStore> grants;
+    if (home.place == ConsentPlace::Grants && !home.grants_path.empty()) {
+        grants = std::make_shared<const secrets::GrantsStore>(home.grants_path);
+    }
     // The levels and hosts are copied: the checker outlives any one config
     // object, and a mid-session edit to the file takes effect on the next
     // session.
     std::vector<std::string> hosts = listed_hosts(config);
     agent::PermissionChecker checker =
-        [levels = config.permissions, hosts = std::move(hosts),
-         approvals = std::move(approvals)](const agent::GateRequest& request) -> agent::Permission {
+        [levels = config.permissions, hosts = std::move(hosts), approvals = std::move(approvals),
+         grants = std::move(grants)](const agent::GateRequest& request) -> agent::Permission {
         // The session's mode (39b), read at each call: the shell's
         // Shift+Tab may have moved it since the last.
         const PermissionMode mode =
@@ -285,6 +418,9 @@ agent::PermissionChecker make_permission_checker(const harness::Config& config,
             if (harness::host_listed(hosts, *host)) {
                 return agent::Permission::Allow;
             }
+            if (grants != nullptr && grants->load().has_host(*host)) {
+                return agent::Permission::Allow;
+            }
             if (approvals != nullptr && approvals->hosts.contains(*host)) {
                 return agent::Permission::Allow;
             }
@@ -307,6 +443,11 @@ agent::PermissionChecker make_permission_checker(const harness::Config& config,
         if (level == harness::PermissionLevel::Allow) {
             return agent::Permission::Allow;
         }
+        // The person's own `always` (63d): after every no and the config's
+        // yes, so it only ever answers an ask in advance.
+        if (grants != nullptr && grants->load().has_tool(tool)) {
+            return agent::Permission::Allow;
+        }
         if (approvals != nullptr && approvals->tools.contains(tool)) {
             return agent::Permission::Allow;
         }
@@ -323,7 +464,17 @@ agent::PermissionChecker make_permission_checker(const harness::Config& config,
 bool answer_permission(std::string_view text, const agent::GateRequest& request,
                        const std::filesystem::path& config_path,
                        const std::shared_ptr<SessionApprovals>& approvals, std::string& note) {
-    return apply_answer(parse_answer(text), request, config_path, approvals, note);
+    return answer_permission(text, request, config_consent_home(config_path), approvals, note);
+}
+
+bool answer_permission(std::string_view text, const agent::GateRequest& request,
+                       const ConsentHome& home, const std::shared_ptr<SessionApprovals>& approvals,
+                       std::string& note) {
+    const Answer answer = parse_answer(text);
+    if (home.served) {
+        audit_answer(request, answer);
+    }
+    return apply_answer(answer, request, home, approvals, note);
 }
 
 std::string permission_prompt_line(const agent::GateRequest& request, const ansi::Style& style) {
@@ -405,9 +556,16 @@ agent::ConfirmFn terminal_confirm_fn(StatusLine& status, ansi::Style style,
 agent::ConfirmFn make_driver_confirm_fn(JsonReporter& reporter, DriverInput& input,
                                         std::filesystem::path config_path,
                                         std::shared_ptr<SessionApprovals> approvals) {
-    return [&reporter, &input, config_path = std::move(config_path),
+    return make_driver_confirm_fn(reporter, input, config_consent_home(std::move(config_path)),
+                                  std::move(approvals));
+}
+
+agent::ConfirmFn make_driver_confirm_fn(JsonReporter& reporter, DriverInput& input,
+                                        ConsentHome home,
+                                        std::shared_ptr<SessionApprovals> approvals) {
+    return [&reporter, &input, home = std::move(home),
             approvals = std::move(approvals)](const agent::GateRequest& request) {
-        reporter.emit_permission_question(request);
+        reporter.emit_permission_question(request, home.place != ConsentPlace::Config);
         while (true) {
             bool cancelled = false;
             const std::optional<DriverLine> line = input.next_line_in_turn(cancelled);
@@ -424,7 +582,13 @@ agent::ConfirmFn make_driver_confirm_fn(JsonReporter& reporter, DriverInput& inp
                 continue;  // the same tolerance the question path keeps
             }
             std::string note;
-            return answer_permission(message.text, request, config_path, approvals, note);
+            const bool allowed = answer_permission(message.text, request, home, approvals, note);
+            // Where an `always` landed (63d): the only way a driver learns
+            // its answer outlived the session.
+            if (!note.empty()) {
+                reporter.on_notice(note);
+            }
+            return allowed;
         }
         throw std::runtime_error("the driver closed stdin with a permission prompt unanswered");
     };
@@ -739,7 +903,8 @@ std::string preflight_presets(const PermissionPresets& presets,
 std::vector<std::string> describe_permissions(const harness::Config& config,
                                               const SessionApprovals& approvals,
                                               const std::vector<std::string>& gated,
-                                              const std::vector<std::string>& edits) {
+                                              const std::vector<std::string>& edits,
+                                              const secrets::PersonGrants* grants) {
     std::vector<std::string> lines;
     const PermissionMode mode = approvals.mode.load();
     if (mode != PermissionMode::Manual) {
@@ -762,6 +927,8 @@ std::vector<std::string> describe_permissions(const harness::Config& config,
             answer = "deny   (plan mode)";
         } else if (level == harness::PermissionLevel::Allow) {
             answer = "allow  (config)";
+        } else if (grants != nullptr && grants->has_tool(tool)) {
+            answer = "allow  (yours, always)";
         } else if (approvals.tools.contains(tool)) {
             answer = "allow  (this session)";
         } else if (mode == PermissionMode::Bypass) {
@@ -786,6 +953,11 @@ std::vector<std::string> describe_permissions(const harness::Config& config,
     }
     for (const std::string& host : config.tools.allowed_hosts) {
         lines.push_back("website " + host + ": allow (config)");
+    }
+    if (grants != nullptr) {
+        for (const secrets::Grant& host : grants->hosts) {
+            lines.push_back("website " + host.name + ": allow (yours, always)");
+        }
     }
     if (lines.size() == (mode == PermissionMode::Manual ? 0U : 1U)) {
         lines.emplace_back("no tool in this chat asks permission (--tools)");

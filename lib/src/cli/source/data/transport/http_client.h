@@ -58,6 +58,17 @@ struct HttpRequest {
     /// status; 0 is no limit. Stopping is not a transport failure -- it is
     /// reported as `HttpResponse::body_limit_exceeded`, so it is never retried.
     std::size_t max_body_bytes = 0;
+
+    /// Never through a proxy, whatever `http_proxy` says (62a): `serve
+    /// status` asks its own machine's server with the admin token, which an
+    /// environment's proxy must never carry off the machine.
+    bool no_proxy = false;
+
+    /// `sha256//<base64>`: trust the peer whose public key this is, and no
+    /// other -- in place of the system's trust store, for a server's own
+    /// self-signed identity (59a's pin, asked by `serve status`, 62a). Empty
+    /// trusts the system store as always.
+    std::string pinned_public_key{};
 };
 
 /// Receives response body bytes as they arrive.

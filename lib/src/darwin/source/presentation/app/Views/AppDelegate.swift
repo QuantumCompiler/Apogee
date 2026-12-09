@@ -18,6 +18,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return model
     }()
 
+    /// Each paired server's own window's composition, by its server's id
+    /// (GUI 7a): made when its window opens, dropped when it closes.
+    private var servers: [String: AppViewModel] = [:]
+
+    /// The composition for server `id`'s own window -- its connection fixed,
+    /// its window state in memory, the app's connections and registry
+    /// shared -- or `nil` once the server is no longer paired.
+    func serverWindow(_ id: String) -> AppViewModel? {
+        if let made = servers[id] { return made }
+        guard model.connections.server(id) != nil else { return nil }
+        let made = AppViewModel(server: id, beside: model, bundle: .main)
+        servers[id] = made
+        return made
+    }
+
+    /// Server `id`'s window closed: its composition goes with it.
+    func closed(_ id: String, _ window: AppViewModel) {
+        if servers[id] === window { servers[id] = nil }
+    }
+
+    /// The app became active: whether this Mac serves is read again
+    /// (GUI 10b), so a server set up at a prompt is offered.
+    func applicationDidBecomeActive(_ notification: Notification) {
+        Task { await model.becameActive() }
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         switch model.termination.ask(reply: { sender.reply(toApplicationShouldTerminate: $0) }) {
         case .now:

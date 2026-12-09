@@ -4,7 +4,9 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "contracts/behavior.h"
@@ -511,5 +513,81 @@ protected:
     ProviderRegistry(ProviderRegistry&&) = default;
     ProviderRegistry& operator=(ProviderRegistry&&) = default;
 };
+
+// ---------------------------------------------------------------------------
+// The call gate (63c)
+// ---------------------------------------------------------------------------
+
+/// Why a gate turned a model call away: a person's allowance is used up.
+/// Plain data -- the backend, the words, and when it comes back -- never a
+/// key or where one came from.
+struct GateRefusal {
+    std::string backend{};
+    /// Said to the caller: the person, the limit, what was used, when it
+    /// resets, and the local backends still theirs.
+    std::string message{};
+    /// Seconds until the period resets (`Retry-After`), at least 1.
+    std::int64_t retry_after_seconds = 1;
+    /// The reset, as a local calendar day (`2026-12-07`).
+    std::string resets_on{};
+};
+
+/// One meter, at the Harness (63c): asked before every model call a gated
+/// caller's work makes -- a chat, a stream, a completion, an embedding --
+/// and told after it returns. Beside `TurnObserver` for the same reason:
+/// plain data crossing up, so the layer that installs it (`serve`'s, the
+/// scope module's `PersonMeter`) is never known to the one that calls it.
+///
+/// **With none in force the Harness behaves byte for byte as before.** Only
+/// `serve` installs one (for a request's thread, `CallGateScope`) and a child
+/// `serve` hands a scope file (`set_process_call_gate`); standalone Apogee
+/// never does, so it is never metered, limited or recorded.
+class CallGate {
+public:
+    CallGate() = default;
+    virtual ~CallGate() = default;
+    CallGate(const CallGate&) = delete;
+    CallGate& operator=(const CallGate&) = delete;
+    CallGate(CallGate&&) = delete;
+    CallGate& operator=(CallGate&&) = delete;
+
+    /// Before a call on `backend` (its registered key). `metered` is the
+    /// provider's own word on cost. `request` is the generation about to be
+    /// sent, or null for an embedding; a gate may lower its `max_tokens` to
+    /// what an allowance leaves. A refusal stops the call before it is made.
+    [[nodiscard]] virtual std::optional<GateRefusal> admit(std::string_view backend, bool metered,
+                                                           ChatRequest* request) = 0;
+
+    /// After the call returned: its usage, `estimated` when the provider
+    /// reported none and the Harness estimated it. Never throws.
+    virtual void record(std::string_view backend, bool metered, const Usage& usage,
+                        bool estimated) noexcept = 0;
+};
+
+/// A gate in force for this thread's model calls while it lives (a served
+/// request's, a served task's, a model channel worker's); the one before it
+/// is restored when it ends. Null clears it for the scope.
+class CallGateScope {
+public:
+    explicit CallGateScope(std::shared_ptr<CallGate> gate);
+    ~CallGateScope();
+
+    CallGateScope(const CallGateScope&) = delete;
+    CallGateScope& operator=(const CallGateScope&) = delete;
+    CallGateScope(CallGateScope&&) = delete;
+    CallGateScope& operator=(CallGateScope&&) = delete;
+
+private:
+    std::shared_ptr<CallGate> previous_;
+    bool had_previous_ = false;
+};
+
+/// The gate this thread's scope sets, else the process's, else null.
+[[nodiscard]] std::shared_ptr<CallGate> scoped_call_gate();
+
+/// The process's gate (a member's child, from `serve`'s scope file): every
+/// model call of the process asks it where no thread scope says otherwise.
+/// Null clears it.
+void set_process_call_gate(std::shared_ptr<CallGate> gate);
 
 }  // namespace apogee::harness

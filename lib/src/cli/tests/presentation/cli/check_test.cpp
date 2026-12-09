@@ -20,6 +20,7 @@
 
 #include "agent/tool.h"
 #include "agentloop/recall.h"
+#include "audit/audit.h"
 #include "backends/adapters.h"
 #include "backends/provider_cache.h"
 #include "backends/provider_table.h"
@@ -39,11 +40,15 @@
 #include "modelstore/store.h"
 #include "operations/acp_registration.h"
 #include "operations/code_exec_server.h"
+#include "operations/serve_service.h"
 #include "platform/child_process.h"
 #include "platform/ffmpeg.h"
+#include "platform/launchd.h"
 #include "platform/platform.h"
 #include "platform/xcode.h"
+#include "runtime/serve_record.h"
 #include "secrets/devices.h"
+#include "secrets/people.h"
 #include "secrets/store.h"
 #include "support/cli_home.h"
 #include "support/env_guard.h"
@@ -5163,4 +5168,476 @@ TEST_CASE(
     const std::string rendered = render_report(run_checks(inputs), false);
     CHECK(rendered.find("PRIVATE KEY") == std::string::npos);
     CHECK(rendered.find(apogee::models::sha256_hex("apd_check")) == std::string::npos);
+}
+
+TEST_CASE("the doctor reports the people registry, the owner, and a row bound to an unknown person",
+          "[commands][check][secrets][people][63a]") {
+    Install install;
+    install.seed();
+    CheckInputs inputs = inputs_for(install);
+    install.write("config/config.yaml", "backends:\n  mock:\n    type: mock\n");
+    load_into(inputs);
+
+    const auto find = [&](std::string_view name) -> std::optional<apogee::commands::CheckRow> {
+        const CheckReport report = run_checks(inputs);
+        if (const auto* found = row_with(report, std::string{name})) {
+            return *found;
+        }
+        return std::nullopt;
+    };
+    // Not created until the first add: an Ok row, and no owner row yet.
+    REQUIRE(find("People registry").has_value());
+    CHECK(find("People registry")->status == Status::Ok);
+    CHECK(find("People registry")->detail.find("not created yet") != std::string::npos);
+    CHECK_FALSE(find("Server owner").has_value());
+
+    apogee::secrets::PeopleRegistry people{apogee::secrets::people_path(inputs.config_path)};
+    const apogee::secrets::Person bob =
+        people.add("bob", "family", apogee::secrets::AppScope{.backends = {"mock"}}, true);
+    apogee::secrets::DeviceRegistry registry{apogee::secrets::devices_path(inputs.config_path)};
+    (void)registry.add("Bob's phone", "phone", "apd_bob", bob.id);
+    (void)registry.add("stray", "phone", "apd_stray", "p_0123456789abcdef");
+    if (!apogee::harness::supports_private_modes()) {
+        CHECK(find("People registry")->status == Status::Skipped);
+        return;
+    }
+    CHECK(find("People registry")->status == Status::Ok);
+    CHECK(find("People registry")->detail.find("1 member") != std::string::npos);
+    REQUIRE(find("Server owner").has_value());
+    CHECK(find("Server owner")->status == Status::Ok);
+    REQUIRE(find("Unknown person").has_value());
+    CHECK(find("Unknown person")->status == Status::Warn);
+    CHECK(find("Unknown person")->detail.find("stray") != std::string::npos);
+    CHECK(find("Unknown person")->detail.find("Bob's phone") == std::string::npos);
+
+    // Readable by others: a Fail, and --fix tightens it.
+    std::filesystem::permissions(people.path(), std::filesystem::perms::group_read,
+                                 std::filesystem::perm_options::add);
+    CHECK(find("People registry")->status == Status::Fail);
+    bool tightened = false;
+    for (const std::string& line : apogee::commands::apply_fixes(inputs)) {
+        tightened = tightened || (line.find("people.json") != std::string::npos &&
+                                  line.find("0600") != std::string::npos);
+    }
+    CHECK(tightened);
+    CHECK(find("People registry")->status == Status::Ok);
+}
+
+TEST_CASE("the doctor warns when members are held and tasks.member_slots is 0",
+          "[commands][check][people][63e]") {
+    Install install;
+    install.seed();
+    CheckInputs inputs = inputs_for(install);
+    install.write("config/config.yaml",
+                  "backends:\n  mock:\n    type: mock\ntasks:\n  member_slots: 0\n");
+    load_into(inputs);
+    // No members: nothing to say.
+    const CheckReport none = run_checks(inputs);
+    CHECK(row_with(none, "Task slots") == nullptr);
+
+    apogee::secrets::PeopleRegistry people{apogee::secrets::people_path(inputs.config_path)};
+    (void)people.add("bob", "family", apogee::secrets::AppScope{.backends = {"mock"}}, true);
+    const CheckReport report = run_checks(inputs);
+    const auto* slots = row_with(report, "Task slots");
+    REQUIRE(slots != nullptr);
+    CHECK(slots->status == Status::Warn);
+    CHECK(slots->detail == "tasks.member_slots is 0 -- every task a member starts is refused");
+    CHECK(slots->remedy.find("config set tasks.member_slots 1") != std::string::npos);
+
+    // A pool of one: no row.
+    install.write("config/config.yaml", "backends:\n  mock:\n    type: mock\n");
+    load_into(inputs);
+    const CheckReport pooled = run_checks(inputs);
+    CHECK(row_with(pooled, "Task slots") == nullptr);
+}
+
+namespace {
+
+/// The Server rows (62a), by detail -- the server's own, not 62g's remote
+/// administering row beside them.
+std::vector<const apogee::commands::CheckRow*> server_rows(const CheckReport& report) {
+    std::vector<const apogee::commands::CheckRow*> rows;
+    for (const apogee::commands::CheckRow& row : report.rows) {
+        if (row.section == "Server" && row.name != "Remote administering") {
+            rows.push_back(&row);
+        }
+    }
+    return rows;
+}
+
+apogee::runtime::ServeRecord check_record(long pid, const std::filesystem::path& config) {
+    apogee::runtime::ServeRecord record;
+    record.pid = pid;
+    record.instance = "inst-" + std::to_string(pid);
+    record.started = "2026-12-05T10:00:00Z";
+    record.address.url = "http://127.0.0.1:" + std::to_string(50000 + pid);
+    record.address.port = static_cast<int>(50000 + pid);
+    record.admin.token_file = (config.parent_path() / "admin-token").string();
+    return record;
+}
+
+}  // namespace
+
+TEST_CASE("the Server section: not running on a fresh install, running, and stale",
+          "[commands][check][server][62a]") {
+    Install install;
+    install.seed();
+    CheckInputs inputs = inputs_for(install);
+    install.write("config/config.yaml", "backends:\n  local:\n    type: mock\n");
+    load_into(inputs);
+
+    {
+        const CheckReport report = run_checks(inputs);
+        const auto rows = server_rows(report);
+        REQUIRE(rows.size() == 1);
+        CHECK(rows.front()->status == Status::Ok);
+        CHECK(rows.front()->detail.starts_with("not running"));
+        CHECK(report.passed());
+        // A read makes nothing.
+        CHECK_FALSE(std::filesystem::exists(apogee::runtime::records_dir(inputs.config_path)));
+    }
+
+    (void)apogee::runtime::write_record(inputs.config_path, check_record(31, inputs.config_path));
+    (void)apogee::runtime::write_record(inputs.config_path, check_record(32, inputs.config_path));
+    inputs.server_running = [](long pid) { return pid == 31; };
+    {
+        const CheckReport report = run_checks(inputs);
+        const auto rows = server_rows(report);
+        REQUIRE(rows.size() == 2);
+        CHECK(rows.at(0)->status == Status::Ok);
+        CHECK(rows.at(0)->detail ==
+              "running, pid 31, http://127.0.0.1:50031, since 2026-12-05T10:00:00Z");
+        CHECK(rows.at(1)->status == Status::Warn);
+        CHECK(rows.at(1)->detail.starts_with("pid 32 is not running"));
+        CHECK(rows.at(1)->remedy.ends_with("check --fix"));
+        // check reads; it never deletes.
+        CHECK(std::filesystem::exists(apogee::runtime::record_path(inputs.config_path, 32)));
+    }
+
+    const std::vector<std::string> fixed = apply_fixes(inputs);
+    const bool said = std::ranges::any_of(fixed, [](const std::string& line) {
+        return line.starts_with("removed the stale runtime record");
+    });
+    CHECK(said);
+    CHECK_FALSE(std::filesystem::exists(apogee::runtime::record_path(inputs.config_path, 32)));
+    CHECK(std::filesystem::exists(apogee::runtime::record_path(inputs.config_path, 31)));
+}
+
+TEST_CASE("a runtime record readable beyond its owner warns, and --fix tightens it",
+          "[commands][check][server][62a]") {
+    if (!apogee::harness::supports_private_modes()) {
+        SKIP("no POSIX file modes on this platform");
+    }
+    Install install;
+    install.seed();
+    CheckInputs inputs = inputs_for(install);
+    install.write("config/config.yaml", "backends:\n  local:\n    type: mock\n");
+    load_into(inputs);
+    const std::filesystem::path file =
+        apogee::runtime::write_record(inputs.config_path, check_record(41, inputs.config_path));
+    const std::filesystem::path dir = apogee::runtime::records_dir(inputs.config_path);
+    CHECK((std::filesystem::status(dir).permissions() & std::filesystem::perms::mask) ==
+          std::filesystem::perms::owner_all);
+    std::filesystem::permissions(file, std::filesystem::perms::group_read,
+                                 std::filesystem::perm_options::add);
+    std::filesystem::permissions(dir, std::filesystem::perms::others_exec,
+                                 std::filesystem::perm_options::add);
+    inputs.server_running = [](long) { return true; };
+    {
+        const CheckReport report = run_checks(inputs);
+        const apogee::commands::CheckRow* row = row_with(report, "Runtime records");
+        REQUIRE(row != nullptr);
+        CHECK(row->status == Status::Warn);
+        CHECK(row->remedy.ends_with("check --fix"));
+    }
+    (void)apply_fixes(inputs);
+    CHECK((std::filesystem::status(file).permissions() & std::filesystem::perms::mask) ==
+          (std::filesystem::perms::owner_read | std::filesystem::perms::owner_write));
+    CHECK((std::filesystem::status(dir).permissions() & std::filesystem::perms::mask) ==
+          std::filesystem::perms::owner_all);
+    const CheckReport after = run_checks(inputs);
+    CHECK(row_with(after, "Runtime records") == nullptr);
+}
+
+TEST_CASE("check's serve row: defaults, what the file sets, an exposed bind, each bad key",
+          "[commands][check][serve][62c]") {
+    Install install;
+    install.seed();
+    CheckInputs inputs = inputs_for(install);
+    install.write("config/config.yaml", "backends:\n  local:\n    type: mock\n");
+    load_into(inputs);
+    {
+        const CheckReport report = run_checks(inputs);
+        const auto* row = row_with(report, "serve");
+        REQUIRE(row != nullptr);
+        CHECK(row->status == Status::Ok);
+        CHECK(row->detail == "defaults -- a bare serve listens on 127.0.0.1:8080");
+    }
+
+    install.write("config/config.yaml",
+                  "backends:\n  local:\n    type: mock\nserve:\n  port: 0\n  tools: true\n"
+                  "  bind: 0.0.0.0\n");
+    load_into(inputs);
+    {
+        const CheckReport report = run_checks(inputs);
+        const auto* row = row_with(report, "serve");
+        REQUIRE(row != nullptr);
+        CHECK(row->status == Status::Warn);
+        CHECK(row->detail.find("bind 0.0.0.0, port 0, tools") != std::string::npos);
+        CHECK(row->detail.find("refuses to start") != std::string::npos);
+        CHECK(row->remedy == "apogee config set serve.allow_remote true");
+        CHECK(report.passed());
+    }
+
+    install.write("config/config.yaml",
+                  "backends:\n  local:\n    type: mock\nserve:\n  port: abc\n  frobnicate: 1\n");
+    load_into(inputs);
+    REQUIRE(inputs.config_error.empty());
+    const CheckReport report = run_checks(inputs);
+    std::vector<std::string> warned;
+    for (const apogee::commands::CheckRow& row : report.rows) {
+        if (row.name == "serve" && row.status == Status::Warn) {
+            warned.push_back(row.detail);
+        }
+    }
+    REQUIRE(warned.size() == 2);
+    CHECK(warned[0].starts_with("serve.port: "));
+    CHECK(warned[1].starts_with("serve.frobnicate: "));
+    CHECK(report.count(Status::Fail) == 0);
+}
+
+TEST_CASE("check's serve row stands on a config with no backends yet",
+          "[commands][check][serve][62c]") {
+    // A fresh install sets serve before it has a backend: the row is said
+    // all the same, and a bad stored value is still named.
+    Install install;
+    install.seed();
+    CheckInputs inputs = inputs_for(install);
+    install.write("config/config.yaml", "serve:\n  port: abc\n");
+    load_into(inputs);
+    REQUIRE(inputs.config_error.empty());
+    const CheckReport report = run_checks(inputs);
+    REQUIRE(row_with(report, "serve") != nullptr);
+    std::vector<std::string> warned;
+    for (const apogee::commands::CheckRow& row : report.rows) {
+        if (row.name == "serve" && row.status == Status::Warn) {
+            warned.push_back(row.detail);
+        }
+    }
+    REQUIRE(warned.size() == 1);
+    CHECK(warned[0].starts_with("serve.port: "));
+}
+
+TEST_CASE("the Background service row: not installed, stopped, running, stale -- no launchctl",
+          "[commands][check][server][serve_service]") {
+    Install install;
+    install.seed();
+    CheckInputs inputs = inputs_for(install);
+    install.write("config/config.yaml", "backends:\n  local:\n    type: mock\n");
+    load_into(inputs);
+    const auto service_row = [](const CheckReport& report) -> const apogee::commands::CheckRow* {
+        for (const apogee::commands::CheckRow& row : report.rows) {
+            if (row.name == "Background service") {
+                return &row;
+            }
+        }
+        return nullptr;
+    };
+    // Unset, as on Linux and Windows: no row.
+    CHECK(service_row(run_checks(inputs)) == nullptr);
+
+    inputs.service_agents_dir = install.root / "LaunchAgents";
+    {
+        const CheckReport report = run_checks(inputs);
+        const auto* row = service_row(report);
+        REQUIRE(row != nullptr);
+        CHECK(row->status == Status::Ok);
+        CHECK(row->detail.starts_with("not installed"));
+    }
+
+    const std::string label = apogee::operations::service_label(apogee::harness::baked_channel());
+    const std::filesystem::path binary = install.root / "apogee-binary";
+    std::ofstream{binary} << "x";
+    apogee::platform::LaunchAgent agent;
+    agent.label = label;
+    agent.program_arguments = {binary.string(), "serve"};
+    agent.working_directory = install.root;
+    std::filesystem::create_directories(inputs.service_agents_dir);
+    std::ofstream{inputs.service_agents_dir / (label + ".plist")}
+        << apogee::platform::render_plist(agent);
+    inputs.server_running = [](long pid) { return pid == 51; };
+    {
+        const CheckReport report = run_checks(inputs);
+        const auto* row = service_row(report);
+        REQUIRE(row != nullptr);
+        CHECK(row->status == Status::Ok);
+        CHECK(row->detail.starts_with("installed, not running"));
+    }
+    apogee::runtime::ServeRecord record = check_record(51, inputs.config_path);
+    record.managed_by = label;
+    (void)apogee::runtime::write_record(inputs.config_path, record);
+    {
+        const CheckReport report = run_checks(inputs);
+        const auto* row = service_row(report);
+        REQUIRE(row != nullptr);
+        CHECK(row->detail.starts_with("running, " + label + ", pid 51"));
+    }
+    std::filesystem::remove(binary);
+    {
+        const CheckReport report = run_checks(inputs);
+        const auto* row = service_row(report);
+        REQUIRE(row != nullptr);
+        CHECK(row->status == Status::Warn);
+        CHECK(row->detail.find("binary that is gone") != std::string::npos);
+        CHECK(row->remedy.ends_with("serve service install --replace"));
+    }
+}
+
+TEST_CASE("check's Audit row: nothing yet, private days, a loose file --fix tightens",
+          "[commands][check][audit][62f]") {
+    if (!apogee::harness::supports_private_modes()) {
+        SKIP("no POSIX file modes on this platform");
+    }
+    Install install;
+    install.seed();
+    const apogee::testing::EnvGuard home{"APOGEE_HOME", install.root.string()};
+    CheckInputs inputs = inputs_for(install);
+    install.write("config/config.yaml",
+                  "backends:\n  local:\n    type: mock\naudit:\n  keep_days: 30\n");
+    load_into(inputs);
+    const std::filesystem::path dir = apogee::harness::audit_dir();
+    {
+        const CheckReport report = run_checks(inputs);
+        const apogee::commands::CheckRow* row = row_with(report, "Audit");
+        REQUIRE(row != nullptr);
+        CHECK(row->status == Status::Ok);
+        INFO(row->detail);
+        CHECK(row->detail.starts_with("nothing recorded yet -- kept 30 days"));
+    }
+    std::filesystem::create_directories(dir);
+    std::filesystem::permissions(dir, std::filesystem::perms::owner_all,
+                                 std::filesystem::perm_options::replace);
+    for (const char* day : {"2026-12-01", "2026-12-05"}) {
+        const std::filesystem::path file = dir / apogee::audit::day_file_name(day);
+        std::ofstream(file) << "{}\n";
+        std::filesystem::permissions(
+            file, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
+            std::filesystem::perm_options::replace);
+    }
+    {
+        const CheckReport report = run_checks(inputs);
+        const apogee::commands::CheckRow* row = row_with(report, "Audit");
+        REQUIRE(row != nullptr);
+        CHECK(row->status == Status::Ok);
+        CHECK(row->detail.starts_with("private, kept 30 days: 2 days, 2026-12-01 to 2026-12-05"));
+    }
+    const std::filesystem::path loose = dir / apogee::audit::day_file_name("2026-12-05");
+    std::filesystem::permissions(loose, std::filesystem::perms::others_read,
+                                 std::filesystem::perm_options::add);
+    std::filesystem::permissions(dir, std::filesystem::perms::group_exec,
+                                 std::filesystem::perm_options::add);
+    {
+        const CheckReport report = run_checks(inputs);
+        const apogee::commands::CheckRow* row = row_with(report, "Audit");
+        REQUIRE(row != nullptr);
+        CHECK(row->status == Status::Warn);
+        CHECK(row->remedy.ends_with("check --fix"));
+    }
+    (void)apply_fixes(inputs);
+    CHECK((std::filesystem::status(loose).permissions() & std::filesystem::perms::mask) ==
+          (std::filesystem::perms::owner_read | std::filesystem::perms::owner_write));
+    CHECK((std::filesystem::status(dir).permissions() & std::filesystem::perms::mask) ==
+          std::filesystem::perms::owner_all);
+    const CheckReport fixed = run_checks(inputs);
+    REQUIRE(row_with(fixed, "Audit") != nullptr);
+    CHECK(row_with(fixed, "Audit")->status == Status::Ok);
+}
+
+TEST_CASE("the Remote administering row: local only, then the marked devices by name, Ok both",
+          "[commands][check][server][62g]") {
+    Install install;
+    install.seed();
+    CheckInputs inputs = inputs_for(install);
+    install.write("config/config.yaml", "backends:\n  local:\n    type: mock\n");
+    load_into(inputs);
+    const auto admin_row = [&inputs]() {
+        const CheckReport report = run_checks(inputs);
+        for (const apogee::commands::CheckRow& row : report.rows) {
+            if (row.name == "Remote administering") {
+                return row;
+            }
+        }
+        FAIL("no Remote administering row");
+        return apogee::commands::CheckRow{};
+    };
+    // No registry at all: local only, and nothing is made.
+    const std::filesystem::path devices = apogee::secrets::devices_path(inputs.config_path);
+    CHECK(admin_row().status == Status::Ok);
+    CHECK(admin_row().section == "Server");
+    CHECK(admin_row().detail.starts_with("local only"));
+    CHECK_FALSE(std::filesystem::exists(devices));
+
+    apogee::secrets::DeviceRegistry registry{devices};
+    (void)registry.add("dev", "desktop", "apd_check-62g-dev");
+    (void)registry.add("phone", "phone", "apd_check-62g-phone");
+    CHECK(admin_row().detail.starts_with("local only"));
+    REQUIRE(registry.set_admin("dev", true).changed);
+    CHECK(admin_row().status == Status::Ok);
+    CHECK(admin_row().detail == "allowed from 1 device (dev)");
+    REQUIRE(registry.set_admin("phone", true).changed);
+    CHECK(admin_row().detail == "allowed from 2 devices (dev, phone)");
+    CHECK(run_checks(inputs).passed());
+    CHECK(render_report(run_checks(inputs), false).find("apd_check") == std::string::npos);
+}
+
+TEST_CASE("the doctor has one row per member whose root is kept, owner-only, and --fix tightens it",
+          "[commands][check][people][63b]") {
+    Install install;
+    install.seed();
+    CheckInputs inputs = inputs_for(install);
+    install.write("config/config.yaml", "backends:\n  mock:\n    type: mock\n");
+    load_into(inputs);
+    const auto find = [&](std::string_view name) -> std::optional<apogee::commands::CheckRow> {
+        const CheckReport report = run_checks(inputs);
+        if (const auto* found = row_with(report, std::string{name})) {
+            return *found;
+        }
+        return std::nullopt;
+    };
+    apogee::secrets::PeopleRegistry people{apogee::secrets::people_path(inputs.config_path)};
+    const apogee::secrets::Person alice =
+        people.add("alice", "family", apogee::secrets::AppScope{.backends = {"mock"}}, true);
+    // Nothing kept yet: a row saying so.
+    REQUIRE(find("Person alice").has_value());
+    CHECK(find("Person alice")->status == Status::Ok);
+    CHECK(find("Person alice")->detail.find("nothing kept yet") != std::string::npos);
+
+    const std::filesystem::path root = inputs.home / "people" / alice.id;
+    for (const apogee::harness::LayoutEntry& row : apogee::harness::personal_rows()) {
+        std::filesystem::create_directories(root / row.relative_path);
+        std::filesystem::permissions(root / row.relative_path, std::filesystem::perms::owner_all,
+                                     std::filesystem::perm_options::replace);
+    }
+    std::filesystem::permissions(root, std::filesystem::perms::owner_all,
+                                 std::filesystem::perm_options::replace);
+    std::filesystem::permissions(root.parent_path(), std::filesystem::perms::owner_all,
+                                 std::filesystem::perm_options::replace);
+    if (!apogee::harness::supports_private_modes()) {
+        CHECK(find("Person alice")->status == Status::Skipped);
+        return;
+    }
+    CHECK(find("Person alice")->status == Status::Ok);
+    CHECK(find("Person alice")->detail.find("0700") != std::string::npos);
+
+    // A row readable by others: a Fail, and --fix tightens it.
+    std::filesystem::permissions(root / "sessions", std::filesystem::perms::group_read,
+                                 std::filesystem::perm_options::add);
+    CHECK(find("Person alice")->status == Status::Fail);
+    CHECK(find("Person alice")->detail.find("sessions") != std::string::npos);
+    bool tightened = false;
+    for (const std::string& line : apogee::commands::apply_fixes(inputs)) {
+        tightened = tightened || line.find((root / "sessions").string()) != std::string::npos;
+    }
+    CHECK(tightened);
+    CHECK(find("Person alice")->status == Status::Ok);
 }

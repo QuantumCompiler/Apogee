@@ -80,6 +80,8 @@ private:
     /// protocol, and not for `check` (its Config row says it) or the config
     /// verbs that are the answer.
     void notice_legacy_config() const;
+    /// Hashes the config before the command (62b), for `served_notice`.
+    void take_notice_baseline() const;
 
     // Declaration order is destruction order reversed: app_ holds callbacks
     // that reference context_, custom_config_ and the commands owned by

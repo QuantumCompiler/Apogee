@@ -497,6 +497,7 @@ TEST_CASE("the graph routes sit behind the gate and dispatch through the mux",
     const apogee::httpserver::Mux mux{*fixture.handler, admin, "secret"};
 
     HttpRequest anonymous;
+    anonymous.remote_address = "127.0.0.1";  // this machine (62g)
     anonymous.method = "GET";
     anonymous.path = "/v1/admin/graph/notes/stats";
     CHECK(mux.dispatch(anonymous).status == 401);
@@ -794,6 +795,7 @@ TEST_CASE("the new graph routes sit behind the gate and dispatch through the mux
     const apogee::httpserver::Mux mux{*fixture.handler, admin, "secret"};
 
     HttpRequest anonymous;
+    anonymous.remote_address = "127.0.0.1";  // this machine (62g)
     anonymous.method = "GET";
     anonymous.path = "/v1/admin/graphs";
     CHECK(mux.dispatch(anonymous).status == 401);

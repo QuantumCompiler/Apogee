@@ -20,6 +20,7 @@ import { TargetSheet } from '../../review/Views/TargetSheet'
 import { SuiteSheet } from '../../session/Views/SuiteSheet'
 import type { SettingsConfirm } from '../../settings/ViewModels/SettingsViewModel'
 import { RegisterProviderSheet } from '../../settings/Views/BackendsPane'
+import { PairSheet } from '../../settings/Views/ConnectionsPane'
 import { SettingsView } from '../../settings/Views/SettingsView'
 import type { LibraryConfirm } from '../../sessions/ViewModels/LibraryFaces'
 import { ExecuteDoorSheet } from '../../sessions/Views/ExecuteDoor'
@@ -36,6 +37,12 @@ import { TrainingScreen } from '../../training/Views/TrainingScreen'
 import { PromoteSheet, PullSheet } from '../../training/Views/TrainingSheets'
 import { ConfirmHost, SheetHost } from '../../shell/Views/Hosts'
 import { PlaceholderScreen } from '../../shell/Views/PlaceholderScreen'
+import { modStarts } from '../../mod/Previews/ModWorlds'
+import { PaneGlance } from '../../mod/Views/PaneGlance'
+import { WebPage } from '../../mod/Views/WebPage'
+import { ApogeeMenu } from '../../server/Views/ApogeeMenu'
+import { ServerWindow } from '../../server/Views/ServerWindow'
+import { serverKeyLines } from '../../server/ViewModels/ServerKeys'
 import { ShellView } from '../../shell/Views/ShellView'
 import type { ShellFrame } from '../../shell/Views/ShellView'
 import { InstallConsentSheet } from '../../styles/Components/InstallConsentSheet'
@@ -62,7 +69,7 @@ import type { Specimen } from '../../styles/Specimens/Specimen'
 const libraryConfirms: readonly string[] = ['deleteChat', 'compactChat', 'forget'] satisfies readonly LibraryConfirm[]
 const modelsConfirms: readonly string[] = ['model', 'storeDelete', 'storeModelDelete', 'unregister', 'registerAll'] satisfies readonly ModelsConfirm[]
 const storeSheets: readonly string[] = ['storeConvert', 'storeQuantize', 'storeRegister', 'storeRename']
-const settingsConfirms: readonly string[] = ['settingsForget', 'xcodeRemove'] satisfies readonly SettingsConfirm[]
+const settingsConfirms: readonly string[] = ['settingsForget', 'xcodeRemove', 'connectionsForget'] satisfies readonly SettingsConfirm[]
 const definitionsConfirms: readonly string[] = ['editorClose', 'mcpRemove'] satisfies readonly DefinitionsConfirm[]
 const graphConfirms: readonly string[] = ['graphDelete', 'explainRefused'] satisfies readonly GraphConfirm[]
 
@@ -105,6 +112,10 @@ export function ApogeeApp({ model, frame }: { readonly model: AppViewModel; read
   useObserved(model.graph)
   useObserved(model.suites)
   useObserved(model.tasks)
+  useObserved(model.settings.connections)
+  useObserved(model.server)
+  useObserved(model.page)
+  useObserved(model.glance)
   useEffect(() => {
     void model.start()
     return () => model.stop()
@@ -116,12 +127,20 @@ export function ApogeeApp({ model, frame }: { readonly model: AppViewModel; read
   const training = model.training
   const video = model.video
   const compose = model.compose
-  return (
+  const route = model.preset.route
+  // The Apogee Server window (APP-10a): a second window, drawn in place of the harness window on its presets.
+  if (route.split(':')[0] === 'server' && route !== 'server:menu') return <ServerWindow model={model.server} theme={model.theme} frame={frame} />
+  // The mod's two surfaces (design 2a): the browser page in a browser tab, the glance in a Claude Code pane, each in place of the harness window.
+  const mod = modStarts[route]
+  if (mod?.surface === 'page') return <WebPage model={model.page} theme={model.theme} frame={frame} />
+  if (mod?.surface === 'glance') return <PaneGlance model={model.glance} theme={model.theme} frame={frame} />
+  const harness = (
     <ShellView
       model={shell}
       frame={frame}
       strip={model.strip}
       running={model.placeRuns}
+      connection={model.connection}
       sessions={() => <SessionList model={library} />}
       newSessions={() => <NewSessionButtons model={library} />}
       screen={(destination) => {
@@ -317,6 +336,25 @@ export function ApogeeApp({ model, frame }: { readonly model: AppViewModel; read
               ]}
             >
               <InstallConsentSheet said={consent.said} body={consent.body} command={consent.command} />
+            </SheetHost>
+          )
+        }
+        // Settings › Connections' Pair… (APP-7a): the code or the QR code, then the server's name and pin to compare; Connect, then Pair.
+        if (kind === 'pair' && model.settings.connections.face().sheet.shown) {
+          const connections = model.settings.connections
+          const sheet = connections.face().sheet
+          return (
+            <SheetHost
+              title={sheet.title}
+              width={520}
+              right={[
+                { label: 'Cancel', run: () => connections.cancelPair() },
+                sheet.step === 'compare'
+                  ? { label: 'Pair', kind: 'btn-p', run: () => void connections.pair(), disabled: !sheet.canPair }
+                  : { label: 'Connect', kind: 'btn-p', run: () => void connections.connect(), disabled: !sheet.canConnect },
+              ]}
+            >
+              <PairSheet model={connections} />
             </SheetHost>
           )
         }
@@ -531,6 +569,14 @@ export function ApogeeApp({ model, frame }: { readonly model: AppViewModel; read
       }}
     />
   )
+  if (route !== 'server:menu') return harness
+  // The way in (APP-10a): the harness window with its Apogee menu open, on a Mac that serves and on one that doesn't.
+  return (
+    <div className="ap" data-theme={model.theme.theme} style={{ ...model.theme.style, position: 'relative' }}>
+      {harness}
+      <ApogeeMenu model={model.server} />
+    </div>
+  )
 }
 
 /** The page's address as the window reads it: its query and its hash. */
@@ -553,10 +599,10 @@ export function FramedApp({ mount, size }: { readonly mount: BoardMount; readonl
  * What the gallery is handed: the app to mount in a frame, the modules'
  * specimens, the logo the build inlined, and the key map the layout page
  * draws (1r) -- the lines Settings › Keyboard lists, from the shell's map and
- * every key the window binds.
+ * every key the window binds, then the server window's own (APP-10a).
  */
 export function galleryParts(all: readonly Specimen[] = specimens): GalleryParts {
-  return { mount: (mount, size) => <FramedApp mount={mount} size={size} />, specimens: all, logo: logoArtwork, keys: keyboardLines(KeyMap.reference, windowKeys) }
+  return { mount: (mount, size) => <FramedApp mount={mount} size={size} />, specimens: all, logo: logoArtwork, keys: [...keyboardLines(KeyMap.reference, windowKeys), ...serverKeyLines] }
 }
 
 /** The gallery, outside the app's frame (design 1q), its address the page's. */

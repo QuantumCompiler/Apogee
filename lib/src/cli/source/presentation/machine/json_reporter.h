@@ -100,6 +100,14 @@ struct MachineCapabilities {
     /// Whether a `user` line may carry a `schema` (59h): a driven chat's or
     /// execute session's, read per turn. A driver knows before it sends one.
     bool structured_output = false;
+    /// Whether a connected device may offer its own tools (60b): a network
+    /// session's child (`--device-tools`). It then announces the device
+    /// lines too.
+    bool device_tools = false;
+    /// Whether the driver -- a client app -- may declare its own tools (60c):
+    /// a session with tools, on stdio and over the network. It then announces
+    /// the same lines.
+    bool client_tools = false;
 };
 
 class JsonReporter final : public agentloop::Reporter {
@@ -196,7 +204,13 @@ public:
     /// as `detail`; its `always` adds the host to `tools.allowed_hosts`.
     /// Asked about a call, it names the call: `tool_call_id` (56a), the id of
     /// the `tool_call` event it belongs to.
-    void emit_permission_question(const agent::GateRequest& request);
+    /// `personal` (63d): the `always` option remembers it for the person on
+    /// this server rather than in the config.
+    void emit_permission_question(const agent::GateRequest& request, bool personal = false);
+
+    /// A line addressed to one connected device (60b): a `tool_request` or a
+    /// `tool_cancel`, carrying its `device`.
+    void emit_device_line(nlohmann::json line);
 
     /// Emits an `error` event. Diagnostics also go to stderr; this is the
     /// machine-readable half, so a driver need not scrape prose.
@@ -218,6 +232,17 @@ public:
     /// ledger: a declared answer's text is in no event.
     void emit_task_transition(const tasks::Task& task, std::size_t index,
                               const std::optional<tasks::LockHolder>& holder);
+    /// The same, from every task running now (63e: several may).
+    void emit_task_transition(const tasks::Task& task, std::size_t index,
+                              const std::vector<tasks::LockHolder>& running);
+
+    /// `task_queued` (63e): the task waits for a slot on `serve` -- its id,
+    /// how many tasks start before it (`ahead`, a count and never a name;
+    /// null where it would never start) and when it joined the line
+    /// (`queued_at`). Said when it joins and again whenever its place
+    /// changes, before the `task_started` of a task that waited.
+    void emit_task_queued(std::string_view task_id, const std::optional<int>& ahead,
+                          std::string_view queued_at);
 
     /// `task_grant`: a call the task's grant let through (27i) in `round` --
     /// the tool, its target and `by: grant`.
@@ -233,6 +258,19 @@ public:
     /// ledger: a declared answer is in no field.
     void emit_task_attached(const tasks::Task& task, std::int64_t after, bool logged,
                             std::int64_t last_seq, const std::optional<tasks::LockHolder>& holder);
+    void emit_task_attached(const tasks::Task& task, std::int64_t after, bool logged,
+                            std::int64_t last_seq, const std::vector<tasks::LockHolder>& running);
+
+    /// `pipeline_attached` (65c): the first line `train pipeline attach`
+    /// writes, before the pipeline's logged lines -- the pipeline
+    /// (`pipeline_id`), the cursor it replays after (`after`), its manifest's
+    /// `status`, whether a process runs it now (`live`), whether it has an
+    /// event log (`logged`; a pipeline run before 65c has none) and the log's
+    /// last `seq` (`last_seq`), and `train pipeline status <id>`'s document
+    /// (`pipeline`).
+    void emit_pipeline_attached(std::string_view pipeline_id, std::int64_t after,
+                                std::string_view status, bool live, bool logged,
+                                std::int64_t last_seq, const nlohmann::json& pipeline);
 
     // --- a long job's stream (52b) ------------------------------------------
     //
@@ -411,6 +449,15 @@ struct DriverMessage {
         Set,
         /// Compact the conversation's history, as `/compact` does (52d).
         Compact,
+        /// Device tools (60b): a device's `tools` declaration, a call's
+        /// `tool_result` and `tool_progress` (read by a session), and a
+        /// `tool_request` and `tool_cancel` (read by a device's host). Each
+        /// is read whole by whoever takes it.
+        Tools,
+        ToolResult,
+        ToolProgress,
+        ToolRequest,
+        ToolCancel,
         /// A line that parsed but carried no recognised type.
         Unknown,
     };

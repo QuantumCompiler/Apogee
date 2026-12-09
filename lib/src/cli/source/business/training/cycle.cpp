@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <map>
 #include <ranges>
 #include <stdexcept>
 #include <system_error>
@@ -62,15 +63,21 @@ nlohmann::json history_to_json(const CycleHistory& history) {
         }
         runs.push_back(std::move(row));
     }
-    return nlohmann::json{{"backend", history.backend},
-                          {"anchor_version", history.anchor_version},
-                          {"anchor_score", history.anchor_score},
-                          {"consecutive_fails", history.consecutive_fails},
-                          {"total_runs", history.total_runs},
-                          {"halted", history.halted},
-                          {"halt_reason", history.halt_reason},
-                          {"sessions_until", history.sessions_until},
-                          {"runs", std::move(runs)}};
+    nlohmann::json out{{"backend", history.backend},
+                       {"anchor_version", history.anchor_version},
+                       {"anchor_score", history.anchor_score},
+                       {"consecutive_fails", history.consecutive_fails},
+                       {"total_runs", history.total_runs},
+                       {"halted", history.halted},
+                       {"halt_reason", history.halt_reason},
+                       {"sessions_until", history.sessions_until},
+                       {"runs", std::move(runs)}};
+    // Written only once a member's chats were read (63g), so a history and
+    // the status document stay as they were for everyone else.
+    if (!history.sessions_until_of.empty()) {
+        out["sessions_until_of"] = history.sessions_until_of;
+    }
+    return out;
 }
 
 CycleHistory history_from_json(const nlohmann::json& json) {
@@ -86,6 +93,14 @@ CycleHistory history_from_json(const nlohmann::json& json) {
     history.halted = json.value("halted", false);
     history.halt_reason = json.value("halt_reason", std::string{});
     history.sessions_until = json.value("sessions_until", std::string{});
+    // Additive (63g): a history written before it has none.
+    if (const auto of = json.find("sessions_until_of"); of != json.end() && of->is_object()) {
+        for (const auto& [person, until] : of->items()) {
+            if (until.is_string()) {
+                history.sessions_until_of[person] = until.get<std::string>();
+            }
+        }
+    }
     if (const auto runs = json.find("runs"); runs != json.end() && !runs->is_null()) {
         if (!runs->is_array()) {
             throw std::runtime_error("cycle history: runs must be an array");
@@ -514,6 +529,8 @@ CycleOutcome run_cycle(const CycleRequest& request) {
     std::vector<std::pair<std::filesystem::path, std::vector<std::filesystem::path>>> queues;
     std::vector<std::string> types;
     std::string newest_session;
+    // Each member's newest, by id (63g).
+    std::map<std::string, std::string> newest_of;
     bool override_used = false;
     int index = 0;
     for (const harness::CycleSourceConfig& source : request.config.sources) {
@@ -539,20 +556,42 @@ CycleOutcome run_cycle(const CycleRequest& request) {
                 types.emplace_back("directory");
             }
         } else if (source.type == "sessions") {
-            const SessionCollection mined =
-                collect_sessions(request.sessions, source, history.sessions_until);
+            // Whose chats (63g): the owner's, or the member the source names,
+            // handed only with their consent recorded.
+            const std::vector<SessionView>* views = &request.sessions;
+            std::string person_id;
+            if (!source.person.empty()) {
+                const auto handed = request.person_sessions.find(source.person);
+                if (handed == request.person_sessions.end()) {
+                    outcome.error = "sessions source: " + source.person +
+                                    "'s chats were not handed to the cycle -- they are read only "
+                                    "with " +
+                                    source.person + "'s own datasets consent";
+                    return outcome;
+                }
+                views = &handed->second.views;
+                person_id = handed->second.id;
+            }
+            const auto mark_of = history.sessions_until_of.find(person_id);
+            const std::string watermark =
+                person_id.empty() ? history.sessions_until
+                                  : (mark_of == history.sessions_until_of.end() ? std::string{}
+                                                                                : mark_of->second);
+            const SessionCollection mined = collect_sessions(*views, source, watermark);
             if (!mined.error.empty()) {
                 outcome.error = "sessions source: " + mined.error;
                 return outcome;
             }
-            if (mined.newest_started_at > newest_session) {
-                newest_session = mined.newest_started_at;
+            std::string& newest = person_id.empty() ? newest_session : newest_of[person_id];
+            if (mined.newest_started_at > newest) {
+                newest = mined.newest_started_at;
             }
+            const std::string label =
+                source.person.empty() ? std::string{"sessions"} : source.person + "'s sessions";
             if (mined.lines.empty()) {
                 say(kPassCollecting,
-                    "[cycle] sessions: no new sessions since " + (history.sessions_until.empty()
-                                                                      ? std::string{"the beginning"}
-                                                                      : history.sessions_until));
+                    "[cycle] " + label + ": no new sessions since " +
+                        (watermark.empty() ? std::string{"the beginning"} : watermark));
             } else {
                 const std::filesystem::path out =
                     work / ("sessions-" + std::to_string(index) + ".jsonl");
@@ -564,14 +603,15 @@ CycleOutcome run_cycle(const CycleRequest& request) {
                 std::error_code code;
                 std::filesystem::create_directories(work, code);
                 try {
-                    harness::write_file_atomically(out, text);
+                    // People's chats, owner-only (63g).
+                    harness::write_file_atomically(out, text, /*private_mode=*/true);
                 } catch (const std::exception& e) {
                     outcome.error = std::string{"sessions source: "} + e.what();
                     return outcome;
                 }
-                say(kPassCollecting, "[cycle] sessions: " + std::to_string(mined.lines.size()) +
-                                         " exchange(s) from " + std::to_string(mined.sessions) +
-                                         " session(s)");
+                say(kPassCollecting, "[cycle] " + label + ": " +
+                                         std::to_string(mined.lines.size()) + " exchange(s) from " +
+                                         std::to_string(mined.sessions) + " session(s)");
                 collected.push_back(out);
                 types.emplace_back("sessions");
             }
@@ -598,6 +638,11 @@ CycleOutcome run_cycle(const CycleRequest& request) {
             record_cycle_run(current, record);
             if (!newest_session.empty()) {
                 current.sessions_until = newest_session;
+            }
+            for (const auto& [person, newest] : newest_of) {
+                if (!newest.empty()) {
+                    current.sessions_until_of[person] = newest;
+                }
             }
         });
         say(kPassSkipped, "[cycle] no new data -- skipped");
@@ -647,6 +692,8 @@ CycleOutcome run_cycle(const CycleRequest& request) {
     pipeline.continue_on_fail = false;
     pipeline.on_progress = request.on_progress;
     pipeline.on_manifest = request.on_manifest;
+    pipeline.on_locked = request.on_locked;
+    pipeline.on_finished = request.on_finished;
     pipeline.cancellation = request.cancellation;
     record.pipeline_id = pipeline.pipeline_run_id;
     say(kPassTraining, "[cycle] pipeline " + pipeline.pipeline_run_id + " (" + spec.name +
@@ -761,6 +808,11 @@ CycleOutcome run_cycle(const CycleRequest& request) {
         outcome.halt_kept = current.halted;
         if (!newest_session.empty()) {
             current.sessions_until = newest_session;
+        }
+        for (const auto& [person, newest] : newest_of) {
+            if (!newest.empty()) {
+                current.sessions_until_of[person] = newest;
+            }
         }
         if (sets_anchor) {
             current.anchor_version = promoted.version;

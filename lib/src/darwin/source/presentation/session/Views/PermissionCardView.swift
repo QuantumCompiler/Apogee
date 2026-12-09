@@ -13,12 +13,12 @@ struct PermissionCardView: View {
 
     var body: some View {
         if let given = card.answer {
-            QuietLine(symbol: given == "no" ? "hand.raised" : "checkmark.shield", text: "\(subject) — \(Self.said(given))")
+            QuietLine(symbol: given == "no" ? "hand.raised" : "checkmark.shield", text: "\(subject)\(place) — \(Self.said(given))")
         } else if card.closed {
-            QuietLine(symbol: "shield.slash", text: "\(subject) — \(QuestionCardView.unanswered)")
+            QuietLine(symbol: "shield.slash", text: "\(subject)\(place) — \(QuestionCardView.unanswered)")
         } else {
             Card(accent: Palette.warning) {
-                CardLabel(text: Self.label(card.question))
+                CardLabel(text: card.onThisMac ? "On this Mac · \(Self.label(card.question))" : Self.label(card.question))
                 Text(card.question.items.first?.question ?? "Allow \(card.question.tool ?? "this tool")?")
                     .font(.apogeeHeading)
                     .foregroundStyle(Palette.textPrimary)
@@ -42,13 +42,18 @@ struct PermissionCardView: View {
                 HStack(spacing: Spacing.s) {
                     Button("Allow once") { answer("yes") }.keyboardShortcut(.defaultAction)
                     Button("Allow for this session") { answer("session") }
-                    Button("Always allow") { answer("always") }
+                    if PermissionCard.answers(card).contains("always") {
+                        Button("Always allow") { answer("always") }
+                    }
                     Spacer()
                     Button("Deny") { answer("no") }
                 }
             }
         }
     }
+
+    /// Where it runs, for a card of this Mac's (GUI 7b).
+    private var place: String { card.onThisMac ? " on this Mac" : "" }
 
     /// The tool and its exact target, never shortened.
     private var subject: String {
@@ -93,6 +98,30 @@ struct PermissionCardView: View {
 
 #Preview("Closed unanswered: the turn was stopped") {
     PermissionCardView(card: SessionPreview.closedPermission) { _ in }
+        .frame(width: 640)
+        .padding(Spacing.xl)
+}
+
+#Preview("On this Mac: an edit with its diff") {
+    PermissionCardView(card: SessionPreview.onThisMac(.edit)) { _ in }
+        .frame(width: 640)
+        .padding(Spacing.xl)
+}
+
+#Preview("On this Mac: a read, its file leaving for the server") {
+    PermissionCardView(card: SessionPreview.onThisMac(.read)) { _ in }
+        .frame(width: 640)
+        .padding(Spacing.xl)
+}
+
+#Preview("On this Mac: a command") {
+    PermissionCardView(card: SessionPreview.onThisMac(.command)) { _ in }
+        .frame(width: 640)
+        .padding(Spacing.xl)
+}
+
+#Preview("On this Mac: closed when the grant was revoked") {
+    PermissionCardView(card: SessionPreview.onThisMac(.edit, closed: true)) { _ in }
         .frame(width: 640)
         .padding(Spacing.xl)
 }

@@ -1,0 +1,54 @@
+{
+  "entries": [
+    {
+      "action": "POST /v1/chat/completions",
+      "actor": {
+        "kind": "device",
+        "name": "Sam's iPhone",
+        "peer": "127.0.0.1",
+        "person": "owner",
+        "person_name": "Owner"
+      },
+      "backend": "actor",
+      "door": "inference",
+      "outcome": "ok",
+      "status": 200,
+      "target": [],
+      "time": "2026-12-08T09:53:02.366Z",
+      "tokens": {
+        "completion": 1,
+        "estimated": true,
+        "prompt": 2
+      },
+      "v": 1
+    },
+    {
+      "action": "POST /v1/chat/completions",
+      "actor": {
+        "kind": "device",
+        "name": "Sam's iPhone",
+        "peer": "127.0.0.1",
+        "person": "owner",
+        "person_name": "Owner"
+      },
+      "backend": "actor",
+      "door": "inference",
+      "outcome": "ok",
+      "status": 200,
+      "target": [],
+      "time": "2026-12-08T09:53:02.358Z",
+      "tokens": {
+        "completion": 1,
+        "estimated": true,
+        "prompt": 2
+      },
+      "v": 1
+    }
+  ],
+  "keep_days": 90,
+  "newest": "2026-12-08",
+  "object": "audit",
+  "oldest": "2026-12-08",
+  "skipped": 0,
+  "truncated": false
+}

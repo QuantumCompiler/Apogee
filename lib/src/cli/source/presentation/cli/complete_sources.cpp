@@ -57,6 +57,8 @@
 #include "platform/child_process.h"
 #include "scope/scope.h"
 #include "secrets/devices.h"
+#include "secrets/grants.h"
+#include "secrets/people.h"
 #include "symphony/definition.h"
 #include "tasks/ledger.h"
 #include "tasks/recipe.h"
@@ -71,6 +73,7 @@
 #include "training/regime_specs.h"
 #include "training/script_runner.h"
 #include "training/store.h"
+#include "usage/ledger.h"
 
 namespace apogee::commands {
 namespace {
@@ -808,9 +811,8 @@ NameList list_names(std::string_view kind, const CompletionContext& context) {
         // each held to the verb's own test.
         const tasks::Request request =
             kind == kHaltableTaskValue ? tasks::Request::Halt : tasks::Request::Cancel;
-        const std::optional<std::string> running = tasks::running_task(harness::tasks_dir());
         for (const tasks::Task& task : tasks::list_tasks(harness::tasks_dir())) {
-            if (task_stoppable(task, request, running == task.id)) {
+            if (task_stoppable(task, request, tasks::task_running(harness::tasks_dir(), task.id))) {
                 list.names.push_back(task.id);
             }
         }
@@ -861,6 +863,17 @@ NameList list_names(std::string_view kind, const CompletionContext& context) {
             }
         }
         list.none = "no paired devices -- 'apogee devices pair' pairs one";
+    } else if (kind == kPairedDeviceValue) {
+        // A device the owner may mark (62g): never an app's row.
+        if (!context.config_path.empty()) {
+            const secrets::DeviceRegistry registry{secrets::devices_path(context.config_path)};
+            for (const secrets::DeviceView& device : registry.list()) {
+                if (!device.is_app() && !has_space(device.name)) {
+                    list.names.push_back(device.name);
+                }
+            }
+        }
+        list.none = "no paired devices -- 'apogee devices pair' pairs one";
     } else if (kind == kAppValue) {
         // The registry's apps (59f), by name, as `apps list` reads them.
         if (!context.config_path.empty()) {
@@ -872,6 +885,43 @@ NameList list_names(std::string_view kind, const CompletionContext& context) {
             }
         }
         list.none = "no paired apps -- 'apogee apps pair --name NAME' pairs one";
+    } else if (kind == kPendingPairingValue) {
+        // The codes still waiting (62h), by id alone -- never a code.
+        if (!context.config_path.empty()) {
+            const secrets::DeviceRegistry registry{secrets::devices_path(context.config_path)};
+            for (const secrets::PendingView& pending : registry.pairings()) {
+                if (pending.state == secrets::kPairingWaiting) {
+                    list.names.push_back(pending.id);
+                }
+            }
+        }
+        list.none = "no pairing is waiting -- 'apogee devices pair' begins one";
+    } else if (kind == kPersonValue || kind == kMemberValue || kind == kPersonOrAllValue ||
+               kind == kUsagePersonValue) {
+        // The people (63a): `owner`, then each member, as `people list`
+        // names them -- and, for the owner's metadata reads, `all` (63b);
+        // for `usage`, `anonymous` too (63c). A verb that refuses the owner
+        // (`people remove`, `people access`) is offered the members alone.
+        if (kind == kPersonOrAllValue || kind == kUsagePersonValue) {
+            list.names.emplace_back("all");
+        }
+        if (kind != kMemberValue) {
+            list.names.emplace_back(secrets::kOwnerWord);
+        }
+        if (kind == kUsagePersonValue) {
+            list.names.emplace_back(usage::kAnonymousPerson);
+        }
+        if (!context.config_path.empty()) {
+            const secrets::PeopleRegistry people{secrets::people_path(context.config_path)};
+            for (const secrets::Person& person : people.list()) {
+                if (!has_space(person.name)) {
+                    list.names.push_back(person.name);
+                }
+            }
+        }
+        if (kind == kMemberValue) {
+            list.none = "no members -- 'apogee people add NAME' adds one";
+        }
     } else if (kind == kScopeItemValue) {
         // Each part of a scope from live state (59f): the backends serve
         // could serve, the collections, the classes, the command families
@@ -892,6 +942,7 @@ NameList list_names(std::string_view kind, const CompletionContext& context) {
             const std::string words{row.words};
             const std::string family = words.substr(0, words.find(' '));
             if (row.kind != httpserver::DoorKind::Refused &&
+                row.kind != httpserver::DoorKind::Administer &&
                 std::ranges::find(scope::never_an_apps_families(), family) ==
                     scope::never_an_apps_families().end() &&
                 std::ranges::find(families, family) == families.end()) {
@@ -1196,6 +1247,32 @@ NameList list_names(std::string_view kind, const CompletionContext& context) {
         list.names = session_tool_names(context, config);
     } else if (kind == kToolOrWebsiteValue) {
         list.names = tool_or_website_names(context, config);
+    } else if (kind == kGrantValue) {
+        // `people grants [NAME] --forget` (63d): the named member's tools --
+        // never a website, which only its person forgets by name -- or, no
+        // member named, the owner's own, websites too.
+        std::string whose{secrets::kOwnerWord};
+        bool own = true;
+        if (!context.positionals.empty() && !secrets::is_owner_word(context.positionals.front())) {
+            const secrets::PeopleRegistry people{secrets::people_path(context.config_path)};
+            const std::optional<secrets::Person> person =
+                people.by_name(context.positionals.front());
+            whose = person.has_value() ? person->id : std::string{};
+            own = false;
+        }
+        if (!context.config_path.empty() && !whose.empty()) {
+            const secrets::GrantsStore store{secrets::grants_path(context.config_path, whose)};
+            const secrets::PersonGrants grants = store.load();
+            for (const secrets::Grant& grant : grants.tools) {
+                list.names.push_back(grant.name);
+            }
+            if (own) {
+                for (const secrets::Grant& grant : grants.hosts) {
+                    list.names.push_back(grant.name);
+                }
+            }
+        }
+        list.none = "no standing answers to forget";
     } else if (kind == kTaskGrantToolValue) {
         list = task_grant_names(context, config);
     } else if (kind == kAllowedHostValue) {

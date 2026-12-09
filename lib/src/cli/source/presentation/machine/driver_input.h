@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <istream>
 #include <memory>
 #include <optional>
@@ -39,11 +40,25 @@ struct DriverLine {
     std::uint64_t sequence = 0;
 };
 
+/// What a reader does beyond a session's own lines (60b).
+struct DriverInputOptions {
+    /// A device's lines to a session -- `tools`, `tool_result`,
+    /// `tool_progress` -- handed here on the reader's thread as they arrive,
+    /// never queued: a result reaches the call waiting on it while the turn
+    /// runs. Unset, they are queued as any other line (and ignored there).
+    std::function<void(const std::string& text)> device_lines{};
+    /// A device's host (`apogee __device-tools`): a `tool_request` opens a
+    /// turn as a `user` line does, and a `tool_cancel` cancels the open one
+    /// as `cancel` does -- so a permission question it asks is failed by
+    /// the server's cancel.
+    bool device_host = false;
+};
+
 class DriverInput {
 public:
     /// Starts reading `in` -- stdin in practice -- at once. `in` must outlive
     /// the reader, which for `std::cin` it does.
-    explicit DriverInput(std::istream& in);
+    explicit DriverInput(std::istream& in, DriverInputOptions options = {});
     /// A reader still blocked on a driver that has not closed its end is left
     /// to finish on its own: it holds nothing this object frees.
     ~DriverInput();

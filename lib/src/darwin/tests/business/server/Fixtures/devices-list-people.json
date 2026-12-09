@@ -1,0 +1,164 @@
+{
+  "data": [
+    {
+      "admin": false,
+      "kind": "script",
+      "last_seen": "2026-12-08T12:01:07Z",
+      "name": "Sam's iPhone",
+      "object": "device",
+      "paired_at": "2026-12-08T12:01:06Z",
+      "person": {
+        "id": null,
+        "name": "Owner",
+        "owner": true
+      }
+    },
+    {
+      "admin": true,
+      "admin_since": "2026-12-08T12:01:06Z",
+      "kind": "script",
+      "last_seen": "2026-12-08T12:01:06Z",
+      "name": "iPad",
+      "object": "device",
+      "paired_at": "2026-12-08T12:01:06Z",
+      "person": {
+        "id": null,
+        "name": "Owner",
+        "owner": true
+      }
+    },
+    {
+      "device": "Sam's iPhone",
+      "kind": "app",
+      "last_seen": "2026-12-08T12:01:06Z",
+      "name": "Shortcuts",
+      "object": "device",
+      "paired_at": "2026-12-08T12:01:06Z",
+      "person": {
+        "id": null,
+        "name": "Owner",
+        "owner": true
+      },
+      "scope": {
+        "backends": [
+          "actor"
+        ],
+        "collections": [],
+        "commands": [],
+        "tasks": [],
+        "tools": [
+          "client",
+          "read"
+        ]
+      }
+    },
+    {
+      "device": "this machine",
+      "kind": "app",
+      "last_seen": "2026-12-08T12:01:06Z",
+      "name": "Notes",
+      "object": "device",
+      "paired_at": "2026-12-08T12:01:06Z",
+      "person": {
+        "id": null,
+        "name": "Owner",
+        "owner": true
+      },
+      "scope": {
+        "backends": [
+          "actor"
+        ],
+        "collections": [
+          "notes"
+        ],
+        "commands": [],
+        "tasks": [
+          "goal"
+        ],
+        "tools": [
+          "client"
+        ]
+      }
+    },
+    {
+      "admin": false,
+      "kind": "script",
+      "last_seen": "2026-12-08T12:01:07Z",
+      "name": "Bob's phone",
+      "object": "device",
+      "paired_at": "2026-12-08T12:01:07Z",
+      "person": {
+        "id": "p_0f1f5e4c4994799e",
+        "name": "bob",
+        "owner": false
+      }
+    },
+    {
+      "device": "Bob's phone",
+      "kind": "app",
+      "last_seen": "2026-12-08T12:01:07Z",
+      "name": "Bob's Shortcuts",
+      "object": "device",
+      "paired_at": "2026-12-08T12:01:07Z",
+      "person": {
+        "id": "p_0f1f5e4c4994799e",
+        "name": "bob",
+        "owner": false
+      },
+      "scope": {
+        "backends": [
+          "actor"
+        ],
+        "collections": [],
+        "commands": [],
+        "tasks": [],
+        "tools": [
+          "client",
+          "read"
+        ]
+      }
+    }
+  ],
+  "object": "list",
+  "pending": [
+    {
+      "attempts_left": 5,
+      "created": "2026-12-08T12:01:06Z",
+      "expires": "2026-12-08T12:11:06Z",
+      "id": "92e0f522",
+      "kind": "device",
+      "name": "Work Mac",
+      "object": "pairing",
+      "on": null,
+      "paired_as": null,
+      "person": null,
+      "scope": null,
+      "state": "cancelled"
+    },
+    {
+      "attempts_left": 5,
+      "created": "2026-12-08T12:01:06Z",
+      "expires": "2026-12-08T12:11:06Z",
+      "id": "fd8ecb64",
+      "kind": "app",
+      "name": "Raycast",
+      "object": "pairing",
+      "on": "this machine",
+      "paired_as": null,
+      "person": null,
+      "scope": {
+        "backends": [
+          "actor"
+        ],
+        "collections": [],
+        "commands": [],
+        "tasks": [],
+        "tools": [
+          "client",
+          "edit"
+        ]
+      },
+      "state": "cancelled"
+    }
+  ]
+}

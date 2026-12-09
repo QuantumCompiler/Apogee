@@ -22,11 +22,16 @@
 #include "contracts/assets.h"
 #include "contracts/config.h"
 #include "contracts/layout.h"
+#include "contracts/paths.h"
+#include "contracts/types.h"
 #include "events/bus.h"
 #include "harness/harness.h"
 #include "httpserver/handler.h"
 #include "httpserver/jobs.h"
 #include "httpserver/mux.h"
+#include "logger/session.h"
+#include "operations/dataset_core.h"
+#include "secrets/people.h"
 #include "support/env_guard.h"
 #include "training/datasets.h"
 
@@ -421,6 +426,7 @@ TEST_CASE("the datasets routes are gated and the literal paths are never dataset
                                                           {"GET", "/v1/admin/datasets/x"},
                                                           {"DELETE", "/v1/admin/datasets/x"}}) {
         HttpRequest probe;
+        probe.remote_address = "127.0.0.1";  // this machine (62g)
         probe.method = method;
         probe.path = path;
         INFO(method << " " << path);
@@ -428,6 +434,7 @@ TEST_CASE("the datasets routes are gated and the literal paths are never dataset
     }
 
     HttpRequest kits;
+    kits.remote_address = "127.0.0.1";  // this machine (62g)
     kits.method = "GET";
     kits.path = "/v1/admin/datasets/kits";
     kits.headers["authorization"] = "Bearer secret";
@@ -440,4 +447,41 @@ TEST_CASE("the datasets routes are gated and the literal paths are never dataset
     synth.path = "/v1/admin/datasets/synth";
     synth.body = "{}";
     CHECK(mux.dispatch(synth).status == 400);  // reached the route, refused its body
+}
+
+TEST_CASE("the admin twin names a member as --person does, and holds their consent",
+          "[httpserver][admin][datasets][63g]") {
+    using apogee::harness::ChatMessage;
+    const Fixture fixture;
+    REQUIRE(fixture.cli({"people", "add", "bob"}) == 0);
+    const std::string bob =
+        apogee::secrets::PeopleRegistry{apogee::secrets::people_path(fixture.config_path)}
+            .by_name("bob")
+            ->id;
+    {
+        const apogee::harness::ProcessPersonScope as_bob{bob};
+        apogee::logger::Session session;
+        session.chat_id = apogee::logger::new_chat_id();
+        session.backend = "mock";
+        session.messages = {ChatMessage::user("bob Q"), ChatMessage::assistant("bob A")};
+        REQUIRE(apogee::logger::save(session) == apogee::logger::Saved::Written);
+    }
+    const nlohmann::json body{{"name", "his"}, {"from", "sessions"}, {"person", "bob"}};
+    HttpResponse refused = fixture.create(body);
+    CHECK(refused.status == 400);
+    CHECK(parsed(refused).dump().find("datasets consent on") != std::string::npos);
+    CHECK_FALSE(std::filesystem::exists(fixture.dataset("his")));
+    CHECK(fixture.create({{"name", "x"}, {"from", "sessions"}, {"person", "zed"}}).status == 400);
+    CHECK(fixture.create({{"name", "x"}, {"person", "bob"}}).status == 400);
+
+    {
+        const apogee::harness::ProcessPersonScope as_bob{bob};
+        apogee::commands::set_datasets_consent(true);
+    }
+    REQUIRE(fixture.create(body).status == 201);
+    // Byte for byte the CLI's.
+    REQUIRE(fixture.cli(
+                {"datasets", "create", "cli-his", "--from", "sessions", "--person", "bob"}) == 0);
+    CHECK(bytes(fixture.dataset("his")) == chat_line("bob Q", "bob A") + "\n");
+    CHECK(bytes(fixture.dataset("his")) == bytes(fixture.dataset("cli-his")));
 }

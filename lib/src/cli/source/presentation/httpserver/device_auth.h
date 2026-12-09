@@ -5,7 +5,9 @@
 #include <string_view>
 
 #include "httpserver/http_types.h"
+#include "operations/read_views.h"
 #include "secrets/devices.h"
+#include "secrets/people.h"
 
 /// The harness plane's gate, and the exchange that admits a device to it
 /// (59a).
@@ -50,23 +52,35 @@ inline constexpr std::string_view kPairPath = "/v1/pair";
 /// error envelope, saying how a device is paired.
 [[nodiscard]] HttpResponse device_unauthorized_response();
 
-/// A device's own view, as the harness plane and the admin plane answer it.
-/// An app's row (59f) adds its device and scope, and what it asked for.
-[[nodiscard]] nlohmann::json device_json(const secrets::DeviceView& device);
-
-/// An app's view (59f): `device_json` with `object: "app"`.
-[[nodiscard]] nlohmann::json app_json(const secrets::DeviceView& app);
+/// A device's own view, as the harness plane and the admin plane answer it,
+/// and an app's: one builder each, in `operations/read_views` since 62h, so
+/// the CLI's documents and these routes cannot differ by a byte.
+using operations::app_json;
+using operations::device_json;
 
 /// A fresh app token: `apa_` and 64 hex characters (59f).
 [[nodiscard]] std::string mint_app_token();
 
+/// A credential resolved to its person (63a): `row` with the person's name
+/// and whether anything of theirs is kept filled, and its scope the composed
+/// one -- a member's device carries their access, a member's app its scope
+/// within that access (`scope::compose`), the owner's rows as they are. A
+/// row naming a person `people` does not hold -- a removed person, a
+/// hand-edited id, an unreadable registry, or no registry given -- is
+/// nullopt: an unknown person fails closed, never read as the owner.
+[[nodiscard]] std::optional<secrets::DeviceView> bind_person(secrets::DeviceView row,
+                                                             const secrets::PeopleRegistry* people);
+
 class DeviceGate {
 public:
-    /// `registry` outlives the gate. `pin` is the server's identity's, or
-    /// empty when it has none (then no exchange can be proved).
-    DeviceGate(secrets::DeviceRegistry& registry, std::string pin);
+    /// `registry` (and `people`, when given) outlive the gate. `pin` is the
+    /// server's identity's, or empty when it has none (then no exchange can
+    /// be proved). With no `people`, every member's row is refused.
+    DeviceGate(secrets::DeviceRegistry& registry, std::string pin,
+               const secrets::PeopleRegistry* people = nullptr);
 
-    /// The paired device `request` comes from, or nullopt.
+    /// The paired device `request` comes from, resolved to its person
+    /// (`bind_person`), or nullopt.
     [[nodiscard]] std::optional<secrets::DeviceView> admit(const HttpRequest& request) const;
 
     /// `POST /v1/pair`. Body: `{"proof": "<hex>", "name": "…", "kind": "…"}`
@@ -84,9 +98,14 @@ public:
         return pin_;
     }
 
+    [[nodiscard]] const secrets::PeopleRegistry* people() const noexcept {
+        return people_;
+    }
+
 private:
     secrets::DeviceRegistry* registry_;
     std::string pin_;
+    const secrets::PeopleRegistry* people_ = nullptr;
 };
 
 }  // namespace apogee::httpserver

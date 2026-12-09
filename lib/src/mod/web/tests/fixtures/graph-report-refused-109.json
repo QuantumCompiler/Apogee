@@ -1,0 +1,9 @@
+{
+ "command": "apogee graph report --graph ingest --output-format json",
+ "document": null,
+ "exit_code": 109,
+ "name": "graph-report",
+ "source": "hand-made: an argument the binary lacks, exit 109 (CLI11 ExtrasError) and its words, as the branch build refuses an argument it does not take (its stderr cut to the first two lines)",
+ "stderr": "The following argument was not expected: --output-format\nRun with --help for more information.\n",
+ "text": null
+}

@@ -38,7 +38,13 @@ Opened 2026-11-14 (the user's idea): the design rebuilt in React and TypeScript 
 
 ## In progress
 
-*(Nothing planned for the design in v0.2.3 yet.)*
+### v0.2.4 — Track 2, the browser UI's screens
+
+- [x] **The browser UI's screens** *(2a, shipped 2026-12-07 — [its record](MILESTONES.md#2026-12-07--browser-ui-screens-backlog-item-2a-the-browser-uis-screens-drawn-before-the-mod-builds-them), [DEVELOPER.md](DEVELOPER.md#the-mods-browser-page-and-pane))* — the mod's browser UI (its track 3, from the 2026-12-05 spike) drawn here first, the user's call: every page it builds, the confirmation dialog and the pane's new glance, over the CLI's recorded documents. The mod's 3b, which waited on it, can start.
+
+## Up next
+
+*(Nothing queued yet.)*
 
 ## Unspecced ideas
 

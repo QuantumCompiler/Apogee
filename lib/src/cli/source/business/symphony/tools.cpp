@@ -298,6 +298,9 @@ std::string play_tool_schema(const harness::SymphonySpec& spec) {
 agent::Tool make_play_tool(const harness::Harness& harness, const Definition& definition,
                            const Catalog& catalog, PlayToolContext context) {
     agent::Tool tool;
+    // Its ACP kind (60a).
+    tool.kind = "other";
+    tool.origin.kind = agent::ToolOriginKind::Symphony;
     tool.name = play_tool_name(definition.spec.name);
     tool.description = play_tool_description(definition.spec, catalog);
     tool.parameters_schema = play_tool_schema(definition.spec);

@@ -110,8 +110,26 @@ inline constexpr const char* kReviewSkillValue = "REVIEW_SKILL";
 inline constexpr const char* kReviewTargetValue = "REVIEW_TARGET";
 /// A paired device, by name (59a) -- what `devices revoke` takes.
 inline constexpr const char* kDeviceValue = "DEVICE";
+/// A paired device and never an app, by name (62g) -- what `devices admin`
+/// marks.
+inline constexpr const char* kPairedDeviceValue = "PAIRED_DEVICE";
 /// A paired app, by name (59f) -- what `apps scope` and `apps revoke` take.
 inline constexpr const char* kAppValue = "APP";
+/// A person on this server, by name (63a): a member, or `owner` -- what
+/// `people rename` and `--for` take.
+inline constexpr const char* kPersonValue = "PERSON";
+/// A member, by name, never `owner` -- what `people remove` and `people
+/// access` take, both refusing the owner (the offer is a contract).
+inline constexpr const char* kMemberValue = "MEMBER";
+/// A person, or `all` (63b) -- what the owner's `chats list --person` and
+/// `task list --person` take.
+inline constexpr const char* kPersonOrAllValue = "PERSON_OR_ALL";
+/// A person, `all`, or `anonymous`, the open plane's callers (63c) -- what
+/// `usage --person` takes.
+inline constexpr const char* kUsagePersonValue = "USAGE_PERSON";
+/// A pending pairing still waiting for its code, by id (62h) -- what
+/// `devices pending cancel` takes.
+inline constexpr const char* kPendingPairingValue = "PENDING_PAIRING";
 /// One part of an app's scope, `KIND:NAME` (59f) -- what `apps pair
 /// --allow` and `apps scope --allow|--deny` take.
 inline constexpr const char* kScopeItemValue = "SCOPE_ITEM";
@@ -193,6 +211,11 @@ inline constexpr const char* kTaskGrantToolValue = "TASK_GRANT_TOOL";
 /// offers, and each host the gate lists (`listed_hosts`) that `name_gated`
 /// reads as a website, by its canonical name. Any other website is typed.
 inline constexpr const char* kToolOrWebsiteValue = "TOOL_OR_WEBSITE";
+/// A standing answer `people grants --forget` takes (63d): a tool of the
+/// named member's grants -- never a website, which only its person forgets
+/// by name -- or, with no member named, a tool or website of the owner's
+/// own.
+inline constexpr const char* kGrantValue = "GRANT";
 /// An entry of `tools.allowed_hosts` that `config delete-allowed-host`
 /// removes, by the verb's own match (CLI-M36, `allowed_host_matches` since
 /// CLI-M40): a host by its canonical name, once for every spelling, and a
@@ -222,7 +245,7 @@ inline constexpr const char* kProviderValue = "PROVIDER";
 
 /// Every name kind above, for the protocol to recognise and a test to hold
 /// each to a source.
-inline constexpr std::array<std::string_view, 62> kNameValues{kCollectionValue,
+inline constexpr std::array<std::string_view, 69> kNameValues{kCollectionValue,
                                                               kCollectionListValue,
                                                               kGraphValue,
                                                               kNamedGraphValue,
@@ -264,6 +287,7 @@ inline constexpr std::array<std::string_view, 62> kNameValues{kCollectionValue,
                                                               kOfferedToolValue,
                                                               kTaskGrantToolValue,
                                                               kToolOrWebsiteValue,
+                                                              kGrantValue,
                                                               kAllowedHostValue,
                                                               kServedGraphCallValue,
                                                               kServedCollectionCallValue,
@@ -282,8 +306,14 @@ inline constexpr std::array<std::string_view, 62> kNameValues{kCollectionValue,
                                                               kRegisterLevelValue,
                                                               kDrafterValue,
                                                               kDeviceValue,
+                                                              kPairedDeviceValue,
                                                               kAppValue,
-                                                              kScopeItemValue};
+                                                              kPendingPairingValue,
+                                                              kScopeItemValue,
+                                                              kPersonValue,
+                                                              kMemberValue,
+                                                              kPersonOrAllValue,
+                                                              kUsagePersonValue};
 
 /// `{a,b}`: a set of words, as a type name spells it.
 template <typename Words>

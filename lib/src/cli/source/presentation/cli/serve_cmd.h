@@ -8,6 +8,7 @@
 #include "agent/tool.h"
 #include "cli/command.h"
 #include "operations/retrieval.h"
+#include "secrets/devices.h"
 
 /// `apogee serve` -- the OpenAI-compatible HTTP server.
 ///
@@ -43,6 +44,12 @@ struct ServeSummaryInput {
 /// retrieval, and how long a session may idle. An operator who trusts it
 /// knows what any client of the port can have the model do.
 [[nodiscard]] std::string serve_summary(const ServeSummaryInput& input);
+
+/// The start note a server reachable from another machine says (62g): the
+/// admin plane answers this machine only, and the remote administering in
+/// force -- off, or the devices the owner marked, by name. `devices` is the
+/// registry's listing; an app is never counted.
+[[nodiscard]] std::string remote_admin_note(const std::vector<secrets::DeviceView>& devices);
 
 class ServeCommand final : public Command {
 public:

@@ -15,6 +15,8 @@
 #include <string_view>
 #include <vector>
 
+#include "contracts/provider.h"
+#include "httpserver/activity.h"
 #include "httpserver/machine_link.h"
 #include "platform/child_process.h"
 
@@ -81,8 +83,16 @@ struct MachineSessionsOptions {
     /// Set, each child is started with `--model-channel` and a pipe pair of
     /// its own, so it uses the server's resident models and holds no key;
     /// unset, a child loads its own, as before.
-    std::function<std::shared_ptr<void>(platform::ChildProcess&, const std::string& caller)>
+    /// `gate` is the session's meter (63c), or null: every model call the
+    /// child makes through the channel is asked of it and counted, so a
+    /// member's network session spends their allowance as a served turn does.
+    std::function<std::shared_ptr<void>(platform::ChildProcess&, const std::string& caller,
+                                        std::shared_ptr<harness::CallGate> gate)>
         channel{};
+    /// The meter a device's session runs under (63c), or null: `serve`
+    /// hands in the inference plane's `meter_for`. Unset, nothing is metered.
+    std::function<std::shared_ptr<harness::CallGate>(const secrets::DeviceView& caller)>
+        meter_for{};
     /// The variables a channel's child does not inherit (59c): the
     /// conventional key variables, so a child on the channel holds no key in
     /// its environment either. `serve` names them from the one key resolver.
@@ -95,17 +105,38 @@ struct MachineSessionsOptions {
     /// line sent through `emit`, until the task's stream ends or `stop`
     /// says so. Returns why it is refused, or empty. Unset, `net_attach` is
     /// refused.
-    std::function<std::string(const std::string& task_id, std::int64_t after,
-                              const std::function<bool(std::string_view)>& emit,
+    /// `person` is the caller's (63b: a member's id, or empty for the
+    /// owner's): the task is looked for in that person's folder alone, so
+    /// another person's is a task that is not there.
+    std::function<std::string(const std::string& person, const std::string& task_id,
+                              std::int64_t after, const std::function<bool(std::string_view)>& emit,
                               const std::function<bool()>& stop)>
         task_attach{};
-    /// Who started a task (59f): `app:<name>`, or empty for the person --
-    /// read from its ledger, so an app follows only its own. Unset, every
-    /// task is the person's.
-    std::function<std::string(const std::string& task_id)> task_starter{};
+    /// The credential that carried a task's start (59f; `started_via` since
+    /// 63b): `app:<id>`, or empty -- read from its ledger in `person`'s
+    /// folder, so an app follows only its own. Unset, every task is the
+    /// person's.
+    std::function<std::string(const std::string& person, const std::string& task_id)>
+        task_starter{};
     /// The backends a suite's members name (59f), so an app's `suite` is
     /// held to its scope. Unset, an app names no suite.
     std::function<std::vector<std::string>(const std::string& suite)> suite_backends{};
+    /// An app's own tools for the tasks it started (60c), a served task
+    /// running apart from any session child. `app_tools_declare`: the app's
+    /// connection (an opaque key, and the way to send to it) declared or
+    /// withdrew its own tools. `app_tools_deliver`: a result or progress
+    /// line from the app -- true when one of its tasks' calls takes it, so
+    /// the session never sees it. `app_tools_drop`: the connection closed.
+    /// Unset, an app's lines reach its session alone.
+    std::function<void(const std::string& app, const void* connection,
+                       std::function<bool(std::string_view)> send, const nlohmann::json& line)>
+        app_tools_declare{};
+    std::function<bool(const std::string& app, const nlohmann::json& line)> app_tools_deliver{};
+    std::function<void(const void* connection)> app_tools_drop{};
+    /// The activity table (62e): an attached link is one entry of its
+    /// device's or app's row, state `attached`, for as long as it is open.
+    /// Null keeps none. Outlives the sessions.
+    ActivityTable* activity = nullptr;
 };
 
 class NetworkSession;
@@ -174,7 +205,7 @@ private:
 /// A child's line with `"seq":N` added last, its own bytes otherwise kept:
 /// never re-serialised, so the network reads exactly what stdio reads (59b;
 /// the command door's job lines too, 59d). A line that is no JSON object is
-/// returned as it is.
+/// returned as it is. `tasks::with_seq` (65c), which the logs' readers share.
 [[nodiscard]] std::string with_seq(std::string_view line, std::int64_t seq);
 
 /// Whether `cwd` sits under one of `workspaces` (each compared by its

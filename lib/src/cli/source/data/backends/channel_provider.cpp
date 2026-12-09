@@ -180,6 +180,12 @@ nlohmann::json ChannelClient::call(const std::string& backend, nlohmann::json re
                     // Its words are whole: the backend is in them already.
                     throw harness::ServerBusyError(backend, message);
                 }
+                if (kind == "allowance") {
+                    // The person's allowance, held at the server's meter (63c).
+                    throw harness::AllowanceExhaustedError(backend, message,
+                                                           frame.value("retry_after", 1LL),
+                                                           frame.value("resets_on", std::string{}));
+                }
                 throw harness::ProviderError(backend, without_backend(message, backend));
             }
         }

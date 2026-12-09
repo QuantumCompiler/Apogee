@@ -114,6 +114,15 @@ public final class RecordsViewModel {
     /// (`__machine-schema`, the session library's): from the CLI's M31 a
     /// record's raw conversation is asked as its document first (GUI M15).
     public var vocabulary: @MainActor () -> String? = { nil }
+    /// Writes what a server printed into the file the person picked on this
+    /// device (GUI 7c): an export from a server is saved here, since its own
+    /// `-o` would write on the server.
+    public var write: @MainActor (String, URL) throws -> Void = { text, file in
+        try text.write(to: file, atomically: true, encoding: .utf8)
+    }
+
+    /// Where the place's reads and runs go (GUI 7c).
+    public var reach: Reach { Reach(binary: binary) }
 
     private let runner: any CommandRunning
     private let starter: any JobStarting
@@ -314,13 +323,43 @@ public final class RecordsViewModel {
     }
 
     /// `knowledge export --format json|markdown [--anonymize] -o <file>`.
+    ///
+    /// On a server the CLI prints the export (no `-o`) and it is saved on
+    /// this device where the person picked (GUI 7c).
     public func export(to file: URL, markdown: Bool, anonymize: Bool) async {
+        if reach.onServer {
+            await fetch(Self.exportArguments(file: nil, markdown: markdown, anonymize: anonymize), into: file)
+            return
+        }
         await change(Self.exportArguments(file: file.path, markdown: markdown, anonymize: anonymize), doing: "Exporting")
     }
 
     /// The export's line: its options alone, the file `-o`'s value.
-    public static func exportArguments(file: String, markdown: Bool, anonymize: Bool) -> [String] {
-        Argv.line(["knowledge", "export"], options: [.value("--format", markdown ? "markdown" : "json")] + (anonymize ? [.flag("--anonymize")] : []) + [.value("-o", file)])
+    public static func exportArguments(file: String?, markdown: Bool, anonymize: Bool) -> [String] {
+        Argv.line(
+            ["knowledge", "export"],
+            options: [.value("--format", markdown ? "markdown" : "json")] + (anonymize ? [.flag("--anonymize")] : [])
+                + (file.map { [.value("-o", $0)] } ?? []))
+    }
+
+    /// An export printed by a server, saved here: its refusal said in the
+    /// CLI's words, a file this device could not write in its own.
+    private func fetch(_ arguments: [String], into file: URL) async {
+        guard let binary, working == nil else { return }
+        working = "Exporting"
+        let outcome = await runner.command(binary: binary, arguments)
+        working = nil
+        if let failure = outcome.failure {
+            self.failure = failure
+        } else if case .done(let stdout) = outcome {
+            do {
+                try write(stdout, file)
+                failure = nil
+                say?("Exported the records from the server to \(file.path)")
+            } catch {
+                failure = "Could not save \(file.path) on this Mac: \(error.localizedDescription)"
+            }
+        }
     }
 
     private func change(_ arguments: [String], doing: String) async {

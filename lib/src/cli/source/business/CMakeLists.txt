@@ -22,6 +22,8 @@ apogee_add_module(harness
 apogee_add_module(agent
     agent/tool.h
     agent/tool.cpp
+    agent/tool_definition.h
+    agent/tool_definition.cpp
     agent/fetch_url.h
     agent/fetch_url.cpp
     agent/readable.h
@@ -287,6 +289,8 @@ apogee_add_module(tasks
     tasks/task.cpp
     tasks/ledger.h
     tasks/ledger.cpp
+    tasks/queue.h
+    tasks/queue.cpp
     tasks/event_log.h
     tasks/event_log.cpp
     tasks/policy.h
@@ -309,6 +313,8 @@ target_link_libraries(apogee_business_tasks PUBLIC nlohmann_json::nlohmann_json
 apogee_add_module(scope
     scope/scope.h
     scope/scope.cpp
+    scope/meter.h
+    scope/meter.cpp
 )
 
 # Symphonies (27q): a definition's sources and its validation, the stage
@@ -376,5 +382,13 @@ apogee_add_module(scaffold
     scaffold/symphony.h
     scaffold/symphony.cpp
 )
+
+apogee_add_module(devicetools
+    devicetools/remote.h
+    devicetools/remote.cpp
+    devicetools/host.h
+    devicetools/host.cpp
+)
+target_link_libraries(apogee_business_devicetools PUBLIC nlohmann_json::nlohmann_json)
 
 apogee_add_layer()

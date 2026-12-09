@@ -1,0 +1,1 @@
+apogee people: cannot grant backend:household -- a member uses this server's local models; a metered backend is granted with --cloud and a limit: apogee people access NAME --cloud household --limit tokens:N/day

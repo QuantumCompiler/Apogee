@@ -20,6 +20,8 @@
 #include "httpserver/jobs.h"
 #include "httpserver/mux.h"
 #include "secrets/devices.h"
+#include "secrets/grants.h"
+#include "secrets/people.h"
 #include "support/env_guard.h"
 
 /// An app held to its scope on the inference plane (59f), through the
@@ -72,7 +74,9 @@ struct Fixture {
     apogee::testing::EnvGuard guard{"APOGEE_HOME", home.path().string()};
     std::filesystem::path config = home.path() / "config" / "config.json";
     apogee::secrets::DeviceRegistry registry{apogee::secrets::devices_path(config)};
-    apogee::httpserver::DeviceGate gate{registry, "sha256//pin"};
+    // No one in it until a test adds them (63d): the gate reads as before.
+    apogee::secrets::PeopleRegistry people{apogee::secrets::people_path(config)};
+    apogee::httpserver::DeviceGate gate{registry, "sha256//pin", &people};
     std::shared_ptr<MockProvider> mock;
     std::shared_ptr<MockProvider> other;
     std::unique_ptr<apogee::harness::Harness> harness;
@@ -392,4 +396,189 @@ TEST_CASE("a stock client gets the same answers with apps paired as without",
         CHECK(bad.status == bad_without.status);
         CHECK(bad.body == bad_without.body);
     }
+}
+
+TEST_CASE("an app offers its own tools only where its scope grants tools:client",
+          "[httpserver][app_scope][60c]") {
+    const MockTurn search{"",
+                          {ToolCall{"call_1", "search_postings", "{}"}},
+                          apogee::harness::FinishReason::ToolCalls,
+                          {}};
+    const auto with_tools = [](nlohmann::json body) {
+        body["tools"] = nlohmann::json::array(
+            {{{"type", "function"}, {"function", {{"name", "search_postings"}}}}});
+        return body;
+    };
+    // Withheld (`--deny tools:client`): the declaration refused on this door.
+    Fixture withheld{{search}};
+    const HttpResponse refused = withheld.mux->dispatch(
+        request("POST", "/v1/chat/completions", kAppA, with_tools(chat("mock"))));
+    CHECK(refused.status == 403);
+    CHECK(parsed(refused)["error"]["type"] == "scope_refused");
+    CHECK(has(parsed(refused)["error"]["message"].get<std::string>(), "tools:client"));
+    CHECK(withheld.mock->turn_count() == 0);
+
+    // Granted: handed back, with the app named as the tools' origin.
+    Fixture granted{{search}};
+    granted.widen({"mock"}, {"client"});
+    const HttpResponse handed = granted.mux->dispatch(
+        request("POST", "/v1/chat/completions", kAppA, with_tools(chat("mock"))));
+    REQUIRE(handed.status == 200);
+    CHECK(parsed(handed)["choices"][0]["finish_reason"] == "tool_calls");
+    // The open plane, with no credential, may send tools too: nothing runs.
+    Fixture open{{search}};
+    CHECK(open.mux->dispatch(request("POST", "/v1/chat/completions", {}, with_tools(chat("mock"))))
+              .status == 200);
+}
+
+TEST_CASE("one app's paused session is another app's 404", "[httpserver][app_scope][60c]") {
+    const MockTurn search{"",
+                          {ToolCall{"call_1", "search_postings", "{}"}},
+                          apogee::harness::FinishReason::ToolCalls,
+                          {}};
+    Fixture fixture{{search, says("done")}};
+    fixture.widen({"mock"}, {"client"});
+    nlohmann::json body = chat("mock");
+    body["session_id"] = "new";
+    body["tools"] = nlohmann::json::array(
+        {{{"type", "function"}, {"function", {{"name", "search_postings"}}}}});
+    const HttpResponse paused =
+        fixture.mux->dispatch(request("POST", "/v1/chat/completions", kAppA, body));
+    REQUIRE(paused.status == 200);
+    const std::string id = parsed(paused)["session_id"].get<std::string>();
+    nlohmann::json answer_it{
+        {"session_id", id},
+        {"messages", {{{"role", "tool"}, {"tool_call_id", "call_1"}, {"content", "x"}}}}};
+    CHECK(fixture.mux->dispatch(request("POST", "/v1/chat/completions", kAppB, answer_it)).status ==
+          404);
+    const nlohmann::json listed =
+        parsed(fixture.mux->dispatch(request("GET", "/v1/sessions", kAppB)));
+    CHECK(listed["data"].empty());
+    CHECK(fixture.mux->dispatch(request("POST", "/v1/chat/completions", kAppA, answer_it)).status ==
+          200);
+}
+
+TEST_CASE("a session stays its app's through a rename", "[httpserver][app_scope][62h]") {
+    Fixture fixture{{says("one"), says("two")}};
+    nlohmann::json body = chat("mock", "my resume text");
+    body["session_id"] = "new";
+    const HttpResponse minted =
+        fixture.mux->dispatch(request("POST", "/v1/chat/completions", kAppA, body));
+    REQUIRE(minted.status == 200);
+    const std::string id = parsed(minted)["session_id"].get<std::string>();
+    REQUIRE(fixture.registry.rename("portfolio", "job-hunter", "app").outcome ==
+            apogee::secrets::RenameOutcome::Renamed);
+    // The token still works, and the session is still its own alone.
+    CHECK(fixture.mux->dispatch(request("GET", "/v1/sessions/" + id, kAppA)).status == 200);
+    CHECK(fixture.mux->dispatch(request("GET", "/v1/sessions/" + id, kAppB)).status == 404);
+    // A new app given the old name is not the old app: the name is held.
+    CHECK(fixture.registry.rename("notes", "portfolio", "app").outcome ==
+          apogee::secrets::RenameOutcome::Taken);
+}
+
+TEST_CASE("the pairings and rename routes answer through the mux, and no route mints a code",
+          "[httpserver][admin][devices][62h]") {
+    Fixture fixture;
+    const auto minted = fixture.registry.begin_pairing("ABCDE-FGHJK", "SECRETSECRETSECRET", "");
+    const HttpResponse listed =
+        fixture.mux->dispatch(request("GET", "/v1/admin/pairings", kAdminToken));
+    REQUIRE(listed.status == 200);
+    CHECK(parsed(listed)["data"][0]["id"] == minted.id);
+    CHECK(listed.body.find("ABCDE") == std::string::npos);
+    // A device's token opens no admin route.
+    CHECK(fixture.mux->dispatch(request("GET", "/v1/admin/pairings", kPhone)).status == 401);
+    const HttpResponse renamed =
+        fixture.mux->dispatch(request("POST", "/v1/admin/apps/rename", kAdminToken,
+                                      {{"name", "notes"}, {"new_name", "journal"}}));
+    REQUIRE(renamed.status == 200);
+    CHECK(parsed(renamed)["name"] == "journal");
+    CHECK(fixture.mux
+              ->dispatch(request("POST", "/v1/admin/devices/rename", kAdminToken,
+                                 {{"name", "phone"}, {"new_name", "iPhone"}}))
+              .status == 200);
+    const HttpResponse cancelled =
+        fixture.mux->dispatch(request("DELETE", "/v1/admin/pairings/" + minted.id, kAdminToken));
+    REQUIRE(cancelled.status == 200);
+    CHECK(parsed(cancelled)["state"] == "cancelled");
+    CHECK(fixture.mux->dispatch(request("DELETE", "/v1/admin/pairings", kAdminToken)).status ==
+          200);
+    // Nothing mints a code over HTTP, under any path a client might try.
+    const auto before = fixture.registry.pairings().size();
+    for (const auto& [method, path] :
+         std::vector<std::pair<std::string, std::string>>{{"POST", "/v1/admin/pairings"},
+                                                          {"PUT", "/v1/admin/pairings"},
+                                                          {"POST", "/v1/admin/devices/pair"},
+                                                          {"POST", "/v1/admin/apps/pair"},
+                                                          {"POST", "/v1/admin/pairings/new"}}) {
+        INFO(method << " " << path);
+        const HttpResponse tried = fixture.mux->dispatch(request(method, path, kAdminToken));
+        CHECK((tried.status == 404 || tried.status == 405));
+    }
+    CHECK(fixture.registry.pairings().size() == before);
+}
+
+TEST_CASE("a device's person's own always answers an ask, and never a deny",
+          "[httpserver][app_scope][63d]") {
+    const auto write_call = [] {
+        return MockTurn{"",
+                        {ToolCall{"c1", "write_file", R"({"path":"out.txt"})"}},
+                        apogee::harness::FinishReason::ToolCalls,
+                        {}};
+    };
+    const auto served = [&](Fixture& fixture, std::string_view bearer) {
+        fixture.handler->set_grants_config(fixture.config);
+        return answer(
+            fixture.mux->dispatch(request("POST", "/v1/chat/completions", bearer, chat("mock"))));
+    };
+    // The owner's phone, nobody to ask: denied, as before.
+    Fixture asks{{write_call(), says("{{last_tool_result}}")}};
+    CHECK(served(asks, kPhone) != "written");
+    CHECK(asks.wrote.empty());
+    // With the owner's own `always` for it, given on another device: runs.
+    Fixture owners{{write_call(), says("{{last_tool_result}}")}};
+    {
+        apogee::secrets::GrantsStore mine{apogee::secrets::grants_path(owners.config, "owner")};
+        (void)mine.add_tool("write_file");
+    }
+    CHECK(served(owners, kPhone) == "written");
+    CHECK(owners.wrote.size() == 1);
+
+    // A member whose access offers writing: offered, never consented -- and
+    // their own grant answers it; another member's never does.
+    constexpr std::string_view kBobPhone =
+        "apd_b0b0000000000000000000000000000000000000000000000000000000063d1";
+    const auto with_bob = [&](Fixture& fixture) {
+        const apogee::secrets::Person bob = fixture.people.add(
+            "Bob", "family", AppScope{.backends = {"mock"}, .tools = {"write"}}, true);
+        const apogee::secrets::Person carol = fixture.people.add(
+            "Carol", "family", AppScope{.backends = {"mock"}, .tools = {"write"}}, true);
+        (void)fixture.registry.add("Bob's phone", "phone", kBobPhone, bob.id);
+        apogee::secrets::GrantsStore hers{apogee::secrets::grants_path(fixture.config, carol.id)};
+        (void)hers.add_tool("write_file");
+        return bob;
+    };
+    Fixture member{{write_call(), says("{{last_tool_result}}")}};
+    (void)with_bob(member);
+    const std::string refused = served(member, kBobPhone);
+    CHECK(has(refused, "denied"));
+    CHECK(member.wrote.empty());
+    Fixture granted{{write_call(), says("{{last_tool_result}}")}};
+    const apogee::secrets::Person bob = with_bob(granted);
+    {
+        apogee::secrets::GrantsStore his{apogee::secrets::grants_path(granted.config, bob.id)};
+        (void)his.add_tool("write_file");
+    }
+    // A member's file tools are their own, working in their own folder (63f).
+    const std::string ran = served(granted, kBobPhone);
+    CHECK_FALSE(has(ran, "denied"));
+    CHECK(has(ran, "content is required"));  // reached the tool itself
+
+    // The config's deny stands over any grant.
+    Fixture denies{{write_call(), says("{{last_tool_result}}")}, {}, Permission::Deny};
+    {
+        apogee::secrets::GrantsStore mine{apogee::secrets::grants_path(denies.config, "owner")};
+        (void)mine.add_tool("write_file");
+    }
+    CHECK(served(denies, kPhone) != "written");
+    CHECK(denies.wrote.empty());
 }

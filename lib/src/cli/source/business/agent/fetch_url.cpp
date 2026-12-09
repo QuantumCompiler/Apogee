@@ -275,6 +275,8 @@ std::optional<HttpUrl> resolve_redirect(const HttpUrl& base, std::string_view lo
 Tool make_fetch_url_tool(UrlFetcher fetcher, std::size_t max_bytes, std::size_t first_bytes) {
     first_bytes = std::min(first_bytes, max_bytes);
     Tool tool;
+    // Its ACP kind (60a).
+    tool.kind = "fetch";
     tool.name = std::string{kFetchUrlToolName};
     // When to reach for it first (26p), then what comes back.
     tool.description =

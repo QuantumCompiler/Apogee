@@ -12,7 +12,8 @@ import Synchronization
 /// the CLI the `PATH` the person's terminal would, and the CLI's own lookups
 /// do the rest. `ProcessSpawner` lays it under every child's own variables.
 ///
-/// - **Asked once**, by `begin()`, on a queue of its own: nothing waits for
+/// - **Asked once**, by `begin()` (on macOS, `ShellPath+macOS.swift`: a
+///   login shell is a Mac's), on a queue of its own: nothing waits for
 ///   it. A child spawned before the answer gets the fallback.
 /// - **As a terminal starts it:** `$SHELL` (`/bin/zsh` when unset) as an
 ///   interactive login shell, `-ilc`, so its login and its interactive
@@ -100,11 +101,11 @@ public final class ShellPath: Sendable {
     /// could not.
     public let fallback: Resolution
 
-    private let environment: [String: String]
-    private let home: String
-    private let state = Mutex(State())
+    let environment: [String: String]
+    let home: String
+    let state = Mutex(State())
 
-    private struct State {
+    struct State {
         var asked = false
         var answer: Resolution?
         var waiters: [CheckedContinuation<Resolution, Never>] = []
@@ -139,27 +140,6 @@ public final class ShellPath: Sendable {
             .joined(separator: ":")
     }
 
-    /// Asks the shell, the first time; every later call does nothing. Returns
-    /// at once: the ask runs on a global queue -- never the main actor, and
-    /// never Swift's cooperative pool, which a blocking wait must not hold --
-    /// and is over by the deadline.
-    public func begin() {
-        let first = state.withLock { state -> Bool in
-            defer { state.asked = true }
-            return !state.asked
-        }
-        guard first else { return }
-        DispatchQueue.global(qos: .userInitiated).async { [self] in
-            let answer = ask()
-            let waiters = state.withLock { state -> [CheckedContinuation<Resolution, Never>] in
-                state.answer = answer
-                defer { state.waiters = [] }
-                return state.waiters
-            }
-            waiters.forEach { $0.resume(returning: answer) }
-        }
-    }
-
     /// The `PATH` a child gets now, never waiting: the shell's once it has
     /// answered, the fallback until then -- and from then on, if it could not.
     public var current: Resolution {
@@ -180,45 +160,6 @@ public final class ShellPath: Sendable {
                 continuation.resume(returning: ready)
             }
         }
-    }
-
-    // MARK: - The ask
-
-    private func ask() -> Resolution {
-        let marker = Data("apogee-path-\(UUID().uuidString)".utf8)
-        var environment = self.environment
-        environment[Self.markerVariable] = String(decoding: marker, as: UTF8.self)
-        let run = LoginShell(
-            executable: shell, arguments: ["-ilc", Self.command], environment: environment, directory: home,
-            deadline: deadline
-        ).run { Self.between(marker, in: $0) != nil }
-        return resolution(of: run, marker: marker)
-    }
-
-    /// What a run of the shell says: the `PATH` between the markers from a
-    /// shell that exited cleanly, or the fallback and why.
-    private func resolution(of run: LoginShell.Run, marker: Data) -> Resolution {
-        func fallingBack(_ reason: String) -> Resolution {
-            Resolution(path: fallback.path, source: .fallback, shell: shell, reason: reason)
-        }
-        switch run.end {
-        case .couldNotStart(let error):
-            return fallingBack(error == ENOENT ? "isn't there" : "couldn't be started (\(String(cString: strerror(error))))")
-        case .timedOut:
-            return fallingBack("didn't answer within \(Self.said(deadline))")
-        case .signalled(let signal):
-            return fallingBack("was ended by signal \(signal)")
-        case .exited(let status) where status != 0:
-            return fallingBack("exited with status \(status)")
-        case .exited:
-            break
-        }
-        guard let answered = Self.between(marker, in: run.output) else {
-            return fallingBack(run.overflowed ? "printed more than 1 MiB before its PATH" : "didn't print its PATH")
-        }
-        let path = String(decoding: answered, as: UTF8.self).trimmingCharacters(in: .newlines)
-        guard !path.isEmpty else { return fallingBack("answered an empty PATH") }
-        return Resolution(path: path, source: .shell, shell: shell)
     }
 
     /// The line between the first two lines that are `marker` alone and one

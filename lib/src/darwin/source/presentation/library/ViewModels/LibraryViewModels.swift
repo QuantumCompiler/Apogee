@@ -248,6 +248,13 @@ public final class AgentsViewModel {
     public var createForm = CreateForm()
     public var creating = false
     public var editor: DefinitionEditor?
+    /// Why the editor is not offered (GUI 7c): on a server no verb hands a
+    /// definition's text over, and a server's file is never opened on this
+    /// Mac's disk -- list, create, delete, show and play still run there.
+    /// `nil` on this Mac.
+    public var editNote: NotOnServer? { reach.onServer ? NotOnServer(reason: NotOnServer.editDefinition) : nil }
+    /// Where the place's reads and runs go (GUI 7c).
+    public var reach: Reach { Reach(binary: binary) }
     /// The close prompt standing over the editor, and why (GUI 6f).
     public var closing: DefinitionEditor.CloseReason?
     /// An agent waiting on the person's word, and whether its files go too.
@@ -313,7 +320,7 @@ public final class AgentsViewModel {
     /// Opens one of the person's own agent files -- a prompt or a schema --
     /// in the editor. A shipped agent's files are Apogee's, read only.
     public func edit(_ agent: AgentEntry, file: String) {
-        guard !agent.bundled, let data else { return }
+        guard !agent.bundled, editNote == nil, let data else { return }
         let path = data.appendingPathComponent(file).path
         guard let text = try? String(contentsOfFile: path, encoding: .utf8) else {
             failure = "\(file) could not be read"
@@ -407,6 +414,13 @@ public final class SymphoniesViewModel {
     public private(set) var playingName: String?
     public private(set) var playedName: String?
     public var editor: DefinitionEditor?
+    /// Why the editor is not offered (GUI 7c): on a server no verb hands a
+    /// definition's text over, and a server's file is never opened on this
+    /// Mac's disk -- list, create, delete, show and play still run there.
+    /// `nil` on this Mac.
+    public var editNote: NotOnServer? { reach.onServer ? NotOnServer(reason: NotOnServer.editDefinition) : nil }
+    /// Where the place's reads and runs go (GUI 7c).
+    public var reach: Reach { Reach(binary: binary) }
     /// The close prompt standing over the editor, and why (GUI 6f).
     public var closing: DefinitionEditor.CloseReason?
     public var copyName = ""
@@ -533,7 +547,7 @@ public final class SymphoniesViewModel {
     /// Opens the person's own spec file in the editor; a shipped starter or a
     /// config entry is edited at a prompt (`symphonies edit`, the $EDITOR's).
     public func edit(_ symphony: Symphony) {
-        guard symphony.isOwnFile, let path = symphony.path, let text = try? String(contentsOfFile: path, encoding: .utf8) else { return }
+        guard symphony.isOwnFile, editNote == nil, let path = symphony.path, let text = try? String(contentsOfFile: path, encoding: .utf8) else { return }
         closing = nil
         editor = DefinitionEditor(title: symphony.name, path: path, original: text)
     }

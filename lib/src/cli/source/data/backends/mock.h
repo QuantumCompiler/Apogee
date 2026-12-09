@@ -49,6 +49,10 @@ struct MockTurn {
     /// request carried, or `none` (54b). `{{first_user}}` is the first user
     /// message as it was sent, and `{{tool_call_ids}}` the ids of every tool
     /// call the request's messages carry, comma-separated (57q).
+    /// `{{tools:json}}` is every tool definition the request carried, in
+    /// its order, as a JSON array of `name`, `description` and
+    /// `parameters_schema` strings exactly as sent (60a): so a check on the
+    /// real binary can hold what a model is shown byte for byte.
     std::string text{};
 
     /// Tool calls to attach to the response.

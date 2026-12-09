@@ -13,7 +13,7 @@ import { apogee, either, served } from '../../support/apogee'
 import { MODELS_LIST_MIXED_HANDMADE, ROLLBACK_TUNED_HANDMADE, TRAIN_VERSIONS_TWO_HANDMADE } from '../../support/handmade'
 import { BIN, RELEASE_VERSION, START, machine } from '../../support/machine'
 import type { Machine } from '../../support/machine'
-import { MODELS_LIST, TRAIN_STATUS, TRAIN_VERSIONS, lines, mountPane, paneReads, ranCount } from '../../support/pane'
+import { DETAILED, MODELS_LIST, TRAIN_STATUS, TRAIN_VERSIONS, lines, mountPane, paneReads, ranCount } from '../../support/pane'
 import { MODELS_LIST_ADAPTERS, MODELS_STATUS_CHAT, TRAIN_STATUS_NONE, TRAIN_STATUS_PIPELINE_RUNNING, TRAIN_VERSIONS_ADAPTERS } from '../../support/recorded'
 
 const FOUND = { [`${BIN}/apogee`]: { stdout: RELEASE_VERSION } }
@@ -38,7 +38,7 @@ async function opened($: Parameters<typeof apogee>[0], made: Machine): Promise<n
   return ranCount(made, TRAIN_STATUS)
 }
 
-test('the training view is read every 15 s while the pane is shown, and nothing else is polled', async ($, on) => {
+test('the training view is read every 15 s while the pane is shown, and nothing else is polled', DETAILED, async ($, on) => {
   const made = machine(on, FOUND, undefined, { script: either(served(), READS) })
   const start = await opened($, made)
   const others = [ranCount(made, MODELS_LIST), ranCount(made, TRAIN_VERSIONS)]
@@ -52,7 +52,7 @@ test('the training view is read every 15 s while the pane is shown, and nothing 
   expect([ranCount(made, MODELS_LIST), ranCount(made, TRAIN_VERSIONS)]).toEqual(others)
 })
 
-test('while the pane is hidden the poll reads nothing, and shown again it reads again', async ($, on) => {
+test('while the pane is hidden the poll reads nothing, and shown again it reads again', DETAILED, async ($, on) => {
   const made = machine(on, FOUND, undefined, { script: either(served(), READS) })
   const start = await opened($, made)
 
@@ -65,7 +65,7 @@ test('while the pane is hidden the poll reads nothing, and shown again it reads 
   expect(ranCount(made, TRAIN_STATUS)).toBe(start + 1)
 })
 
-test('a pane the surface does not draw is hidden, even as the tab in front: the poll reads nothing', async ($, on) => {
+test('a pane the surface does not draw is hidden, even as the tab in front: the poll reads nothing', DETAILED, async ($, on) => {
   const made = machine(on, FOUND, undefined, { script: either(served(), READS), paneWaits: 'opened unasked under 144 columns (100 now)' })
   const start = await opened($, made)
   for (const pane of made.panes) pane.isShown = true
@@ -75,7 +75,7 @@ test('a pane the surface does not draw is hidden, even as the tab in front: the 
   expect(ranCount(made, TRAIN_STATUS)).toBe(start)
 })
 
-test("a command's read-back lands after a poll read begun before the command wrote", async ($, on) => {
+test("a command's read-back lands after a poll read begun before the command wrote", DETAILED, async ($, on) => {
   let isRolledBack = false
   let isSlow = false
   let made: Machine | undefined
@@ -110,7 +110,7 @@ test("a command's read-back lands after a poll read begun before the command wro
   await ui.unmount()
 })
 
-test('a closed pane ends the poll: no read, and no look after the one that found it closed', async ($, on) => {
+test('a closed pane ends the poll: no read, and no look after the one that found it closed', DETAILED, async ($, on) => {
   const made = machine(on, FOUND, undefined, { script: either(served(), READS) })
   const start = await opened($, made)
 
@@ -124,7 +124,7 @@ test('a closed pane ends the poll: no read, and no look after the one that found
   expect(made.paneLooks()).toBe(looks)
 })
 
-test('opening the pane again keeps one poll, and reads every document again', async ($, on) => {
+test('opening the pane again keeps one poll, and reads every document again', DETAILED, async ($, on) => {
   const made = machine(on, FOUND, undefined, { script: either(served(), READS) })
   const start = await opened($, made)
   const ledgers = ranCount(made, TRAIN_VERSIONS)
@@ -139,7 +139,7 @@ test('opening the pane again keeps one poll, and reads every document again', as
   expect(ranCount(made, TRAIN_STATUS)).toBe(reopened + 1)
 })
 
-test('a poll read still running when the next tick comes is not started twice', async ($, on) => {
+test('a poll read still running when the next tick comes is not started twice', DETAILED, async ($, on) => {
   let isSlow = false
   let made: Machine | undefined
   made = machine(on, FOUND, undefined, {
@@ -162,7 +162,7 @@ test('a poll read still running when the next tick comes is not started twice', 
   expect(ranCount(made, TRAIN_STATUS)).toBe(start + 2)
 })
 
-test('with no binary, opening the pane reads nothing and polls nothing', async ($, on) => {
+test('with no binary, opening the pane reads nothing and polls nothing', DETAILED, async ($, on) => {
   const made = machine(on, {}, undefined, { script: READS })
   await $.session.start(START)
   await apogee($, 'pane')
@@ -199,7 +199,7 @@ test('Roll back is offered on a ledger that lists a version below its active one
   expect(canRollBack({ backend: 'x', activeVersion: 1, versions: [{ version: 2, runId: 'r', promotedAt: '' }, { runId: 's', promotedAt: '' }] })).toBe(false)
 })
 
-test('a session that starts with the pane already open (a reload kept it) reads it again and polls it', async ($, on) => {
+test('a session that starts with the pane already open (a reload kept it) reads it again and polls it', DETAILED, async ($, on) => {
   const made = machine(on, FOUND, undefined, { script: either(served(), READS) })
   made.panes = [{ id: 'apogee', title: 'Apogee', isShown: true, isFocused: false, isPlaced: true }]
   await $.session.start(START)
@@ -211,7 +211,7 @@ test('a session that starts with the pane already open (a reload kept it) reads 
   expect(ranCount(made, TRAIN_STATUS)).toBe(start + 1)
 })
 
-test('a session that starts with no pane open reads none of its documents', async ($, on) => {
+test('a session that starts with no pane open reads none of its documents', DETAILED, async ($, on) => {
   const made = machine(on, FOUND, undefined, { script: either(served(), READS) })
   await $.session.start(START)
   await made.clock.advance(45_000)

@@ -368,3 +368,36 @@ TEST_CASE("the person at the terminal answers a question, recorded as theirs",
     CHECK(answered[0].answer == "Green");
     CHECK(answered[0].by == t::kByPerson);
 }
+
+TEST_CASE("a person's answer in a served task names them; the terminal's names no one",
+          "[tasks][unattended][attended][63d]") {
+    int writes = 0;
+    const ToolRegistry tools = registry(writes);
+    const auto ask = [](const apogee::agent::GateRequest&) { return Permission::Ask; };
+    const t::Actor alice{.person = "p_a11ce", .name = "Alice", .device = "Alice's iPhone"};
+    const t::TurnRecorder served{alice};
+    const t::WatchedGate gate =
+        served.watch(ask, ask, {}, [](const apogee::agent::GateRequest&) { return true; });
+    (void)run_turn(served.observe(tools), gate.permission, gate.confirm);
+    const std::vector<t::Permit> allowed = served.take_allowed();
+    REQUIRE(allowed.size() == 1);
+    REQUIRE(allowed[0].answered_by.has_value());
+    CHECK(allowed[0].answered_by->name == "Alice");
+    std::string answer;
+    (void)ask_turn(served.person([](const apogee::agentloop::QuestionRequest&) {
+        return apogee::agentloop::Answers{{"Green"}};
+    }),
+                   answer);
+    const std::vector<t::Answered> answered = served.take_answered();
+    REQUIRE(answered.size() == 1);
+    REQUIRE(answered[0].answered_by.has_value());
+    CHECK(answered[0].answered_by->device == "Alice's iPhone");
+
+    const t::TurnRecorder local;
+    const t::WatchedGate here =
+        local.watch(ask, ask, {}, [](const apogee::agent::GateRequest&) { return false; });
+    (void)run_turn(local.observe(tools), here.permission, here.confirm);
+    const std::vector<t::Denial> denials = local.take_denials();
+    REQUIRE(denials.size() == 1);
+    CHECK_FALSE(denials[0].answered_by.has_value());
+}

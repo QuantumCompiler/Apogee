@@ -82,9 +82,10 @@ TEST_CASE("the graph toolset is read-only: registered, never gated, served by __
         const auto it = std::ranges::find_if(
             served, [&](const apogee::mcp::ServedTool& one) { return one.name == name; });
         REQUIRE(it != served.end());
-        CHECK(it->read_only);
-        CHECK(it->input_schema.is_object());
-        CHECK(it->input_schema["properties"].contains("graph"));
+        CHECK(it->hints.read_only);
+        const nlohmann::json schema = nlohmann::json::parse(it->parameters_schema);
+        CHECK(schema.is_object());
+        CHECK(schema["properties"].contains("graph"));
     }
     // Switched off like any toolset.
     ToolRegistry without;

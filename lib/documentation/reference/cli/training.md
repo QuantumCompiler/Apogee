@@ -274,6 +274,26 @@ called tools waits for the answer that follows. Mining your own sessions
 explicitly needs no consent key; the unattended source of the continuous
 cycle (a later item) does.
 
+*Since 63g (2026-12-06), on a server with people:* `--from sessions` reads
+**the owner's chats alone** -- a member's own `people/<id>/sessions/` never
+joins unasked. The owner names one member with `--person <name>` (or
+`--person owner`; the admin twin's `"person"`), and that member's chats are
+read only once **the member** has turned on their own consent, from their
+own device:
+
+```bash
+apogee datasets consent on     # as the member: the owner may read my chats into a dataset
+apogee datasets consent off    # withdraw it; already-made datasets stay as they are
+```
+
+The consent is a timestamp file, `people/<id>/datasets-consent`, written
+owner-only in the member's own root -- never the shared config, so nobody
+else's command sets it. Without it, `--person` fails naming
+`datasets consent on`; a member mining their own chats on their own device
+needs it too. The owner's own `datasets consent` is refused: the owner's
+chats are the owner's to train on. `--person` is the owner's word only --
+a member's device is refused it -- and it pairs only with `--from sessions`.
+
 ### `datasets synth` -- teacher-driven distillation
 
 ```bash
@@ -904,7 +924,8 @@ launchd or cron. Configure it under `training.cycle:`:
         "type": "sessions",            // your own chats
         "log_consent": true,           // REQUIRED for this source
         "backend": "qwen-nightly",     // only chats on this backend (optional)
-        "since": "2026-09-01"          // only chats from this date (optional)
+        "since": "2026-09-01",         // only chats from this date (optional)
+        "person": "bob"                // whose chats (optional, 63g): default the owner's
       }
     ]
   }
@@ -922,7 +943,11 @@ your persisted chats, mined one completed exchange at a time exactly as
 (a source without it fails the config load, naming the two risks: the
 sessions are your own data, and a model trained on its own answers
 reinforces its mistakes) and **only sessions newer than the watermark** the
-last cycle recorded, so a conversation is never trained on twice. No data
+last cycle recorded, so a conversation is never trained on twice. A
+`sessions` source reads the owner's chats; with `person: <name>` (63g) it
+reads that member's instead, only with **their** `datasets consent on` (a
+member without it fails the pass naming the command), each member with a
+watermark of their own (`sessions_until_of` in the history). No data
 records `skipped`, counting no failure. Otherwise the sources are merged
 into `cycle/work/merged.jsonl` and the named pipeline runs with **every
 stage's dataset replaced by the merged file and its own suite kept**, then

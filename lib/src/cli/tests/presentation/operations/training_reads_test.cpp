@@ -223,3 +223,55 @@ TEST_CASE(
                 "eval_suite: s\n");
     CHECK(apogee::operations::config_for_reads(good).training.pipelines.contains("nightly"));
 }
+
+TEST_CASE(
+    "the cycle document answers a home with no history as an empty one with recorded false, a "
+    "recorded one as before with recorded true, and an unreadable one as an error",
+    "[operations][training][cycle][65a]") {
+    const Home home;
+    apogee::harness::Config config;
+    config.training.cycle.backend = "nightly";
+    std::string error;
+
+    // Never run: today's shape, empty, and nothing created.
+    nlohmann::json document = apogee::operations::training_cycle_document(config, error);
+    CHECK(error.empty());
+    CHECK(document == nlohmann::json{{"backend", "nightly"},
+                                     {"anchor_version", 0},
+                                     {"anchor_score", 0.0},
+                                     {"consecutive_fails", 0},
+                                     {"total_runs", 0},
+                                     {"halted", false},
+                                     {"halt_reason", ""},
+                                     {"sessions_until", ""},
+                                     {"runs", nlohmann::json::array()},
+                                     {"active", false},
+                                     {"stale_lock", nullptr},
+                                     {"recorded", false}});
+    CHECK_FALSE(fs::exists(home.root.path() / "training" / "cycle"));
+    // No cycle configured: the backend is empty.
+    document = apogee::operations::training_cycle_document(apogee::harness::Config{}, error);
+    CHECK(document.at("backend") == "");
+    CHECK(document.at("recorded") == false);
+
+    // Recorded: the history's own fields, and recorded true.
+    apogee::training::CycleHistory history;
+    history.backend = "local";
+    history.anchor_version = 2;
+    history.total_runs = 3;
+    REQUIRE(
+        apogee::training::save_history(home.root.path() / "training" / "cycle", history).empty());
+    document = apogee::operations::training_cycle_document(config, error);
+    CHECK(error.empty());
+    nlohmann::json expected = apogee::training::history_to_json(history);
+    expected["active"] = false;
+    expected["stale_lock"] = nullptr;
+    expected["recorded"] = true;
+    CHECK(document == expected);
+
+    // There and unreadable: an error, never an empty document.
+    Home::write(home.history(), "not json");
+    document = apogee::operations::training_cycle_document(config, error);
+    CHECK_FALSE(error.empty());
+    CHECK(document.is_null());
+}

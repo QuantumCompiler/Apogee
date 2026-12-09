@@ -2127,6 +2127,10 @@ void register_git_tools(agent::ToolRegistry& registry, const GitOptions& options
         R"("repo":{"type":"string","description":"Repository path; defaults to the nearest repository above the working directory"})";
 
     agent::Tool status;
+
+    // Its ACP kind (60a).
+
+    status.kind = "read";
     status.name = "git_status";
     status.description = "Show the working tree status, the current branch and the default branch.";
     status.parameters_schema = R"({"type":"object","properties":{)" + repo_property + "}}";
@@ -2142,6 +2146,10 @@ void register_git_tools(agent::ToolRegistry& registry, const GitOptions& options
     registry.add(status);
 
     agent::Tool log;
+
+    // Its ACP kind (60a).
+
+    log.kind = "read";
     log.name = "git_log";
     log.description =
         "Show recent commits: hash, date, subject, author. `range` is a revision range like "
@@ -2206,6 +2214,10 @@ void register_git_tools(agent::ToolRegistry& registry, const GitOptions& options
     registry.add(log);
 
     agent::Tool diff;
+
+    // Its ACP kind (60a).
+
+    diff.kind = "read";
     diff.name = "git_diff";
     diff.description =
         "Show a diff. With `head`/`base`: the merge-base diff base...head (what the head "
@@ -2316,6 +2328,10 @@ void register_git_tools(agent::ToolRegistry& registry, const GitOptions& options
     registry.add(diff);
 
     agent::Tool show;
+
+    // Its ACP kind (60a).
+
+    show.kind = "read";
     show.name = "git_show";
     show.description = "Show one commit (message and file stats); defaults to HEAD.";
     show.parameters_schema =

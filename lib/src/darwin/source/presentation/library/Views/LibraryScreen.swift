@@ -139,8 +139,11 @@ struct AgentsView: View {
                             HStack {
                                 Text(file).font(.apogeeCode)
                                 Spacer()
-                                if !agent.bundled { Button("Edit") { model.edit(agent, file: file) }.buttonStyle(.borderless) }
+                                if !agent.bundled && model.editNote == nil { Button("Edit") { model.edit(agent, file: file) }.buttonStyle(.borderless) }
                             }
+                        }
+                        if let note = model.editNote, !agent.bundled {
+                            NotOnServerNote(note.text)
                         }
                         if agent.bundled {
                             Text("A shipped agent: its files are Apogee's.").font(.apogeeSmall).foregroundStyle(Palette.textTertiary)
@@ -188,9 +191,10 @@ struct SymphoniesView: View {
                         HStack {
                             Text(symphony.name).font(.apogeeHeading)
                             Spacer()
-                            if symphony.isOwnFile { Button("Edit…") { model.edit(symphony) } }
+                            if symphony.isOwnFile && model.editNote == nil { Button("Edit…") { model.edit(symphony) } }
                             if symphony.source == "config" { Button("Delete…", role: .destructive) { model.pendingDelete = symphony } }
                         }
+                        if let note = model.editNote, symphony.isOwnFile { NotOnServerNote(note.text) }
                         Text(symphony.description).font(.apogeeBody).textSelection(.enabled)
                         ForEach(symphony.problems, id: \.self) { Text($0).font(.apogeeSmall).foregroundStyle(Palette.error).textSelection(.enabled) }
                         ForEach(Array(symphony.stages.enumerated()), id: \.offset) { index, stage in
@@ -216,7 +220,12 @@ struct SymphoniesView: View {
                         Text(symphony.inputDescription).font(.apogeeSmall).foregroundStyle(Palette.textSecondary)
                         TextField("Its input", text: $model.input, axis: .vertical).lineLimit(3...8).textFieldStyle(.roundedBorder)
                         if symphony.takesImage {
-                            ImageRow(name: model.imageName, choose: { choosingImage = true }, remove: { model.image = nil })
+                            if model.reach.onServer {
+                                // On a server, an image there, typed (GUI 7c).
+                                PathChoice("Image", path: $model.image, onServer: true) {}
+                            } else {
+                                ImageRow(name: model.imageName, choose: { choosingImage = true }, remove: { model.image = nil })
+                            }
                         }
                         HStack {
                             Button("Play") { model.playIt() }.disabled(!model.canPlay)
@@ -517,6 +526,16 @@ struct EditorSheet<Model: DefinitionEditing & Observable>: View {
                 symphonies.input = "A draft README for the tool."
                 symphonies.playIt()
             }
+        }
+}
+
+#Preview("Agents on a server: editing said, not offered") {
+    let agents = LibraryPreview.agents()
+    AgentsView(model: agents)
+        .frame(width: 1000, height: 560)
+        .task {
+            await agents.connect(binary: URL(string: "apogee-server://lab")!)
+            agents.selected = "triage"
         }
 }
 

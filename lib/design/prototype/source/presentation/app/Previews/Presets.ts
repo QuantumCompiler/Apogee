@@ -7,10 +7,13 @@ import { knowledgeNotedRules, knowledgePlaceRules } from '../../knowledge/Previe
 import { libraryPlaceRules, playTicks, withLibraryFolders, withLibraryWorld } from '../../library/Previews/LibraryWorlds'
 import type { LibraryPreset } from '../../library/Previews/LibraryWorlds'
 import { saveTicks } from '../../library/ViewModels/DefinitionEditor'
+import { modNow } from '../../mod/Previews/ModPreview'
+import { modRules, modStarts } from '../../mod/Previews/ModWorlds'
 import { modelsPlaceRules, withModelsWorld } from '../../models/Previews/ModelsWorlds'
 import type { ModelsWorld } from '../../models/Previews/ModelsWorlds'
 import { monitorPreset } from '../../monitor/Previews/MonitorPreset'
 import { reviewPlaceRules, withReviewFolders } from '../../review/Previews/ReviewWorlds'
+import { serverRules, serverWorldOf } from '../../server/Previews/ServerWorlds'
 import { fixLines, settingsPlaceRules, withSettingsWorld } from '../../settings/Previews/SettingsWorlds'
 import type { SettingsWorld } from '../../settings/Previews/SettingsWorlds'
 import type { PresetOptions } from '../../monitor/Previews/MonitorPreset'
@@ -86,6 +89,16 @@ function modelsPreset(route: string, world: ModelsWorld, start = 1): (options: P
  */
 function settingsPreset(sub: string, world: SettingsWorld = 'default', start = 1): (options: PresetOptions) => Preset {
   return ({ still, apogee }) => ({ rules: withSettingsWorld(streamingRules('start'), world), route: `settings:${sub}`, clock: { start, still }, apogee })
+}
+
+/**
+ * A preset of the Apple apps' APP-7a over the Streaming session at `chat`'s
+ * frame (`chatPreset`'s rules, under its own route): the app on a paired
+ * server in use, or on one lost. The connection itself is set up by the app
+ * root from the route (`connectionsPresetOf`), over the stand-in server.
+ */
+function chatOnServerPreset(route: string): (options: PresetOptions) => Preset {
+  return (options) => ({ ...chatPreset(options), route })
 }
 
 /**
@@ -174,6 +187,46 @@ function reviewPreset(route: string, start = 1): (options: PresetOptions) => Pre
  */
 function placePreset(route: string): (options: PresetOptions) => Preset {
   return ({ still, apogee }) => ({ rules: streamingRules('start'), route, clock: { start: 1, still }, apogee })
+}
+
+/**
+ * A preset of the Apple apps' APP-10a, the Apogee Server window (`server…`):
+ * the window over its world's answers -- running, stopped, a change pending
+ * or an older apogee -- before the Streaming session at its starting frame,
+ * the harness window behind it (composed here, since `server` may not
+ * import `session`). The app root draws the window, or for `server:menu`
+ * the harness with its Apogee menu open. Nothing plays: one start tick.
+ */
+function serverPreset(route: string): (options: PresetOptions) => Preset {
+  return ({ still, apogee }) => {
+    const behind = streamingRules('start')
+    const world = serverRules(serverWorldOf(route) ?? 'running')
+    return { rules: { ...behind, reads: [...behind.reads, ...world.reads], commands: [...(behind.commands ?? []), ...world.commands] }, route, clock: { start: 1, still }, apogee }
+  }
+}
+
+/**
+ * A preset of the mod's (design 2a), `web…` and `pane…`: the browser page or
+ * the pane's glance over its world's answers -- the populated home, a fresh
+ * one, a read gone stale, an older binary, a pipeline followed live -- with
+ * the Streaming session's answers behind it, since the app starts its
+ * library on every preset (composed here, since `mod` may not import
+ * `session`). The app root draws the page or the pane in place of the
+ * harness window. Its "now" is the recorded world's, so its times read as
+ * today; its start ticks played at once.
+ */
+function modPreset(route: string): (options: PresetOptions) => Preset {
+  return ({ still, apogee }) => {
+    const start = modStarts[route]!
+    const behind = streamingRules('start')
+    const world = modRules(start.world)
+    return {
+      rules: { ...behind, reads: [...behind.reads, ...world.reads], commands: [...(behind.commands ?? []), ...world.commands], jobs: world.jobs },
+      route,
+      clock: { start: start.ticks, still, now: modNow },
+      apogee,
+    }
+  }
 }
 
 /**
@@ -302,7 +355,10 @@ function modelling(build: (options: PresetOptions) => Preset): (options: PresetO
  * order; 1o's three Knowledge and three Code graph presets in the old order,
  * `knowledge:mixed` and `graph:refused` among them, each place's followed by
  * GUI M22's runs that left a note; 1p's Suites preset and
- * its eight Tasks and New task presets in the old order; each feature item
+ * its eight Tasks and New task presets in the old order; the Apple apps'
+ * APP-7a's ten -- the session on a server and lost, after the session's,
+ * Settings › Connections and the pair sheet's seven, after Settings', and
+ * Video on a server, after Video's; each feature item
  * adds its own here. Every one
  * carries the Sessions place's reads, since the list shows on every screen
  * (`execute`'s own), and the console's answers, since it opens over every one.
@@ -322,6 +378,8 @@ export const presets: Readonly<Record<string, (options: PresetOptions) => Preset
   'chat:notsent': listing(chatNotSentPreset),
   'chat:ended': listing(chatEndedPreset),
   'chat:compacting': listing(chatCompactingPreset),
+  'chat:on-server': listing(chatOnServerPreset('chat:on-server')),
+  'chat:server-unreachable': listing(chatOnServerPreset('chat:server-unreachable')),
   execute: modelling(executePreset),
   console: listing(consolePreset),
   models: listing(modelsPreset('models', 'store')),
@@ -346,6 +404,13 @@ export const presets: Readonly<Record<string, (options: PresetOptions) => Preset
   'settings:web': listing(settingsPreset('web')),
   'settings:memory': listing(settingsPreset('memory')),
   'settings:keyboard': listing(settingsPreset('keyboard')),
+  'settings:connections': listing(settingsPreset('connections')),
+  'settings:connections-empty': listing(settingsPreset('connections-empty')),
+  'settings:pair-code': listing(settingsPreset('pair-code')),
+  'settings:pair-qr': listing(settingsPreset('pair-qr')),
+  'settings:pair-confirm': listing(settingsPreset('pair-confirm')),
+  'settings:pair-wrong-channel': listing(settingsPreset('pair-wrong-channel')),
+  'settings:pair-own-mac': listing(settingsPreset('pair-own-mac')),
   training: listing(trainingPreset('', 'recorded', 4)),
   'training:datasets': listing(trainingPreset('datasets', 'recorded')),
   'training:pipelines': listing(trainingPreset('pipelines', 'pipelines', 24)),
@@ -360,6 +425,7 @@ export const presets: Readonly<Record<string, (options: PresetOptions) => Preset
   'video:run': listing(videoPreset('video:run', 43)),
   'video:install': listing(videoPreset('video:install', 4)),
   consent: listing(videoPreset('consent', 4)),
+  'video:on-server': listing(videoPreset('video:on-server')),
   compose: listing(composePreset('compose')),
   'compose:edit': listing(composePreset('compose:edit', 5, true)),
   'compose:new': listing(composePreset('compose:new', 12)),
@@ -394,6 +460,34 @@ export const presets: Readonly<Record<string, (options: PresetOptions) => Preset
   'tasks:resumerefused': listing(tasksPreset('tasks:resumerefused', 1)),
   newtask: listing(tasksPreset('newtask')),
   'newtask:recipe': listing(tasksPreset('newtask:recipe')),
+  'server:menu': listing(serverPreset('server:menu')),
+  server: listing(serverPreset('server')),
+  'server:stopped': listing(serverPreset('server:stopped')),
+  'server:pending': listing(serverPreset('server:pending')),
+  'server:devices': listing(serverPreset('server:devices')),
+  'server:pair': listing(serverPreset('server:pair')),
+  'server:apps': listing(serverPreset('server:apps')),
+  'server:scope': listing(serverPreset('server:scope')),
+  'server:activity': listing(serverPreset('server:activity')),
+  'server:audit': listing(serverPreset('server:audit')),
+  'server:people': listing(serverPreset('server:people')),
+  'server:member': listing(serverPreset('server:member')),
+  'server:older': listing(serverPreset('server:older')),
+  web: listing(modPreset('web')),
+  'web:fresh': listing(modPreset('web:fresh')),
+  'web:stale': listing(modPreset('web:stale')),
+  'web:older': listing(modPreset('web:older')),
+  'web:training-live': listing(modPreset('web:training-live')),
+  'web:training-elsewhere': listing(modPreset('web:training-elsewhere')),
+  'web:ledger': listing(modPreset('web:ledger')),
+  'web:confirm-promote': listing(modPreset('web:confirm-promote')),
+  'web:confirm-rollback': listing(modPreset('web:confirm-rollback')),
+  'web:rolled-back': listing(modPreset('web:rolled-back')),
+  'web:graph': listing(modPreset('web:graph')),
+  'web:knowledge-search': listing(modPreset('web:knowledge-search')),
+  'pane:glance': listing(modPreset('pane:glance')),
+  'pane:glance-starting': listing(modPreset('pane:glance-starting')),
+  'pane:classic': listing(modPreset('pane:classic')),
 }
 
 /** The preset opened with no `start`, or an unknown one: `chat`, the old `data-props` default (1v; 1e's interim default was the monitor). */

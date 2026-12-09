@@ -2353,3 +2353,53 @@ Decisions taken while building (2026-11-21, an unattended group run), each for v
 - **You try the file afterwards:** double-click `lib/design/main.html`; the Playwright tests stood in for that look during the run.
 - **Your veto, if you want one,** on the decisions above, among them: the ADR's Context line kept, "byte-identical" but for the sources hash, the tokens' `"source"` words, M19 re-worded, 10a's reading of "1s-style parity" (its Build pairs and Settings › Keyboard named as where its changes land), and the review's fixes (the layer card's link outside the item's list of darwin paths, the server window's entries keyed by preset).
 - **No commit**: the run's owner commits, staging the rename of `tokens.json` and the deletions.
+
+## Milestone B — The browser UI's screens
+
+v0.2.4's track 2: the Claude mod's browser UI drawn here before the mod builds it (the user's call 4, 2026-12-05).
+
+### 2026-12-07 — `browser-ui-screens` (backlog item 2a): the browser UI's screens drawn before the mod builds them
+
+**Why.** The mod's track 3 replaces the Claude Code pane with a browser page served by the mod's own server on `127.0.0.1` (the 2026-12-05 spike and the user's calls). Call 4 was design first: every page mod 3b–3e build, the confirmation dialog 3c shows and the pane's glance 3d shows are drawn here, over the CLI's own documents, before any of them is built.
+
+- [x] **The `mod` module** (`source/presentation/mod/`, in `modules.json` with `infrastructure/clock`, `infrastructure/process`, `data/protocol`, `business/jobs`, `business/reads` and `presentation/styles`, never `shell`; `presentation/app` gains it): `WebPageViewModel` (the seven reads in the pane's order, Read again and a key per section, the last good read beside a failure and its age, an older binary's fallbacks, a pipeline followed through 65c's `train pipeline attach` with a loss point per `iteration`, or polled every 5 s when attach is refused, Promote and Roll back asked first, a graph's report, stats and the CLI's own page, knowledge search), `ConfirmPlan`, `PaneGlanceViewModel`; the views `WebPage`, `ConfirmDialog`, `LossChart`, `LedgerTimeline`, `EmbeddedGraph` (a sandboxed `iframe`, `allow-scripts` only) and `PaneGlance` with `ClassicPane`; 21 previews over `ModWorlds.ts`'s eight worlds. `business/reads` gains `Version`, `GraphListEntry` and `RoleEntry` (65b's roles as data).
+- [x] **Fifteen presets and gallery entries**, `web` … `pane:classic` (the ticket's fourteen and `web:rolled-back`, the toast after a rollback), `noOldBoard: true`, on a new Build row 6, "Screens — Apogee in the browser, and the mod's pane". A `web…` start mounts the page in a drawn browser tab and a `pane…` start the glance in a pane frame, each in place of the Mac window's shell.
+- [x] **Recordings**: seven captures by new `npm run capture` command recipes against the build tree's apogee 0.2.4 in a scratch home (a fresh home's models, roles, training, ledger, graphs and knowledge, and the roles as data over one mock backend); the page's populated world from that binary's own output with its paths rewritten to `/Users/someone`, so named `*-handmade*`, among them a 65-line live attach stream with 40 iterations and the graph's self-contained page; the dev channel's version line, the older binary's refusals and the mod server's state file (no token) hand-made.
+- [x] **The Build pages' data**: the contract's BROWSER UI part (14 rows: 9 ready, 5 app), gaps G43–G46 for 65a–65d, all Closed since each shipped, their "Against an older apogee" fallbacks drawn on `web:older`, `web:training-elsewhere` and `web:rolled-back`, and four decisions (13 parts, 19 decisions, 152 rows, 46 gaps); the layout page's browser section (`browserRegions`, `browserStates`, sizes from the `inspector` and `dialog.download` tokens, no new token); the processes page's Claude Code, browser tab, mod server and its `apogee` children (1,848 px): the server outlives the session, the tab reaches it on `127.0.0.1`, it drives `apogee` over pipes, and nothing reaches an `apogee` port.
+- [x] **Tests**: 17 page and 4 glance view-model tests, 3 browser-read tests, a layout test; `e2e/mod.spec.ts` opens four presets from the built file (the page with its seven sections and no Mac sidebar, the rollback dialog with Cancel focused and Esc closing it, the graph's frame sandboxed to scripts, the glance with the token elided). The bundle test's stylesheet scan now skips `<script>` text, which holds the CLI's embedded page.
+- [x] **Parity**: `noOldSide` gains the fifteen presets; two `fix` verdicts citing 2a class its ten new lines on BuildContract (the BROWSER UI heading and four decisions) and BuildLayout (the browser section). BuildProcesses' additions land inside 1r's verdict 80, which classes that page's one line whole.
+
+Decisions (2026-12-07; the ticket's six `[default]` answers taken as given): one `mod` module for both surfaces, a dated note on ADR 0001 §1; the page in place of the shell, boards still `draws: 'screen'`; one scrolling page; the embedded graph in an `iframe` with `srcdoc`, set by a ref so the gallery's board check never reads the CLI page's text; the chart plotting loss against iteration per stage from `iteration` events only; G43–G46 drawn Closed (the CLI items shipped first), as 10a drew its gaps; the dialog running 3a's text argv, the toast the command's first line, then every read again; live following through 65c's attach; Promote on a complete run whose gate did not fail, stage runs included; the app's background `models info` reads answered from the build tree's output.
+
+**Verified.**
+- **The gate** (`npm run check`): typecheck clean, 2,203 unit tests, the layering check's 79, the bundle's 19 (`stale` green), 224 end-to-end; `main.html` rebuilt by `npm run build`.
+- **Parity**: before, 129 pairs and 166 unclassed differences; after, the same 129 pairs and the same 166 still open, plus 2a's 10 new lines, which its two verdicts class.
+
+**Not done.**
+- **Parity is not green** *(flagged)*: its 166 open differences are 7a's and GUI M22's, as 10a left them. One of them, the contract's stat card (87 → 106 before), now reads 87 → 115 with 2a's rows in it; it stays one unclassed line, since a verdict for it would have to cite those items' records too.
+- **Contrast by eye** in the three themes was not checked board by board; every color is a token and the token scan passes.
+- **The page is not built**: mod 3b builds it, 3c the actions and live view, 3d the glance, 3e the richer views.
+
+## Other queues' designs
+
+Designs another queue's item draws in the design app, recorded here because the parity proof reads this file for the item a `fix` verdict cites.
+
+### 2026-12-07 — `design-the-server-window` (backlog item 10a): the Apogee Server window drawn before it is built
+
+**Why.** The Apple apps' 10a ([its record](../darwin/MILESTONES.md#2026-12-07--design-the-server-window-backlog-item-10a-the-apogee-server-window-drawn-before-it-is-built), Milestone J) draws the Apogee Server window in the design app before 10b builds it: a second window on the Mac that serves, reached from the Apogee menu's ⌥⌘S, its six places over the CLI's tracks 62 and 63 read over pipes, never the port.
+
+- [x] **The `server` module** (`source/presentation/server/`, in `modules.json` with `infrastructure/clock`, `infrastructure/process`, `data/protocol`, `business/reads`, `presentation/shell` and `presentation/styles`; `presentation/app` gains it): the view-model, its keys, four views, 25 previews; `business/reads/Server.ts`; 21 hand-made fixtures; 32 new tests.
+- [x] **Thirteen presets and gallery entries**, `server:menu` … `server:older`, `noOldBoard: true`, on the sixth Build row "Screens — the server window, on the Mac that serves" (7 headings, 120 entries, 43 boardless).
+- [x] **The Build pages' data**: the contract's SERVER WINDOW part (14 rows), gaps G33–G42 (all Closed, each naming its item), five decisions (12 parts, 15 decisions, 138 rows); the layout page's second window (`serverRegions`, `serverStates`) and two key rows; `KeyMap.reference`'s 24th line, ⌥⌘S; two native-control rows (18); the processes page's launchd and `apogee serve` boxes, the window's box and their link (1,232 px).
+- [x] **Parity**: `noOldSide` in `scripts/parity.ts` skips the pairs the old prototype cannot draw -- the thirteen `server…` presets and 7a's seven `settings:connections`/`pair-*` presets, whose old side drew support.js's error box and stopped every run. 10a's differences are classed by `fix` verdicts citing 10a: three new verdicts (BuildContract's SERVER WINDOW heading and five decisions; BuildLayout's second window, states and key rows; `settings:keyboard@installed`'s ⌥⌘S line), and 1r's verdict on the native controls' header line rewritten to cite 10a, since 10a's two rows now share that one line with its MACOS 27 (the reason keeps 1r's words). BuildProcesses' page is one outline line that 1r's verdict 80 classes whole, so 10a's launchd, `apogee serve` and server-window boxes land inside it and need no verdict of their own *(flagged)*.
+
+Decisions (2026-12-07) are the darwin record's; the two the proof needed are `noOldSide` and the debts below, both flagged.
+
+**Verified.**
+- **The gate** (`npm run check`): typecheck clean, 2,118 unit tests, the layering check's 79, `stale` green, 220 end-to-end; `main.html` rebuilt by `npm run build`.
+- **Parity against HEAD**: `npm run parity` on this build and, in a detached worktree under the session scratchpad, on HEAD's committed `main.html` (with `noOldSide`, without which HEAD's run stops at `settings:connections@installed`). HEAD: 129 pairs, 166 unclassed differences. This build: the same 129 pairs, the same 166 and 10a's 13, which its verdicts class; `--rejudge` then reads every verdict standing and used, 166 open, all of them HEAD's.
+- **By eye**: every `server…` preset in Graphite Dark and `server:people` in Graphite Light, and the layout and processes pages, through Playwright screenshots of the built file; no console error.
+
+**Not done.**
+- **Parity is not green** *(flagged)*: its 166 open differences are 7a's (the Connections button on 13 Settings panes; `chat:on-server`, `chat:server-unreachable`, `video:on-server`) and GUI M22's (the with-a-note presets of Graph and Knowledge, two contract rows, the contract's stat card); they were there before 10a, and a `fix` verdict for them needs a record here citing their items, which is theirs to write.
+- **The app is not built**: 10b builds the window, 10c its People place.

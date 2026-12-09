@@ -291,6 +291,51 @@ export type ApogeePaneState = {
   promoting?: string
 }
 
+/** The platform the engine runs on, as `$.session.info()` says it. */
+export type ApogeePlatform = 'macos' | 'windows' | 'wsl' | 'linux' | 'unknown'
+
+/** A place the Python ladder looked, and what it answered (`not set`, `not found`, `3.8.9, older than 3.9`). */
+export type ApogeePythonTried = { path: string; answered: string }
+
+/** The Python the browser UI's server runs on (since 3d): the first on the ladder at 3.9 or later, or every place tried. */
+export type ApogeePython = { kind: 'found'; path: string; version: string; tried: ApogeePythonTried[] } | { kind: 'none'; tried: ApogeePythonTried[] }
+
+/**
+ * The web server's state file (`web.json`, shape `web-1`, 3a's) as read
+ * through `$.fs`: where it listens, the binary it drives, its Python, since
+ * when, its heartbeat, its tabs and jobs. `url` is the launch link, made
+ * from `port` and the file's token (3a: valid for the server's life).
+ */
+export type ApogeeWebServer = {
+  port: number
+  url: string
+  pid?: number
+  binary: { path: string; channel: string; version: string }
+  python?: { path: string; version: string }
+  startedAt: string
+  heartbeatAt: string
+  tabs: number
+  jobs: number
+  idleStopSeconds: number
+}
+
+/**
+ * The browser UI as the session knows it (since 3d): the platform, the
+ * Python found or every place tried, the server as last read (none when
+ * `web.json` is absent, and when its heartbeat is older than 30 s, said as
+ * not running), whether a start is under way, and the last thing said of a
+ * start, a stop, an Open or a Copy link.
+ */
+export type ApogeeWebState = {
+  platform?: ApogeePlatform
+  python?: ApogeePython
+  /** The state file as last read: a server, none, or why it could not be read. */
+  server?: { kind: 'running'; server: ApogeeWebServer } | { kind: 'stale'; server: ApogeeWebServer } | { kind: 'none' } | { kind: 'unreadable'; reason: string }
+  readAt?: number
+  isStarting?: true
+  said?: string
+}
+
 declare module 'claude-code' {
   interface PluginState {
     apogee: {
@@ -299,6 +344,7 @@ declare module 'claude-code' {
       jobs: Shaped<ApogeeJobsState>
       status: Shaped<ApogeeStatusState>
       pane: Shaped<ApogeePaneState>
+      web: Shaped<ApogeeWebState>
     }
   }
 }

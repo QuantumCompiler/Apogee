@@ -73,6 +73,9 @@ TEST_CASE("the table is today's truth: the views, no backfill left, the exec lin
         INFO(view);
         CHECK(kind(view) == ShellSurfaceKind::View);
     }
+    // A pipeline's attach (65c) runs on the Train view's exec line.
+    CHECK(apogee::commands::find_shell_surface("train")->detail.find("a pipeline's attach") !=
+          std::string_view::npos);
     // Track 37 drew every backfill (37g the last): none is left pending.
     for (const apogee::commands::ShellSurface& surface : apogee::commands::shell_surfaces()) {
         INFO(surface.command);
@@ -175,4 +178,42 @@ TEST_CASE("every view names its door; a door missing, unsaid or misplaced is nam
     found = apogee::commands::shell_law_violations(root.app(), planted);
     REQUIRE(found.size() == 1);
     CHECK(found.front() == "'serve' names a door, and is no view");
+}
+
+TEST_CASE("bare serve is refused on the exec line, and serve status runs there",
+          "[cli][tui][parity][62a]") {
+    using apogee::commands::exec_refusal;
+    const std::string bare = exec_refusal({"serve"});
+    CHECK(bare.starts_with("refused: 'serve' -- a daemon the shell would orphan"));
+    // Every way of starting one is still refused: flags, and a word that is
+    // no verb of serve's.
+    CHECK(exec_refusal({"serve", "--port", "0"}).starts_with("refused: 'serve'"));
+    CHECK(exec_refusal({"serve", "-v", "status"}).starts_with("refused: 'serve'"));
+    CHECK(exec_refusal({"serve", "nonsense"}).starts_with("refused: 'serve'"));
+    CHECK(exec_refusal({"--config", "x.json", "serve"}).starts_with("refused: 'serve'"));
+    // Its status is a read: it runs.
+    CHECK(exec_refusal({"serve", "status"}).empty());
+    // The audit log (62f) is a read on the exec line.
+    CHECK(exec_refusal({"audit", "list"}).empty());
+    CHECK(
+        exec_refusal({"audit", "list", "--outcome", "refused", "--output-format", "json"}).empty());
+    // Its activity (62e) is a read too.
+    CHECK(exec_refusal({"serve", "activity"}).empty());
+    CHECK(exec_refusal({"serve", "activity", "phone", "--output-format", "json"}).empty());
+    CHECK(exec_refusal({"serve", "status", "--output-format", "json"}).empty());
+    CHECK(exec_refusal({"--config", "x.json", "serve", "status"}).empty());
+    // So is its reload (62b): it asks the running server and ends.
+    CHECK(exec_refusal({"serve", "reload"}).empty());
+    CHECK(exec_refusal({"serve", "reload", "--output-format", "json"}).empty());
+    // And the background service's verbs (62d): each writes a plist or runs
+    // launchctl and ends; launchd owns the server, so nothing is orphaned.
+    for (const char* verb : {"install", "start", "stop", "restart", "status", "uninstall"}) {
+        CHECK(exec_refusal({"serve", "service", verb}).empty());
+    }
+    // A prefix refusal is unchanged: a verb under acp is refused with it.
+    CHECK_FALSE(exec_refusal({"acp", "registration"}).empty());
+    const auto serve = std::ranges::find(apogee::commands::shell_refusals(), "serve",
+                                         &apogee::commands::ShellRefusal::words);
+    REQUIRE(serve != apogee::commands::shell_refusals().end());
+    CHECK(serve->exact);
 }

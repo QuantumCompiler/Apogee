@@ -1,5 +1,6 @@
 #include "platform/platform.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cerrno>
@@ -23,6 +24,7 @@
 #elif defined(__APPLE__)
 #include <fcntl.h>
 #include <mach-o/dyld.h>
+#include <pwd.h>
 #include <signal.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
@@ -30,6 +32,7 @@
 #include <unistd.h>
 #else
 #include <fcntl.h>
+#include <pwd.h>
 #include <signal.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
@@ -804,6 +807,126 @@ bool create_private_directory(const std::filesystem::path& path, bool& exists) {
     }
     return true;
 #endif
+}
+
+bool create_private_directories(const std::filesystem::path& path, std::string& error) {
+    error.clear();
+    std::error_code code;
+#if defined(_WIN32)
+    std::filesystem::create_directories(path, code);
+    if (code) {
+        error = "could not create " + path.string() + ": " + code.message();
+        return false;
+    }
+    return true;
+#else
+    // The folders that are missing, outermost first.
+    std::vector<std::filesystem::path> missing;
+    for (std::filesystem::path at = path; !at.empty(); at = at.parent_path()) {
+        const std::filesystem::file_status status = std::filesystem::status(at, code);
+        if (std::filesystem::exists(status)) {
+            if (!std::filesystem::is_directory(status)) {
+                error =
+                    "could not create " + path.string() + ": " + at.string() + " is not a folder";
+                return false;
+            }
+            break;
+        }
+        missing.push_back(at);
+        if (at == at.parent_path()) {
+            break;
+        }
+    }
+    for (auto it = missing.rbegin(); it != missing.rend(); ++it) {
+        bool exists = false;
+        if (!create_private_directory(*it, exists) &&
+            !(exists && std::filesystem::is_directory(*it, code))) {
+            error = "could not create " + it->string();
+            return false;
+        }
+    }
+    return true;
+#endif
+}
+
+bool append_private(const std::filesystem::path& path, std::string_view bytes, std::string& error) {
+#if defined(_WIN32)
+    const HANDLE handle = ::CreateFileW(path.wstring().c_str(), FILE_APPEND_DATA,
+                                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                        nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) {
+        error = "cannot open it (error " + std::to_string(::GetLastError()) + ")";
+        return false;
+    }
+    std::size_t written = 0;
+    bool ok = true;
+    while (written < bytes.size()) {
+        DWORD wrote = 0;
+        const auto chunk = static_cast<DWORD>(
+            std::min<std::size_t>(bytes.size() - written, std::size_t{1} << 30U));
+        if (::WriteFile(handle, bytes.data() + written, chunk, &wrote, nullptr) == 0 ||
+            wrote == 0) {
+            error = "cannot write it (error " + std::to_string(::GetLastError()) + ")";
+            ok = false;
+            break;
+        }
+        written += wrote;
+    }
+    ::CloseHandle(handle);
+    return ok;
+#else
+    const int fd = ::open(path.c_str(), O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_CLOEXEC,
+                          static_cast<mode_t>(S_IRUSR | S_IWUSR));
+    if (fd < 0) {
+        error = std::error_code{errno, std::generic_category()}.message();
+        return false;
+    }
+    std::size_t written = 0;
+    while (written < bytes.size()) {
+        const ssize_t wrote = ::write(fd, bytes.data() + written, bytes.size() - written);
+        if (wrote < 0 && errno == EINTR) {
+            continue;
+        }
+        if (wrote <= 0) {
+            error = std::error_code{wrote < 0 ? errno : EIO, std::generic_category()}.message();
+            (void)::close(fd);
+            return false;
+        }
+        written += static_cast<std::size_t>(wrote);
+    }
+    if (::close(fd) != 0) {
+        error = std::error_code{errno, std::generic_category()}.message();
+        return false;
+    }
+    return true;
+#endif
+}
+
+OsUser current_user() {
+    OsUser out;
+#if defined(_WIN32)
+    std::array<wchar_t, 257> buffer{};
+    auto size = static_cast<DWORD>(buffer.size());
+    if (::GetUserNameW(buffer.data(), &size) != 0 && size > 1) {
+        out.name = utf8_from_wide(std::wstring_view{buffer.data(), size - 1});
+    }
+#else
+    const uid_t uid = ::geteuid();
+    out.id = std::to_string(uid);
+    long hint = ::sysconf(_SC_GETPW_R_SIZE_MAX);
+    std::vector<char> buffer(static_cast<std::size_t>(hint > 0 ? hint : 4096));
+    struct ::passwd entry{};
+    struct ::passwd* found = nullptr;
+    int code = 0;
+    while ((code = ::getpwuid_r(uid, &entry, buffer.data(), buffer.size(), &found)) == ERANGE &&
+           buffer.size() < (std::size_t{1} << 20U)) {
+        buffer.resize(buffer.size() * 2);
+    }
+    if (code == 0 && found != nullptr && found->pw_name != nullptr && *found->pw_name != '\0') {
+        out.name = found->pw_name;
+    }
+#endif
+    return out;
 }
 
 bool owned_by_this_user(const std::filesystem::path& path) noexcept {

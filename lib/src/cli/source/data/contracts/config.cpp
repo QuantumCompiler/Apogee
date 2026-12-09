@@ -75,7 +75,7 @@ constexpr std::array<std::pair<std::string_view, AgentOutputFormat>, 3> kAgentOu
 /// `api_key`, then the rest of the fields `config set-backend` writes, in the
 /// order `config get` completes them. A field added to the loader is a row
 /// here, or `check` names it as a key no backend reads.
-constexpr std::array<std::string_view, 28> kBackendEntryKeys{
+constexpr std::array<std::string_view, 29> kBackendEntryKeys{
     "type",
     "api_key",
     "model",
@@ -104,6 +104,7 @@ constexpr std::array<std::string_view, 28> kBackendEntryKeys{
     "adapters",
     "draft",
     "draft_block_size",
+    "price",
 };
 
 /// The edits between `a` and `b` when a character may be added, dropped,
@@ -409,6 +410,24 @@ BackendConfig parse_backend(const YAML::Node& node, std::string_view origin,
                          " drafts with nothing -- a drafter runs beside an mlx entry's model, "
                          "through mlx-vlm's speculative path");
     }
+    // The owner's own price for the entry (63c): what a cost estimate and a
+    // cost limit read. Both halves, each finite and not negative.
+    if (const YAML::Node price = node["price"]; price.IsDefined() && !price.IsNull()) {
+        if (!price.IsMap()) {
+            fail(origin, where + ".price: expected {input_per_million: N, output_per_million: M}");
+        }
+        const auto half = [&](const char* key) {
+            const std::optional<double> value = number_in(
+                price[key], origin, where + ".price." + key,
+                [](double v) { return std::isfinite(v) && v >= 0.0; }, "a number, 0 or more");
+            if (!value.has_value()) {
+                fail(origin, where + ".price." + key + ": required beside the other half");
+            }
+            return *value;
+        };
+        backend.price = BackendPrice{.input_per_million = half("input_per_million"),
+                                     .output_per_million = half("output_per_million")};
+    }
 
     return backend;
 }
@@ -426,6 +445,98 @@ bool boolean(const YAML::Node& node, std::string_view origin, std::string_view k
         return false;
     }
     fail(origin, std::string{key} + ": '" + value + "' is not true or false");
+}
+
+/// `serve:` (62c), every problem recorded rather than thrown: a key the
+/// section does not have, a value its key does not take, a section that is
+/// not a mapping. What a key takes is what its flag takes.
+ServeConfig parse_serve(const YAML::Node& serve, std::string_view origin) {
+    ServeConfig out;
+    if (!serve.IsMap()) {
+        out.problems.push_back({.key = "serve", .message = "expected a mapping of keys"});
+        return out;
+    }
+    const auto record = [&](std::string_view key, const std::function<void()>& read) {
+        try {
+            read();
+        } catch (const ConfigError& e) {
+            std::string message = e.what();
+            const std::string prefix = std::string{origin} + ": " + std::string{key} + ": ";
+            if (message.starts_with(prefix)) {
+                message.erase(0, prefix.size());
+            }
+            out.problems.push_back({.key = std::string{key}, .message = std::move(message)});
+        }
+    };
+    const auto flag = [&](std::string_view field, std::optional<bool>& into) {
+        const std::string key = "serve." + std::string{field};
+        record(key, [&] {
+            if (const YAML::Node node = serve[std::string{field}];
+                node.IsDefined() && !node.IsNull()) {
+                into = boolean(node, origin, key, false);
+            }
+        });
+    };
+    const auto whole = [&](std::string_view field, std::optional<int>& into, int high) {
+        const std::string key = "serve." + std::string{field};
+        record(key, [&] {
+            if (const std::optional<std::int64_t> value =
+                    integer_in(serve[std::string{field}], origin, key, 0, high)) {
+                into = static_cast<int>(*value);
+            }
+        });
+    };
+    for (const auto& pair : serve) {
+        const std::string name = pair.first.Scalar();
+        const std::string key = "serve." + name;
+        if (name == "bind") {
+            record(key, [&] {
+                if (std::string bind = scalar(pair.second, origin, key); !bind.empty()) {
+                    out.bind = std::move(bind);
+                }
+            });
+        } else if (name == "port") {
+            whole(name, out.port, 65535);
+        } else if (name == "allow_remote") {
+            flag(name, out.allow_remote);
+        } else if (name == "tls") {
+            record(key, [&] {
+                std::string tls = scalar(pair.second, origin, key);
+                if (tls.empty()) {
+                    return;
+                }
+                if (tls != "auto" && tls != "on" && tls != "off") {
+                    fail(origin, key + ": takes auto, on or off, not '" + tls + "'");
+                }
+                out.tls = std::move(tls);
+            });
+        } else if (name == "tls_cert") {
+            record(key, [&] { out.tls_cert = scalar(pair.second, origin, key); });
+        } else if (name == "tls_key") {
+            record(key, [&] { out.tls_key = scalar(pair.second, origin, key); });
+        } else if (name == "devices_only") {
+            flag(name, out.devices_only);
+        } else if (name == "openai_door") {
+            flag(name, out.openai_door);
+        } else if (name == "tools") {
+            flag(name, out.tools);
+        } else if (name == "session_ttl") {
+            whole(name, out.session_ttl, kServeSessionTtlMax);
+        } else {
+            out.problems.push_back(
+                {.key = key,
+                 .message = "not a key of serve -- perhaps a newer release's; this one reads " +
+                            [] {
+                                std::string keys;
+                                for (const std::string_view known : serve_keys()) {
+                                    keys += (keys.empty() ? "" : ", ") + std::string{known};
+                                }
+                                return keys;
+                            }(),
+                 .unknown = true});
+        }
+    }
+    return out;
 }
 
 /// A list of strings at `node`, each read through `expand_env_and_home`
@@ -577,6 +688,10 @@ CycleSourceConfig parse_cycle_source(const YAML::Node& node, std::string_view or
     source.log_consent = boolean(node["log_consent"], origin, where + ".log_consent", false);
     source.backend = scalar(node["backend"], origin, where + ".backend");
     source.since = scalar(node["since"], origin, where + ".since");
+    source.person = scalar(node["person"], origin, where + ".person");
+    if (!source.person.empty() && source.type != "sessions") {
+        fail(origin, where + ".person: only a 'sessions' source reads a person's chats");
+    }
     if (source.type == "sessions" && !source.log_consent) {
         // The refusal names the key and the two risks, at load rather than
         // at 3 a.m. under a scheduler.
@@ -1333,6 +1448,13 @@ bool takes_adapters(BackendType type) noexcept {
     return type == BackendType::LlamaCpp || type == BackendType::Mlx;
 }
 
+std::span<const std::string_view> serve_keys() noexcept {
+    static constexpr std::array<std::string_view, 10> keys{
+        "bind",    "port",         "allow_remote", "tls",   "tls_cert",
+        "tls_key", "devices_only", "openai_door",  "tools", "session_ttl"};
+    return keys;
+}
+
 std::span<const std::string_view> backend_entry_keys() noexcept {
     return kBackendEntryKeys;
 }
@@ -1830,6 +1952,46 @@ YAML::Node yaml_node_of(const jsonc::Value& value, std::string_view text) {
 }
 
 }  // namespace
+
+std::map<std::string, std::string> api_key_references(std::string_view content) {
+    std::map<std::string, std::string> out;
+    YAML::Node root;
+    try {
+        if (jsonc::looks_like_jsonc(content)) {
+            if (const std::optional<jsonc::Value> value = jsonc::parse_document(content)) {
+                root = yaml_node_of(*value, content);
+            }
+        } else {
+            root = YAML::Load(std::string{content});
+        }
+    } catch (const std::exception&) {
+        return out;
+    }
+    if (!root.IsMap()) {
+        return out;
+    }
+    const YAML::Node backends = root["backends"];
+    if (!backends.IsDefined() || !backends.IsMap()) {
+        return out;
+    }
+    for (const auto& entry : backends) {
+        if (!entry.second.IsMap()) {
+            continue;
+        }
+        const YAML::Node key = entry.second["api_key"];
+        if (!key.IsDefined() || !key.IsScalar()) {
+            continue;
+        }
+        // The text as written, never expanded: only a whole `${VAR}`
+        // reference names a variable, and only the name leaves here.
+        const std::string& written = key.Scalar();
+        if (written.size() > 3 && written.starts_with("${") && written.ends_with("}") &&
+            written.find_first_of("${}", 2) == written.size() - 1) {
+            out.emplace(entry.first.Scalar(), written.substr(2, written.size() - 3));
+        }
+    }
+    return out;
+}
 
 Config parse_config(std::string_view content, std::string_view origin) {
     YAML::Node root;
@@ -2426,15 +2588,60 @@ Config parse_config(std::string_view content, std::string_view origin) {
         config.update.check = boolean(update["check"], origin, "update.check", true);
     }
 
-    // The identity `serve` presents in place of its self-signed one (59a).
-    // One without the other is refused by `serve`, not here: `config set`
-    // writes them one at a time.
-    if (const YAML::Node serve = root["serve"]; serve.IsDefined() && !serve.IsNull()) {
-        if (!serve.IsMap()) {
-            fail(origin, "serve: expected a mapping");
+    if (const YAML::Node audit = root["audit"]; audit.IsDefined() && !audit.IsNull()) {
+        if (!audit.IsMap()) {
+            fail(origin, "audit: expected a mapping");
         }
-        config.serve.tls_cert = scalar(serve["tls_cert"], origin, "serve.tls_cert");
-        config.serve.tls_key = scalar(serve["tls_key"], origin, "serve.tls_key");
+        if (const std::optional<std::int64_t> days =
+                integer(audit["keep_days"], origin, "audit.keep_days");
+            days.has_value()) {
+            if (*days < kAuditKeepDaysMin || *days > kAuditKeepDaysMax) {
+                fail(origin, "audit.keep_days: expected " + std::to_string(kAuditKeepDaysMin) +
+                                 " to " + std::to_string(kAuditKeepDaysMax) + ", got " +
+                                 std::to_string(*days));
+            }
+            config.audit.keep_days = static_cast<int>(*days);
+        }
+    }
+
+    if (const YAML::Node tasks = root["tasks"]; tasks.IsDefined() && !tasks.IsNull()) {
+        if (!tasks.IsMap()) {
+            fail(origin, "tasks: expected a mapping");
+        }
+        const auto bounded = [&](const char* key, int low, int high, int& into) {
+            const std::string where = std::string{"tasks."} + key;
+            if (const std::optional<std::int64_t> value = integer(tasks[key], origin, where);
+                value.has_value()) {
+                if (*value < low || *value > high) {
+                    fail(origin, where + ": expected " + std::to_string(low) + " to " +
+                                     std::to_string(high) + ", got " + std::to_string(*value));
+                }
+                into = static_cast<int>(*value);
+            }
+        };
+        bounded("owner_slots", 1, kTaskSlotsMax, config.tasks.owner_slots);
+        bounded("member_slots", 0, kMemberSlotsMax, config.tasks.member_slots);
+        bounded("per_member", 1, kTaskSlotsMax, config.tasks.per_member);
+        bounded("queue_per_member", 0, kQueuePerMemberMax, config.tasks.queue_per_member);
+    }
+
+    if (const YAML::Node usage = root["usage"]; usage.IsDefined() && !usage.IsNull()) {
+        if (!usage.IsMap()) {
+            fail(origin, "usage: expected a mapping");
+        }
+        if (const std::string currency = scalar(usage["currency"], origin, "usage.currency");
+            !currency.empty()) {
+            config.usage.currency = currency;
+        }
+    }
+
+    // How clients connect to `serve` (62c), and the identity it presents
+    // in place of its self-signed one (59a). A bad value is recorded, never
+    // fatal: only `serve` acts on the section. One certificate without the
+    // other is refused by `serve`, not here: `config set` writes them one at
+    // a time.
+    if (const YAML::Node serve = root["serve"]; serve.IsDefined() && !serve.IsNull()) {
+        config.serve = parse_serve(serve, origin);
     }
 
     // The method an attach takes when nothing on the line says (27p). A word

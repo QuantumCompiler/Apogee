@@ -88,6 +88,12 @@ void ExecuteCommand::bind(CLI::App& root, const RootContext& context) {
                   "Answer every model call through the channel serve started this session with "
                   "(serve's own)")
         ->group("");
+    // serve's plumbing (60b): a network session's child, whose devices may
+    // offer their own tools -- announced as `capabilities.device_tools`.
+    // Hidden as --model-channel is.
+    cmd->add_flag("--device-tools", flags->device_tools,
+                  "Announce that this session's devices may offer their own tools (serve's own)")
+        ->group("");
     cmd->set_help_flag("-h,--help", "Print this help message and exit");
     bind_session_flags(*cmd, flags, SessionMode::Execute);
     cmd->callback([&context, flags, machine = machine_]() {

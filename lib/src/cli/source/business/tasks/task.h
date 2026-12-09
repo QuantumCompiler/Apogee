@@ -59,6 +59,10 @@ inline constexpr std::string_view kStalled = "stalled";
 /// An unrecoverable error, or a question nobody was present to answer.
 /// Resumable.
 inline constexpr std::string_view kFailed = "failed";
+/// Waiting for a task slot on `serve` (63e): its ledger written, no round
+/// run; started by the server when a slot frees. Resumable, and never
+/// interrupted -- no process is meant to run it yet.
+inline constexpr std::string_view kQueued = "queued";
 
 // --- round kinds and outcomes -----------------------------------------------------
 
@@ -81,6 +85,10 @@ inline constexpr std::string_view kPlanRecordedEvent = "plan_recorded";
 inline constexpr std::string_view kRoundStartedEvent = "round_started";
 inline constexpr std::string_view kRoundEndedEvent = "round_ended";
 inline constexpr std::string_view kFinishedEvent = "finished";
+/// The task joined the line for a slot (63e): its status `queued`.
+inline constexpr std::string_view kQueuedEvent = "queued";
+/// A halt or a cancel took a waiting task out of the line (63e).
+inline constexpr std::string_view kDequeuedEvent = "dequeued";
 
 /// The line a round's answer ends with, `TASK STATUS: DONE` or
 /// `TASK STATUS: NOT DONE` -- the model's self-report.
@@ -160,6 +168,30 @@ inline constexpr std::string_view kByNobody = "nobody";
 /// The task's declared answer (`--on-question answer:`) answered it.
 inline constexpr std::string_view kByDeclared = "declared";
 
+/// Who answered or stopped (63d): a person and the device they did it on.
+/// Recorded only where a server knows them -- a served task's attended
+/// answer, a stop sent through `serve` or at the server Mac -- and absent
+/// otherwise, which reads as the owner at the terminal, as every ledger
+/// before 63d does.
+struct Actor {
+    /// A member's id; empty for the owner.
+    std::string person{};
+    /// The person's display name, as said in a reason; may be empty.
+    std::string name{};
+    /// The device's name: `this Mac` for the server Mac itself.
+    std::string device{};
+};
+
+/// The device a stop sent at the server Mac itself names (63d).
+inline constexpr std::string_view kThisMac = "this Mac";
+
+/// "Alice on Alice's iPhone"; the owner unnamed is "the owner".
+[[nodiscard]] std::string said(const Actor& actor);
+
+/// Whether `actor` is the owner at the server Mac: the stop said in the
+/// words it always was ("halted by 'apogee task halt'").
+[[nodiscard]] bool at_the_server(const Actor& actor) noexcept;
+
 /// A gated call the gate refused: `deny`, or `ask` with nobody to answer
 /// -- or, attended, the person present saying no.
 struct Denial {
@@ -167,6 +199,8 @@ struct Denial {
     std::string target;
     /// `config`, `nobody` or `person`; empty in a ledger written before 27i.
     std::string by{};
+    /// Where `by` is `person` and a server knows them (63d).
+    std::optional<Actor> answered_by{};
 };
 
 /// A gated call the gate let through, and on whose authority (27i): the
@@ -176,6 +210,8 @@ struct Permit {
     std::string target;
     /// `config`, `grant` or `person`.
     std::string by;
+    /// Where `by` is `person` and a server knows them (63d).
+    std::optional<Actor> answered_by{};
 };
 
 /// A question the model asked that was answered (27i): by the declared
@@ -186,6 +222,8 @@ struct Answered {
     std::string answer;
     /// `declared` or `person`.
     std::string by;
+    /// Where `by` is `person` and a server knows them (63d).
+    std::optional<Actor> answered_by{};
 };
 
 struct Round {
@@ -255,6 +293,12 @@ struct Task {
     /// Why it stopped, said in full: the unpassed checks, the error, the
     /// question nobody answered. Empty while it runs.
     std::string reason;
+    /// Who halted or cancelled it, where known (63d): absent before 63d,
+    /// and for a stop nobody sent (Ctrl-C, `serve` stopping).
+    std::optional<Actor> stopped_by{};
+    /// When it last joined the line for a slot (63e); empty for a task that
+    /// never waited, which writes no key.
+    std::string queued_at{};
     /// The plan turn's answer, quoted into every round.
     std::string plan;
     /// The plan first, then the rounds, in order.
@@ -269,7 +313,8 @@ struct Task {
 /// A status a task cannot move on from: `done` or `exhausted`.
 [[nodiscard]] bool finished(const Task& task) noexcept;
 
-/// Whether the task still holds its session -- planning, running or halted:
+/// Whether the task still holds its session -- planning, running, halted or
+/// (63e) queued:
 /// the session it writes, or will write again, is not to be deleted under
 /// it. Cancelling a task is the way to let its session go.
 [[nodiscard]] bool live(const Task& task) noexcept;

@@ -303,10 +303,18 @@ struct NewTaskSheet: View {
                     Toggle("Allow it to run commands", isOn: $model.form.allowCommands)
                 }
                 TextField("Model", text: $model.form.model, prompt: Text("the configured default"))
-                LabeledContent("Works in") {
-                    HStack {
-                        Text(model.form.folder?.path ?? "your home folder").lineLimit(1).truncationMode(.middle)
-                        Button("Choose…") { choosingFolder = true }
+                if let note = model.folderNote {
+                    // On a server: a folder there, typed -- never this Mac's (GUI 7c).
+                    LabeledContent("Works in") {
+                        ServerPathField("The server's first workspace", path: $model.serverFolder)
+                    }
+                    NotOnServerNote(note.text)
+                } else {
+                    LabeledContent("Works in") {
+                        HStack {
+                            Text(model.form.folder?.path ?? "your home folder").lineLimit(1).truncationMode(.middle)
+                            Button("Choose…") { choosingFolder = true }
+                        }
                     }
                 }
             }
@@ -590,6 +598,16 @@ enum TaskStatusWords {
         .task {
             await tasks.connect(binary: previewBinary)
             await tasks.readRecipes()
+        }
+}
+
+#Preview("New task on a server: its folder a path there") {
+    let tasks = TasksPreview.tasks()
+    NewTaskSheet(model: tasks)
+        .task {
+            await tasks.connect(binary: URL(string: "apogee-server://studio")!)
+            await tasks.readRecipes()
+            tasks.serverFolder = "~/projects/site"
         }
 }
 

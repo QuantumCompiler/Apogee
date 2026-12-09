@@ -13,6 +13,8 @@ apogee_add_module(platform
     platform/ffmpeg.cpp
     platform/file_lock.h
     platform/file_lock.cpp
+    platform/launchd.h
+    platform/launchd.cpp
     platform/network.h
     platform/network.cpp
     platform/pid_lock.h
@@ -30,7 +32,8 @@ if(WIN32)
     # The Documents known folder (57k): SHGetKnownFolderPath, and
     # CoTaskMemFree for the path it hands back.
     # The adapter walk (59a): GetAdaptersAddresses.
-    target_link_libraries(apogee_infrastructure_platform PRIVATE shell32 ole32 iphlpapi)
+    # Who runs the process (62f): GetUserNameW.
+    target_link_libraries(apogee_infrastructure_platform PRIVATE shell32 ole32 iphlpapi advapi32)
 endif()
 
 # A leaf: includes nothing else from the project, so anything may publish.

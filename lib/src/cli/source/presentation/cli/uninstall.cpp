@@ -13,6 +13,7 @@
 #include "contracts/assets.h"
 #include "contracts/layout.h"
 #include "contracts/paths.h"
+#include "operations/serve_service.h"
 #include "platform/platform.h"
 
 namespace apogee::commands {
@@ -186,6 +187,18 @@ UninstallPlan plan_uninstall(const std::filesystem::path& home, const std::files
         }
     }
 
+    // This channel's background service (62d): its plist sits beside the
+    // completion stubs, outside the root, written by the product.
+    if (!roots.home.empty()) {
+        const std::string label = operations::service_label(harness::baked_channel());
+        const std::filesystem::path plist =
+            roots.home / "Library" / "LaunchAgents" / (label + ".plist");
+        if (std::filesystem::exists(plist, code)) {
+            plan.service_label = label;
+            plan.service_plist = plist;
+        }
+    }
+
     for (const std::filesystem::path& candidate : completion_stub_paths(roots)) {
         if (!std::filesystem::exists(candidate, code)) {
             continue;
@@ -211,6 +224,10 @@ std::string describe_plan(const UninstallPlan& plan) {
     std::ostringstream out;
     out << "This will remove:\n";
 
+    if (!plan.service_plist.empty()) {
+        out << "  service       " << plan.service_label << " (" << plan.service_plist.string()
+            << ") -- stopped and removed first\n";
+    }
     if (!plan.binary.empty()) {
         out << "  binary        " << plan.binary.string() << "\n";
         if (plan.binary_renamed_aside) {
@@ -225,7 +242,8 @@ std::string describe_plan(const UninstallPlan& plan) {
     for (const std::filesystem::path& path : plan.completions) {
         out << "  completion    " << path.string() << "\n";
     }
-    if (plan.binary.empty() && plan.data_directory.empty() && plan.completions.empty()) {
+    if (plan.binary.empty() && plan.data_directory.empty() && plan.completions.empty() &&
+        plan.service_plist.empty()) {
         out << "  (nothing -- this install looks already removed)\n";
     }
 
@@ -238,11 +256,36 @@ std::string describe_plan(const UninstallPlan& plan) {
     return out.str();
 }
 
+void remove_planned_service(const UninstallPlan& plan, platform::LaunchControl& control,
+                            std::vector<std::string>& removed, std::vector<std::string>& errors) {
+    if (plan.service_plist.empty()) {
+        return;
+    }
+    if (control.print(plan.service_label).ok()) {
+        if (const platform::LaunchResult out = control.bootout(plan.service_label); !out.ok()) {
+            errors.push_back(plan.service_label + ": launchctl bootout failed: " + out.error);
+            return;
+        }
+    }
+    remove_planned(plan.service_plist, false, removed, errors);
+    (void)control.enable(plan.service_label);
+}
+
 std::vector<std::string> execute_uninstall(const UninstallPlan& plan,
                                            std::vector<std::string>& errors,
                                            std::vector<std::string>& notes,
-                                           const BinaryRemover& remove_binary) {
+                                           const BinaryRemover& remove_binary,
+                                           platform::LaunchControl* service_control) {
     std::vector<std::string> removed;
+    // The service first: it runs the binary and stands on the data directory.
+    if (!plan.service_plist.empty()) {
+        if (service_control != nullptr) {
+            remove_planned_service(plan, *service_control, removed, errors);
+        } else {
+            platform::LaunchctlRunner real{platform::launchctl_program(), platform::user_domain()};
+            remove_planned_service(plan, real, removed, errors);
+        }
+    }
     for (const std::filesystem::path& path : plan.completions) {
         remove_planned(path, false, removed, errors);
     }

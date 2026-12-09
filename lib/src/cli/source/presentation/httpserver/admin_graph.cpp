@@ -21,7 +21,9 @@
 #include "graph/communities.h"
 #include "graph/extract.h"
 #include "harness/roles.h"
+#include "httpserver/caller.h"
 #include "httpserver/handler.h"
+#include "httpserver/served.h"
 #include "operations/collections.h"
 #include "operations/graph_dedupe_pass.h"
 #include "operations/graph_members.h"
@@ -128,8 +130,9 @@ struct Generation {
 };
 
 [[nodiscard]] std::optional<Generation> resolve_generation(
-    const harness::Config& config, Handler& plane, std::string_view override, const Target& target,
-    const std::string& what, HttpResponse& failure) {
+    const harness::Config& config, Handler& plane,
+    const std::shared_ptr<const ServedSnapshot>& served, std::string_view override,
+    const Target& target, const std::string& what, HttpResponse& failure) {
     const harness::Resolution resolved = harness::resolve_backend(
         config, harness::RoleRequest{.role = harness::ModelRole::Extraction,
                                      .override = override,
@@ -141,13 +144,13 @@ struct Generation {
     }
     std::string backend;
     try {
-        backend = plane.resolve_served(resolved.key);
+        backend = plane.resolve_served(*served, resolved.key);
     } catch (const HttpError& e) {
         failure = to_response(e);
         return std::nullopt;
     }
     if (resolved.from == harness::ResolvedFrom::Default &&
-        plane.harness().generation_is_metered(backend)) {
+        served->engine->generation_is_metered(backend)) {
         failure = error_response(
             400, "a full " + what + " never runs on a metered backend on Apogee's initiative -- '" +
                      backend +
@@ -164,12 +167,13 @@ struct Generation {
 
 /// Entity and summary vectors under the embedding spend rule: a collection
 /// through its own chain and pin, a named graph through the default chain.
-[[nodiscard]] graph::EntityEmbedder resolve_embedder(Handler& plane, const harness::Config& config,
-                                                     const Target& target) {
+[[nodiscard]] graph::EntityEmbedder resolve_embedder(
+    const std::shared_ptr<const ServedSnapshot>& served, const harness::Config& config,
+    const Target& target) {
     if (target.is_named() || target.entry == nullptr) {
-        return graph::resolve_entity_embedder(plane.harness(), config, "", "");
+        return graph::resolve_entity_embedder(*served->engine, config, "", "");
     }
-    return graph::resolve_entity_embedder(plane.harness(), config, target.entry->backend,
+    return graph::resolve_entity_embedder(*served->engine, config, target.entry->backend,
                                           target.entry->retriever);
 }
 
@@ -325,6 +329,8 @@ void wire_progress(graph::BuildOptions& options, JobRegistry& jobs, const std::s
 HttpResponse admin_build_graph(const AdminConfigContext& context, Handler& plane, JobRegistry& jobs,
                                JobWorkers& workers, std::string_view name,
                                const HttpRequest& request) {
+    // The set this request runs under (62b), held by any job it starts.
+    const std::shared_ptr<const ServedSnapshot> served = plane.snapshot();
     if (!plain_name(name)) {
         return error_response(400, "'" + std::string{name} + "' is not a plain name");
     }
@@ -373,7 +379,8 @@ HttpResponse admin_build_graph(const AdminConfigContext& context, Handler& plane
     // lines for it.
     const auto start_code_only = [&](const Target& target, std::vector<std::string> warnings) {
         const JobRegistry::Started started =
-            jobs.start(std::string{kBuildJobKind}, nlohmann::json{{"graph", target.name}});
+            jobs.start(std::string{kBuildJobKind}, nlohmann::json{{"graph", target.name}},
+                       caller_json(admin_caller(request.remote_address)));
         const std::string job_id = started.id;
         workers.run(started.cancellation, [&jobs, job_id, target, force,
                                            warnings = std::move(warnings),
@@ -424,7 +431,7 @@ HttpResponse admin_build_graph(const AdminConfigContext& context, Handler& plane
         }
         return start_code_only(target, {});
     }
-    if (plane.options().served.empty()) {
+    if (served->options.served.empty()) {
         HttpResponse unused;
         if (const std::optional<harness::Config> config = load_now(context, unused);
             config.has_value()) {
@@ -479,13 +486,13 @@ HttpResponse admin_build_graph(const AdminConfigContext& context, Handler& plane
         return missing_target(target);
     }
     const std::optional<Generation> generation =
-        resolve_generation(*config, plane, model, target, "graph build", failure);
+        resolve_generation(*config, plane, served, model, target, "graph build", failure);
     if (!generation.has_value()) {
         return failure;
     }
     // Entity vectors under the embedding spend rule, decided before the job
     // starts, in the one place the CLI decides it too.
-    const graph::EntityEmbedder entity_embedder = resolve_embedder(plane, *config, target);
+    const graph::EntityEmbedder entity_embedder = resolve_embedder(served, *config, target);
     const graph::EmbedFn embed = entity_embedder.embed;
     const std::string embed_model = entity_embedder.model;
     // What the CLI says beside this build, in its order (CLI-M59): each member
@@ -517,11 +524,12 @@ HttpResponse admin_build_graph(const AdminConfigContext& context, Handler& plane
     write.config = nullptr;  // the job outlives the request's config
 
     const JobRegistry::Started started =
-        jobs.start(std::string{kBuildJobKind}, target.job_fields(generation->key));
+        jobs.start(std::string{kBuildJobKind}, target.job_fields(generation->key),
+                   caller_json(admin_caller(request.remote_address)));
     const std::string job_id = started.id;
     const std::string backend = generation->key;
     const std::string kg_model = generation->kg_model;
-    workers.run(started.cancellation, [&plane, &jobs, job_id, target, members, backend, kg_model,
+    workers.run(started.cancellation, [served, &jobs, job_id, target, members, backend, kg_model,
                                        embed, embed_model, force, limit, write, plan, warnings,
                                        cancellation = started.cancellation] {
         try {
@@ -533,7 +541,7 @@ HttpResponse admin_build_graph(const AdminConfigContext& context, Handler& plane
             options.cancellation = cancellation;
             wire_progress(options, jobs, job_id);
             const graph::ExtractFn extract =
-                graph::make_structured_extractor(plane.harness(), backend);
+                graph::make_structured_extractor(*served->engine, backend);
             graph::BuildResult result;
             std::optional<nlohmann::json> code;
             // A named graph's build holds its build lock for the whole run,
@@ -852,6 +860,8 @@ HttpResponse admin_set_graph_enabled(const AdminConfigContext& context, std::str
 HttpResponse admin_build_communities(const AdminConfigContext& context, Handler& plane,
                                      JobRegistry& jobs, JobWorkers& workers, std::string_view name,
                                      const HttpRequest& request) {
+    // The set this request runs under (62b), held by any job it starts.
+    const std::shared_ptr<const ServedSnapshot> served = plane.snapshot();
     if (!plain_name(name)) {
         return error_response(400, "'" + std::string{name} + "' is not a plain name");
     }
@@ -892,7 +902,7 @@ HttpResponse admin_build_communities(const AdminConfigContext& context, Handler&
         }
         summaries = it->get<bool>();
     }
-    if (summaries && plane.options().served.empty()) {
+    if (summaries && served->options.served.empty()) {
         return error_response(kNotImplemented,
                               "this server has no generation backend to run the summariser on "
                               "-- send \"summaries\": false to cluster with no model",
@@ -913,12 +923,12 @@ HttpResponse admin_build_communities(const AdminConfigContext& context, Handler&
     // with no summaries no embedder is asked, and nothing is said.
     std::vector<std::string> warnings;
     if (summaries) {
-        generation =
-            resolve_generation(*config, plane, model, target, "community summary run", failure);
+        generation = resolve_generation(*config, plane, served, model, target,
+                                        "community summary run", failure);
         if (!generation.has_value()) {
             return failure;
         }
-        const graph::EntityEmbedder embedder = resolve_embedder(plane, *config, target);
+        const graph::EntityEmbedder embedder = resolve_embedder(served, *config, target);
         embed = embedder.embed;
         if (!embed) {
             warnings.push_back(commands::summary_vectors_skipped(target.name, embedder.note));
@@ -927,12 +937,13 @@ HttpResponse admin_build_communities(const AdminConfigContext& context, Handler&
 
     const JobRegistry::Started started =
         jobs.start(std::string{kCommunitiesJobKind},
-                   target.job_fields(generation.has_value() ? generation->key : std::string{}));
+                   target.job_fields(generation.has_value() ? generation->key : std::string{}),
+                   caller_json(admin_caller(request.remote_address)));
     const std::string job_id = started.id;
     const std::string backend = generation.has_value() ? generation->key : std::string{};
     const std::string kg_model = generation.has_value() ? generation->kg_model : std::string{};
     const std::filesystem::path db_path = target.db_path;
-    workers.run(started.cancellation, [&plane, &jobs, job_id, db_path, backend, kg_model, embed,
+    workers.run(started.cancellation, [served, &jobs, job_id, db_path, backend, kg_model, embed,
                                        force, min_size, warnings = std::move(warnings),
                                        cancellation = started.cancellation] {
         try {
@@ -949,7 +960,7 @@ HttpResponse admin_build_communities(const AdminConfigContext& context, Handler&
             const graph::CommunitiesResult result = graph::build_communities(
                 store,
                 backend.empty() ? graph::SummarizeFn{}
-                                : graph::make_summarizer(plane.harness(), backend),
+                                : graph::make_summarizer(*served->engine, backend),
                 embed, options);
             if (result.cancelled) {
                 return;

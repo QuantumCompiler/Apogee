@@ -4,14 +4,11 @@ import Foundation
 import Testing
 
 /// What a binary printed over a sandbox home, the home written
-/// `/Users/someone` (`Fixtures/`, and the task rows beside the Tasks tests'):
+/// `/Users/someone` (`Fixtures/`, the task rows among them since GUI 7d):
 /// the branch binary (schema 2026-10-26, the CLI's M32 and M33) and, where a
 /// name says `older`, the installed 07e26c6d (schema 2026-10-25).
 private func printed(_ name: String) -> String {
-    let here = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-    let url = name.hasPrefix("task-")
-        ? here.appendingPathComponent("../../presentation/tasks/Fixtures/\(name)")
-        : here.appendingPathComponent("Fixtures/\(name)")
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/\(name)")
     return (try? String(contentsOf: url, encoding: .utf8)) ?? ""
 }
 

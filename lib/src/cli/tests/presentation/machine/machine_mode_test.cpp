@@ -28,11 +28,13 @@
 #include <utility>
 #include <vector>
 
+#include "agent/tool_definition.h"
 #include "agentloop/embed_func.h"
 #include "agentloop/loop.h"
 #include "agentloop/recall.h"
 #include "agentloop/structured.h"
 #include "agentloop/tool_selection.h"
+#include "audit/audit.h"
 #include "backends/llamacpp.h"
 #include "backends/mock.h"
 #include "cli/chat_attachments.h"
@@ -44,6 +46,7 @@
 #include "contracts/provider.h"
 #include "embedstore/store.h"
 #include "harness/harness.h"
+#include "httpserver/admin_audit.h"
 #include "logger/session.h"
 #include "machine/driver_input.h"
 #include "machine/json_reporter.h"
@@ -56,6 +59,7 @@
 #include "tasks/ledger.h"
 #include "tasks/task.h"
 #include "tasks/view.h"
+#include "tools/toolsets.h"
 #include "transport/jsonl_framer.h"
 
 /// Machine mode: the JSONL protocol a GUI drives Apogee over.
@@ -2206,6 +2210,9 @@ TEST_CASE("every event every emitter writes is the declaration's, field for fiel
         reporter.emit_task_transition(task, index, std::nullopt);
     }
     reporter.emit_task_grant(task, 1, task.rounds.back().allowed.front());
+    // A waiting task's place (63e): a count, and null where it never starts.
+    reporter.emit_task_queued(task.id, 2, "2026-12-06T12:00:00Z");
+    reporter.emit_task_queued(task.id, std::nullopt, "2026-12-06T12:00:00Z");
     // A long job's events (52b), as each verb's relay writes them.
     reporter.begin_job("models pull");
     reporter.emit_stage(1, 3, "convert to F16", "started");
@@ -2262,7 +2269,8 @@ TEST_CASE("the schema is generated from the declaration and keeps the promise",
           apogee::commands::machine_events().size() +
               apogee::commands::machine_channel_events().size() +
               apogee::commands::machine_attach_events().size() +
-              apogee::commands::machine_network_events().size());
+              apogee::commands::machine_network_events().size() +
+              apogee::commands::machine_device_events().size());
     CHECK(defs.at("outbound").at("properties").at("type").at("type") == "string");
     // A value that may grow is a string, never a closed enum.
     CHECK_FALSE(defs.at("event_result").at("properties").at("finish_reason").contains("enum"));
@@ -2309,10 +2317,181 @@ TEST_CASE("the network transport's lines are declared beside the stdio vocabular
           apogee::commands::machine_events().size() +
               apogee::commands::machine_channel_events().size() +
               apogee::commands::machine_attach_events().size() +
-              apogee::commands::machine_network_events().size());
+              apogee::commands::machine_network_events().size() +
+              apogee::commands::machine_device_events().size());
     CHECK(defs.at("inbound").at("allOf").size() ==
           apogee::commands::machine_inbound().size() +
-              apogee::commands::machine_network_inbound().size());
+              apogee::commands::machine_network_inbound().size() +
+              apogee::commands::machine_device_inbound().size());
+}
+
+TEST_CASE(
+    "device tools' lines are declared, and announced only by a session that offers them (60b)",
+    "[commands][machine][schema][60b]") {
+    const nlohmann::json schema = apogee::commands::machine_schema();
+    std::set<std::string> out;
+    for (const apogee::commands::LineSpec& line : apogee::commands::machine_device_events()) {
+        out.insert(std::string{line.type});
+    }
+    CHECK(out == std::set<std::string>{"tool_request", "tool_cancel"});
+    std::set<std::string> in;
+    for (const apogee::commands::LineSpec& line : apogee::commands::machine_device_inbound()) {
+        in.insert(std::string{line.type});
+    }
+    CHECK(in == std::set<std::string>{"tools", "tool_progress", "tool_result"});
+    // The lines a session and a device's host write validate.
+    nlohmann::json request{{"type", "tool_request"},
+                           {"call_id", "dt-1"},
+                           {"device", "mac"},
+                           {"name", "read_file"},
+                           {"arguments", {{"path", "a.txt"}}},
+                           {"turn", 3}};
+    CHECK(apogee::testing::schema_violations(schema, "event_tool_request", request).empty());
+    request.erase("call_id");
+    CHECK_FALSE(apogee::testing::schema_violations(schema, "event_tool_request", request).empty());
+    const nlohmann::json result{
+        {"type", "tool_result"}, {"call_id", "dt-1"}, {"content", "hello"}, {"is_error", false}};
+    CHECK(apogee::testing::schema_violations(schema, "line_tool_result", result).empty());
+    apogee::agent::ToolDefinition read;
+    read.name = "read_file";
+    read.kind = "read";
+    const nlohmann::json tools{{"type", "tools"},
+                               {"grant", "/p"},
+                               {"tools", nlohmann::json::array({apogee::agent::to_json(read)})}};
+    CHECK(apogee::testing::schema_violations(schema, "line_tools", tools).empty());
+    // tool_call says where a call ran.
+    CHECK(schema.at("$defs").at("event_tool_call").at("properties").contains("device"));
+    std::ostringstream said;
+    JsonReporter calls{said};
+    calls.on_tool_call(apogee::agent::ToolCallReport{.id = "c",
+                                                     .name = "device__mac__read_file",
+                                                     .state = apogee::agent::ToolCallState::Done,
+                                                     .target = "a.txt",
+                                                     .device = "mac"});
+    calls.on_tool_call(apogee::agent::ToolCallReport{
+        .id = "d", .name = "read_file", .state = apogee::agent::ToolCallState::Done});
+    const std::vector<nlohmann::json> reported = events(said.str());
+    REQUIRE(reported.size() == 2);
+    CHECK(reported[0].at("device") == "mac");
+    CHECK_FALSE(reported[1].contains("device"));
+
+    // A stdio session announces none of it, byte for byte as before; a
+    // network session's child (`--device-tools`) announces all of it.
+    const auto announced = [](bool device_tools) {
+        std::ostringstream session;
+        JsonReporter reporter{session};
+        reporter.begin_session(
+            "m", apogee::commands::MachineCapabilities{
+                     .accepts = {"user"}, .tools = true, .device_tools = device_tools});
+        return events(session.str()).front().at("capabilities");
+    };
+    const nlohmann::json plain = announced(false);
+    CHECK_FALSE(plain.contains("device_tools"));
+    CHECK(plain.at("accepts") == nlohmann::json::array({"user"}));
+    CHECK(std::ranges::find(plain.at("events"), "tool_request") == plain.at("events").end());
+    const nlohmann::json offered = announced(true);
+    CHECK(offered.at("device_tools") == true);
+    CHECK(offered.at("accepts") ==
+          nlohmann::json::array({"user", "tools", "tool_progress", "tool_result"}));
+    CHECK(std::ranges::find(offered.at("events"), "tool_request") != offered.at("events").end());
+    CHECK(std::ranges::find(offered.at("events"), "tool_cancel") != offered.at("events").end());
+}
+
+TEST_CASE("a session with tools announces client_tools and the lines an app's own tools ride (60c)",
+          "[commands][machine][schema][60c]") {
+    const auto announced = [](bool client_tools, bool device_tools) {
+        std::ostringstream session;
+        JsonReporter reporter{session};
+        reporter.begin_session("m",
+                               apogee::commands::MachineCapabilities{.accepts = {"user"},
+                                                                     .tools = true,
+                                                                     .device_tools = device_tools,
+                                                                     .client_tools = client_tools});
+        return events(session.str()).front().at("capabilities");
+    };
+    const nlohmann::json plain = announced(false, false);
+    CHECK_FALSE(plain.contains("client_tools"));
+    const nlohmann::json offered = announced(true, false);
+    CHECK(offered.at("client_tools") == true);
+    CHECK_FALSE(offered.contains("device_tools"));
+    CHECK(offered.at("accepts") ==
+          nlohmann::json::array({"user", "tools", "tool_progress", "tool_result"}));
+    CHECK(std::ranges::find(offered.at("events"), "tool_request") != offered.at("events").end());
+    // Both at once: each line announced once.
+    const nlohmann::json both = announced(true, true);
+    CHECK(both.at("accepts") ==
+          nlohmann::json::array({"user", "tools", "tool_progress", "tool_result"}));
+    CHECK(std::ranges::count(both.at("events"), "tool_cancel") == 1);
+
+    // An app's declaration, and the session's announcement, validate.
+    const nlohmann::json schema = apogee::commands::machine_schema();
+    CHECK(apogee::testing::schema_violations(schema, "event_session",
+                                             nlohmann::json{{"type", "session"},
+                                                            {"protocol_version", 1},
+                                                            {"model", "m"},
+                                                            {"capabilities", offered}})
+              .empty());
+    apogee::agent::ToolDefinition own;
+    own.name = "search_postings";
+    own.kind = "search";
+    own.runs = apogee::agent::ToolRuns::Client;
+    own.permission = apogee::agent::ToolPermission::Client;
+    own.origin.kind = apogee::agent::ToolOriginKind::Client;
+    const nlohmann::json line{{"type", "tools"},
+                              {"tools", nlohmann::json::array({apogee::agent::to_json(own)})}};
+    CHECK(apogee::testing::schema_violations(schema, "line_tools", line).empty());
+    CHECK(apogee::agent::to_json(own).at("runs") == "client");
+    std::string error;
+    const std::optional<apogee::agent::ToolDefinition> back =
+        apogee::agent::from_json(apogee::agent::to_json(own), error);
+    REQUIRE(back.has_value());
+    CHECK(back->runs == apogee::agent::ToolRuns::Client);
+    CHECK(back->permission == apogee::agent::ToolPermission::Client);
+    CHECK(back->origin.kind == apogee::agent::ToolOriginKind::Client);
+}
+
+TEST_CASE("a device's lines reach the session's sink at once; a host's request opens a turn (60b)",
+          "[commands][machine][60b]") {
+    {
+        std::istringstream in{
+            R"({"type":"tools","tools":[]})"
+            "\n"
+            R"({"type":"user","text":"hi"})"
+            "\n"
+            R"({"type":"tool_result","call_id":"dt-1","content":"x","is_error":false})"
+            "\n"};
+        std::mutex mutex;
+        std::vector<std::string> taken;
+        apogee::commands::DriverInput input{
+            in, apogee::commands::DriverInputOptions{.device_lines = [&](const std::string& text) {
+                const std::lock_guard lock{mutex};
+                taken.push_back(text);
+            }}};
+        const std::optional<apogee::commands::DriverLine> user = input.next_line();
+        REQUIRE(user.has_value());
+        CHECK(user->text == R"({"type":"user","text":"hi"})");
+        CHECK_FALSE(input.next_line().has_value());
+        const std::lock_guard lock{mutex};
+        REQUIRE(taken.size() == 2);
+        CHECK(taken[0].find("\"tools\"") != std::string::npos);
+        CHECK(taken[1].find("tool_result") != std::string::npos);
+    }
+    {
+        // A host: a request is a turn, and the server's cancel ends a
+        // question it waits on.
+        std::istringstream in{R"({"type":"tool_request","call_id":"dt-1","name":"x"})"
+                              "\n"
+                              R"({"type":"tool_cancel","call_id":"dt-1"})"
+                              "\n"};
+        apogee::commands::DriverInput input{
+            in, apogee::commands::DriverInputOptions{.device_host = true}};
+        const std::optional<apogee::commands::DriverLine> request = input.next_line();
+        REQUIRE(request.has_value());
+        CHECK(request->sequence == 1);
+        bool cancelled = false;
+        CHECK_FALSE(input.next_line_in_turn(cancelled).has_value());
+        CHECK(cancelled);
+    }
 }
 
 TEST_CASE("a served session says queued, and announces it; a standalone one announces nothing new",
@@ -2360,6 +2539,59 @@ TEST_CASE("a served session says queued, and announces it; a standalone one anno
             declared.fields,
             [&key](const apogee::commands::FieldSpec& field) { return field.name == key; }));
     }
+}
+
+TEST_CASE("the tool definition has its definition in the schema, and every native tool's validates",
+          "[commands][machine][schema][60a]") {
+    const nlohmann::json schema = apogee::commands::machine_schema();
+    // The date moved with the vocabulary's growth: 59h's was 2026-11-30.
+    CHECK(std::string{apogee::commands::kMachineSchemaVersion} >= "2026-12-05");
+    CHECK(schema.at("x-apogee").at("schema") ==
+          std::string{apogee::commands::kMachineSchemaVersion});
+    REQUIRE(schema.at("$defs").contains("tool_definition"));
+    const nlohmann::json& def = schema.at("$defs").at("tool_definition");
+    CHECK(def.at("additionalProperties") == true);
+    for (const char* key : {"name", "description", "input_schema", "hints", "permission", "kind",
+                            "target_is_path", "runs", "origin"}) {
+        INFO(key);
+        CHECK(def.at("properties").contains(key));
+        CHECK(std::ranges::find(def.at("required"), key) != def.at("required").end());
+    }
+    CHECK(def.at("properties").contains("title"));
+    CHECK(std::ranges::find(def.at("required"), "title") == def.at("required").end());
+    // A value that may grow is a string, never a closed enum.
+    CHECK_FALSE(def.at("properties").at("kind").contains("enum"));
+    CHECK_FALSE(def.at("properties").at("permission").contains("enum"));
+
+    // Every native tool's definition validates against it (60a), and so does
+    // an imported one's and a device's, with a field from a later build.
+    const std::vector<apogee::agent::ToolDefinition> native =
+        apogee::tools::native_tool_definitions();
+    REQUIRE_FALSE(native.empty());
+    for (const apogee::agent::ToolDefinition& definition : native) {
+        INFO(definition.name);
+        CHECK(apogee::testing::schema_violations(schema, "tool_definition",
+                                                 apogee::agent::to_json(definition))
+                  .empty());
+    }
+    apogee::agent::ToolDefinition device;
+    device.name = "read_file";
+    device.title = "Read a file on studio-mac";
+    device.kind = "read";
+    device.runs = apogee::agent::ToolRuns::Device;
+    device.origin = {.kind = apogee::agent::ToolOriginKind::Device, .server = "studio-mac"};
+    nlohmann::json later = apogee::agent::to_json(device);
+    later["a_later_key"] = 1;
+    CHECK(apogee::testing::schema_violations(schema, "tool_definition", later).empty());
+    nlohmann::json broken = later;
+    broken["hints"]["read_only"] = "yes";
+    CHECK_FALSE(apogee::testing::schema_violations(schema, "tool_definition", broken).empty());
+    broken = later;
+    broken.erase("name");
+    CHECK_FALSE(apogee::testing::schema_violations(schema, "tool_definition", broken).empty());
+    broken = later;
+    broken["input_schema"] = "not an object";
+    CHECK_FALSE(apogee::testing::schema_violations(schema, "tool_definition", broken).empty());
 }
 
 TEST_CASE("the capability document has its definition in the schema, under a moved date (59g)",
@@ -2645,4 +2877,65 @@ TEST_CASE(
     REQUIRE(results.size() == 1);
     CHECK(results[0].at("text") == "answered");
     CHECK(of_type(all, "answer_start").size() == 1);
+}
+
+TEST_CASE("the audit document has its definition, and a real one holds to it (62f)",
+          "[commands][machine][schema][audit][62f]") {
+    const nlohmann::json schema = apogee::commands::machine_schema();
+    CHECK(std::string{apogee::commands::kMachineSchemaVersion} >= "2026-12-05");
+    REQUIRE(schema.at("$defs").contains("audit_document"));
+    const nlohmann::json& def = schema.at("$defs").at("audit_document");
+    std::set<std::string> declared;
+    std::set<std::string> entry_fields;
+    for (const apogee::commands::FieldSpec& field : apogee::commands::audit_document_fields()) {
+        declared.insert(std::string{field.name});
+        CHECK(def.at("properties").contains(std::string{field.name}));
+        if (field.name == "entries") {
+            for (const apogee::commands::FieldSpec& inner : field.properties) {
+                entry_fields.insert(std::string{inner.name});
+            }
+        }
+    }
+    CHECK(declared == std::set<std::string>{"object", "entries", "keep_days", "oldest", "newest",
+                                            "skipped", "truncated"});
+    // Every field the recorder can write is declared -- and no "person":
+    // that is 63a's to add.
+    for (const char* key : {"v", "time", "actor", "door", "action", "target", "detail", "outcome",
+                            "status", "reason", "backend", "session", "tokens", "count"}) {
+        INFO(key);
+        CHECK(entry_fields.contains(key));
+    }
+    CHECK_FALSE(entry_fields.contains("person"));
+
+    const apogee::testing::TempDir home{"audit-schema-" + std::to_string(std::random_device{}())};
+    const std::filesystem::path dir = home.path() / "audit";
+    apogee::audit::open(apogee::audit::RecorderOptions{.dir = dir});
+    apogee::audit::record(
+        apogee::audit::AuditEntry{.actor = {.kind = "device", .name = "phone", .peer = "10.0.0.2"},
+                                  .door = "inference",
+                                  .action = "POST /v1/chat/completions",
+                                  .detail = {{"decision", "allow"}},
+                                  .status = 200,
+                                  .backend = "mock",
+                                  .session = "s-1",
+                                  .tokens = apogee::audit::Tokens{.prompt = 3, .completion = 4}});
+    apogee::audit::close();
+    std::string error;
+    for (const auto& document :
+         {apogee::httpserver::audit_document(dir, 90, {}, std::chrono::system_clock::now(), error),
+          apogee::httpserver::audit_document(home.path() / "none", 90, {},
+                                             std::chrono::system_clock::now(), error)}) {
+        REQUIRE(document.has_value());
+        INFO(document->dump());
+        CHECK(apogee::testing::schema_violations(schema, "audit_document", *document).empty());
+        for (const auto& [key, value] : document->items()) {
+            CHECK(declared.contains(key));
+        }
+        for (const nlohmann::json& entry : document->at("entries")) {
+            for (const auto& [key, value] : entry.items()) {
+                INFO(key);
+                CHECK(entry_fields.contains(key));
+            }
+        }
+    }
 }

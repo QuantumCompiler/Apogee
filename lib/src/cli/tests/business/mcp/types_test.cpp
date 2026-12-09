@@ -92,3 +92,39 @@ TEST_CASE("tools/call joins text blocks, skips others, and carries isError", "[m
     CHECK(failed.is_error);
     CHECK(failed.text == "bad");
 }
+
+TEST_CASE("tools/list keeps every hint and the title a server sends", "[mcp][types][60a]") {
+    const nlohmann::json result = nlohmann::json::parse(R"({"tools":[
+        {"name":"a","title":"Top title","annotations":{"title":"Old title","readOnlyHint":false,
+         "destructiveHint":false,"idempotentHint":true,"openWorldHint":false}},
+        {"name":"b","annotations":{"title":"Annotated","destructiveHint":"no"}},
+        {"name":"c"}
+    ]})");
+    const std::vector<apogee::mcp::ToolInfo> tools = parse_tools_list(result);
+    REQUIRE(tools.size() == 3);
+    // MCP's top-level title (2025-06-18) wins over the annotation's.
+    CHECK(tools[0].title == "Top title");
+    CHECK(tools[0].read_only_hint == false);
+    CHECK(tools[0].destructive_hint == false);
+    CHECK(tools[0].idempotent_hint == true);
+    CHECK(tools[0].open_world_hint == false);
+    CHECK(tools[1].title == "Annotated");
+    CHECK_FALSE(tools[1].destructive_hint.has_value());  // a non-boolean hint is no hint
+    CHECK(tools[2].title.empty());
+    CHECK_FALSE(tools[2].read_only_hint.has_value());
+    CHECK_FALSE(tools[2].destructive_hint.has_value());
+    CHECK_FALSE(tools[2].idempotent_hint.has_value());
+    CHECK_FALSE(tools[2].open_world_hint.has_value());
+
+    // Text is made UTF-8 where it enters: a description and title that are
+    // not would end a later dump.
+    const nlohmann::json broken{
+        {"tools", nlohmann::json::array({{{"name", "d"},
+                                          {"description", std::string{"caf\xe9"}},
+                                          {"title", std::string{"bad \xff"}}}})}};
+    const std::vector<apogee::mcp::ToolInfo> mended = parse_tools_list(broken);
+    REQUIRE(mended.size() == 1);
+    CHECK_NOTHROW((void)nlohmann::json(mended[0].description).dump());
+    CHECK_NOTHROW((void)nlohmann::json(mended[0].title).dump());
+    CHECK(mended[0].description.starts_with("caf"));
+}

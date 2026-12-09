@@ -94,6 +94,8 @@ harness::TodoList parse_todo_call(std::string_view arguments, std::string& error
 
 void register_todo_tool(agent::ToolRegistry& registry) {
     agent::Tool tool;
+    // Its ACP kind (60a).
+    tool.kind = "think";
     tool.name = std::string{harness::kTodoToolName};
     tool.description =
         "Keep a short todo list for a task with several steps, shown to the user while you "

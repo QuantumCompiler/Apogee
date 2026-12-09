@@ -134,14 +134,16 @@ TEST_CASE("the Knowledge view draws knowledge list's document, info's card and q
     const apogee::testing::CliHome home{kConfig};
     const apogee::commands::RootContext context = context_of(home);
     {
-        // No collection yet: the command's words, no rows.
+        // No collection yet (65a): an empty list under knowledge list's
+        // heading, no rows and no refusal.
         const auto [heading, rows] = apogee::commands::knowledge_view_options(context).load();
         CHECK(rows.empty());
         std::string out;
         std::string err;
-        CHECK(home.run({"knowledge", "list"}, &out, &err) != 0);
-        REQUIRE(heading.size() == 1);
-        CHECK(has(err, heading.front()));
+        REQUIRE(home.run({"knowledge", "list"}, &out, &err) == 0);
+        CHECK(err.empty());
+        CHECK(heading == std::vector<std::string>{"No records in \"knowledge\"."});
+        CHECK(out == heading.front() + "\n");
     }
     seed_records();
     std::string out;

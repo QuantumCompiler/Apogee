@@ -10,8 +10,12 @@
 
 #include "contracts/config.h"
 #include "contracts/layout.h"
+#include "httpserver/caller.h"
 #include "httpserver/handler.h"
+#include "httpserver/served.h"
 #include "operations/dataset_core.h"
+#include "operations/person_meta.h"
+#include "secrets/people.h"
 #include "training/datasets.h"
 #include "training/kit.h"
 #include "training/synth.h"
@@ -104,8 +108,7 @@ HttpResponse admin_list_datasets(const AdminConfigContext& /*context*/) {
     return json_response(200, nlohmann::json{{"object", "list"}, {"data", data}});
 }
 
-HttpResponse admin_create_dataset(const AdminConfigContext& /*context*/,
-                                  const HttpRequest& request) {
+HttpResponse admin_create_dataset(const AdminConfigContext& context, const HttpRequest& request) {
     HttpResponse failure;
     const std::optional<nlohmann::json> body = parse_body(request, failure);
     if (!body.has_value()) {
@@ -124,6 +127,13 @@ HttpResponse admin_create_dataset(const AdminConfigContext& /*context*/,
     if (create.name.empty()) {
         return error_response(400, "name is required");
     }
+    // `--person`'s twin (63g): whose chats a sessions dataset reads, named
+    // as the CLI names them -- a member's only with their own consent,
+    // which `create_dataset` holds.
+    std::string person;
+    if (!string_field(*body, "person", person, failure)) {
+        return failure;
+    }
     // The routes that name a new dataset take the create rule, in the CLI's
     // words after its prefix (CLI-M56); GET and DELETE read, so they take
     // the read rule (CLI-M55).
@@ -135,6 +145,20 @@ HttpResponse admin_create_dataset(const AdminConfigContext& /*context*/,
         return error_response(400, "from must be template, sessions or empty");
     }
     create.source = *source;
+    if (!person.empty()) {
+        if (create.source != training::CreateSource::Sessions) {
+            return error_response(400, "person names whose chats from sessions reads");
+        }
+        std::string error;
+        const secrets::PeopleRegistry people{secrets::people_path(context.config_path)};
+        const std::vector<operations::PersonRef> named =
+            operations::people_named(people, person, error);
+        if (!error.empty() || named.size() != 1) {
+            return error_response(400, error.empty() ? "person names one person" : error);
+        }
+        create.filter.person = named.front().folder;
+        create.person_name = named.front().name;
+    }
     if (const auto lines = body->find("lines"); lines != body->end() && !lines->is_null()) {
         if (!lines->is_array()) {
             return error_response(400, "lines must be an array of JSON objects");
@@ -191,6 +215,8 @@ HttpResponse admin_delete_dataset(const AdminConfigContext& /*context*/, std::st
 HttpResponse admin_synth_dataset(const AdminConfigContext& context, Handler& plane,
                                  JobRegistry& jobs, JobWorkers& workers,
                                  const HttpRequest& request) {
+    // The set this request runs under (62b), held by any job it starts.
+    const std::shared_ptr<const ServedSnapshot> served = plane.snapshot();
     HttpResponse failure;
     const std::optional<nlohmann::json> body = parse_body(request, failure);
     if (!body.has_value()) {
@@ -227,7 +253,7 @@ HttpResponse admin_synth_dataset(const AdminConfigContext& context, Handler& pla
     if (const std::string refused = training::dataset_create_error(name); !refused.empty()) {
         return error_response(400, refused);
     }
-    if (plane.options().served.empty()) {
+    if (served->options.served.empty()) {
         return error_response(kNotImplemented,
                               "this server has no generation backend to run the teacher on",
                               kBackendUnavailable);
@@ -261,7 +287,7 @@ HttpResponse admin_synth_dataset(const AdminConfigContext& context, Handler& pla
     }
     std::string backend;
     try {
-        backend = plane.resolve_served(resolved.key);
+        backend = plane.resolve_served(*served, resolved.key);
     } catch (const HttpError& e) {
         return to_response(e);
     }
@@ -275,18 +301,19 @@ HttpResponse admin_synth_dataset(const AdminConfigContext& context, Handler& pla
 
     const JobRegistry::Started started =
         jobs.start(std::string{kSynthJobKind},
-                   nlohmann::json{{"name", name}, {"teacher", backend}, {"kit", kit.name}});
+                   nlohmann::json{{"name", name}, {"teacher", backend}, {"kit", kit.name}},
+                   caller_json(admin_caller(request.remote_address)));
     const std::string job_id = started.id;
     options.cancellation = started.cancellation;
     options.on_progress = [&jobs, job_id](int produced, int target) {
         jobs.progress(job_id, "synthesising examples",
                       nlohmann::json{{"produced", produced}, {"target", target}});
     };
-    workers.run(started.cancellation, [&plane, &jobs, job_id, name, backend, kit, options, force,
+    workers.run(started.cancellation, [served, &jobs, job_id, name, backend, kit, options, force,
                                        datasets] {
         try {
             const training::SynthResult result = training::synthesize(
-                kit, commands::make_teacher(plane.harness(), backend), options);
+                kit, commands::make_teacher(*served->engine, backend), options);
             if (result.cancelled) {
                 return;
             }

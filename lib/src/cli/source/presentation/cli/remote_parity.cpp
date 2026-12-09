@@ -4,10 +4,12 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <set>
 
 #include "cli/line_tokens.h"
 #include "cli/tui_parity.h"
+#include "scope/scope.h"
 
 namespace apogee::commands {
 namespace {
@@ -22,12 +24,21 @@ constexpr std::string_view kTask =
     "follows it with net_attach on /v1/harness/machine";
 constexpr std::string_view kEditor =
     "opens your $EDITOR, which needs a terminal at the server -- run it there";
+constexpr std::string_view kServiceLifecycle =
+    "the server's own lifecycle on this Mac's launchd, host-local by nature -- run it at the "
+    "server's prompt or in the Mac app's server window";
+constexpr std::string_view kAdminister =
+    "administers this server: it runs only for a device its owner marked at the server's Mac "
+    "(62g)";
+constexpr std::string_view kOwnersView =
+    "the owner's view of this machine's own server, asked over loopback at the server's Mac "
+    "(62g)";
 constexpr std::string_view kProtocol =
     "speaks a protocol on its own stdio to the program that started it -- that program runs it, "
     "never a device";
 
 /// THE table (2026-11-30): every leaf of `apogee`, and the groups whose own
-/// callback runs (`acp`, `task recipes`). The defaults are the ticket's
+/// callback runs (`acp`, `task recipes`, and since 62a `serve`). The defaults are the ticket's
 /// (59d): a command runs as one; the verbs that run for minutes are jobs,
 /// streamed where they take `--output-format stream-json`; the training
 /// precedent's verbs are jobs through this door alone (the user's call,
@@ -35,6 +46,28 @@ constexpr std::string_view kProtocol =
 constexpr std::array kRows{
     // --- the ground under the server: refused --------------------------------
     RemoteRow{"serve", Refused, "it is the server -- a device talks to it, never starts another"},
+    // The owner's view of the server (62a, 62e, 62f) and its reload (62b):
+    // this machine's own server, asked over loopback by the door's child on
+    // the server's Mac -- so a marked device reads it, and the admin routes
+    // stay this Mac's (62g).
+    RemoteRow{"serve status", Administer, kOwnersView},
+    RemoteRow{"serve activity", Administer, kOwnersView},
+    RemoteRow{"audit list", Administer,
+              "the audit is the owner's record of every caller (62f) -- read on the server's Mac, "
+              "or by a device its owner marked"},
+    RemoteRow{"serve reload", Administer,
+              "reloads this machine's own server over loopback, at the server's Mac -- the "
+              "change it applies is the owner's"},
+    // The background service (62d): this Mac's own launchd, host-local by
+    // nature. Its status is the owner's view (62g); every lifecycle verb stays
+    // refused, a marked device's included: a restart sent through the door
+    // would end the door's own connection and the job that asked.
+    RemoteRow{"serve service status", Administer, kOwnersView},
+    RemoteRow{"serve service install", Refused, kServiceLifecycle},
+    RemoteRow{"serve service start", Refused, kServiceLifecycle},
+    RemoteRow{"serve service stop", Refused, kServiceLifecycle},
+    RemoteRow{"serve service restart", Refused, kServiceLifecycle},
+    RemoteRow{"serve service uninstall", Refused, kServiceLifecycle},
     RemoteRow{"reset", Refused,
               "deletes the data directory the running server stands on -- run it at the "
               "server's prompt, with the server stopped"},
@@ -55,6 +88,9 @@ constexpr std::array kRows{
     RemoteRow{"__capabilities", Refused,
               "a device or app reads what it may use from GET /v1/harness/capabilities, held "
               "to its own scope"},
+    RemoteRow{"__device-tools", Refused,
+              "a device's own tools offered over its driver's pipes (60b) -- a device offers "
+              "them to its session with a tools line, never through the door"},
     RemoteRow{"__quantize", Refused,
               "one quantization run as a child of models quantize, its progress a protocol the "
               "parent reads -- run models quantize"},
@@ -80,6 +116,68 @@ constexpr std::array kRows{
     RemoteRow{"apps pair", Refused,
               "a pairing code or an app's token is a live credential, and its scope is approved "
               "on the server's own terminal (59f)"},
+    RemoteRow{"devices admin", Refused,
+              "the mark is made at the server's Mac, never through any door: a device cannot "
+              "mark itself or another (62g)"},
+    // --- administering (62g): the server's settings and who may reach it -----
+    // Run as a command, and only for a paired device its owner marked at the
+    // server's Mac (`devices admin NAME on`); refused to every other device
+    // and to every app, whatever its scope.
+    RemoteRow{"config set-default-video", Administer, kAdminister},
+    RemoteRow{"providers register", Administer, kAdminister},
+    RemoteRow{"config migrate", Administer, kAdminister},
+    RemoteRow{"config upgrade", Administer, kAdminister},
+    RemoteRow{"config add-backend", Administer, kAdminister},
+    RemoteRow{"config delete-backend", Administer, kAdminister},
+    RemoteRow{"config rename-backend", Administer, kAdminister},
+    RemoteRow{"config set-backend", Administer, kAdminister},
+    RemoteRow{"config set-default", Administer, kAdminister},
+    RemoteRow{"config set-default-embedding", Administer, kAdminister},
+    RemoteRow{"config set-default-extraction", Administer, kAdminister},
+    RemoteRow{"config set-default-vision", Administer, kAdminister},
+    RemoteRow{"config set-default-transcription", Administer, kAdminister},
+    RemoteRow{"config set-default-utility", Administer, kAdminister},
+    RemoteRow{"config format", Administer, kAdminister},
+    RemoteRow{"config set-permission", Administer, kAdminister},
+    RemoteRow{"config set", Administer, kAdminister},
+    RemoteRow{"config add-allowed-host", Administer, kAdminister},
+    RemoteRow{"config delete-allowed-host", Administer, kAdminister},
+    RemoteRow{"config delete-mcp-server", Administer, kAdminister},
+    RemoteRow{"config add-graph", Administer, kAdminister},
+    RemoteRow{"config delete-graph", Administer, kAdminister},
+    RemoteRow{"config add-suite", Administer, kAdminister},
+    RemoteRow{"config set-suite", Administer, kAdminister},
+    RemoteRow{"config delete-suite", Administer, kAdminister},
+    RemoteRow{"config set-default-suite", Administer, kAdminister},
+    RemoteRow{"mcp create", Administer, kAdminister},
+    RemoteRow{"mcp enable", Administer, kAdminister},
+    RemoteRow{"mcp disable", Administer, kAdminister},
+    RemoteRow{"auth clear", Administer, kAdminister},
+    RemoteRow{"devices list", Administer, kAdminister},
+    RemoteRow{"devices revoke", Administer, kAdminister},
+    // What a local admin screen reads (62h): the waiting codes as views and
+    // their cancel, and the renames -- never a mint, which pair alone does.
+    RemoteRow{"devices pending", Administer, kAdminister},
+    RemoteRow{"devices pending cancel", Administer, kAdminister},
+    RemoteRow{"devices rename", Administer, kAdminister},
+    RemoteRow{"apps list", Administer, kAdminister},
+    RemoteRow{"apps scope", Administer, kAdminister},
+    RemoteRow{"apps rename", Administer, kAdminister},
+    RemoteRow{"apps revoke", Administer, kAdminister},
+    // The people (63a): owner-only, as every administering row -- a member's
+    // device is never marked, so no member reaches them. None mints a
+    // credential: binding one is `devices pair --for` or `apps pair --for`.
+    RemoteRow{"people list", Administer, kAdminister},
+    RemoteRow{"people add", Administer, kAdminister},
+    RemoteRow{"people rename", Administer, kAdminister},
+    RemoteRow{"people remove", Administer, kAdminister},
+    RemoteRow{"people access", Administer, kAdminister},
+    // A person's own standing answers (63d): a device reads and forgets its
+    // own person's, in their own process, as `datasets consent` -- a
+    // member's are the owner's at the server's prompt.
+    RemoteRow{"people grants", Command,
+              "a person's own standing answers (63d): each device reads and forgets its own "
+              "person's alone -- a member's are read and cleared at the server's own prompt"},
     // --- their own doors -----------------------------------------------------
     RemoteRow{"chat", Session, kSession},
     RemoteRow{"execute", Session, kSession},
@@ -105,10 +203,14 @@ constexpr std::array kRows{
     RemoteRow{"train setup", Job, "the training precedent: the host's Python environment"},
     RemoteRow{"train run", Job, "the training precedent: a GPU job"},
     RemoteRow{"train eval", Job, "the training precedent: adapter inference"},
+    // Relayed, not streamed: with `--output-format json` (65d) their one
+    // document is the job's one `notice` line, the `[promote]` progress the
+    // stderr tail's.
     RemoteRow{"train promote", Job, "the training precedent: what a served backend runs"},
     RemoteRow{"train rollback", Job, "the training precedent: what a served backend runs"},
     RemoteRow{"train pipeline run", Job, "the training precedent: a chain of GPU jobs", true},
     RemoteRow{"train pipeline resume", Job, "the training precedent: a chain of GPU jobs", true},
+    RemoteRow{"train pipeline attach", Job, "follows a pipeline's log (65c)", true},
     RemoteRow{"train regime run", Job, "the training precedent: teacher calls and GPU jobs"},
     RemoteRow{"train cycle run", Job, "the training precedent: the scheduler's pass", true},
     RemoteRow{"train cycle halt", Job, "the training precedent: the cycle's state"},
@@ -122,8 +224,6 @@ constexpr std::array kRows{
     RemoteRow{"review sweep", Job, "the training precedent: posts through the host's gh or glab"},
     RemoteRow{"review targets add", Job, "the training precedent: the sweep's own config"},
     RemoteRow{"review targets delete", Job, "the training precedent: the sweep's own config"},
-    RemoteRow{"config set-default-video", Job,
-              "the training precedent: the pointer video generate reads"},
     // --- commands: every other leaf, run as typed -----------------------------
     RemoteRow{"__complete", Command, "a device's command line completes from the server"},
     RemoteRow{"__machine-schema", Command, "the schema of the build a device talks to"},
@@ -131,43 +231,16 @@ constexpr std::array kRows{
     RemoteRow{"system", Command},
     RemoteRow{"check", Command, "the host's own facts: the person owns the host"},
     RemoteRow{"analyze", Command},
-    RemoteRow{"providers scan", Command, "the host's own facts"},
-    RemoteRow{"providers register", Command, "the host's own facts"},
-    RemoteRow{"config scan", Command, "the host's own facts"},
-    RemoteRow{"config migrate", Command, "the host's own config"},
-    RemoteRow{"config upgrade", Command, "the host's own config"},
-    RemoteRow{"config add-backend", Command},
-    RemoteRow{"config delete-backend", Command},
-    RemoteRow{"config rename-backend", Command},
-    RemoteRow{"config set-backend", Command},
-    RemoteRow{"config set-default", Command},
-    RemoteRow{"config set-default-embedding", Command},
-    RemoteRow{"config set-default-extraction", Command},
-    RemoteRow{"config set-default-vision", Command},
-    RemoteRow{"config set-default-transcription", Command},
-    RemoteRow{"config set-default-utility", Command},
-    RemoteRow{"config format", Command},
-    RemoteRow{"config set-permission", Command},
-    RemoteRow{"config set", Command},
-    RemoteRow{"config get", Command},
-    RemoteRow{"config path", Command},
-    RemoteRow{"config add-allowed-host", Command},
-    RemoteRow{"config delete-allowed-host", Command},
-    RemoteRow{"config delete-mcp-server", Command},
-    RemoteRow{"config add-graph", Command},
-    RemoteRow{"config delete-graph", Command},
-    RemoteRow{"config add-suite", Command},
-    RemoteRow{"config set-suite", Command},
-    RemoteRow{"config delete-suite", Command},
-    RemoteRow{"config set-default-suite", Command},
-    RemoteRow{"mcp create", Command},
-    RemoteRow{"mcp enable", Command},
-    RemoteRow{"mcp disable", Command},
-    RemoteRow{"mcp list", Command},
-    RemoteRow{"mcp test", Command},
-    RemoteRow{"mcp presets", Command},
-    RemoteRow{"auth list", Command, "metadata only"},
-    RemoteRow{"auth clear", Command},
+    RemoteRow{"providers scan", Command,
+              "the host's own facts, a read -- with --register it administers"},
+    RemoteRow{"config scan", Command,
+              "the host's own facts, a read -- with --register it administers"},
+    RemoteRow{"config get", Command, "a read of the server's settings"},
+    RemoteRow{"config path", Command, "a read: where the config is"},
+    RemoteRow{"mcp list", Command, "a read of the MCP servers"},
+    RemoteRow{"mcp test", Command, "a read: whether an MCP server answers"},
+    RemoteRow{"mcp presets", Command, "a read of the shipped presets"},
+    RemoteRow{"auth list", Command, "a read: metadata only, never a key"},
     RemoteRow{"agents create", Command},
     RemoteRow{"agents delete", Command},
     RemoteRow{"agents list", Command},
@@ -179,6 +252,7 @@ constexpr std::array kRows{
     RemoteRow{"knowledge link", Command},
     RemoteRow{"knowledge status", Command},
     RemoteRow{"knowledge delete", Command},
+    RemoteRow{"knowledge share", Command},
     RemoteRow{"knowledge reindex", Command},
     RemoteRow{"knowledge query", Command},
     RemoteRow{"knowledge list", Command},
@@ -198,6 +272,9 @@ constexpr std::array kRows{
     RemoteRow{"graph export graphml", Command},
     RemoteRow{"graph export mermaid", Command},
     RemoteRow{"datasets create", Command},
+    // A member's own say over their chats (63g): runs as them, in their
+    // own process, and writes only their own root.
+    RemoteRow{"datasets consent", Command},
     RemoteRow{"datasets delete", Command},
     RemoteRow{"datasets kits", Command},
     RemoteRow{"datasets list", Command},
@@ -217,6 +294,8 @@ constexpr std::array kRows{
     RemoteRow{"chats delete", Command},
     RemoteRow{"chats compact", Command},
     RemoteRow{"chats list", Command},
+    // What I used (63c): a member's child reads their own row alone.
+    RemoteRow{"usage", Command},
     RemoteRow{"chats info", Command},
     RemoteRow{"chats show", Command},
     RemoteRow{"task halt", Command, "the request file reaches a served task too (59e)"},
@@ -227,11 +306,6 @@ constexpr std::array kRows{
     RemoteRow{"task recipes show", Command},
     RemoteRow{"review skills list", Command},
     RemoteRow{"review skills show", Command},
-    RemoteRow{"devices list", Command},
-    RemoteRow{"devices revoke", Command},
-    RemoteRow{"apps list", Command},
-    RemoteRow{"apps scope", Command},
-    RemoteRow{"apps revoke", Command},
     RemoteRow{"train versions", Command},
     RemoteRow{"train status", Command},
     RemoteRow{"train regime list", Command},
@@ -241,6 +315,40 @@ constexpr std::array kRows{
     RemoteRow{"train pipeline status", Command},
     RemoteRow{"train cycle status", Command},
 };
+
+/// The flags that turn a read into administering (62g), matched by word as
+/// the exec line matches: each changes the server's files or settings.
+constexpr std::array kFlags{
+    AdministerFlag{"check", "--fix",
+                   "repairs the server's install and files -- administering (62g)"},
+    AdministerFlag{"providers scan", "--register",
+                   "registers what it finds into the server's config -- administering (62g)"},
+    AdministerFlag{"config scan", "--register",
+                   "registers the store's models into the server's config -- administering "
+                   "(62g)"},
+    // The owner's view of whose data is whose (63b): metadata of other
+    // people's chats and tasks -- never a member's, whose device is never
+    // marked.
+    AdministerFlag{"chats list", "--person",
+                   "the owner's view of other people's chats, as metadata -- administering "
+                   "(63b)"},
+    // Whose chats a dataset reads (63g): the owner's word alone.
+    AdministerFlag{"datasets create", "--person",
+                   "the owner naming whose chats a dataset reads -- administering (63g)"},
+    AdministerFlag{"task list", "--person",
+                   "the owner's view of other people's tasks, as metadata -- administering "
+                   "(63b)"},
+    // Whose usage (63c): everyone's is the owner's; a caller reads its own
+    // with no --person.
+    AdministerFlag{"usage", "--person",
+                   "the owner's view of what each person used -- administering (63c)"},
+};
+
+/// Whether `word` is `flag`, alone or with its value joined by `=`.
+[[nodiscard]] bool names_flag(std::string_view word, std::string_view flag) {
+    return word == flag ||
+           (word.size() > flag.size() && word.starts_with(flag) && word[flag.size()] == '=');
+}
 
 /// Every leaf under `app` and every group, as "parent child" words.
 void collect(const CLI::App& app, const std::string& prefix, std::vector<std::string>& leaves,
@@ -296,6 +404,19 @@ std::span<const RemoteRow> remote_rows() noexcept {
     return kRows;
 }
 
+std::span<const AdministerFlag> administer_flags() noexcept {
+    return kFlags;
+}
+
+const std::vector<std::string>& administered_families() {
+    static const std::vector<std::string> families = [] {
+        std::vector<std::string> out = scope::administer_families();
+        out.insert(out.end(), {"mcp", "providers", "serve"});
+        return out;
+    }();
+    return families;
+}
+
 httpserver::DoorVerdict remote_door(const std::vector<std::string>& argv) {
     return remote_door(argv, kRows);
 }
@@ -332,6 +453,23 @@ httpserver::DoorVerdict remote_door(const std::vector<std::string>& argv,
     verdict.kind = best->kind;
     verdict.words = std::string{best->words};
     verdict.streams = best->streams;
+    // A read that a flag turns into administering (62g): the flag's row.
+    if (best->kind == Command) {
+        for (const AdministerFlag& flag : kFlags) {
+            if (flag.words != best->words) {
+                continue;
+            }
+            const bool named =
+                std::any_of(argv.begin() + static_cast<std::ptrdiff_t>(best_size), argv.end(),
+                            [&](const std::string& word) { return names_flag(word, flag.flag); });
+            if (named) {
+                verdict.kind = Administer;
+                verdict.words = std::string{flag.words} + " " + std::string{flag.flag};
+                verdict.reason = std::string{flag.detail};
+                return verdict;
+            }
+        }
+    }
     if (best->kind != Command && best->kind != Job) {
         verdict.reason = std::string{best->detail};
     }
@@ -350,6 +488,14 @@ nlohmann::json remote_commands_json() {
             out["stream"] = row.streams ? "stream-json" : "relay";
         }
         data.push_back(std::move(out));
+    }
+    // The flags that administer (62g), each a row of its own words.
+    for (const AdministerFlag& flag : kFlags) {
+        data.push_back(
+            nlohmann::json{{"words", std::string{flag.words} + " " + std::string{flag.flag}},
+                           {"door", std::string{httpserver::to_string(Administer)}},
+                           {"reason", std::string{flag.detail}},
+                           {"flag", std::string{flag.flag}}});
     }
     return data;
 }
@@ -408,6 +554,45 @@ std::vector<std::string> remote_law_violations(const CLI::App& root,
             violations.push_back(named + " is marked streamed, and is no job");
         }
     }
+    // The administering families (62g): every leaf administers, is a read
+    // named so, or is refused -- never a job, a session or a task, and a new
+    // leaf in them fails until it is classified.
+    const std::vector<std::string>& families = administered_families();
+    const auto family_of = [](std::string_view words) {
+        return std::string{words.substr(0, words.find(' '))};
+    };
+    for (const RemoteRow& row : rows) {
+        const std::string named = "'" + std::string{row.words} + "'";
+        const bool administered =
+            std::ranges::find(families, family_of(row.words)) != families.end();
+        if (row.kind == Administer && !administered) {
+            violations.push_back(named +
+                                 " administers outside the administering families -- they are " +
+                                 "the one list (scope::administer_families, 62g)");
+        }
+        if (!administered) {
+            continue;
+        }
+        if (row.kind == Job || row.kind == Session || row.kind == Task) {
+            violations.push_back(named + " is in an administering family and is " +
+                                 std::string{httpserver::to_string(row.kind)} +
+                                 " on the network door -- administer, a named read, or refused "
+                                 "(62g)");
+        }
+        if (row.kind == Command && row.detail.empty()) {
+            violations.push_back(named +
+                                 " runs for every device in an administering family with nothing "
+                                 "said -- name the read, or administer it (62g)");
+        }
+    }
+    for (const AdministerFlag& flag : kFlags) {
+        const CLI::App* app = find_app(root, std::string{flag.words});
+        if (app == nullptr || app->get_option_no_throw(std::string{flag.flag}) == nullptr) {
+            violations.push_back("the network door's administering flag '" +
+                                 std::string{flag.words} + " " + std::string{flag.flag} +
+                                 "' names no such option");
+        }
+    }
     // Every exec-line refusal is refused here too, or sent to its own door:
     // what the shell will not run as a child, the network does not either.
     for (const ShellRefusal& refusal : shell_refusals()) {
@@ -417,8 +602,13 @@ std::vector<std::string> remote_law_violations(const CLI::App& root,
             if (!begins(words, leaf_words)) {
                 continue;
             }
+            // An exact refusal is the command itself, never a verb under it
+            // (62a): that verb's own row decides.
+            if (refusal.exact && leaf_words.size() > words.size()) {
+                continue;
+            }
             const httpserver::DoorVerdict verdict = remote_door(leaf_words, rows);
-            if (verdict.kind == Command || verdict.kind == Job) {
+            if (verdict.kind == Command || verdict.kind == Job || verdict.kind == Administer) {
                 violations.push_back("the shell refuses '" + std::string{refusal.words} +
                                      "', and the network door would run '" + leaf + "'");
             }

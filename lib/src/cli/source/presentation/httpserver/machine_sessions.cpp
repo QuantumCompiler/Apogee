@@ -15,6 +15,7 @@
 #include "contracts/suggested_command.h"
 #include "httpserver/scope_file.h"
 #include "scope/scope.h"
+#include "tasks/event_log.h"
 #include "tls/identity.h"
 
 namespace apogee::httpserver {
@@ -81,19 +82,7 @@ constexpr std::string_view kNewPrefix = "net-";
 }  // namespace
 
 std::string with_seq(std::string_view line, std::int64_t seq) {
-    while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) {
-        line.remove_suffix(1);
-    }
-    if (line.empty() || line.back() != '}') {
-        return std::string{line};
-    }
-    std::string_view head = line.substr(0, line.size() - 1);
-    std::string_view inner = head;
-    while (!inner.empty() && (inner.back() == ' ' || inner.back() == '\t')) {
-        inner.remove_suffix(1);
-    }
-    const bool empty_object = !inner.empty() && inner.back() == '{';
-    return std::string{head} + (empty_object ? "" : ",") + "\"seq\":" + std::to_string(seq) + "}";
+    return tasks::with_seq(line, seq);
 }
 
 bool under_workspace(const std::filesystem::path& cwd,
@@ -122,8 +111,62 @@ bool under_workspace(const std::filesystem::path& cwd,
     return false;
 }
 
+/// Who holds a network session (63a): an app by its name (59f), a member's
+/// device by `person:<id>` -- every credential of theirs reaches it -- and
+/// the owner's devices by nothing (empty).
+[[nodiscard]] std::string held_key(const secrets::DeviceView& caller) {
+    if (caller.is_app()) {
+        return caller.name;
+    }
+    return caller.person.empty() ? std::string{} : "person:" + caller.person;
+}
+
+/// Whose a link is (63d): its credential's person -- a member's id, or empty
+/// for the owner's devices and apps and a link the gate named no one for.
+[[nodiscard]] std::string link_person(MachineLink& link) {
+    const std::optional<secrets::DeviceView> caller = link.credential();
+    return caller.has_value() ? caller->person : std::string{};
+}
+
+/// The person a link's answer is said to be from, by name.
+[[nodiscard]] std::string link_person_name(MachineLink& link) {
+    const std::optional<secrets::DeviceView> caller = link.credential();
+    if (caller.has_value() && !caller->person.empty() && !caller->person_name.empty()) {
+        return caller->person_name;
+    }
+    return caller.has_value() && !caller->person.empty() ? caller->person
+                                                         : std::string{secrets::kOwnerShown};
+}
+
+/// Whether the key holds a member's session (63a).
+[[nodiscard]] bool members_key(std::string_view key) {
+    return key.starts_with("person:");
+}
+
 /// One live network session: its child, its numbered log, and the devices
 /// attached to it.
+/// Why an app's `tools` line is refused (60c), or empty: it may offer its
+/// own tools only where its scope grants `tools:client`, and only its own --
+/// each definition marked `runs: client`.
+[[nodiscard]] std::string app_tools_refusal(const secrets::DeviceView& caller,
+                                            const Ordered& line) {
+    if (!scope::has_tool_class(caller.scope.value_or(secrets::AppScope{}), "client")) {
+        return scope::scope_refused("offering its own tools", caller.name, "tools:client");
+    }
+    const auto tools = line.find("tools");
+    const bool all_client = tools == line.end() || !tools->is_array() ||
+                            std::ranges::all_of(*tools, [](const Ordered& entry) {
+                                return entry.is_object() && entry.contains("runs") &&
+                                       entry["runs"].is_string() &&
+                                       entry["runs"].get<std::string>() == "client";
+                            });
+    if (!all_client) {
+        return "an app's tools line declares its own tools alone, each marked runs: client "
+               "(60c) -- a device's own files and shell are a paired device's (60b)";
+    }
+    return {};
+}
+
 class NetworkSession {
 public:
     enum class State : std::uint8_t { Running, Waiting, Idle };
@@ -223,8 +266,9 @@ public:
         } else if (cursor < 1) {
             (void)link.send(session_text_);
         }
+        const bool own = link_person(link) == person_;
         for (const Entry& entry : log_) {
-            if (entry.seq > cursor) {
+            if (entry.seq > cursor && (own || !is_question(entry.text))) {
                 (void)link.send(entry.text);
             }
         }
@@ -251,6 +295,7 @@ public:
         if (question_.has_value() && question_->owner == &link) {
             question_->owner = nullptr;
         }
+        withdraw_if_gone(link.device());
         last_activity_ = std::chrono::steady_clock::now();
     }
 
@@ -270,6 +315,10 @@ public:
             }
         }
         const std::string type = line.value("type", "");
+        if (type == "tools" || type == "tool_result" || type == "tool_progress") {
+            take_device_line(link, line, type);
+            return;
+        }
         const std::string text = dump(line);
         if (type == "cancel") {
             write_child(text);
@@ -312,6 +361,35 @@ public:
     [[nodiscard]] std::string app() {
         const std::lock_guard lock{mutex_};
         return app_;
+    }
+
+    /// Whose session this is (63d): the person of the link that started it
+    /// -- a member's id, or empty for the owner's -- and their name. Its
+    /// questions go to that person's links alone, and only they answer.
+    void set_person(std::string person, std::string name) {
+        const std::lock_guard lock{mutex_};
+        person_ = std::move(person);
+        person_name_ = std::move(name);
+    }
+
+    [[nodiscard]] std::string person() {
+        const std::lock_guard lock{mutex_};
+        return person_;
+    }
+
+    /// The owner's view of a member's session (63d): that it is there and
+    /// what state it is in -- never its question, devices or position.
+    [[nodiscard]] nlohmann::json listed_for_owner() {
+        const std::lock_guard lock{mutex_};
+        nlohmann::json out = nlohmann::json::object();
+        out["id"] = id_;
+        out["command"] = command_;
+        out["state"] = state_name();
+        out["person"] = person_name_;
+        if (private_) {
+            out["private"] = true;
+        }
+        return out;
     }
 
     [[nodiscard]] secrets::AppScope grant() {
@@ -383,6 +461,73 @@ private:
         return open_turn_ ? "running" : "idle";
     }
 
+    /// Under `mutex_`: a device's own tools' line (60b) -- `tools`,
+    /// `tool_result`, `tool_progress` -- named for the device that sent it,
+    /// whatever it says, and written at once: a result answers a call the
+    /// turn waits on, so it is never held. An app's (60c) declares its own
+    /// tools alone, each marked `runs: client`, and only where its scope
+    /// grants `tools:client`.
+    void take_device_line(MachineLink& link, Ordered line, const std::string& type) {
+        if (const std::optional<secrets::DeviceView> caller = link.credential();
+            caller.has_value() && caller->is_app() && type == "tools") {
+            if (const std::string refused = app_tools_refusal(*caller, line); !refused.empty()) {
+                (void)link.send(refused_line(refused));
+                return;
+            }
+        }
+        line["device"] = link.device();
+        if (type == "tools") {
+            const auto tools = line.find("tools");
+            if (tools != line.end() && tools->is_array() && !tools->empty()) {
+                declared_.insert(link.device());
+            } else {
+                declared_.erase(link.device());
+            }
+            // Only the relay says a device's connection dropped.
+            line.erase("disconnected");
+        }
+        write_child(dump(line));
+    }
+
+    /// Under `mutex_`: a device that declared tools and has no connection
+    /// left here (60b) -- dropped, left or revoked -- has them withdrawn for
+    /// it, so its call in flight fails with its outcome unknown.
+    void withdraw_if_gone(const std::string& device) {
+        if (!declared_.contains(device)) {
+            return;
+        }
+        const bool still_here = std::ranges::any_of(
+            links_, [&device](MachineLink* link) { return link->device() == device; });
+        if (still_here) {
+            return;
+        }
+        declared_.erase(device);
+        Ordered withdrawn = Ordered::object();
+        withdrawn["type"] = "tools";
+        withdrawn["device"] = device;
+        withdrawn["tools"] = Ordered::array();
+        withdrawn["disconnected"] = true;
+        write_child(dump(withdrawn));
+    }
+
+    /// Under `mutex_`: a line the child addressed to one device (60b) --
+    /// `tool_request`, `tool_cancel` -- sent to that device's connections
+    /// alone, unnumbered and never logged: no other device sees it, and a
+    /// replay never runs a call twice.
+    void route_device_line(const nlohmann::json& event, const std::string& line) {
+        const std::string device = string_field(event, "device");
+        std::vector<MachineLink*> refused;
+        for (MachineLink* link : links_) {
+            if (link->device() == device && !deliver(*link, line)) {
+                refused.push_back(link);
+            }
+        }
+        for (MachineLink* link : refused) {
+            std::erase(links_, link);
+            withdraw_if_gone(link->device());
+        }
+    }
+
     /// Under `mutex_`.
     void write_child(const std::string& text) {
         if (!ending_) {
@@ -411,6 +556,15 @@ private:
     /// Under `mutex_`: an `answer` -- the first device's taken, every other
     /// device told `net_answered`.
     void answer(MachineLink& link, const std::string& text) {
+        // Only the session's person answers it (63d): checked here, of the
+        // answering link itself, whatever let it attach. Never written.
+        if (link_person(link) != person_) {
+            (void)link.send(refused_line("not your session"));
+            if (options_.on_log) {
+                options_.on_log("device " + link.device() + "'s answer refused: not its session");
+            }
+            return;
+        }
         if (!question_.has_value()) {
             if (answered_.has_value()) {
                 (void)deliver(link, *answered_);
@@ -426,6 +580,7 @@ private:
             Ordered answered = net_event("net_answered");
             answered["question_seq"] = question.seq;
             answered["device"] = link.device();
+            answered["person"] = link_person_name(link);
             answered_ = record(dump(answered), std::nullopt, /*parsed_line=*/false);
         } else if (question.owner != &link) {
             if (answered_.has_value()) {
@@ -459,16 +614,29 @@ private:
             log_bytes_ += numbered.size();
             trim();
         }
+        // A question goes to the session's person's links alone (63d): its
+        // path, command or diff is theirs.
+        const bool question =
+            parsed_line && text.find("\"question\"") != std::string::npos && is_question(text);
         std::vector<MachineLink*> refused;
         for (MachineLink* link : links_) {
+            if (question && link_person(*link) != person_) {
+                continue;
+            }
             if (!deliver(*link, numbered)) {
                 refused.push_back(link);
             }
         }
         for (MachineLink* link : refused) {
             std::erase(links_, link);
+            withdraw_if_gone(link->device());
         }
         return numbered;
+    }
+
+    [[nodiscard]] static bool is_question(const std::string& text) {
+        const nlohmann::json event = nlohmann::json::parse(text, nullptr, false);
+        return event.is_object() && string_field(event, "type") == "question";
     }
 
     /// Under `mutex_`: one line to one device, if it is still paired; a
@@ -487,8 +655,8 @@ private:
         // the new scope.
         if (!app_.empty()) {
             if (const std::optional<secrets::DeviceView> now = link.credential();
-                now.has_value() && now->is_app() &&
-                !scope::still_covers(now->scope.value_or(secrets::AppScope{}), grant_)) {
+                now.has_value() && now->scope.has_value() &&
+                !scope::still_covers(*now->scope, grant_)) {
                 (void)link.send(refused_line("scope changed"));
                 link.close("scope changed");
                 if (options_.on_log) {
@@ -527,6 +695,10 @@ private:
                 turn = found->get<std::int64_t>();
                 current_turn_ = *turn;
             }
+        }
+        if (type == "tool_request" || type == "tool_cancel") {
+            route_device_line(event, line);
+            return;
         }
         if (type == "session" && !opened_) {
             const std::string chat_id = string_field(event, "chat_id");
@@ -640,6 +812,9 @@ private:
     std::string app_;
     secrets::AppScope grant_;
     std::shared_ptr<ScopeFile> scope_file_;
+    /// The session's person (63d), and their name.
+    std::string person_;
+    std::string person_name_;
 
     std::mutex mutex_;
     std::condition_variable changed_;
@@ -660,6 +835,8 @@ private:
     bool taken_ = false;
     std::deque<std::string> held_;
     std::set<std::string, std::less<>> seen_ids_;
+    /// The devices that declared tools in this session (60b), by name.
+    std::set<std::string, std::less<>> declared_;
     std::deque<std::string> id_order_;
     std::chrono::steady_clock::time_point last_activity_;
 
@@ -734,7 +911,10 @@ std::string MachineSessions::refuse_for_app(const nlohmann::json& line,
     const secrets::AppScope scope = app.scope.value_or(secrets::AppScope{});
     if (const std::string model = string_field(line, "model");
         !model.empty() && !scope::has_backend(scope, model)) {
-        return scope::scope_refused("backend '" + model + "'", app.name, "backend:" + model);
+        return app.is_app()
+                   ? scope::scope_refused("backend '" + model + "'", app.name, "backend:" + model)
+                   : scope::access_refused("backend '" + model + "'", app.person_name,
+                                           "backend:" + model);
     }
     if (const std::string suite = string_field(line, "suite"); !suite.empty()) {
         const std::vector<std::string> backends =
@@ -770,16 +950,21 @@ void MachineSessions::connect(MachineLink& link, const nlohmann::json& line,
     // An app (59f) reaches the sessions it started alone, while its scope
     // still covers what each was started with; another's is refused as one
     // that is not there.
+    // A member's device (63a) is held the same way, by its person: it
+    // reaches what any of that member's credentials started; the owner's
+    // devices reach everything but a member's.
     const std::optional<secrets::DeviceView> caller = link.credential();
-    const bool app = caller.has_value() && caller->is_app();
-    const std::string not_its_own = "net_connect: no live session or saved chat of app '" +
-                                    (app ? caller->name : std::string{}) + "' named '" + requested +
-                                    "'";
+    const bool app = caller.has_value() && caller->scope.has_value();
+    const std::string key = caller.has_value() ? held_key(*caller) : std::string{};
+    const std::string not_its_own =
+        app ? "net_connect: no live session or saved chat of " +
+                  (caller->is_app() ? "app '" + caller->name + "'" : caller->person_name) +
+                  " named '" + requested + "'"
+            : "net_connect: no live session or saved chat named '" + requested + "'";
     if (requested != "new") {
         if (std::shared_ptr<NetworkSession> live = find(requested)) {
-            if (app && (live->app() != caller->name ||
-                        !scope::still_covers(caller->scope.value_or(secrets::AppScope{}),
-                                             live->grant()))) {
+            if (app ? (live->app() != key || !scope::still_covers(*caller->scope, live->grant()))
+                    : members_key(live->app())) {
                 (void)link.send(refused_line(not_its_own));
                 return;
             }
@@ -795,12 +980,13 @@ void MachineSessions::connect(MachineLink& link, const nlohmann::json& line,
                                          " cannot be resumed -- start a new one"));
             return;
         }
-        if (app) {
+        {
             bool its_own = false;
             {
                 const std::lock_guard lock{mutex_};
                 const auto found = app_chats_.find(requested);
-                its_own = found != app_chats_.end() && found->second == caller->name;
+                its_own = app ? found != app_chats_.end() && found->second == key
+                              : found == app_chats_.end() || !members_key(found->second);
             }
             if (!its_own) {
                 (void)link.send(refused_line(not_its_own));
@@ -842,14 +1028,18 @@ void MachineSessions::connect(MachineLink& link, const nlohmann::json& line,
 
     const std::string command =
         string_field(line, "command").empty() ? std::string{"chat"} : string_field(line, "command");
-    const bool private_chat = line.value("private", false);
+    // A Limited guest's session is never written (63a), as `--private` is.
+    const bool private_chat =
+        line.value("private", false) || (caller.has_value() && !caller->keeps);
     platform::ChildCommand child = options_.child;
     // An app's grant (59f) on the hidden root flag, before the command: the
     // child's config, tools and recall are held to its scope.
+    // A device's child gets a caller file too, with no scope (62f), so its
+    // own acts are audited as the device's.
     std::shared_ptr<ScopeFile> scope_file;
-    if (app) {
+    if (caller.has_value()) {
         std::string error;
-        scope_file = ScopeFile::write(grant_of(*caller), {}, error);
+        scope_file = ScopeFile::write(grant_of(*caller, "harness"), {}, error);
         if (scope_file == nullptr) {
             done_starting();
             (void)link.send(refused_line("the session could not start: " + error));
@@ -859,8 +1049,9 @@ void MachineSessions::connect(MachineLink& link, const nlohmann::json& line,
         child.arguments.push_back(scope_file->path().string());
     }
     child.arguments.push_back(command);
-    child.arguments.insert(child.arguments.end(), {"--input-format", "stream-json",
-                                                   "--output-format", "stream-json", "--tools"});
+    child.arguments.insert(child.arguments.end(),
+                           {"--input-format", "stream-json", "--output-format", "stream-json",
+                            "--tools", "--device-tools"});
     // Each option as `--flag=value`: a value can never be read as a flag.
     if (const std::string model = string_field(line, "model"); !model.empty()) {
         child.arguments.push_back("--model=" + model);
@@ -899,8 +1090,10 @@ void MachineSessions::connect(MachineLink& link, const nlohmann::json& line,
     const std::string first_id =
         requested != "new" ? requested : mint_id(private_chat ? kPrivatePrefix : kNewPrefix);
     // Served before the child opens: it waits for the describe to start.
+    std::shared_ptr<harness::CallGate> gate =
+        caller.has_value() && options_.meter_for ? options_.meter_for(*caller) : nullptr;
     std::shared_ptr<void> channel =
-        options_.channel ? options_.channel(*process, "net:" + first_id) : nullptr;
+        options_.channel ? options_.channel(*process, "net:" + first_id, std::move(gate)) : nullptr;
     auto session = std::make_shared<NetworkSession>(
         first_id, command, private_chat, std::move(process), options_, std::move(channel));
     std::string why;
@@ -911,9 +1104,10 @@ void MachineSessions::connect(MachineLink& link, const nlohmann::json& line,
     }
     const std::string id = session->id();
     if (app) {
-        session->set_app(caller->name, caller->scope.value_or(secrets::AppScope{}),
-                         std::move(scope_file));
+        session->set_app(key, *caller->scope, std::move(scope_file));
     }
+    session->set_person(caller.has_value() ? caller->person : std::string{},
+                        caller.has_value() ? caller->person_name : std::string{});
     std::shared_ptr<NetworkSession> existing;
     {
         const std::lock_guard lock{mutex_};
@@ -922,7 +1116,7 @@ void MachineSessions::connect(MachineLink& link, const nlohmann::json& line,
             --starting_;
         }
         if (app && !private_chat) {
-            app_chats_[id] = caller->name;
+            app_chats_[id] = key;
         }
         const auto found = sessions_.find(id);
         if (found != sessions_.end() && !found->second->ended()) {
@@ -962,36 +1156,36 @@ public:
     TaskFollow(TaskFollow&&) = delete;
     TaskFollow& operator=(TaskFollow&&) = delete;
 
-    void start(MachineLink& link, const MachineSessionsOptions& options, std::string task_id,
-               std::int64_t after, const std::atomic<bool>& stopping) {
+    void start(MachineLink& link, const MachineSessionsOptions& options, std::string person,
+               std::string task_id, std::int64_t after, const std::atomic<bool>& stopping) {
         stop();
         halted_ = std::make_shared<std::atomic<bool>>(false);
         std::shared_ptr<std::atomic<bool>> halted = halted_;
         if (options.on_log) {
             options.on_log("device " + link.device() + " attached to task " + task_id);
         }
-        thread_ = std::thread{
-            [&link, &options, &stopping, halted, task_id = std::move(task_id), after]() {
-                const std::string refusal = options.task_attach(
-                    task_id, after,
-                    [&link](std::string_view line) {
-                        if (!link.admitted()) {
-                            (void)link.send(refused_line("device revoked"));
-                            link.close("device revoked");
-                            return false;
-                        }
-                        return link.send(line);
-                    },
-                    [&stopping, halted]() { return halted->load() || stopping.load(); });
-                if (halted->load()) {
-                    return;  // the connection moved on: nothing more is said
-                }
-                if (!refusal.empty()) {
-                    (void)link.send(refused_line(refusal));
-                    return;
-                }
-                link.close("the task's stream ended");
-            }};
+        thread_ = std::thread{[&link, &options, &stopping, halted, person = std::move(person),
+                               task_id = std::move(task_id), after]() {
+            const std::string refusal = options.task_attach(
+                person, task_id, after,
+                [&link](std::string_view line) {
+                    if (!link.admitted()) {
+                        (void)link.send(refused_line("device revoked"));
+                        link.close("device revoked");
+                        return false;
+                    }
+                    return link.send(line);
+                },
+                [&stopping, halted]() { return halted->load() || stopping.load(); });
+            if (halted->load()) {
+                return;  // the connection moved on: nothing more is said
+            }
+            if (!refusal.empty()) {
+                (void)link.send(refused_line(refusal));
+                return;
+            }
+            link.close("the task's stream ended");
+        }};
     }
 
     void stop() {
@@ -1012,6 +1206,18 @@ private:
 }  // namespace
 
 void MachineSessions::serve(MachineLink& link) {
+    // The link as one entry of its credential's row (62e), held to its
+    // close. The relay knows no peer address: the link names its device.
+    std::shared_ptr<ActivityEntry> entry;
+    if (options_.activity != nullptr) {
+        std::optional<secrets::DeviceView> credential = link.credential();
+        if (!credential.has_value()) {
+            credential = secrets::DeviceView{.name = link.device(), .kind = "device"};
+        }
+        entry = options_.activity->begin(caller_view(credential, {}), "GET", "/v1/harness/machine");
+        entry->attached();
+        entry->status(101);
+    }
     std::shared_ptr<NetworkSession> attached;
     TaskFollow follow;
     std::string text;
@@ -1079,18 +1285,22 @@ void MachineSessions::serve(MachineLink& link) {
                 (void)link.send(refused_line("this server follows no task's log", line_id));
                 continue;
             }
+            // Whose folder the task is looked for in (63b): the caller's
+            // person's, so another person's task is one that is not there.
+            const std::optional<secrets::DeviceView> caller = link.credential();
+            const std::string person = caller.has_value() ? caller->person : std::string{};
             // An app follows the tasks it started alone (59f), another's
             // refused as one that is not there.
-            if (const std::optional<secrets::DeviceView> caller = link.credential();
-                caller.has_value() && caller->is_app() &&
+            if (caller.has_value() && caller->is_app() &&
                 (!options_.task_starter ||
-                 options_.task_starter(task->get<std::string>()) != "app:" + caller->name)) {
+                 !secrets::owns_record(options_.task_starter(person, task->get<std::string>()),
+                                       *caller))) {
                 (void)link.send(refused_line("net_attach: no task of app '" + caller->name +
                                                  "' named '" + task->get<std::string>() + "'",
                                              line_id));
                 continue;
             }
-            follow.start(link, options_, task->get<std::string>(), after, stopping_);
+            follow.start(link, options_, person, task->get<std::string>(), after, stopping_);
             continue;
         }
         if (type == "net_leave") {
@@ -1100,6 +1310,27 @@ void MachineSessions::serve(MachineLink& link) {
                 attached.reset();
             }
             continue;
+        }
+        if (type == "net_end" && line.contains("session") && line["session"].is_string()) {
+            // The owner's device ending a member's live session (63d): the
+            // owner may end it, never answer it, so it never attaches.
+            const std::string id = line["session"].get<std::string>();
+            const std::optional<secrets::DeviceView> caller = link.credential();
+            const bool owners = !caller.has_value() || !caller->scope.has_value();
+            std::shared_ptr<NetworkSession> target = owners ? find(id) : nullptr;
+            if (target == nullptr || !members_key(target->app())) {
+                if (target == nullptr || target != attached) {
+                    (void)link.send(refused_line(
+                        "net_end: no member's live session named '" + id + "' to end", line_id));
+                    continue;
+                }
+            } else {
+                target->end();
+                if (options_.on_log) {
+                    options_.on_log("device " + link.device() + " ended a member's session");
+                }
+                continue;
+            }
         }
         if (type == "net_end") {
             if (attached == nullptr) {
@@ -1112,6 +1343,40 @@ void MachineSessions::serve(MachineLink& link) {
             attached->end();
             continue;
         }
+        if ((type == "tools" || type == "tool_result" || type == "tool_progress") &&
+            options_.app_tools_declare) {
+            // An app's own tools reach the tasks it started as well as its
+            // session (60c); a result for a task's call is the task's alone.
+            if (const std::optional<secrets::DeviceView> caller = link.credential();
+                caller.has_value() && caller->is_app()) {
+                if (type == "tools") {
+                    if (const std::string refused = app_tools_refusal(*caller, line);
+                        !refused.empty()) {
+                        (void)link.send(refused_line(refused, line_id));
+                        continue;
+                    }
+                    Ordered named = line;
+                    named["device"] = caller->name;
+                    named.erase("disconnected");
+                    options_.app_tools_declare(
+                        caller->name, &link,
+                        [&link](std::string_view out) { return link.send(out); },
+                        nlohmann::json::parse(dump(named)));
+                    if (attached == nullptr || attached->ended()) {
+                        attached.reset();
+                        continue;  // declared for its tasks alone
+                    }
+                } else {
+                    Ordered named = line;
+                    named["device"] = caller->name;
+                    if (options_.app_tools_deliver &&
+                        options_.app_tools_deliver(caller->name,
+                                                   nlohmann::json::parse(dump(named)))) {
+                        continue;
+                    }
+                }
+            }
+        }
         if (attached == nullptr || attached->ended()) {
             attached.reset();
             (void)link.send(refused_line(
@@ -1123,6 +1388,10 @@ void MachineSessions::serve(MachineLink& link) {
     follow.stop();
     if (attached != nullptr) {
         attached->detach(link);
+    }
+    if (options_.app_tools_drop) {
+        // Its tasks told: the app's tools are gone with this connection.
+        options_.app_tools_drop(&link);
     }
 }
 
@@ -1139,14 +1408,18 @@ nlohmann::json MachineSessions::listing(const secrets::DeviceView& caller) {
             live.push_back(session);
         }
     }
-    if (caller.is_app()) {
+    if (caller.scope.has_value()) {
         std::erase_if(live, [&](const std::shared_ptr<NetworkSession>& session) {
-            return session->app() != caller.name;
+            return session->app() != held_key(caller);
         });
     }
     nlohmann::json sessions = nlohmann::json::array();
     for (const std::shared_ptr<NetworkSession>& session : live) {
-        sessions.push_back(session->listed());
+        // The owner sees that a member's session is there and waiting, never
+        // on what (63d): no tool, target, header or device.
+        sessions.push_back(!caller.scope.has_value() && members_key(session->app())
+                               ? session->listed_for_owner()
+                               : session->listed());
     }
     return nlohmann::json{{"object", "list"}, {"sessions", std::move(sessions)}};
 }

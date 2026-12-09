@@ -4,8 +4,10 @@
 
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <condition_variable>
 #include <csignal>
+#include <cstdint>
 #include <exception>
 #include <memory>
 #include <mutex>
@@ -18,11 +20,15 @@
 #include "httpserver/machine_link.h"
 #include "httpserver/machine_sessions.h"
 #include "httpserver/shutdown.h"
+#include "platform/network.h"
 #include "platform/platform.h"
 #include "tls/identity.h"
 
 namespace apogee::httpserver {
 namespace {
+
+/// How often the hangup watcher looks for a SIGHUP (62b).
+constexpr std::chrono::milliseconds kHangupPoll{200};
 
 /// The server a signal stops. One process serves one port.
 std::atomic<httplib::Server*> active_server{nullptr};
@@ -38,6 +44,14 @@ void on_signal(int signal) {
         platform::rearm_signal(signal, on_signal);
     }
     stop_serving();
+}
+
+/// A SIGHUP asked for a reload (62b): the handler only raises it.
+std::atomic<bool> hangup_asked{false};
+
+void on_hangup_signal(int signal) {
+    (void)signal;
+    hangup_asked.store(true);
 }
 
 std::string lower(std::string_view text) {
@@ -242,6 +256,81 @@ void mount_machine(httplib::Server& server, Mux& mux) {
     server.set_websocket_max_missed_pongs(kMaxMissedPongs);
 }
 
+/// httplib's own pool, counting (62a): the listener enqueues one task per
+/// accepted socket, which processes and closes it -- so a connection is open
+/// from its enqueue to its task's end, one still waiting for a thread
+/// included.
+class CountingTaskQueue final : public httplib::TaskQueue {
+public:
+    explicit CountingTaskQueue(ServeCounters& counters)
+        : counters_{counters},
+          pool_{CPPHTTPLIB_THREAD_POOL_COUNT, CPPHTTPLIB_THREAD_POOL_MAX_COUNT} {}
+
+    bool enqueue(std::function<void()> fn) override {
+        counters_.open_connections.fetch_add(1);
+        const bool queued = pool_.enqueue([this, task = std::move(fn)]() {
+            const Closed closed{counters_};
+            task();
+        });
+        if (!queued) {
+            counters_.open_connections.fetch_sub(1);
+        }
+        return queued;
+    }
+
+    void shutdown() override {
+        pool_.shutdown();
+    }
+
+    void on_idle() override {
+        pool_.on_idle();
+    }
+
+private:
+    /// The connection closes however its task ends.
+    struct Closed {
+        explicit Closed(ServeCounters& held) : counters{held} {}
+
+        ~Closed() {
+            counters.open_connections.fetch_sub(1);
+        }
+
+        Closed(const Closed&) = delete;
+        Closed& operator=(const Closed&) = delete;
+        Closed(Closed&&) = delete;
+        Closed& operator=(Closed&&) = delete;
+        ServeCounters& counters;
+    };
+
+    ServeCounters& counters_;
+    httplib::ThreadPool pool_;
+};
+
+/// One request in flight, from its handler's start to its response's end --
+/// a streamed body's last byte included.
+class InFlight {
+public:
+    explicit InFlight(ServeCounters* counters) : counters_{counters} {
+        if (counters_ != nullptr) {
+            counters_->in_flight.fetch_add(1);
+        }
+    }
+
+    ~InFlight() {
+        if (counters_ != nullptr) {
+            counters_->in_flight.fetch_sub(1);
+        }
+    }
+
+    InFlight(const InFlight&) = delete;
+    InFlight& operator=(const InFlight&) = delete;
+    InFlight(InFlight&&) = delete;
+    InFlight& operator=(InFlight&&) = delete;
+
+private:
+    ServeCounters* counters_;
+};
+
 }  // namespace
 
 std::string bind_refusal(const BindOptions& bind) {
@@ -253,6 +342,14 @@ std::string bind_refusal(const BindOptions& bind) {
     }
     if (is_loopback_host(bind.host) || bind.allow_remote) {
         return {};
+    }
+    if (!bind.bind_from_config.empty()) {
+        return "refusing to bind " + bind.host + ": serve.bind in " + bind.bind_from_config +
+               " is " + bind.host +
+               ", and a non-loopback bind exposes the inference plane -- unauthenticated by "
+               "design, for OpenAI-client compatibility -- to the network. Set "
+               "serve.allow_remote true (or pass --allow-remote) to confirm this is a server "
+               "deployment, or set serve.bind back to 127.0.0.1";
     }
     return "refusing to bind " + bind.host +
            ": a non-loopback bind exposes the inference plane -- unauthenticated by design, "
@@ -273,16 +370,44 @@ void stop_serving() noexcept {
     }
 }
 
-StopOnSignals::StopOnSignals() {
+StopOnSignals::StopOnSignals(bool hangup_reloads) {
     signals_standing.store(true);
     previous_int_ = std::signal(SIGINT, on_signal);
     previous_term_ = std::signal(SIGTERM, on_signal);
+#ifdef SIGHUP
+    // A SIGHUP ignored at start (`nohup`) stays ignored (62b).
+    previous_hup_ = std::signal(SIGHUP, hangup_reloads ? on_hangup_signal : on_signal);
+    if (previous_hup_ == SIG_IGN) {
+        (void)std::signal(SIGHUP, SIG_IGN);
+    } else {
+        hup_installed_ = true;
+    }
+#else
+    (void)hangup_reloads;
+#endif
 }
 
 StopOnSignals::~StopOnSignals() {
     signals_standing.store(false);
     (void)std::signal(SIGINT, previous_int_);
     (void)std::signal(SIGTERM, previous_term_);
+#ifdef SIGHUP
+    if (hup_installed_) {
+        (void)std::signal(SIGHUP, previous_hup_);
+    }
+#endif
+}
+
+bool take_hangup() noexcept {
+    return hangup_asked.exchange(false);
+}
+
+bool hangup_supported() noexcept {
+#ifdef SIGHUP
+    return true;
+#else
+    return false;
+#endif
 }
 
 void run_server(Mux& mux, Handler& handler, const ServeOptions& options) {
@@ -323,8 +448,24 @@ void run_server(Mux& mux, Handler& handler, const ServeOptions& options) {
 
     // Every method routes through the mux, which answers 404 and 405 itself
     // in the error shape a client library understands.
-    const auto dispatch = [&mux](const httplib::Request& request, httplib::Response& response) {
-        apply(mux.dispatch(translate(request)), response);
+    ServeCounters* counters = options.counters;
+    if (counters != nullptr) {
+        server.new_task_queue = [counters]() -> httplib::TaskQueue* {
+            // httplib owns and deletes what this returns (its listen loop
+            // holds it in a unique_ptr).
+            return std::make_unique<CountingTaskQueue>(*counters).release();
+        };
+    }
+    const auto dispatch = [&mux, counters](const httplib::Request& request,
+                                           httplib::Response& response) {
+        auto in_flight = std::make_shared<InFlight>(counters);
+        HttpResponse out = mux.dispatch(translate(request));
+        if (out.streamed()) {
+            // Held by the stream, so it counts until the body's last byte.
+            out.stream = [held = std::move(in_flight),
+                          stream = std::move(out.stream)](const WriteFn& write) { stream(write); };
+        }
+        apply(std::move(out), response);
     };
     if (mux.machine_sessions() != nullptr && mux.harness_mounted()) {
         mount_machine(server, mux);
@@ -367,6 +508,13 @@ void run_server(Mux& mux, Handler& handler, const ServeOptions& options) {
             });
     }
 
+    // One listener per port (62d): httplib's default option is SO_REUSEPORT,
+    // under which a second serve on a taken port binds beside the first and
+    // quietly splits its requests. A second listener now fails instead.
+    server.set_socket_options([](socket_t socket) {
+        (void)platform::set_exclusive_address(static_cast<std::intptr_t>(socket));
+    });
+
     int port = options.bind.port;
     if (port == 0) {
         port = server.bind_to_any_port(options.bind.host);
@@ -374,9 +522,11 @@ void run_server(Mux& mux, Handler& handler, const ServeOptions& options) {
             throw std::runtime_error("could not bind " + options.bind.host + " to a free port");
         }
     } else if (!server.bind_to_port(options.bind.host, port)) {
-        throw std::runtime_error("could not bind " + options.bind.host + ":" +
-                                 std::to_string(port) +
-                                 " (port in use, or not an address of this machine)");
+        const bool in_use = platform::last_error_address_in_use();
+        throw std::runtime_error(
+            "could not bind " + options.bind.host + ":" + std::to_string(port) +
+            (in_use ? ": address already in use -- another server listens there"
+                    : " (port in use, or not an address of this machine)"));
     }
     if (options.on_listening) {
         options.on_listening(options.tls.has_value() ? "https" : "http", options.bind.host, port);
@@ -403,10 +553,27 @@ void run_server(Mux& mux, Handler& handler, const ServeOptions& options) {
         }
     }};
 
+    // The hangup watcher (62b): the signal's handler only raises a flag;
+    // this thread reloads, off the handler and off the accept loop.
+    std::thread hangup_watch;
+    if (options.on_hangup) {
+        (void)take_hangup();
+        hangup_watch = std::thread{[&] {
+            std::unique_lock<std::mutex> lock{sweep_mutex};
+            while (!sweep_signal.wait_for(lock, kHangupPoll, [&] { return sweep_stop; })) {
+                if (take_hangup()) {
+                    lock.unlock();
+                    options.on_hangup();
+                    lock.lock();
+                }
+            }
+        }};
+    }
+
     active_server.store(&server);
     bool clean = false;
     {
-        const StopOnSignals signals;
+        const StopOnSignals signals{static_cast<bool>(options.on_hangup)};
         // Blocks until stop(). An in-flight turn finishes before the pool joins.
         clean = server.listen_after_bind();
     }
@@ -418,6 +585,9 @@ void run_server(Mux& mux, Handler& handler, const ServeOptions& options) {
     }
     sweep_signal.notify_all();
     sweeper.join();
+    if (hangup_watch.joinable()) {
+        hangup_watch.join();
+    }
 
     if (!clean) {
         throw std::runtime_error("the listener failed");

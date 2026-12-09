@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -29,6 +30,12 @@ inline constexpr std::string_view kAdminTokenFileName = "admin-token";
 /// The token, generated and written `0600` when the file does not exist yet.
 /// Throws std::runtime_error when it cannot be read or written.
 [[nodiscard]] std::string load_or_create_admin_token(const std::filesystem::path& config_path);
+
+/// The token as it stands, read-only (62a): nothing when the file is absent,
+/// empty or unreadable, and nothing is ever created -- what `serve status`
+/// reads, so asking whether a server runs makes no token on a home that
+/// never served.
+[[nodiscard]] std::optional<std::string> read_admin_token(const std::filesystem::path& config_path);
 
 /// A fresh token: 64 hex characters from the platform's random device.
 [[nodiscard]] std::string generate_admin_token();

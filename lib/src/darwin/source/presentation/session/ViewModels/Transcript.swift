@@ -407,7 +407,9 @@ public struct Transcript: Equatable {
         case .thinkingDelta(let text):
             updateActivity(turn) { $0.reasoning += text }
         case .toolStatus(let text):
-            updateActivity(turn) { $0.lines.append(text) }
+            // A call of this Mac's own tools, run here for the server (GUI 7b).
+            let line = DeviceMarks.marked(event, DeviceMarks.onThisMac) ? "\(text) — on this Mac" : text
+            updateActivity(turn) { $0.lines.append(line) }
             setStatus(.working(turn: turn ?? 0))
         case .toolCall:
             // A call's states (the CLI's 56a) are for a driver that draws a
@@ -425,6 +427,12 @@ public struct Transcript: Equatable {
         case .sources(let sources):
             append(.sources(sources), turn: turn)
         case .notice(let text):
+            // The device relay's own (GUI 7b): this Mac stopped offering its
+            // folder, so a card of this Mac's can be answered no more.
+            if DeviceMarks.marked(event, DeviceMarks.closesCards) {
+                closeStandingCards(onThisMacOnly: true)
+                if case .waiting(let waiting) = status, standingCard == nil { status = .working(turn: waiting) }
+            }
             if turn == nil, atLaunch {
                 // Said at launch: a relaunch saying again what the child
                 // before it said at its own is drawn once.
@@ -489,9 +497,14 @@ public struct Transcript: Equatable {
         case .question(let question):
             closeActivity()
             if question.isPermission {
-                append(.permission(PermissionCard(question: question, answer: nil)), turn: turn)
+                append(
+                    .permission(
+                        PermissionCard(
+                            question: question, answer: nil, onThisMac: DeviceMarks.marked(event, DeviceMarks.onThisMac),
+                            seq: event.fields["seq"]?.intValue)),
+                    turn: turn)
             } else {
-                append(.question(QuestionCard(question: question, answers: nil)), turn: turn)
+                append(.question(QuestionCard(question: question, answers: nil, seq: event.fields["seq"]?.intValue)), turn: turn)
             }
             switch status {
             case .stopping, .restarting, .ended: break
@@ -504,6 +517,11 @@ public struct Transcript: Equatable {
             append(.error(message), turn: turn)
             if status != .restarting { status = .ready }
             revision += 1
+        case .unknown("net_answered"):
+            // A served session's question answered on another of the
+            // person's devices (the CLI's 59b): its card closes here, said
+            // once (GUI 7c). One this device answered is already closed.
+            answeredElsewhere(event)
         case .task(let type), .unknown(let type):
             append(.unknown(type: type), turn: turn)
         case .unreadable:
@@ -525,16 +543,54 @@ public struct Transcript: Equatable {
         item.range == range && item.turn == turn
     }
 
-    /// Every card still standing is closed: its turn ended, or its child did,
-    /// before it was answered.
-    private mutating func closeStandingCards() {
+    /// `net_answered`: the standing card whose question had `question_seq`
+    /// closes, and the device -- and its person, where the server names
+    /// one -- is said. Nothing else is touched; a `seq` no card holds, or a
+    /// card already answered here, draws nothing.
+    private mutating func answeredElsewhere(_ event: ProtocolEvent) {
+        guard let questionSeq = event.fields["question_seq"]?.intValue else { return }
+        var closed = false
         for index in items.indices {
             switch items[index].content {
-            case .question(var card) where card.isStanding:
+            case .question(var card) where card.seq == questionSeq && card.isStanding:
+                card.closed = true
+                items[index].content = .question(card)
+                closed = true
+            case .permission(var card) where card.seq == questionSeq && card.isStanding:
+                card.closed = true
+                items[index].content = .permission(card)
+                closed = true
+            default:
+                break
+            }
+        }
+        guard closed else { return }
+        revision += 1
+        append(.notice(Self.answeredOn(device: event.fields["device"]?.stringValue, person: event.fields["person"]?.stringValue)), turn: event.turn)
+        if case .waiting(let waiting) = status, standingCard == nil { status = .working(turn: waiting) }
+    }
+
+    /// The line a card answered on another device leaves.
+    public static func answeredOn(device: String?, person: String?) -> String {
+        let device = device.flatMap { $0.isEmpty ? nil : $0 }
+        let person = person.flatMap { $0.isEmpty ? nil : $0 }
+        switch (device, person) {
+        case (let device?, let person?): return "Answered on \(device), by \(person)."
+        case (let device?, nil): return "Answered on \(device)."
+        default: return "Answered on another device."
+        }
+    }
+
+    /// Every card still standing is closed: its turn ended, or its child did,
+    /// before it was answered.
+    private mutating func closeStandingCards(onThisMacOnly: Bool = false) {
+        for index in items.indices {
+            switch items[index].content {
+            case .question(var card) where card.isStanding && !onThisMacOnly:
                 card.closed = true
                 items[index].content = .question(card)
                 revision += 1
-            case .permission(var card) where card.isStanding:
+            case .permission(var card) where card.isStanding && (!onThisMacOnly || card.onThisMac):
                 card.closed = true
                 items[index].content = .permission(card)
                 revision += 1
@@ -728,6 +784,9 @@ public struct QuestionCard: Equatable {
     /// Its turn ended -- stopped or failed -- or its child did, before it was
     /// answered: it takes no answer now (the CLI drops one sent after).
     public var closed = false
+    /// The question's `seq` in a served session's log: what `net_answered`
+    /// names when another device answered it (GUI 7c). Nil over stdio.
+    public var seq: Int? = nil
 
     /// Whether it waits on the person: not answered, not closed.
     public var isStanding: Bool { answers == nil && !closed }
@@ -740,9 +799,23 @@ public struct PermissionCard: Equatable {
     /// Its turn ended, or its child did, before it was answered: it takes no
     /// answer now.
     public var closed = false
+    /// Raised on this Mac for a server's session (GUI 7b): this Mac's own
+    /// device child asks it, or the relay for a read, and it is answered
+    /// here -- drawn **On this Mac**, without `always`.
+    public var onThisMac = false
+    /// The question's `seq` in a served session's log (GUI 7c), as on
+    /// `QuestionCard`.
+    public var seq: Int? = nil
 
     /// Whether it waits on the person: not answered, not closed.
     public var isStanding: Bool { answer == nil && !closed }
+
+    /// The answers the card offers, in the order drawn: `always` never on
+    /// this Mac's card -- the grant is the standing consent, and the
+    /// device's config is not written.
+    public static func answers(_ card: PermissionCard) -> [String] {
+        card.onThisMac ? ["yes", "session", "no"] : ["yes", "session", "always", "no"]
+    }
 }
 
 public struct Ending: Equatable {

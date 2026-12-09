@@ -89,10 +89,11 @@ struct ProcessGroupTests {
         defer { folder.remove() }
         let child = try spawner.spawn(shell(#"/bin/sleep 30 & echo $! > "$1"; wait"#, [folder.file("grandchild").path]))
         let grandchild = try #require(await folder.pid("grandchild"))
-        defer { kill(-child.processIdentifier, SIGKILL) }
-        #expect(getpgid(child.processIdentifier) == child.processIdentifier)
-        #expect(getpgid(child.processIdentifier) != getpgrp(), "never the app's own group")
-        #expect(getpgid(grandchild) == child.processIdentifier)
+        let pid = try #require(child.processIdentifier)
+        defer { kill(-pid, SIGKILL) }
+        #expect(getpgid(pid) == pid)
+        #expect(getpgid(pid) != getpgrp(), "never the app's own group")
+        #expect(getpgid(grandchild) == pid)
     }
 
     @Test("terminate and kill reach the whole group: what the child started ends with it", arguments: ["terminate", "kill"])

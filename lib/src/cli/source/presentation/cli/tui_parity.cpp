@@ -41,12 +41,13 @@ constexpr std::array kSurfaces{
     ShellSurface{"task", View, "Tasks (a run narrated through the progress seam)",
                  ShellDoor{.view = "Tasks"}},
     // A pipeline run (p) and a cycle pass (c) are the view's keys, each the
-    // command run as the shell's child in its text face; their resume and
-    // their status -- the JSON faces among them (55h), which are a driver's
-    // -- run on the exec line.
+    // command run as the shell's child in its text face; their resume, their
+    // status and a pipeline's attach (65c) -- the JSON faces among them
+    // (55h), which are a driver's -- run on the exec line.
     ShellSurface{"train", View,
                  "Train (a run narrated through the progress seam: p a pipeline, c a cycle pass; "
-                 "their resume and status, and the named specs' list and show, on the exec line)",
+                 "their resume and status, a pipeline's attach, and the named specs' list and "
+                 "show, on the exec line)",
                  ShellDoor{.view = "Train"}},
     ShellSurface{"datasets", View, "Datasets", ShellDoor{.view = "Datasets"}},
     ShellSurface{"agents", View, "Agents (edit stays the $EDITOR's, refused below)",
@@ -77,17 +78,33 @@ constexpr std::array kSurfaces{
     ShellSurface{"voice", RunnerCovered,
                  "speech from a voice model in the store (50a): the exec line (37h) runs it as "
                  "typed"},
-    // `devices` (59a): list and revoke are a short listing and one word;
-    // pair is refused below.
+    // `devices` (59a): list, revoke and since 62g admin are a short listing
+    // and one line each; pair is refused below.
     ShellSurface{"devices", RunnerCovered,
-                 "the paired devices (59a): list and revoke run on the exec line (37h) as "
-                 "typed; pair is refused there, a code said on the server's own terminal"},
+                 "the paired devices (59a): list, revoke, admin (62g, the mark made on the "
+                 "server's Mac, which the shell is), and pending, its cancel and rename (62h) "
+                 "run on the exec line (37h) as typed; pair is refused there, a code said on "
+                 "the server's own terminal"},
     // `apps` (59f): list, scope and revoke are a short listing and one
     // line; pair is refused below, as the devices' is.
     ShellSurface{"apps", RunnerCovered,
-                 "the paired apps and their scopes (59f): list, scope and revoke run on the "
-                 "exec line (37h) as typed; pair is refused there, a code said on the server's "
-                 "own terminal"},
+                 "the paired apps and their scopes (59f): list, scope, rename (62h) and revoke "
+                 "run on the exec line (37h) as typed; pair is refused there, a code said on "
+                 "the server's own terminal"},
+    // `people` (63a): a short listing and one line each; nothing mints.
+    ShellSurface{"people", RunnerCovered,
+                 "the people this server serves and their access (63a): list, add, rename, "
+                 "remove, access and grants (63d) run on the exec line (37h) as typed; binding "
+                 "a credential is devices pair --for or apps pair --for, refused there as pair "
+                 "is"},
+    // `audit` (62f): a read, newest first.
+    ShellSurface{"audit", RunnerCovered,
+                 "the audit log (62f): audit list runs on the exec line (37h) as typed, with its "
+                 "filters"},
+    // `usage` (63c): a read, a row per person.
+    ShellSurface{"usage", RunnerCovered,
+                 "what each person used (63c): usage runs on the exec line (37h) as typed, "
+                 "with its period and grouping"},
     ShellSurface{"bootstrap", RunnerCovered,
                  "the runtimes installed and what the machine has registered (51): the exec "
                  "line (37h) runs it as typed, each step said"},
@@ -103,12 +120,19 @@ constexpr std::array kSurfaces{
     ShellSurface{"__capabilities", RunnerCovered,
                  "what a local caller may use, as JSON (59g) -- a protocol for an app driving "
                  "Apogee, not a page"},
+    ShellSurface{"__device-tools", RunnerCovered,
+                 "a device's own files, shell and git offered to a server session over its "
+                 "driver's pipes (60b) -- a protocol the Mac app speaks, not a page"},
     ShellSurface{"__quantize", RunnerCovered,
                  "one quantization run as a child of models quantize and the register chain "
                  "(57i), its progress a protocol the parent reads -- the Models view's command "
                  "is models quantize"},
     // --- carved out: no surface, refused by the exec line ----------------------
-    ShellSurface{"serve", CarvedOut, "a server deployment's daemon"},
+    ShellSurface{"serve", CarvedOut,
+                 "a server deployment's daemon -- serve status and serve activity, reads of a "
+                 "running server, serve reload, which applies the config to it, and serve "
+                 "service, which runs it as a background service on a Mac, run on the exec "
+                 "line (62a, 62e, 62b, 62d)"},
     // `acp` (56a) is the agent an ACP host runs over its own stdio; its
     // registration (56d) is the fields pasted into that host, refused with it.
     ShellSurface{"acp", CarvedOut,
@@ -155,9 +179,15 @@ constexpr std::array kRefusals{
     ShellRefusal{"apps pair",
                  "mints a live pairing code or an app's token, said once at the server's own "
                  "prompt -- run it there, with the shell closed"},
+    // Bare `serve` alone (62a): `serve status` asks a running server and
+    // ends, as any read does, so the exec line runs it -- and `serve reload`
+    // (62b), which asks it to reload and ends, and `serve service` (62d),
+    // whose verbs write a plist and run launchctl and end: launchd owns the
+    // server it starts, so the shell orphans nothing.
     ShellRefusal{"serve",
                  "a daemon the shell would orphan when it closes -- run it at a prompt, or "
-                 "under a service manager"},
+                 "under a service manager",
+                 /*exact=*/true},
     // An agent host's own stdio protocol (56a): the exec line refuses by
     // word prefix, so a verb added under it is refused with it -- `acp
     // registration` (56d) among them: its fields are pasted into Xcode, never

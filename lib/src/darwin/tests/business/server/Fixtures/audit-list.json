@@ -1,0 +1,295 @@
+{
+  "entries": [
+    {
+      "action": "POST /v1/admin/reload",
+      "actor": {
+        "kind": "admin",
+        "peer": "127.0.0.1",
+        "person": "owner"
+      },
+      "door": "admin",
+      "outcome": "ok",
+      "status": 200,
+      "target": [],
+      "time": "2026-12-08T09:53:02.411Z",
+      "v": 1
+    },
+    {
+      "action": "config set",
+      "actor": {
+        "kind": "local",
+        "person": "owner",
+        "user": "someone",
+        "via": "pipe"
+      },
+      "door": "cli",
+      "outcome": "ok",
+      "target": [
+        "serve.session_ttl"
+      ],
+      "time": "2026-12-08T09:53:02.407Z",
+      "v": 1
+    },
+    {
+      "action": "GET /v1/admin/activity",
+      "actor": {
+        "kind": "unknown",
+        "peer": "127.0.0.1"
+      },
+      "door": "admin",
+      "outcome": "refused",
+      "reason": "authentication_error",
+      "status": 401,
+      "target": [],
+      "time": "2026-12-08T09:53:02.373Z",
+      "v": 1
+    },
+    {
+      "action": "POST /v1/chat/completions",
+      "actor": {
+        "kind": "device",
+        "name": "Sam's iPhone",
+        "peer": "127.0.0.1",
+        "person": "owner",
+        "person_name": "Owner"
+      },
+      "backend": "actor",
+      "door": "inference",
+      "outcome": "ok",
+      "status": 200,
+      "target": [],
+      "time": "2026-12-08T09:53:02.366Z",
+      "tokens": {
+        "completion": 1,
+        "estimated": true,
+        "prompt": 2
+      },
+      "v": 1
+    },
+    {
+      "action": "POST /v1/chat/completions",
+      "actor": {
+        "kind": "device",
+        "name": "Sam's iPhone",
+        "peer": "127.0.0.1",
+        "person": "owner",
+        "person_name": "Owner"
+      },
+      "backend": "actor",
+      "door": "inference",
+      "outcome": "ok",
+      "status": 200,
+      "target": [],
+      "time": "2026-12-08T09:53:02.358Z",
+      "tokens": {
+        "completion": 1,
+        "estimated": true,
+        "prompt": 2
+      },
+      "v": 1
+    },
+    {
+      "action": "POST /v1/admin/reload",
+      "actor": {
+        "kind": "admin",
+        "peer": "127.0.0.1",
+        "person": "owner"
+      },
+      "door": "admin",
+      "outcome": "ok",
+      "status": 200,
+      "target": [],
+      "time": "2026-12-08T09:53:02.315Z",
+      "v": 1
+    },
+    {
+      "action": "devices pending cancel",
+      "actor": {
+        "kind": "local",
+        "person": "owner",
+        "user": "someone",
+        "via": "pipe"
+      },
+      "detail": {
+        "id": "589c23b0",
+        "kind": "app",
+        "registry": "pairing cancelled"
+      },
+      "door": "cli",
+      "outcome": "ok",
+      "target": [
+        "Raycast"
+      ],
+      "time": "2026-12-08T09:53:01.542Z",
+      "v": 1
+    },
+    {
+      "action": "apps pair",
+      "actor": {
+        "kind": "local",
+        "person": "owner",
+        "user": "someone",
+        "via": "machine"
+      },
+      "detail": {
+        "id": "589c23b0",
+        "kind": "app",
+        "registry": "pairing minted"
+      },
+      "door": "cli",
+      "outcome": "ok",
+      "target": [
+        "Raycast"
+      ],
+      "time": "2026-12-08T09:53:01.487Z",
+      "v": 1
+    },
+    {
+      "action": "devices pair",
+      "actor": {
+        "kind": "local",
+        "person": "owner",
+        "user": "someone",
+        "via": "machine"
+      },
+      "detail": {
+        "id": "8aa4aea8",
+        "kind": "device",
+        "registry": "pairing minted"
+      },
+      "door": "cli",
+      "outcome": "ok",
+      "target": [
+        "Work Mac"
+      ],
+      "time": "2026-12-08T09:53:01.395Z",
+      "v": 1
+    },
+    {
+      "action": "devices admin",
+      "actor": {
+        "kind": "local",
+        "person": "owner",
+        "user": "someone",
+        "via": "pipe"
+      },
+      "detail": {
+        "kind": "device",
+        "registry": "admin on"
+      },
+      "door": "cli",
+      "outcome": "ok",
+      "target": [
+        "iPad"
+      ],
+      "time": "2026-12-08T09:53:01.383Z",
+      "v": 1
+    },
+    {
+      "action": "apps pair",
+      "actor": {
+        "kind": "local",
+        "person": "owner",
+        "user": "someone",
+        "via": "pipe"
+      },
+      "detail": {
+        "kind": "app",
+        "registry": "paired"
+      },
+      "door": "cli",
+      "outcome": "ok",
+      "target": [
+        "Notes"
+      ],
+      "time": "2026-12-08T09:53:01.371Z",
+      "v": 1
+    },
+    {
+      "action": "apps pair",
+      "actor": {
+        "kind": "local",
+        "person": "owner",
+        "user": "someone",
+        "via": "pipe"
+      },
+      "detail": {
+        "kind": "app",
+        "registry": "paired"
+      },
+      "door": "cli",
+      "outcome": "ok",
+      "target": [
+        "Shortcuts"
+      ],
+      "time": "2026-12-08T09:53:01.359Z",
+      "v": 1
+    },
+    {
+      "action": "devices pair",
+      "actor": {
+        "kind": "local",
+        "person": "owner",
+        "user": "someone",
+        "via": "pipe"
+      },
+      "detail": {
+        "kind": "device",
+        "registry": "paired"
+      },
+      "door": "cli",
+      "outcome": "ok",
+      "target": [
+        "iPad"
+      ],
+      "time": "2026-12-08T09:53:01.348Z",
+      "v": 1
+    },
+    {
+      "action": "devices pair",
+      "actor": {
+        "kind": "local",
+        "person": "owner",
+        "user": "someone",
+        "via": "pipe"
+      },
+      "detail": {
+        "kind": "device",
+        "registry": "paired"
+      },
+      "door": "cli",
+      "outcome": "ok",
+      "target": [
+        "Sam's iPhone"
+      ],
+      "time": "2026-12-08T09:53:01.337Z",
+      "v": 1
+    },
+    {
+      "action": "config add-backend",
+      "actor": {
+        "kind": "local",
+        "person": "owner",
+        "user": "someone",
+        "via": "pipe"
+      },
+      "detail": {
+        "default": "actor"
+      },
+      "door": "cli",
+      "outcome": "ok",
+      "target": [
+        "models.default",
+        "backends.actor"
+      ],
+      "time": "2026-12-08T09:53:00.945Z",
+      "v": 1
+    }
+  ],
+  "keep_days": 90,
+  "newest": "2026-12-08",
+  "object": "audit",
+  "oldest": "2026-12-08",
+  "skipped": 0,
+  "truncated": false
+}

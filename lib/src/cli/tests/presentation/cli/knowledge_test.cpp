@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <random>
 #include <sstream>
 #include <string>
@@ -14,6 +15,7 @@
 #include <system_error>
 #include <vector>
 
+#include "cli/app_view.h"
 #include "cli/registry.h"
 #include "cli/root.h"
 #include "contracts/config.h"
@@ -22,9 +24,11 @@
 #include "embedstore/store.h"
 #include "graph/build.h"
 #include "graph/extract.h"
+#include "httpserver/scope_file.h"
 #include "knowledge/record.h"
 #include "knowledge/store.h"
 #include "logger/session.h"
+#include "operations/knowledge_core.h"
 #include "support/env_guard.h"
 
 /// `apogee knowledge capture` and chat's `/capture`, in process, on the
@@ -128,6 +132,8 @@ struct Fixture {
         std::cerr.rdbuf(old_err);
         std::cin.rdbuf(old_in);
         std::cin.clear();
+        // A `--scope-file` run's person and reach are that run's alone (63f).
+        (void)apogee::commands::adopt_scope_file({});
         if (out != nullptr) {
             *out = captured_out.str();
         }
@@ -932,4 +938,169 @@ TEST_CASE(
     REQUIRE(fixture.run({"__complete", "knowledge", "query", "--output-format", ""}, &out, &err) ==
             0);
     CHECK(out == "text\njson\n");
+}
+
+TEST_CASE(
+    "knowledge list on a collection that does not exist is the empty list in every face, and "
+    "creates nothing",
+    "[commands][knowledge][list][65a]") {
+    const Fixture fixture;
+    const auto listing = [&fixture]() {
+        std::vector<std::string> paths;
+        std::error_code code;
+        for (const auto& entry :
+             std::filesystem::recursive_directory_iterator(fixture.home.path(), code)) {
+            paths.push_back(entry.path().string());
+        }
+        std::ranges::sort(paths);
+        return paths;
+    };
+    const std::vector<std::string> before = listing();
+    std::string out;
+    std::string err;
+
+    REQUIRE(fixture.run({"knowledge", "list", "--output-format", "json"}, &out, &err) == 0);
+    CHECK(err.empty());
+    CHECK(out == "{\"data\":[],\"db\":\"knowledge\",\"object\":\"list\"}\n");
+    REQUIRE(fixture.run({"knowledge", "list", "--json"}, &out, &err) == 0);
+    CHECK(err.empty());
+    CHECK(out == "[]\n");
+    REQUIRE(fixture.run({"knowledge", "list"}, &out, &err) == 0);
+    CHECK(err.empty());
+    CHECK(out == "No records in \"knowledge\".\n");
+    // An explicit --db that names nothing yet reads empty too, and names it.
+    REQUIRE(fixture.run({"knowledge", "list", "--db", "typo", "--output-format", "json"}, &out,
+                        &err) == 0);
+    CHECK(out == "{\"data\":[],\"db\":\"typo\",\"object\":\"list\"}\n");
+    // The document is the shared builder's, byte for byte.
+    CHECK(out == apogee::commands::knowledge_list_document("typo", {}).dump() + "\n");
+    CHECK(listing() == before);
+
+    // A path is still refused before anything is opened.
+    CHECK(fixture.run({"knowledge", "list", "--db", "../x", "--output-format", "json"}, &out,
+                      &err) == 1);
+    CHECK(out.empty());
+    CHECK(err.find("'../x' is not a plain collection name") != std::string::npos);
+    // Every other verb still refuses a collection that is not there.
+    CHECK(fixture.run({"knowledge", "info", "kr-20260913T120000Z-000000"}, &out, &err) == 1);
+    CHECK(err.find("no knowledge collection named 'knowledge'") != std::string::npos);
+    CHECK(listing() == before);
+
+    // Once a record exists, the same read answers it.
+    REQUIRE(fixture.run({"knowledge", "capture", "Ada: drop it? Bob: yes"}, &out, &err) == 0);
+    REQUIRE(fixture.run({"knowledge", "list", "--output-format", "json"}, &out, &err) == 0);
+    const nlohmann::json document = nlohmann::json::parse(out);
+    CHECK(document.at("db") == "knowledge");
+    CHECK(document.at("data").size() == 1);
+}
+
+// --- 63f: a member's records are theirs, and sharing is their act ------------
+
+namespace {
+
+/// A scope file for `person`, as `serve` hands a member's device's child.
+std::unique_ptr<apogee::httpserver::ScopeFile> member_grant(const Fixture& fixture,
+                                                            const std::string& person,
+                                                            bool keeps = true) {
+    std::string error;
+    std::unique_ptr<apogee::httpserver::ScopeFile> file = apogee::httpserver::ScopeFile::write(
+        apogee::httpserver::ScopeGrant{
+            .device = "phone",
+            .scope = {.backends = {"clerk"}, .collections = {"team"}, .commands = {"knowledge"}},
+            .kind = "device",
+            .person = person,
+            .held = true,
+            .keeps = keeps},
+        fixture.home.path(), error);
+    REQUIRE(file != nullptr);
+    return file;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "a member's capture lands in their own knowledge collection, unregistered, and sharing "
+    "copies it into a shared collection handed out to them with their person",
+    "[commands][knowledge][people][63f]") {
+    const Fixture fixture{"embeddings:\n  team: {}\n  payroll: {}\n"};
+    const std::string alice = "p_a11ce00000000001";
+    std::string out;
+    std::string err;
+    // The owner's own record, in the install's collection, as before.
+    REQUIRE(fixture.run({"knowledge", "capture", "the owner's call"}, &out, &err) == 0);
+    REQUIRE(fixture.store().list().size() == 1);
+    const std::string owners_config = bytes(fixture.config_path);
+
+    const auto grant = member_grant(fixture, alice);
+    const std::string scope_file = grant->path().string();
+    REQUIRE(fixture.run({"--scope-file", scope_file, "knowledge", "capture", "--json",
+                         "Alice: my own decision"},
+                        &out, &err) == 0);
+    INFO(err);
+    const std::string id = nlohmann::json::parse(out)["record"]["id"].get<std::string>();
+    const std::filesystem::path mine =
+        fixture.home.path() / "people" / alice / "embeddings" / "knowledge.db";
+    REQUIRE(std::filesystem::exists(mine));
+    const Store own{mine, fixture.home.path() / "people" / alice / "knowledge" / "raw"};
+    REQUIRE(own.list().size() == 1);
+    CHECK(own.list().front().raw_ref.find((std::filesystem::path{"people"} / alice).string()) !=
+          std::string::npos);
+    // Never the install's, and never a config entry.
+    CHECK(fixture.store().list().size() == 1);
+    CHECK(bytes(fixture.config_path) == owners_config);
+    // Her listing reads her own.
+    REQUIRE(fixture.run({"--scope-file", scope_file, "knowledge", "list"}, &out, &err) == 0);
+    CHECK(out.find(id) != std::string::npos);
+
+    // Shared into a collection handed out to her: copied, with her person, no raw.
+    REQUIRE(fixture.run({"--scope-file", scope_file, "knowledge", "share", id, "--into", "team"},
+                        &out, &err) == 0);
+    INFO(err);
+    CHECK(out.find("Shared " + id + " into \"team\"") != std::string::npos);
+    const std::vector<Record> shared = fixture.store("team").list();
+    REQUIRE(shared.size() == 1);
+    CHECK(shared.front().id == id);
+    CHECK(shared.front().person == alice);
+    CHECK(shared.front().raw_ref.empty());
+    CHECK(own.list().size() == 1);  // a copy: hers stays hers
+
+    // One not handed out to her is refused, and nothing is written.
+    CHECK(fixture.run({"--scope-file", scope_file, "knowledge", "share", id, "--into", "payroll"},
+                      &out, &err) != 0);
+    CHECK(err.find("payroll") != std::string::npos);
+    CHECK_FALSE(std::filesystem::exists(fixture.collection("payroll")));
+    // A record that is not hers is not found.
+    CHECK(fixture.run({"--scope-file", scope_file, "knowledge", "share",
+                       fixture.store().list().front().id, "--into", "team"},
+                      &out, &err) != 0);
+}
+
+TEST_CASE("the owner shares their own record the same way, and it reads as the owner's",
+          "[commands][knowledge][people][63f]") {
+    const Fixture fixture{"embeddings:\n  team: {}\n"};
+    std::string out;
+    std::string err;
+    REQUIRE(fixture.run({"knowledge", "capture", "--json", "the owner's call"}, &out, &err) == 0);
+    const std::string id = nlohmann::json::parse(out)["record"]["id"].get<std::string>();
+    REQUIRE(fixture.run({"knowledge", "share", id, "--into", "team"}, &out, &err) == 0);
+    INFO(err);
+    const std::vector<Record> shared = fixture.store("team").list();
+    REQUIRE(shared.size() == 1);
+    CHECK(shared.front().person.empty());
+    // Sharing into the collection it is already in is refused, naming it.
+    CHECK(fixture.run({"knowledge", "share", id, "--into", "knowledge"}, &out, &err) != 0);
+}
+
+TEST_CASE("a guest's capture is refused, naming the preset, and nothing of theirs is made",
+          "[commands][knowledge][people][63f]") {
+    const Fixture fixture;
+    const std::string guest = "p_9e57000000000001";
+    const auto grant = member_grant(fixture, guest, false);
+    std::string out;
+    std::string err;
+    CHECK(fixture.run({"--scope-file", grant->path().string(), "knowledge", "capture", "hello"},
+                      &out, &err) != 0);
+    CHECK(err.find("Limited") != std::string::npos);
+    CHECK_FALSE(std::filesystem::exists(fixture.home.path() / "people" / guest));
+    CHECK_FALSE(std::filesystem::exists(fixture.collection()));
 }

@@ -349,12 +349,13 @@ template <typename Transform>
     if (!after.has_value()) {
         return failure;
     }
-    nlohmann::json out{{"restart_required",
-                        context.startup != nullptr && config_drifted(*context.startup, *after)}};
+    nlohmann::json out = nlohmann::json::object();
     if (const auto it = after->suites.find(name); it != after->suites.end()) {
         out["data"] = suite_json(*after, it->first, it->second);
     }
-    return json_response(status, out);
+    return json_response(status, settle_write(context, std::move(out),
+                                              context.startup != nullptr &&
+                                                  config_drifted(*context.startup, *after)));
 }
 
 }  // namespace
@@ -701,10 +702,8 @@ HttpResponse admin_set_default_suite(const AdminConfigContext& context,
         return failure;
     }
     return json_response(
-        200, nlohmann::json{{"field", "default_suite"},
-                            {"name", value},
-                            {"restart_required", context.startup != nullptr &&
-                                                     config_drifted(*context.startup, *after)}});
+        200, settle_write(context, nlohmann::json{{"field", "default_suite"}, {"name", value}},
+                          context.startup != nullptr && config_drifted(*context.startup, *after)));
 }
 
 }  // namespace apogee::httpserver

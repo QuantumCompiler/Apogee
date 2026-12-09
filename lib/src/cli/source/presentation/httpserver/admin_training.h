@@ -32,6 +32,16 @@ namespace apogee::httpserver {
 [[nodiscard]] HttpResponse admin_get_training_run(const AdminConfigContext& context,
                                                   std::string_view id);
 
+/// `GET /v1/admin/training/pipelines/{id}/events[?after=N]` (65c): the
+/// complete lines of the pipeline's event log after the cursor (default 0,
+/// all), each with `"seq":N` added last, as `application/x-ndjson` -- the
+/// very lines `train pipeline attach` replays after its first. The replay
+/// alone: a live follow is the network door's (`attach` as a streamed job).
+/// `404` for an unknown pipeline, `400` for an id that is no plain run id, a
+/// cursor that is no seq, or one past the log's end, naming its last seq. A
+/// pipeline run before its log was kept answers no lines.
+[[nodiscard]] HttpResponse admin_pipeline_events(const HttpRequest& request, std::string_view id);
+
 /// `GET /v1/admin/training/cycle`: the cycle history plus `active` (the
 /// lock is held); `404` with no history yet. `cycle run|halt|resume` have
 /// no route.

@@ -128,6 +128,8 @@ describe('the gallery view-model', () => {
       'Screens — models, suites, tasks, the code graph, knowledge, training, the library and review',
       'Screens — video and voice',
       'Screens — settings',
+      'Screens — the server window, on the Mac that serves',
+      'Screens — Apogee in the browser, and the mod\'s pane',
     ])
     expect(build[0]?.boards.map((entry) => entry.id)).toEqual(['BuildContract', 'BuildLayout', 'App', 'BuildProcesses'])
     expect(build.flatMap((row) => row.boards)).toEqual(boards.filter((entry) => entry.page === 'build'))

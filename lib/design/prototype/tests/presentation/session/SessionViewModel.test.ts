@@ -399,6 +399,19 @@ describe("the face: everything the session's views draw, as words a test can wal
     expect(model.face().header.suiteWords, 'models.default_suite unset: a new chat runs under none').toBe('no suite')
   })
 
+  test('a local model on a server is the server’s: its chip names the server, never this Mac (APP-7c)', () => {
+    const ticks = new Clock({})
+    const child = new StandInChild({ rules: {}, apogee: 'installed' }, { configTypoRefusal: agentsListBadConfig })
+    const model = new SessionViewModel(new ApogeeClient(child, ticks), ticks, {}, { folder: '', files: [] }, [])
+    model.modelKinds = { root: 'local', claude: 'api' }
+    expect(model.modelFace('root').tag).toBe('local · this Mac')
+    model.knowServer('on studio.local')
+    expect(model.modelFace('root')).toMatchObject({ tag: 'local · studio.local', where: 'root answers on studio.local, your own server. Nothing leaves it.' })
+    expect(model.modelFace('claude').tag, 'an API model is billed per use wherever it runs').toBe('API · billed per use')
+    model.knowServer('')
+    expect(model.modelFace('root').tag).toBe('local · this Mac')
+  })
+
   test('not launched (a preset that opens none): the empty state, and nothing offered that needs a session', async () => {
     const child = new StandInChild({ rules: {}, apogee: 'installed' }, { configTypoRefusal: agentsListBadConfig })
     const ticks = new Clock({})

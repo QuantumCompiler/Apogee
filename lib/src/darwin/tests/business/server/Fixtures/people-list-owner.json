@@ -1,0 +1,24 @@
+{
+  "data": [
+    {
+      "access": null,
+      "added_at": null,
+      "apps": [
+        "Shortcuts",
+        "Notes"
+      ],
+      "devices": [
+        "Sam's iPhone",
+        "iPad"
+      ],
+      "edited": false,
+      "id": "owner",
+      "keeps": true,
+      "name": "Owner",
+      "object": "person",
+      "owner": true,
+      "preset": null
+    }
+  ],
+  "object": "list"
+}

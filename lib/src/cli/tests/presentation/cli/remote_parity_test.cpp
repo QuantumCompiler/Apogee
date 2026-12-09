@@ -10,6 +10,7 @@
 
 #include "cli/registry.h"
 #include "cli/root.h"
+#include "scope/scope.h"
 #include "support/fake_command.h"
 
 /// The network door's classification (59d): every leaf the binary registers
@@ -99,6 +100,9 @@ TEST_CASE("each job either takes stream-json or is relayed, and the law holds it
                              "'graph build' is a streamed job, and takes no "
                              "--output-format stream-json") == 1);
     CHECK(door({"video", "generate", "a heron"}).streams);
+    // A pipeline's log followed from a device (65c): a streamed job.
+    CHECK(door({"train", "pipeline", "attach", "pipe-x"}).kind == DoorKind::Job);
+    CHECK(door({"train", "pipeline", "attach", "pipe-x"}).streams);
     CHECK(door({"models", "pull", "org/m"}).streams);
     CHECK_FALSE(door({"graph", "build", "x"}).streams);
 }
@@ -114,6 +118,7 @@ TEST_CASE("the door refuses the ground under the server, other programs' protoco
                                                {"mcp", "serve"},
                                                {"__mcp-tools"},
                                                {"__quantize"},
+                                               {"__device-tools", "--grant", "."},
                                                {"config", "init"},
                                                {"auth", "add", "anthropic"},
                                                {"devices", "pair"},
@@ -121,7 +126,10 @@ TEST_CASE("the door refuses the ground under the server, other programs' protoco
                                                {"agents", "edit", "a"},
                                                {"symphonies", "edit", "s"},
                                                {"acp"},
-                                               {"acp", "registration"}}) {
+                                               {"acp", "registration"},
+                                               {"serve", "service", "install"},
+                                               {"serve", "service", "restart"},
+                                               {"devices", "admin", "phone", "on"}}) {
         const DoorVerdict verdict = door(argv);
         INFO(argv.front() << " " << (argv.size() > 1 ? argv.at(1) : ""));
         CHECK(verdict.kind == DoorKind::Refused);
@@ -160,9 +168,9 @@ TEST_CASE("sessions and tasks name their own doors; commands and jobs run",
                                                {"chats", "list"},
                                                {"task", "list"},
                                                {"task", "halt", "t"},
-                                               {"check", "--fix"},
+                                               {"check"},
                                                {"knowledge", "list"},
-                                               {"config", "add-backend", "m", "--type", "mock"},
+                                               {"config", "get", "models"},
                                                {"__complete", "models", ""},
                                                {"__machine-schema"},
                                                {"task", "recipes"}}) {
@@ -179,7 +187,6 @@ TEST_CASE("sessions and tasks name their own doors; commands and jobs run",
                                                {"voice", "say", "hi"},
                                                {"review", "mr", "1"},
                                                {"symphonies", "play", "s"},
-                                               {"config", "set-default-video", "p"},
                                                {"models", "pull", "org/m"},
                                                {"embed", "ingest", "c"}}) {
         INFO(argv.front());
@@ -189,7 +196,9 @@ TEST_CASE("sessions and tasks name their own doors; commands and jobs run",
 
 TEST_CASE("the classification a device reads is the table's", "[cli][remote][parity]") {
     const nlohmann::json rows = apogee::commands::remote_commands_json();
-    REQUIRE(rows.size() == apogee::commands::remote_rows().size());
+    // One row per table row, and one per flag that administers (62g).
+    REQUIRE(rows.size() ==
+            apogee::commands::remote_rows().size() + apogee::commands::administer_flags().size());
     bool saw_reset = false;
     for (const nlohmann::json& row : rows) {
         if (row.at("words") == "reset") {
@@ -203,6 +212,9 @@ TEST_CASE("the classification a device reads is the table's", "[cli][remote][par
         if (row.at("door") == "command") {
             CHECK_FALSE(row.contains("reason"));
         }
+        if (row.at("door") == "administer") {
+            CHECK_FALSE(row.at("reason").get<std::string>().empty());
+        }
     }
     CHECK(saw_reset);
 }
@@ -212,4 +224,146 @@ TEST_CASE("the door refuses __capabilities, naming the caller's own route (59g)"
     const DoorVerdict verdict = apogee::commands::remote_door({"__capabilities"});
     CHECK(verdict.kind == DoorKind::Refused);
     CHECK(verdict.reason.find("GET /v1/harness/capabilities") != std::string::npos);
+}
+
+TEST_CASE("the owner's view of the server administers, and bare serve is refused",
+          "[cli][remote][parity][62a][62e][62f][62g]") {
+    for (const std::vector<std::string>& argv :
+         std::vector<std::vector<std::string>>{{"serve", "status"},
+                                               {"serve", "reload"},
+                                               {"serve", "activity", "phone"},
+                                               {"serve", "service", "status"},
+                                               {"audit", "list", "--outcome", "refused"}}) {
+        const DoorVerdict verdict = door(argv);
+        INFO(argv.at(0) << " " << argv.at(1));
+        CHECK(verdict.kind == DoorKind::Administer);
+        CHECK_FALSE(verdict.reason.empty());
+    }
+    CHECK(door({"serve", "status"}).words == "serve status");
+    CHECK(door({"serve"}).kind == DoorKind::Refused);
+    for (const char* verb : {"install", "uninstall", "start", "stop", "restart"}) {
+        INFO(verb);
+        CHECK(door({"serve", "service", verb}).kind == DoorKind::Refused);
+    }
+}
+
+TEST_CASE("every leaf of the administering families is classified, reads named",
+          "[cli][remote][parity][62g]") {
+    for (const char* family :
+         {"apps", "audit", "auth", "config", "devices", "mcp", "providers", "serve"}) {
+        CHECK(std::ranges::find(apogee::commands::administered_families(), family) !=
+              apogee::commands::administered_families().end());
+    }
+    // The reads: a command for every device.
+    for (const std::vector<std::string>& argv :
+         std::vector<std::vector<std::string>>{{"config", "path"},
+                                               {"config", "get", "serve"},
+                                               {"config", "scan"},
+                                               {"auth", "list"},
+                                               {"mcp", "list"},
+                                               {"mcp", "presets"},
+                                               {"mcp", "test", "x"},
+                                               {"providers", "scan"},
+                                               {"check"},
+                                               {"models", "list"}}) {
+        INFO(argv.front());
+        CHECK(door(argv).kind == DoorKind::Command);
+    }
+    // Administering: config writes, auth clear, MCP and provider registration,
+    // devices and apps, and the flags that make a read register or repair.
+    for (const std::vector<std::string>& argv :
+         std::vector<std::vector<std::string>>{{"config", "set-permission", "run_command", "allow"},
+                                               {"config", "add-backend", "m", "--type", "mock"},
+                                               {"config", "set-default-video", "off"},
+                                               {"config", "migrate"},
+                                               {"config", "upgrade"},
+                                               {"config", "format"},
+                                               {"auth", "clear", "openai"},
+                                               {"mcp", "create", "x"},
+                                               {"mcp", "enable", "x"},
+                                               {"mcp", "disable", "x"},
+                                               {"providers", "register", "ollama"},
+                                               {"devices", "list"},
+                                               {"devices", "revoke", "phone"},
+                                               {"apps", "list"},
+                                               {"apps", "scope", "x"},
+                                               {"apps", "revoke", "x"}}) {
+        INFO(argv.at(0) << " " << argv.at(1));
+        CHECK(door(argv).kind == DoorKind::Administer);
+    }
+    CHECK(door({"check", "--fix"}).kind == DoorKind::Administer);
+    CHECK(door({"check", "--fix"}).words == "check --fix");
+    CHECK(door({"check", "--fix=true"}).kind == DoorKind::Administer);
+    CHECK(door({"providers", "scan", "--register"}).words == "providers scan --register");
+    CHECK(door({"config", "scan", "--register"}).kind == DoorKind::Administer);
+    CHECK(door({"check", "--fixed"}).kind == DoorKind::Command);
+    // Local-only for every caller: the mark and the pairings, and the ground.
+    for (const std::vector<std::string>& argv :
+         std::vector<std::vector<std::string>>{{"devices", "admin", "dev", "on"},
+                                               {"devices", "pair"},
+                                               {"apps", "pair"},
+                                               {"auth", "add", "openai"},
+                                               {"config", "init"}}) {
+        INFO(argv.at(0) << " " << argv.at(1));
+        CHECK(door(argv).kind == DoorKind::Refused);
+    }
+    CHECK(door({"devices", "admin", "dev", "on"}).reason.find("server's Mac") != std::string::npos);
+}
+
+TEST_CASE("a planted leaf in an administering family breaks the law by name until classified",
+          "[cli][remote][parity][62g]") {
+    const apogee::commands::RootCommand root{apogee::commands::default_registry()};
+    std::vector<RemoteRow> rows{apogee::commands::remote_rows().begin(),
+                                apogee::commands::remote_rows().end()};
+    for (RemoteRow& row : rows) {
+        if (row.words == "config set-permission") {
+            row.kind = DoorKind::Command;  // a write run for every device
+            row.detail = {};
+        }
+        if (row.words == "config get") {
+            row.kind = DoorKind::Job;
+            row.detail = "a planted job";
+        }
+        if (row.words == "models list") {
+            row.kind = DoorKind::Administer;  // outside the one list
+            row.detail = "planted";
+        }
+    }
+    const std::vector<std::string> found =
+        apogee::commands::remote_law_violations(root.app(), rows);
+    INFO(joined(found));
+    CHECK(std::ranges::count(found,
+                             "'config set-permission' runs for every device in an administering "
+                             "family with nothing said -- name the read, or administer it "
+                             "(62g)") == 1);
+    CHECK(std::ranges::count(found,
+                             "'config get' is in an administering family and is job on the "
+                             "network door -- administer, a named read, or refused (62g)") == 1);
+    CHECK(std::ranges::count(found,
+                             "'models list' administers outside the administering families -- "
+                             "they are the one list (scope::administer_families, 62g)") == 1);
+}
+
+TEST_CASE("never an app's families are the one administering list and the server's ground",
+          "[cli][remote][parity][scope][62g]") {
+    std::vector<std::string> expected = apogee::scope::administer_families();
+    expected.insert(expected.end(), {"reset", "uninstall", "serve", "train"});
+    CHECK(apogee::scope::never_an_apps_families() == expected);
+    for (const std::string& family : apogee::scope::administer_families()) {
+        CHECK(std::ranges::find(apogee::commands::administered_families(), family) !=
+              apogee::commands::administered_families().end());
+    }
+    // The listing carries the class, and each administering flag as a row.
+    const nlohmann::json rows = apogee::commands::remote_commands_json();
+    std::size_t flags = 0;
+    for (const nlohmann::json& row : rows) {
+        if (row.contains("flag")) {
+            ++flags;
+            CHECK(row.at("door") == "administer");
+        }
+        if (row.at("words") == "config set") {
+            CHECK(row.at("door") == "administer");
+        }
+    }
+    CHECK(flags == apogee::commands::administer_flags().size());
 }

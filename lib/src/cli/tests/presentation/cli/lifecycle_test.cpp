@@ -30,10 +30,12 @@
 #include "contracts/layout.h"
 #include "contracts/paths.h"
 #include "operations/backend_names.h"
+#include "operations/serve_service.h"
 #include "platform/child_process.h"
 #include "platform/platform.h"
 #include "support/channel_guard.h"
 #include "support/env_guard.h"
+#include "support/fake_launchd.h"
 #include "support/file_link.h"
 
 /// The lifecycle surfaces: shell completion, and what uninstall plans to remove.
@@ -1443,6 +1445,11 @@ const std::vector<std::string> kFreeText{
     // An app's name is the operator's to give, and the address the app
     // reaches the server at (59f), as a device's are.
     "apps pair --name", "apps pair --address",
+    // A new name the operator gives a paired device or app (62h): its old
+    // one completes; the new one is the person's to type.
+    "devices rename new_name", "apps rename new_name",
+    // A new member's name and a person's new name (63a): the owner's to give.
+    "people add name", "people rename new_name",
     // A merge request on a remote forge (48c):
     // a URL or owner/repo#12, nothing local to offer.
     "review mr ref",
@@ -1468,7 +1475,15 @@ const std::vector<std::string> kFreeText{
     "video compose brief", "video compose --edit",
     // A release to install (64a): its tag, typed -- offering the published
     // ones would be a network read, which completion never makes (ADR 0007).
-    "update --version"};
+    "update --version",
+    // The audit's filters (62f): a time, a kind with a name, an action's
+    // first words and a name acted on -- what was recorded, read from no
+    // list completion could offer without reading the log.
+    "audit list --since", "audit list --until", "audit list --actor", "audit list --action",
+    "audit list --target",
+    // What a member may spend and what each used (63c): a limit and a price
+    // are the owner's own figures, a day a date -- no list could offer them.
+    "people access --limit", "config set-backend --price", "usage --since"};
 
 /// The type names CLI11 gives a number: an untagged value of any other type
 /// is free text.
@@ -2460,4 +2475,56 @@ done
         }
         CHECK_FALSE(std::filesystem::exists(work.path() / "EVALUATED"));
     }
+}
+
+TEST_CASE("uninstall names this channel's background service and removes it first",
+          "[commands][uninstall][serve_service]") {
+    const UserHome user_home;
+    TempDir home;
+    REQUIRE(apogee::harness::seed_data_directory(home.path).ok());
+    const apogee::testing::BakedChannelGuard dev{apogee::harness::Channel::Dev};
+    const std::filesystem::path agents = user_home.dir.path() / "Library" / "LaunchAgents";
+    std::filesystem::create_directories(agents);
+    const std::filesystem::path plist = agents / "com.quantumcompiler.apogee-dev.serve.plist";
+    const std::filesystem::path other = agents / "com.quantumcompiler.apogee.serve.plist";
+    std::ofstream{plist} << "<plist/>";
+    std::ofstream{other} << "<plist/>";
+
+    const apogee::commands::UninstallPlan plan =
+        apogee::commands::plan_uninstall(home.path, {}, user_home.roots());
+    CHECK(plan.service_label == "com.quantumcompiler.apogee-dev.serve");
+    CHECK(plan.service_plist == plist);
+    const std::string prompt = apogee::commands::describe_plan(plan);
+    CHECK(prompt.find("service       com.quantumcompiler.apogee-dev.serve") != std::string::npos);
+    CHECK(prompt.find("removed first") != std::string::npos);
+
+    apogee::testing::FakeLaunchd launchd;
+    launchd.loaded["com.quantumcompiler.apogee-dev.serve"] = 77;
+    std::vector<std::string> errors;
+    std::vector<std::string> notes;
+    const std::vector<std::string> removed =
+        apogee::commands::execute_uninstall(plan, errors, notes, {}, &launchd);
+    CHECK(errors.empty());
+    REQUIRE_FALSE(removed.empty());
+    CHECK(removed.front() == plist.string());  // first, before the data directory
+    CHECK_FALSE(std::filesystem::exists(plist));
+    CHECK(launchd.acts() ==
+          std::vector<std::string>{"bootout gui/501/com.quantumcompiler.apogee-dev.serve",
+                                   "enable gui/501/com.quantumcompiler.apogee-dev.serve"});
+    // The release channel's service is not this binary's to touch.
+    CHECK(std::filesystem::exists(other));
+}
+
+TEST_CASE("an install with no background service plans none and runs no launchctl",
+          "[commands][uninstall][serve_service]") {
+    const UserHome user_home;
+    TempDir home;
+    const apogee::commands::UninstallPlan plan =
+        apogee::commands::plan_uninstall(home.path, {}, user_home.roots());
+    CHECK(plan.service_plist.empty());
+    apogee::testing::FakeLaunchd launchd;
+    std::vector<std::string> errors;
+    std::vector<std::string> notes;
+    (void)apogee::commands::execute_uninstall(plan, errors, notes, {}, &launchd);
+    CHECK(launchd.calls.empty());
 }

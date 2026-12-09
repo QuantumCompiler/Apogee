@@ -14,6 +14,7 @@ AdminHandler::AdminHandler(AdminOptions options, JobRegistry& jobs, events::Bus&
 AdminConfigContext AdminHandler::config_context() const {
     return AdminConfigContext{.config_path = options_.config_path,
                               .startup = &options_.startup,
+                              .served = options_.served,
                               .metered = options_.metered};
 }
 
@@ -203,12 +204,81 @@ HttpResponse AdminHandler::clear_credential(const HttpRequest& /*request*/,
         AdminAuthContext{.config_path = options_.config_path, .env = options_.env}, provider);
 }
 
+namespace {
+
+/// The people a route acts on: always the file, read fresh (its own lock
+/// orders every write), so a write here and `serve`'s gate agree.
+secrets::PeopleRegistry people_at(const std::filesystem::path& config_path) {
+    return secrets::PeopleRegistry{secrets::people_path(config_path)};
+}
+
+}  // namespace
+
 HttpResponse AdminHandler::list_devices(const HttpRequest& /*request*/) {
+    const secrets::PeopleRegistry people = people_at(options_.config_path);
     if (options_.devices != nullptr) {
-        return admin_list_devices(*options_.devices);
+        return admin_list_devices(*options_.devices, &people);
     }
     const secrets::DeviceRegistry registry{secrets::devices_path(options_.config_path)};
-    return admin_list_devices(registry);
+    return admin_list_devices(registry, &people);
+}
+
+HttpResponse AdminHandler::list_people(const HttpRequest& /*request*/) {
+    harness::Config config;
+    try {
+        config = harness::load_config(options_.config_path);
+    } catch (const harness::ConfigError& e) {
+        return error_response(500, e.what(), kServerError);
+    }
+    const PeopleContext context =
+        people_context(config, options_.metered,
+                       scope::ApproveContext{.is_command = options_.is_command,
+                                             .recipe_exists = options_.recipe_exists});
+    const secrets::PeopleRegistry people = people_at(options_.config_path);
+    if (options_.devices != nullptr) {
+        return admin_list_people(people, *options_.devices, context);
+    }
+    const secrets::DeviceRegistry registry{secrets::devices_path(options_.config_path)};
+    return admin_list_people(people, registry, context);
+}
+
+HttpResponse AdminHandler::add_person(const HttpRequest& request) {
+    harness::Config config;
+    try {
+        config = harness::load_config(options_.config_path);
+    } catch (const harness::ConfigError& e) {
+        return error_response(500, e.what(), kServerError);
+    }
+    const PeopleContext context =
+        people_context(config, options_.metered,
+                       scope::ApproveContext{.is_command = options_.is_command,
+                                             .recipe_exists = options_.recipe_exists});
+    secrets::PeopleRegistry people = people_at(options_.config_path);
+    return admin_add_person(people, context, request);
+}
+
+HttpResponse AdminHandler::patch_person(const HttpRequest& request, std::string_view name) {
+    harness::Config config;
+    try {
+        config = harness::load_config(options_.config_path);
+    } catch (const harness::ConfigError& e) {
+        return error_response(500, e.what(), kServerError);
+    }
+    const PeopleContext context =
+        people_context(config, options_.metered,
+                       scope::ApproveContext{.is_command = options_.is_command,
+                                             .recipe_exists = options_.recipe_exists});
+    secrets::PeopleRegistry people = people_at(options_.config_path);
+    return admin_patch_person(people, context, name, request);
+}
+
+HttpResponse AdminHandler::delete_person(const HttpRequest& /*request*/, std::string_view name) {
+    secrets::PeopleRegistry people = people_at(options_.config_path);
+    if (options_.devices != nullptr) {
+        return admin_delete_person(people, *options_.devices, name);
+    }
+    secrets::DeviceRegistry registry{secrets::devices_path(options_.config_path)};
+    return admin_delete_person(people, registry, name);
 }
 
 HttpResponse AdminHandler::revoke_device(const HttpRequest& request) {
@@ -220,11 +290,12 @@ HttpResponse AdminHandler::revoke_device(const HttpRequest& request) {
 }
 
 HttpResponse AdminHandler::list_apps(const HttpRequest& /*request*/) {
+    const secrets::PeopleRegistry people = people_at(options_.config_path);
     if (options_.devices != nullptr) {
-        return admin_list_apps(*options_.devices);
+        return admin_list_apps(*options_.devices, &people);
     }
     const secrets::DeviceRegistry registry{secrets::devices_path(options_.config_path)};
-    return admin_list_apps(registry);
+    return admin_list_apps(registry, &people);
 }
 
 HttpResponse AdminHandler::scope_app(const HttpRequest& request) {
@@ -239,11 +310,12 @@ HttpResponse AdminHandler::scope_app(const HttpRequest& request) {
     const scope::ApproveContext approve{.config = &config,
                                         .is_command = options_.is_command,
                                         .recipe_exists = options_.recipe_exists};
+    const secrets::PeopleRegistry people = people_at(options_.config_path);
     if (options_.devices != nullptr) {
-        return admin_scope_app(*options_.devices, approve, request);
+        return admin_scope_app(*options_.devices, approve, request, &people);
     }
     secrets::DeviceRegistry registry{secrets::devices_path(options_.config_path)};
-    return admin_scope_app(registry, approve, request);
+    return admin_scope_app(registry, approve, request, &people);
 }
 
 HttpResponse AdminHandler::revoke_app(const HttpRequest& request) {
@@ -252,6 +324,46 @@ HttpResponse AdminHandler::revoke_app(const HttpRequest& request) {
     }
     secrets::DeviceRegistry registry{secrets::devices_path(options_.config_path)};
     return admin_revoke_app(registry, request);
+}
+
+HttpResponse AdminHandler::list_pairings(const HttpRequest& /*request*/) {
+    if (options_.devices != nullptr) {
+        return admin_list_pairings(*options_.devices);
+    }
+    const secrets::DeviceRegistry registry{secrets::devices_path(options_.config_path)};
+    return admin_list_pairings(registry);
+}
+
+HttpResponse AdminHandler::cancel_pairing(const HttpRequest& /*request*/, const std::string& id) {
+    if (options_.devices != nullptr) {
+        return admin_cancel_pairing(*options_.devices, id);
+    }
+    secrets::DeviceRegistry registry{secrets::devices_path(options_.config_path)};
+    return admin_cancel_pairing(registry, id);
+}
+
+HttpResponse AdminHandler::cancel_pairings(const HttpRequest& /*request*/) {
+    if (options_.devices != nullptr) {
+        return admin_cancel_pairings(*options_.devices);
+    }
+    secrets::DeviceRegistry registry{secrets::devices_path(options_.config_path)};
+    return admin_cancel_pairings(registry);
+}
+
+HttpResponse AdminHandler::rename_device(const HttpRequest& request) {
+    if (options_.devices != nullptr) {
+        return admin_rename_device(*options_.devices, request);
+    }
+    secrets::DeviceRegistry registry{secrets::devices_path(options_.config_path)};
+    return admin_rename_device(registry, request);
+}
+
+HttpResponse AdminHandler::rename_app(const HttpRequest& request) {
+    if (options_.devices != nullptr) {
+        return admin_rename_app(*options_.devices, request);
+    }
+    secrets::DeviceRegistry registry{secrets::devices_path(options_.config_path)};
+    return admin_rename_app(registry, request);
 }
 
 HttpResponse AdminHandler::events_stream(const HttpRequest& /*request*/) {
@@ -345,12 +457,18 @@ HttpResponse AdminHandler::training_cycle(const HttpRequest& /*request*/) {
     return admin_training_cycle(config_context());
 }
 
-HttpResponse AdminHandler::list_tasks(const HttpRequest& request) {
-    return admin_list_tasks(request);
+HttpResponse AdminHandler::pipeline_events(const HttpRequest& request, std::string_view id) {
+    return admin_pipeline_events(request, id);
 }
 
-HttpResponse AdminHandler::get_task(const HttpRequest& /*request*/, std::string_view id) {
-    return admin_get_task(id);
+HttpResponse AdminHandler::list_tasks(const HttpRequest& request) const {
+    const secrets::PeopleRegistry people = people_at(options_.config_path);
+    return admin_list_tasks(request, &people);
+}
+
+HttpResponse AdminHandler::get_task(const HttpRequest& /*request*/, std::string_view id) const {
+    const secrets::PeopleRegistry people = people_at(options_.config_path);
+    return admin_get_task(id, &people);
 }
 
 HttpResponse AdminHandler::list_communities(const HttpRequest& request, std::string_view name) {

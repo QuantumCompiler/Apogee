@@ -8,7 +8,9 @@
 #include <utility>
 #include <vector>
 
+#include "contracts/layout.h"
 #include "logger/operational.h"
+#include "secrets/people.h"
 
 namespace apogee::httpserver {
 
@@ -29,12 +31,33 @@ SessionStore::SessionStore(Clock clock, events::Bus* bus)
     : clock_{clock ? std::move(clock) : [] { return std::chrono::system_clock::now(); }},
       bus_{bus != nullptr ? bus : &events::default_bus()} {}
 
+void SessionStore::add_minter(nlohmann::json& data, std::string_view id) const {
+    if (const auto it = minters_.find(id); it != minters_.end()) {
+        data["caller"] = caller_json(it->second);
+    }
+}
+
 std::string SessionStore::create(const std::string& backend, const logger::InferenceParams& params,
-                                 std::string owner) {
+                                 std::string owner, CallerView minter, bool kept) {
     logger::Session session;
+    // A guest's (63a): never written, never recalled, never captured.
+    session.never_written = !kept;
     session.chat_id = logger::new_chat_id();
     session.backend = backend;
     session.params = params;
+    // Whose it is (63b): a member's session is stamped with their person and
+    // saved in their own folder, made private before its first byte. The
+    // owner's and an anonymous caller's (59f's bucket) stay at the root with
+    // no person, as every session before.
+    if (minter.person.starts_with(secrets::kPersonIdPrefix)) {
+        session.person = minter.person;
+        if (kept) {
+            if (const harness::SeedResult seeded = harness::seed_person(session.person);
+                !seeded.ok()) {
+                logger::log(logger::Level::Warn, "serve", seeded.error);
+            }
+        }
+    }
     if (!params.system_prompt.empty()) {
         session.messages.push_back(harness::ChatMessage::system(params.system_prompt));
     }
@@ -45,17 +68,26 @@ std::string SessionStore::create(const std::string& backend, const logger::Infer
     logger::save(session);
 
     const std::string id = session.chat_id;
+    nlohmann::json data{{"session_id", id}, {"model", backend}};
     {
         const std::lock_guard<std::mutex> lock{mutex_};
         live_[id] = Live{std::move(session), clock_()};
         if (!owner.empty()) {
             owners_[id] = std::move(owner);
         }
+        if (!minter.empty()) {
+            minters_[id] = std::move(minter);
+        }
+        add_minter(data, id);
     }
-    bus_->publish(events::Event{std::string{events::kSessionCreated},
-                                {},
-                                nlohmann::json{{"session_id", id}, {"model", backend}}});
+    bus_->publish(events::Event{std::string{events::kSessionCreated}, {}, std::move(data)});
     return id;
+}
+
+std::string SessionStore::person(std::string_view id) const {
+    const std::lock_guard<std::mutex> lock{mutex_};
+    const auto it = minters_.find(id);
+    return it == minters_.end() ? std::string{} : it->second.person;
 }
 
 std::string SessionStore::owner(std::string_view id) const {
@@ -103,10 +135,15 @@ bool SessionStore::erase(std::string_view id) {
                               {"model", it->second.session.backend},
                               {"turns", it->second.session.turns},
                               {"reason", "deleted"}};
+        add_minter(data, id);
         live_.erase(it);
         owners_.erase(std::string{id});
+        minters_.erase(std::string{id});
     }
     bus_->publish(events::Event{std::string{events::kSessionEvicted}, {}, std::move(data)});
+    if (ended_) {
+        ended_(std::string{id});
+    }
     return true;
 }
 
@@ -123,6 +160,9 @@ std::vector<SessionSummary> SessionStore::list() const {
         if (const auto owner = owners_.find(id); owner != owners_.end()) {
             summary.owner = owner->second;
         }
+        if (const auto minter = minters_.find(id); minter != minters_.end()) {
+            summary.person = minter->second.person;
+        }
         out.push_back(std::move(summary));
     }
     return out;
@@ -138,10 +178,12 @@ std::size_t SessionStore::evict_idle(std::chrono::minutes ttl) {
         const std::lock_guard<std::mutex> lock{mutex_};
         for (auto it = live_.begin(); it != live_.end();) {
             if (now - it->second.last_active > ttl) {
-                evicted_data.push_back(nlohmann::json{{"session_id", it->first},
-                                                      {"model", it->second.session.backend},
-                                                      {"turns", it->second.session.turns},
-                                                      {"reason", "ttl"}});
+                nlohmann::json data{{"session_id", it->first},
+                                    {"model", it->second.session.backend},
+                                    {"turns", it->second.session.turns},
+                                    {"reason", "ttl"}};
+                add_minter(data, it->first);
+                evicted_data.push_back(std::move(data));
                 it = live_.erase(it);
             } else {
                 ++it;
@@ -149,7 +191,11 @@ std::size_t SessionStore::evict_idle(std::chrono::minutes ttl) {
         }
     }
     for (nlohmann::json& data : evicted_data) {
+        const std::string id = data.at("session_id").get<std::string>();
         bus_->publish(events::Event{std::string{events::kSessionEvicted}, {}, std::move(data)});
+        if (ended_) {
+            ended_(id);
+        }
     }
     return evicted_data.size();
 }

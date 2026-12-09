@@ -7,6 +7,12 @@ import type { Engine, Mounted } from 'claude-code/testing'
 import { scripted } from './apogee'
 import type { Answer, Machine, Script } from './machine'
 
+/**
+ * The detailed pane (the `pane` option, since 3d): what 1c's and 2b's pane
+ * tests draw, unchanged; the glance is the default.
+ */
+export const DETAILED = { options: { pane: 'detailed' } } as const
+
 /** The surfaces every pane test draws on. */
 export const SURFACES = ['terminal', 'desktop'] as const
 

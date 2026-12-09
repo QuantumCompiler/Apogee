@@ -3,7 +3,9 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <filesystem>
+#include <functional>
 #include <limits>
 #include <optional>
 #include <string>
@@ -436,6 +438,10 @@ struct SettableScalar {
     std::int64_t min = 0;
     std::int64_t max = 0;
     std::string_view about{};
+    /// A `serve.*` key that shapes the listener (62c): read as `serve` binds,
+    /// so a running server applies it only when it starts again. The one
+    /// mark the reload's classification and `config set`'s note read.
+    bool listener = false;
 };
 
 /// Every key `config set` moves, in the order it lists them (52e): the
@@ -634,6 +640,37 @@ inline constexpr std::chrono::milliseconds kConfigLockWait{10000};
 /// not valid YAML", which read as "your file is broken" on a file that loads.
 [[nodiscard]] Config parse_edited_config(std::string_view text);
 
+/// What one config edit did (62f), handed to the observer: the file edited,
+/// the text before and after (both views die with the call), and whether it
+/// landed -- or, when it was refused or threw, the refusal's **type**, never
+/// its message (`config_edit_refused`, `config_invalid`, `error`).
+struct ConfigEditEvent {
+    std::filesystem::path path{};
+    std::string_view before{};
+    std::string_view after{};
+    bool landed = false;
+    std::string reason{};
+};
+
+/// Watches every config edit (62f): called once by `edit_config_file` after
+/// an edit lands, and once when one is refused or throws. The composition
+/// roots point it at the audit's recorder; with none set -- tests, and any
+/// library caller -- nothing changes. **The observer records, and never
+/// writes the config**: it runs under the config's lock, so an edit from it
+/// would wait on itself.
+using ConfigEditObserver = std::function<void(const ConfigEditEvent&)>;
+
+/// Sets the process's one observer (empty clears it); returns the one it
+/// replaced, so a test can put it back.
+ConfigEditObserver set_config_edit_observer(ConfigEditObserver observer);
+
+/// Tells the observer, if one is set, of `event`. Never throws: whatever the
+/// observer does wrong is swallowed, so watching an edit can never fail it.
+void notify_config_edit(const ConfigEditEvent& event) noexcept;
+
+/// The refusal type `notify_config_edit` names for the exception in flight.
+[[nodiscard]] std::string config_edit_reason(const std::exception_ptr& error) noexcept;
+
 /// Reads `path`, applies `transform`, re-parses the result, and writes it
 /// atomically, holding the config's lock (`lock_config_file`) from the read
 /// to the rename.
@@ -655,22 +692,40 @@ inline constexpr std::chrono::milliseconds kConfigLockWait{10000};
 /// A config reached through a link is edited at the link's target, the link
 /// left a link (57e: the rename used to replace it with a regular file, and
 /// the dotfiles copy it pointed at kept the old text); the lock stays beside
-/// `path`. The file keeps its mode (`write_file_atomically`).
+/// `path`. The file is written owner-only, `0600` (63g: it may carry an
+/// inline key), whatever mode it had.
 template <typename Transform>
 void edit_config_file(const std::filesystem::path& path, Transform&& transform,
                       std::chrono::milliseconds lock_wait = kConfigLockWait) {
-    const std::filesystem::path target = config_edit_target(path);
-    const platform::FileLock lock = lock_config_file(path, lock_wait);
-    const std::string original = read_config_file(target);
-    (void)parse_config(original, path.string());
+    std::string original;
+    std::string edited;
+    try {
+        const std::filesystem::path target = config_edit_target(path);
+        const platform::FileLock lock = lock_config_file(path, lock_wait);
+        original = read_config_file(target);
+        (void)parse_config(original, path.string());
 
-    std::string edited = std::forward<Transform>(transform)(std::string_view{original});
+        edited = std::forward<Transform>(transform)(std::string_view{original});
 
-    // Validate before writing, never after. A rejected edit must leave the
-    // user's file exactly as it was.
-    (void)parse_edited_config(edited);
+        // Validate before writing, never after. A rejected edit must leave the
+        // user's file exactly as it was.
+        (void)parse_edited_config(edited);
 
-    write_file_atomically(target, edited);
+        // Owner-only (63g): a config may carry an inline key, so the one
+        // editor leaves it 0600 whatever mode it had.
+        write_file_atomically(target, edited, /*private_mode=*/true);
+        // Told while the lock is held (62f), so the observer reads the
+        // change in the order the edits landed.
+        notify_config_edit(
+            ConfigEditEvent{.path = path, .before = original, .after = edited, .landed = true});
+    } catch (...) {
+        notify_config_edit(ConfigEditEvent{.path = path,
+                                           .before = original,
+                                           .after = original,
+                                           .landed = false,
+                                           .reason = config_edit_reason(std::current_exception())});
+        throw;
+    }
 }
 
 }  // namespace apogee::harness
