@@ -1394,6 +1394,8 @@ Handler::TurnOutcome Handler::run_turn(TurnPlan& plan, agentloop::Reporter& repo
         // never landed in it, and thinking never reached it. What the client
         // received is what is saved.
         plan.session->messages = history;
+        // What the turn's tool steps did (61a), committed with the turn.
+        plan.session->record.merge(result.record);
         // One count (55b): a client that sent several exchanges at once has
         // the turns its history answers, as `chats show` numbers them.
         ++plan.session->turns;

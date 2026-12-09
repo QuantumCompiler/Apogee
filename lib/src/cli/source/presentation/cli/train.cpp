@@ -4171,6 +4171,12 @@ void TrainCommand::bind(CLI::App& root, const RootContext& context) {
             if (sessions.has_value()) {
                 request.sessions = sessions->views;
             }
+            if (sessions.has_value() || !members.empty()) {
+                // Mined lines are scrubbed first (61a), the admin token too.
+                const SessionScrub scrub = cli_session_scrub(config_path);
+                request.scrub_finder = scrub.find();
+                request.scrub_paths = scrub.paths;
+            }
             for (const auto& [word, loaded] : members) {
                 request.person_sessions[word] =
                     training::PersonSessions{.id = member_ids[word], .views = loaded.views};

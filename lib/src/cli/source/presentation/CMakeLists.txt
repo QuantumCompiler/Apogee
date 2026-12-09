@@ -85,6 +85,8 @@ apogee_add_module(operations
     operations/collections.cpp
     operations/dataset_core.h
     operations/dataset_core.cpp
+    operations/session_export_core.h
+    operations/session_export_core.cpp
     operations/graph_dedupe_pass.h
     operations/graph_dedupe_pass.cpp
     operations/graph_members.h

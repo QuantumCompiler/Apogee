@@ -2104,6 +2104,18 @@ def check_mlx():
         )
 
 
+def without_provenance(line):
+    """The line without an exported step record's `apogee` key (61a)."""
+    try:
+        parsed = json.loads(line)
+    except ValueError:
+        return line
+    if not isinstance(parsed, dict) or "apogee" not in parsed:
+        return line
+    del parsed["apogee"]
+    return json.dumps(parsed, ensure_ascii=False)
+
+
 def lay_out_data_dir(dataset, data_dir):
     """mlx_lm.lora reads {train,valid}.jsonl from a directory.
 
@@ -2111,8 +2123,16 @@ def lay_out_data_dir(dataset, data_dir):
     (at least one line), so mlx_lm's periodic validation has something to
     read without holding examples back from a small dataset. The number it
     reports is therefore in-sample -- the eval gate is the real check.
+
+    A step record exported from Apogee's own sessions carries an `apogee`
+    key -- where it came from -- that mlx-lm has no use for; it is dropped
+    here, and every other line is copied as it is.
     """
-    lines = [line for line in Path(dataset).read_text(encoding="utf-8").splitlines() if line.strip()]
+    lines = [
+        without_provenance(line)
+        for line in Path(dataset).read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
     if not lines:
         fail(f"the dataset is empty: {dataset}")
     data_dir.mkdir(parents=True, exist_ok=True)
@@ -2679,7 +2699,7 @@ std::span<const BundledScript> bundled_training_scripts() {
 }
 
 std::span<const std::string_view> bundled_scripts_retired() {
-    static constexpr std::array<std::string_view, 15> retired{{
+    static constexpr std::array<std::string_view, 16> retired{{
         "code_exec_server.py c23c9734926f4e8315c18a437632002a2488df01a69b7cb82bae4d8741d0631a",
         "mlx_convert.py 19d5eb60f5fa2b9e844da6559b15c188d66220dc881bf334073df86fecab9c6a",
         "mlx_convert.py 26e95774b422a532805992082bf019fefd3ba305ba449eaf304a47ad1799ef41",
@@ -2693,6 +2713,7 @@ std::span<const std::string_view> bundled_scripts_retired() {
         "mlx_generate.py ada5bc9c0f5ec73fd8770b9a03d317075c76b95bff7b7428b3afe0fa770a1eeb",
         "prepare_dataset.py 868db898b9bb043399a4f57b2ee5f1ad4bf6e614022b0d0249f1b118ec0de41f",
         "train_mlx.py 7f5b206c455094c5d63b72dd804f9ba49a0647d84cf87b723be6192db4ddc478",
+        "train_mlx.py 9e05499610d62bd3659f0ba680d49893675b90e4892ba38280ab41a208eebc1b",
         "train_peft.py 8663c7508fb6630ed0d63bbbb856c55ca817196e05178ea71a1621d77199f508",
         "video_generate.py a73a7ec42d47050877532e90afcb54a90ff9f67684419259a50b6996e14d31e6",
     }};

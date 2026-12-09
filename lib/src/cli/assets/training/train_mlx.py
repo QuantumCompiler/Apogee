@@ -80,6 +80,18 @@ def check_mlx():
         )
 
 
+def without_provenance(line):
+    """The line without an exported step record's `apogee` key (61a)."""
+    try:
+        parsed = json.loads(line)
+    except ValueError:
+        return line
+    if not isinstance(parsed, dict) or "apogee" not in parsed:
+        return line
+    del parsed["apogee"]
+    return json.dumps(parsed, ensure_ascii=False)
+
+
 def lay_out_data_dir(dataset, data_dir):
     """mlx_lm.lora reads {train,valid}.jsonl from a directory.
 
@@ -87,8 +99,16 @@ def lay_out_data_dir(dataset, data_dir):
     (at least one line), so mlx_lm's periodic validation has something to
     read without holding examples back from a small dataset. The number it
     reports is therefore in-sample -- the eval gate is the real check.
+
+    A step record exported from Apogee's own sessions carries an `apogee`
+    key -- where it came from -- that mlx-lm has no use for; it is dropped
+    here, and every other line is copied as it is.
     """
-    lines = [line for line in Path(dataset).read_text(encoding="utf-8").splitlines() if line.strip()]
+    lines = [
+        without_provenance(line)
+        for line in Path(dataset).read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
     if not lines:
         fail(f"the dataset is empty: {dataset}")
     data_dir.mkdir(parents=True, exist_ok=True)

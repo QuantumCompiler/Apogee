@@ -24,7 +24,9 @@
 #include "cli/devices_cmd.h"
 #include "cli/models.h"
 #include "cli/people_cmd.h"
+#include "cli/registry.h"
 #include "cli/remote_parity.h"
+#include "cli/root.h"
 #include "cli/serve_activity.h"
 #include "cli/serve_build.h"
 #include "cli/serve_cmd.h"
@@ -88,6 +90,7 @@
 #include "support/fake_transport.h"
 #include "tasks/ledger.h"
 #include "tls/identity.h"
+#include "training/session_export.h"
 #include "tui/progress.h"
 #include "tui/pump.h"
 #include "tui/runner_view.h"
@@ -2085,4 +2088,127 @@ TEST_CASE("a member's website grant reaches no owner's listing, audit, event or 
     CHECK_FALSE(std::filesystem::exists(file));
     clean("event bus", drain(subscription));
     clean("operational log", logs_under(home.home() / "logs"));
+}
+
+TEST_CASE("a key in every rung and in a tool result reaches no staged file, dataset, output or log",
+          "[secrets][leak][datasets][61a]") {
+    // 61a: the person's own sessions exported as training data. The key the
+    // config, the store and the environment hold -- and the admin token --
+    // is placed in a call's arguments and its result; the export, the
+    // review, the accept and `create --from sessions` carry it nowhere.
+    using apogee::harness::ChatMessage;
+    const World world;
+    constexpr std::string_view kAdminProbe = "ADMINPROBE-0c4f2a9e71b3d58e";
+    std::ofstream{apogee::httpserver::admin_token_path(world.config_path)} << kAdminProbe << "\n";
+    apogee::logger::set_enabled(true);
+
+    struct Restore {
+        Restore() = default;
+
+        ~Restore() {
+            apogee::logger::set_enabled(false);
+        }
+
+        Restore(const Restore&) = delete;
+        Restore& operator=(const Restore&) = delete;
+        Restore(Restore&&) = delete;
+        Restore& operator=(Restore&&) = delete;
+    } restore;
+
+    apogee::logger::Session session;
+    session.chat_id = apogee::logger::new_chat_id();
+    session.backend = "cfg";
+    session.started_at = "2026-12-01T10:00:00Z";
+    ChatMessage calling = ChatMessage::assistant("");
+    calling.tool_calls.push_back(apogee::harness::ToolCall{
+        "c1", "read_file",
+        nlohmann::json{{"path", "notes.txt"}, {"note", std::string{kKey}}}.dump()});
+    session.messages = {
+        ChatMessage::user("my key is " + std::string{kKey} + " and the token " +
+                          std::string{kAdminProbe}),
+        calling,
+        ChatMessage::from_tool_result(apogee::harness::ToolResult{
+            "c1", "read_file", "found " + std::string{kKey} + " in the file", false}),
+        ChatMessage::assistant("The key " + std::string{kKey} + " is there.")};
+    session.record.definitions["h"] =
+        R"({"name":"read_file","description":"r","input_schema":{"type":"object"},"permission":"read","runs":"harness"})";
+    session.record.steps.emplace_back().message = 1;
+    session.record.steps.back().offered = {"h"};
+    session.record.steps.back().calls["c1"] = apogee::logger::RecordedCall{"ungated", false};
+    session.record.steps.emplace_back().message = 3;
+    session.record.steps.back().offered = {"h"};
+    apogee::logger::save(session);
+
+    std::string said;
+    const auto run = [&world, &said](std::vector<std::string> args) {
+        std::ostringstream out;
+        std::ostringstream err;
+        std::istringstream in{std::string{}};
+        std::streambuf* old_out = std::cout.rdbuf(out.rdbuf());
+        std::streambuf* old_err = std::cerr.rdbuf(err.rdbuf());
+        std::streambuf* old_in = std::cin.rdbuf(in.rdbuf());
+        apogee::commands::RootCommand root{apogee::commands::default_registry()};
+        args.insert(args.begin(), {"--config", world.config_path.string()});
+        std::vector<const char*> argv{"apogee"};
+        for (const std::string& arg : args) {
+            argv.push_back(arg.c_str());
+        }
+        const int code = root.run(static_cast<int>(argv.size()), argv.data());
+        std::cout.rdbuf(old_out);
+        std::cerr.rdbuf(old_err);
+        std::cin.rdbuf(old_in);
+        said += out.str() + err.str();
+        return code;
+    };
+    REQUIRE(run({"datasets", "export", "probe", "--chat", session.chat_id}) == 0);
+    const std::filesystem::path staged = world.home.path() / "training" / "staged" / "probe";
+    for (const auto& entry : std::filesystem::directory_iterator{staged}) {
+        std::ifstream in{entry.path()};
+        const std::string text{std::istreambuf_iterator<char>{in}, {}};
+        expect_clean("staged " + entry.path().filename().string(), text);
+        CHECK(text.find(kAdminProbe) == std::string::npos);
+    }
+    REQUIRE(run({"datasets", "review", "probe"}) == 0);
+    REQUIRE(run({"datasets", "review", "probe", "--show", "1"}) == 0);
+    REQUIRE(run({"datasets", "review", "probe", "--accept"}) == 0);
+    REQUIRE(run({"datasets", "create", "mined", "--from", "sessions"}) == 0);
+    const std::filesystem::path datasets = world.home.path() / "training" / "datasets";
+    for (const auto& entry : std::filesystem::directory_iterator{datasets}) {
+        if (!entry.is_regular_file()) {
+            continue;
+        }
+        std::ifstream in{entry.path()};
+        const std::string text{std::istreambuf_iterator<char>{in}, {}};
+        expect_clean("dataset " + entry.path().filename().string(), text);
+        CHECK(text.find(kAdminProbe) == std::string::npos);
+    }
+    expect_clean("datasets output", said);
+    CHECK(said.find(kAdminProbe) == std::string::npos);
+    expect_clean("operational log", logs_under(world.home.path() / "logs"));
+
+    // The environment's rung alone, through the export core: a finder built
+    // from nothing but the environment still finds it.
+    const apogee::secrets::SecretFinder env_only =
+        apogee::secrets::known_secrets(apogee::harness::Config{}, nullptr, world.env);
+    REQUIRE(env_only.size() == 1);
+    const std::vector<ChatMessage> messages = session.messages;
+    apogee::training::SessionView view;
+    view.chat_id = "env";
+    view.messages = &messages;
+    apogee::training::ExportSelection all;
+    all.all = true;
+    const apogee::training::ExportResult result = apogee::training::export_sessions(
+        {view}, all, apogee::training::ExportShape::Both,
+        [&env_only](std::string_view text) {
+            std::vector<std::pair<std::size_t, std::size_t>> spans;
+            for (const apogee::secrets::SecretSpan& span : env_only.find(text)) {
+                spans.emplace_back(span.at, span.length);
+            }
+            return spans;
+        },
+        {});
+    CHECK(result.scrub.secret >= 1);
+    for (const std::string& line : result.steps) {
+        expect_clean("env-only export", line);
+    }
 }

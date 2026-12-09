@@ -272,6 +272,12 @@ constexpr std::array kRows{
     RemoteRow{"graph export graphml", Command},
     RemoteRow{"graph export mermaid", Command},
     RemoteRow{"datasets create", Command},
+    RemoteRow{"datasets export", Refused,
+              "the owner's own chats staged for their own review (61a): at their own machine, "
+              "never through the door"},
+    RemoteRow{"datasets review", Refused,
+              "the owner reads their own staged chats (61a): at their own machine, never "
+              "through the door"},
     // A member's own say over their chats (63g): runs as them, in their
     // own process, and writes only their own root.
     RemoteRow{"datasets consent", Command},

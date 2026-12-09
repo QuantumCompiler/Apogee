@@ -130,6 +130,8 @@ ChatTurnResult run_chat_turn(
                 done.failure = std::move(compaction.failure);
                 if (done.compacted()) {
                     session.messages = std::move(compaction.history);
+                    // The steps named folded messages (61a).
+                    session.record.forget_steps();
                 }
             }
             // Counted and told only when it folded something (55b); otherwise
@@ -183,6 +185,12 @@ ChatTurnResult run_chat_turn(
             loop_options.confirm = gate.confirm;
             // A mode's refusal is said as the mode's (39b): plan and dont-ask.
             loop_options.refusal = mode_refusal(gate.approvals);
+            // The mode each step ran in, for the turn's record (61a).
+            if (gate.approvals != nullptr) {
+                loop_options.permission_mode = [approvals = gate.approvals]() {
+                    return std::string{to_string(approvals->mode.load())};
+                };
+            }
         }
 
         // A follow-up is searched as a standalone question, restated by the
@@ -366,6 +374,8 @@ ChatTurnResult run_chat_turn(
                                                            reporter, response_schema);
             result = outcome.structured->run;
         }
+        // What the turn's tool steps did (61a), saved with the turn.
+        session.record.merge(result.record);
         ++session.turns;
         if (recall != nullptr) {
             recall->after_turn();

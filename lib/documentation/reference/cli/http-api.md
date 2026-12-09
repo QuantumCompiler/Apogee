@@ -2799,6 +2799,13 @@ has no admin twin, since the admin token never consents for a member):
 `400` naming that command until they have, `400` for a name nobody has or a
 `person` with any other `from`. With no `person`, `sessions` is the owner's
 chats alone, whatever members keep on the server.
+*Since 61a (2026-12-09):* `sessions` skips a chat marked `/private` and
+scrubs both sides of every line before it is written -- known secrets
+(the server's own admin token among them) as `[secret]`, key shapes, and
+the home, user and host as `~`, `<user>` and `<host>`
+([training.md](training.md#the-scrub)) -- exactly as the CLI does.
+`datasets export` and `datasets review` have no twin: a CLI-only carve-out
+([training.md](training.md#sessions-as-training-data)).
 
 ### `POST /v1/admin/datasets/synth`
 

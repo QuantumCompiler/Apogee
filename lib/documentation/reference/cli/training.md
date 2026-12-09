@@ -274,6 +274,12 @@ called tools waits for the answer that follows. Mining your own sessions
 explicitly needs no consent key; the unattended source of the continuous
 cycle (a later item) does.
 
+*Since 61a (2026-12-09):* a chat marked `/private` is **skipped** -- it never
+reaches a dataset by this path, the export below or the cycle -- and both
+sides of every line go through [the scrub](#the-scrub) before a byte is
+written. The lines keep their shape: plain exchanges, no review. For tool
+calls, outcomes and corrections, use [`datasets export`](#sessions-as-training-data).
+
 *Since 63g (2026-12-06), on a server with people:* `--from sessions` reads
 **the owner's chats alone** -- a member's own `people/<id>/sessions/` never
 joins unasked. The owner names one member with `--person <name>` (or
@@ -361,6 +367,140 @@ save a hand-placed one holding a `\`, which no Apogee writer makes; Tab
 offers those names, a dash-led one only after `--`, and no file names.
 `train run --dataset` stays the one dataset verb that also takes a `.jsonl`
 path; its name, and `train eval --suite`'s, is read by the same rule.
+
+A shape is read from the lines' keys: `chat` (`messages`), `flat`
+(`prompt`/`completion`), `eval` (`prompt`/`expected`), `preference`
+(`prompt`/`chosen`/`rejected`, since 61a), `mixed`, `empty` or `unknown`.
+`list` names exports staged for review apart from the datasets ("staged for
+review (not datasets until accepted)"), in text only: the JSON document
+and `GET /v1/admin/datasets` list datasets alone, as before. `delete`
+removes an accepted export's `<name>.from-sessions.json` with it.
+
+### Sessions as training data
+
+*Since 61a (2026-12-09).* Your own chats -- the tools offered, the calls
+made, what each returned, what you allowed and refused, and where you said
+"no, not that" -- become training data, opt-in and reviewed:
+
+```bash
+apogee datasets export mine --chat 20261209-101500-ab12      # chats by id or name, repeatable
+apogee datasets export week --backend local --since 2026-12-01 --shape steps
+apogee datasets export everything --all
+apogee datasets review mine                                  # the summary, every entry
+apogee datasets review mine --show 3                         # one entry, whole
+apogee datasets review mine --drop 2,5 --pair 4
+apogee datasets review mine --accept                         # -> datasets mine and mine-pairs
+apogee datasets review mine --discard                        # nothing written
+```
+
+**The record.** Every chat that offers tools keeps a `record` in its session
+file as each turn runs -- in every mode that runs a turn: chat, the shell,
+machine mode, `execute`, `acp`, `task` and a served session. It holds the
+tool definitions offered (60a's, each kept once by hash), one step per
+assistant message (its index, the definitions offered, the permission mode,
+whether `ask_user` was offered) and each call's **permission word** and error
+flag:
+
+| Word | Meaning |
+|---|---|
+| `ungated` | a tool that never asks |
+| `allowed` | allowed by the config, the mode, `--allow` or a session approval |
+| `yes`, `session`, `always` | you were asked, and said so |
+| `no` | you were asked, and refused |
+| `denied` | refused by the config, the mode or `--deny` |
+| `unasked` | nobody could be asked -- a pipe, or no `capabilities.ask` |
+
+A chat with no tool turns saves exactly as before, with no `record`. The
+model reads the same denial text whatever the word; the word is the
+record's alone (machine-mode events do not carry it). A chat written before
+61a has no record.
+
+**Naming what to export.** Nothing is exported unless you name it: chats
+with `--chat <id|name>` (repeatable), or a collection -- `--backend`,
+`--since`, `--until` (`YYYY-MM-DD`) and `--task <id>` as a filter, or
+`--all` for every written chat. A bare `datasets export <name>` is refused,
+naming the three ways, and so are chats and a collection together. A
+`/private` chat named with `--chat` is **refused**, never skipped silently;
+a collection skips it and counts it (`left out: private 1`). The export
+reads the owner's own chats, so a member's run is refused it.
+
+**The two shapes** (`--shape steps|pairs|both`, default `both`):
+
+- A **step record** (SFT) is one line per assistant step whose message is a
+  completion: `messages` -- the session's own system prompt, if set, and the
+  conversation through that step, calls and their results as the model saw
+  them (OpenAI style: `tool_calls` with `function.name` and
+  `function.arguments`; `role: tool` results with their `tool_call_id`) --
+  `tools`, the definitions offered at it (`{"type": "function",
+  "function": {name, description, parameters}}`), and `apogee`: `{chat,
+  turn, step, permission_mode, ask_offered, runs}`. Its last message is the
+  completion, as `train_peft.py` reads a chat line; `train_mlx.py` drops
+  the `apogee` key when it lays out mlx-lm's data folder.
+- A **step is never a completion** when you said `no` to its call, when its
+  call was `denied` or `unasked`, or when its call returned an error. Each
+  stays in the context of the steps after it, so a model learns from the
+  denial it saw; the summary counts each as left out.
+- A **preference pair** (`prompt`, `chosen`, `rejected`, with `tools` and
+  `apogee`) comes from your `no` alone: `rejected` is the refused step,
+  `prompt` the conversation before it, and `chosen` the first assistant step
+  after your following turn, unless that step was itself refused. A pair is
+  also made in review with `--pair N`. Nothing is inferred from the words of
+  a reply.
+- A **chat with no record** -- written before 61a, or one that never offered
+  a tool -- gives plain exchanges, never step records: its outcomes were never
+  kept, and a denial's words are no outcome.
+
+A line over 256 KB is left out and counted (`too_long`).
+
+#### The scrub
+
+Every line is scrubbed **before the first byte is staged**, and
+`datasets create --from sessions` and the cycle's `sessions` source go
+through the same scrub:
+
+- **Known secrets**, found by position: every key the one resolver could
+  hand out (each backend entry's `api_key`, every credential-store slot,
+  every conventional variable) and the admin token, held as digests by a
+  matcher in `secrets/` that has no way to return one. Each becomes
+  `[secret]`; one under 8 bytes is not held.
+- **Known shapes**: provider key prefixes (`sk-ant-`, `sk-`, `github_pat_`,
+  `gh?_`, `glpat-`, `xox?-`, `AIza`, `AKIA`, `hf_`, Apogee's `apd_`/`apa_`),
+  private-key blocks, `Bearer` tokens, and `KEY=`/`TOKEN=`/`PASSWORD=`-style
+  assignments and JSON fields so named (`api_key`, `apiKey`, never
+  `monkey` or `max_tokens`).
+- **Paths**: your home folder becomes `~`, an ACP chat's folder `.`, your
+  user name `<user>` (as a path segment or a login) and the host name
+  `<host>`. An absolute path the table cannot rewrite is kept, and listed
+  in the summary for you to check.
+- **Credential files**: a read of a file named like one (`.env`, `.env.*`,
+  `*.pem`, `*.key`, `id_*`, `credentials*`, anything under `secrets/`) has
+  its whole result withheld as `[withheld: <name>]`.
+
+The scrub replaces whole characters and never splits one. Its counts --
+known secrets, key-shaped values, paths, withheld reads -- are in the
+export's summary, the review's and the accepted dataset's provenance.
+
+#### Staging and review
+
+An export lands in `training/staged/<name>/` -- `steps.jsonl`,
+`pairs.jsonl` and `review.json` (the selection it was made with, the
+counts, what you dropped), the folder owner-only -- which no trainer,
+pipeline, regime or cycle lists. An export already staged under the name,
+or a dataset already named `<name>` or `<name>-pairs`, is refused.
+
+`datasets review <name>` prints the summary and every entry, numbered --
+step records first, then pairs -- kept or dropped, with the step `--pair`
+would pair each with. On a terminal it first steps through each kept entry,
+whole, asking keep, drop, pair or quit (each answer saved at once); off a
+terminal the flags do the same: `--show N`, `--drop N,…`, `--pair N` (step
+N's answer becomes `rejected`, paired with the step after your correction,
+and step N is dropped). `--accept` writes what is kept as
+`training/datasets/<name>.jsonl` (steps, shape `chat`) and
+`<name>-pairs.jsonl` (pairs, shape `preference`), each only when it has
+lines, and beside each `<name>.from-sessions.json` -- the chats, the
+selection, the counts, the scrub's counts, the binary's version and the
+time -- then removes the staged folder. `--discard` removes it, writing
+nothing. Accepting with every entry dropped is refused, naming `--discard`.
 
 ## SafeTensors snapshots
 
@@ -947,7 +1087,9 @@ last cycle recorded, so a conversation is never trained on twice. A
 `sessions` source reads the owner's chats; with `person: <name>` (63g) it
 reads that member's instead, only with **their** `datasets consent on` (a
 member without it fails the pass naming the command), each member with a
-watermark of their own (`sessions_until_of` in the history). No data
+watermark of their own (`sessions_until_of` in the history). Since 61a a
+`/private` chat is never mined, and every line is scrubbed first, as
+[`datasets create`](#the-scrub) does. No data
 records `skipped`, counting no failure. Otherwise the sources are merged
 into `cycle/work/merged.jsonl` and the named pipeline runs with **every
 stage's dataset replaced by the merged file and its own suite kept**, then
@@ -1055,3 +1197,12 @@ run|halt|resume` have no route, forever -- an expensive GPU job with live
 progress is not a control surface a remote client should be able to start,
 and a promotion changes what the server chats with. Each is a documented
 parity carve-out.
+
+**Sessions as training data have no route** (61a): `datasets export` and
+`datasets review` are CLI-only parity carve-outs, refused through a paired
+device's command door too. The export reads the person's own chats on the
+machine that holds them and the review is their act at that machine;
+neither opens anything, and standalone use needs no server.
+`POST /v1/admin/datasets` with `"from": "sessions"` skips `/private` chats
+and scrubs as `datasets create` does, the server's own admin token among the
+known secrets.

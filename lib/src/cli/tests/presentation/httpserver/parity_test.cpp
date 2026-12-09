@@ -231,6 +231,14 @@ const std::map<std::string, Classification>& table() {
                    "through 59d's command door, and the admin token never consents for them")
              .apps(by_command)},
         {"datasets synth", twin("POST", "/v1/admin/datasets/synth").apps(by_command)},
+        {"datasets export",
+         carve_out("training control is CLI-only (61a): the owner's own chats, staged for their "
+                   "own review at their own machine")
+             .apps(door_refused)},
+        {"datasets review",
+         carve_out("training control is CLI-only (61a): the owner reads their staged chats and "
+                   "decides at their own machine")
+             .apps(door_refused)},
         {"datasets delete", twin("DELETE", "/v1/admin/datasets/{id}").apps(by_command)},
         // --- backfills: owned by the area that owns the CLI action ----------
         {"embed ingest",

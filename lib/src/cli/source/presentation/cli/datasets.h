@@ -13,6 +13,7 @@
 #include "contracts/config.h"
 #include "harness/harness.h"
 #include "operations/dataset_core.h"
+#include "operations/session_export_core.h"
 #include "training/datasets.h"
 #include "training/kit.h"
 #include "training/synth.h"
@@ -27,6 +28,9 @@
 /// with retries. `kits`, `list`, `info` and `delete` round it out, and
 /// `pull` brings a Hugging Face dataset down through the models item's
 /// ladder for `prepare` to convert -- since M30 as a job's stream too.
+/// `export` and `review` (61a) turn the person's own sessions into step
+/// records and preference pairs, staged for their review before any of it
+/// becomes a dataset.
 ///
 /// The cores below are shared with the admin twins, which is what makes a
 /// dataset created over HTTP byte-identical to one created here.
@@ -62,6 +66,15 @@ struct DatasetPullRequest {
 /// Hugging Face is reached: libcurl's, or a test's.
 void run_dataset_pull(const DatasetPullRequest& request,
                       const TransportMaker& transport = curl_transport());
+
+/// The scrub a command-line path that mines sessions goes through (61a):
+/// `session_scrub` over the config at `config_path`, the admin token added
+/// when the home has one.
+[[nodiscard]] SessionScrub cli_session_scrub(const std::filesystem::path& config_path);
+
+/// `datasets review <name>`'s listing (61a): what the export staged, what it
+/// left out and why, what the scrub did, and each entry kept or dropped.
+[[nodiscard]] std::string staged_export_text(const StagedExport& staged);
 
 class DatasetsCommand final : public Command {
 public:

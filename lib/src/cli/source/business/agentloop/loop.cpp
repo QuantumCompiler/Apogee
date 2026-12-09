@@ -20,6 +20,25 @@
 namespace apogee::agentloop {
 namespace {
 
+/// A tool offered at a step, as the turn's record keeps it (61a): 60a's whole
+/// definition for a registry tool, or the IR projection -- name, description,
+/// schema -- for one the loop answers itself (`ask_user`, `find_tools`).
+std::string recorded_definition(const Options& options, const harness::Tool& offered) {
+    if (options.tools != nullptr) {
+        if (const agent::Tool* tool = options.tools->find(offered.name); tool != nullptr) {
+            return agent::to_json(agent::definition_of(*tool))
+                .dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+        }
+    }
+    const nlohmann::json schema = nlohmann::json::parse(offered.parameters_schema, nullptr, false);
+    return nlohmann::json{
+        {"name", offered.name},
+        {"description", offered.description},
+        {"input_schema",
+         schema.is_discarded() ? nlohmann::json(offered.parameters_schema) : schema}}
+        .dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+}
+
 /// Trims leading and trailing whitespace.
 std::string trim(std::string_view text) {
     std::size_t begin = 0;
@@ -389,9 +408,31 @@ RunResult run(const harness::Harness& harness, std::vector<harness::ChatMessage>
             reporter.on_tool_status(detail);
         }
     };
-    // Each call's state, for a surface that draws each call (56a).
-    dispatch_context.on_call = [&reporter](const agent::ToolCallReport& report) {
+    // Each call's state, for a surface that draws each call (56a) -- and its
+    // permission word, kept for the turn's record (61a).
+    std::string last_permission;
+    dispatch_context.on_call = [&reporter, &last_permission](const agent::ToolCallReport& report) {
+        if (!report.permission.empty()) {
+            last_permission = std::string{report.permission};
+        }
         reporter.on_tool_call(report);
+    };
+    // The turn's record (61a): kept only when the run offers tools, so a
+    // plain chat's session saves exactly as before.
+    const bool recording = !tools.empty();
+    const auto step_record = [&](const std::vector<harness::Tool>& offered) {
+        logger::RecordedStep step;
+        step.message = history.size() - 1;
+        step.permission_mode = options.permission_mode ? options.permission_mode() : std::string{};
+        for (const harness::Tool& tool : offered) {
+            std::string hash = agent::definition_hash(tool);
+            if (!result.record.definitions.contains(hash)) {
+                result.record.definitions.emplace(hash, recorded_definition(options, tool));
+            }
+            step.offered.push_back(std::move(hash));
+            step.ask_offered = step.ask_offered || tool.name == kQuestionToolName;
+        }
+        return step;
     };
 
     // Whether this run's reasoning is summarised, and by whom (43) -- or, when
@@ -572,6 +613,9 @@ RunResult run(const harness::Harness& harness, std::vector<harness::ChatMessage>
 
             harness::ChatMessage assistant = harness::ChatMessage::assistant(answer);
             history.push_back(std::move(assistant));
+            if (recording) {
+                result.record.steps.push_back(step_record(request.tools));
+            }
 
             if (!streamed && options.stream_answer && !answer.empty()) {
                 // A provider that answered without streaming: the answer must
@@ -653,6 +697,18 @@ RunResult run(const harness::Harness& harness, std::vector<harness::ChatMessage>
         harness::ChatMessage assistant = harness::ChatMessage::assistant(step_text);
         assistant.tool_calls = step_calls;
         history.push_back(std::move(assistant));
+        // This step's record (61a), kept once the phase completes: a phase
+        // rolled back leaves no step behind, as it leaves no message.
+        std::optional<logger::RecordedStep> recorded;
+        if (recording) {
+            recorded = step_record(request.tools);
+        }
+        const auto record_call = [&recorded](const harness::ToolCall& call,
+                                             std::string_view permission, bool error) {
+            if (recorded.has_value()) {
+                recorded->calls[call.id] = logger::RecordedCall{std::string{permission}, error};
+            }
+        };
 
         try {
             for (const harness::ToolCall& call : step_calls) {
@@ -675,6 +731,7 @@ RunResult run(const harness::Harness& harness, std::vector<harness::ChatMessage>
                                   std::string{kQuestionToolName} + " again.";
                     }
                     append_result(history, call, encoded);
+                    record_call(call, agent::kPermissionUngated, encoded.starts_with("Error: "));
                     continue;
                 }
 
@@ -693,6 +750,7 @@ RunResult run(const harness::Harness& harness, std::vector<harness::ChatMessage>
                         reporter.on_progress(line);
                     }
                     append_result(history, call, found);
+                    record_call(call, agent::kPermissionUngated, false);
                     continue;
                 }
 
@@ -712,6 +770,7 @@ RunResult run(const harness::Harness& harness, std::vector<harness::ChatMessage>
                                   "Error: no tool named '" + call.name +
                                       "'. No tools are "
                                       "available in this conversation.");
+                    record_call(call, agent::kPermissionUngated, true);
                     continue;
                 }
 
@@ -721,6 +780,7 @@ RunResult run(const harness::Harness& harness, std::vector<harness::ChatMessage>
                                       " with these same arguments in this turn, and its "
                                       "result is above. Use that result instead of calling "
                                       "it again.");
+                    record_call(call, agent::kPermissionUngated, true);
                     continue;
                 }
 
@@ -729,6 +789,7 @@ RunResult run(const harness::Harness& harness, std::vector<harness::ChatMessage>
                                   "Error: " + call.name +
                                       " is unavailable for the rest of this turn (see its "
                                       "error above). Answer without it.");
+                    record_call(call, agent::kPermissionUngated, true);
                     continue;
                 }
 
@@ -758,13 +819,20 @@ RunResult run(const harness::Harness& harness, std::vector<harness::ChatMessage>
                         }
                         if (ruling.result.has_value()) {
                             append_result(history, call, *ruling.result);
+                            // Held by the suite's rule, unrun (27g).
+                            record_call(call, agent::kPermissionDenied, true);
                             continue;
                         }
                     }
                 }
 
+                last_permission.clear();
                 const agent::ToolOutcome outcome =
                     agent::dispatch(*options.tools, call, dispatch_context);
+                record_call(call,
+                            last_permission.empty() ? agent::kPermissionUngated
+                                                    : std::string_view{last_permission},
+                            outcome.is_error);
                 if (outcome.unavailable) {
                     withdrawn.insert(call.name);
                 }
@@ -796,6 +864,9 @@ RunResult run(const harness::Harness& harness, std::vector<harness::ChatMessage>
             history.resize(mark);
             reporter.on_clear_status();
             throw;
+        }
+        if (recorded.has_value()) {
+            result.record.steps.push_back(std::move(*recorded));
         }
 
         if (!handed.empty()) {

@@ -54,6 +54,7 @@
 #include "operations/collections.h"
 #include "operations/knowledge_core.h"
 #include "operations/renames.h"
+#include "operations/session_export_core.h"
 #include "platform/child_process.h"
 #include "scope/scope.h"
 #include "secrets/devices.h"
@@ -760,6 +761,10 @@ NameList list_names(std::string_view kind, const CompletionContext& context) {
         if (kind == kDatasetNameValue) {
             drop_misread_names(list.names, context);
         }
+    } else if (kind == kStagedExportValue) {
+        list.names = staged_exports();
+        list.none = "no staged exports -- 'apogee datasets export' stages one";
+        drop_misread_names(list.names, context);
     } else if (kind == kKitValue) {
         list.names = kit_names();
         list.paths = true;

@@ -295,6 +295,8 @@ add_library(apogee_tests_business OBJECT
     business/training/kit_test.cpp
     business/training/synth_test.cpp
     business/training/datasets_test.cpp
+    business/training/scrub_test.cpp
+    business/training/session_export_test.cpp
     business/training/prepare_script_test.cpp
     business/training/trainer_test.cpp
     business/training/progress_contract_test.cpp

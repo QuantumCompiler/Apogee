@@ -390,7 +390,7 @@ TEST_CASE(
 TEST_CASE(
     "the sessions source is refused without consent naming the key and the two risks, and "
     "with it honours the watermark, the backend and since filters, and skips a blank side",
-    "[training][cycle][sources][sessions]") {
+    "[training][cycle][sources][sessions][61a]") {
     using apogee::harness::ChatMessage;
     const std::vector<ChatMessage> full{ChatMessage::user("q1"), ChatMessage::assistant("a1"),
                                         ChatMessage::user("q2"), ChatMessage::assistant("a2")};
@@ -437,6 +437,28 @@ TEST_CASE(
     CHECK(apogee::training::collect_sessions(views, source, {}).lines.size() == 2);
     source.since = "soon";
     CHECK_FALSE(apogee::training::collect_sessions(views, source, {}).error.empty());
+
+    // A `/private` chat is never mined (61a), and the lines are scrubbed.
+    source.since.clear();
+    const std::vector<ChatMessage> hidden{ChatMessage::user("tell no one"),
+                                          ChatMessage::assistant("my secret thing")};
+    const std::vector<ChatMessage> keyed{ChatMessage::user("q"),
+                                         ChatMessage::assistant("sk-ant-api03-PLANTED")};
+    std::vector<apogee::training::SessionView> with_private = views;
+    with_private.push_back({.backend = "local",
+                            .started_at = "2026-09-20T10:00:00Z",
+                            .messages = &hidden,
+                            .private_chat = true});
+    with_private.push_back(
+        {.backend = "local", .started_at = "2026-09-21T10:00:00Z", .messages = &keyed});
+    const apogee::training::SessionCollection mined =
+        apogee::training::collect_sessions(with_private, source, {});
+    CHECK(mined.lines.size() == 7);
+    CHECK(mined.sessions == 4);
+    for (const std::string& line : mined.lines) {
+        CHECK(line.find("my secret thing") == std::string::npos);
+        CHECK(line.find("sk-ant-api03-PLANTED") == std::string::npos);
+    }
 }
 
 TEST_CASE("merge_datasets concatenates the sources skipping blank lines, and names a missing one",

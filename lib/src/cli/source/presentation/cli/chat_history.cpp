@@ -636,6 +636,8 @@ CompactionDone compact_conversation(const harness::Harness& harness, logger::Ses
     // `compacted: N time(s)` says what happened.
     if (done.compacted()) {
         session.messages = std::move(compaction.history);
+        // The steps named folded messages (61a).
+        session.record.forget_steps();
         ++session.compactions;
     }
     return done;

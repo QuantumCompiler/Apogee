@@ -1432,6 +1432,7 @@ const std::vector<std::string> kFreeText{
     "config add-allowed-host host", "config add-graph name", "config add-suite name",
     "config add-suite --description", "datasets prepare --map", "datasets prepare --split",
     "datasets create name", "datasets create --since", "datasets create --until",
+    "datasets export name", "datasets export --since", "datasets export --until",
     "datasets synth name", "datasets synth --topic", "datasets pull ref", "embed query text",
     "embed delete --source", "graph show ENTITY", "graph path FROM", "graph path TO",
     "graph path --relation", "graph explain NODE", "graph neighbors NODE",

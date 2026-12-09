@@ -253,10 +253,14 @@ struct SessionCollection {
 /// The user's sessions as chat lines through the one miner: refused
 /// without `log_consent` naming the key and the two risks; only sessions
 /// newer than `watermark` (an RFC3339 `started_at`, or empty), on the
-/// source's `backend` and from its `since` date when set.
+/// source's `backend` and from its `since` date when set. A `/private` chat
+/// is never mined, and every line is scrubbed first (61a): `finder` the
+/// known secrets, `paths` the home, user and host.
 [[nodiscard]] SessionCollection collect_sessions(const std::vector<SessionView>& views,
                                                  const harness::CycleSourceConfig& source,
-                                                 std::string_view watermark);
+                                                 std::string_view watermark,
+                                                 const FindSecrets& finder = {},
+                                                 const ScrubPaths& paths = {});
 
 /// Concatenates the files' non-blank lines into `out`. The rows written;
 /// -1 with `error` set.
@@ -319,6 +323,10 @@ struct CycleRequest {
     /// only once that member's `datasets consent` is recorded. A source
     /// whose person is not here refuses the pass.
     std::map<std::string, PersonSessions> person_sessions;
+    /// The scrub a `sessions` source's lines go through (61a): the known
+    /// secrets as a closure, and the paths table.
+    FindSecrets scrub_finder;
+    ScrubPaths scrub_paths;
     Trainer* trainer = nullptr;
     std::string judge_backend;
     JudgeFn judge;

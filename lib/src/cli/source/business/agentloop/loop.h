@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -17,6 +18,7 @@
 #include "agentloop/validate.h"
 #include "contracts/types.h"
 #include "harness/harness.h"
+#include "logger/session.h"
 
 /// The model→tool→model loop.
 ///
@@ -91,6 +93,10 @@ struct Options {
     agent::ConfirmFn confirm;
     /// Why the gate refused, said to the model with the refusal (39b).
     agent::RefusalNote refusal;
+    /// The session's permission mode as a word (`manual`, `accept-edits`,
+    /// …), read at each step for the turn's record (61a) -- Shift+Tab may
+    /// move it mid-turn. Null where no session keeps a mode.
+    std::function<std::string()> permission_mode;
 
     /// Injected into each outgoing request at `transient_at`, never appended to
     /// history. The seam RAG will ride; see splice_transient. The tools'
@@ -207,6 +213,13 @@ struct RunResult {
     /// Inlined attachments some request of the run could not send (26d): the
     /// caller retrieves them from then on.
     std::vector<std::string> inline_dropped;
+
+    /// What the turn's tool steps did (61a): one step per assistant message
+    /// the run produced while it offered tools, its offered definitions and
+    /// its calls' permission words and error flags -- empty for a run that
+    /// offered none. A session's driver merges it into `Session::record`
+    /// before the turn's save.
+    logger::SessionRecord record;
 
     /// The standing answer check (27g), when the active suite's
     /// `validate.answers` is `always` and the answer was checked. Said

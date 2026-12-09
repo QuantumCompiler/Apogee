@@ -1,10 +1,12 @@
 #include "secrets/resolve.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <utility>
 #include <vector>
 
+#include "contracts/sha256.h"
 #include "contracts/suggested_command.h"
 
 namespace apogee::secrets {
@@ -176,6 +178,116 @@ std::string no_key_message(std::string_view backend_name, harness::BackendType t
            variable + "}\" reference is expanded when the config is read), run '" +
            harness::render({.verbs = {"auth", "add"}, .parts = {harness::operand(slot)}}) +
            "', or export " + variable;
+}
+
+namespace {
+
+/// The rolling fingerprint's base: a 64-bit FNV prime, arithmetic mod 2^64.
+constexpr std::uint64_t kBase = 1099511628211ULL;
+
+bool continuation(char c) noexcept {
+    return (static_cast<unsigned char>(c) & 0xC0U) == 0x80U;
+}
+
+std::uint64_t fingerprint_of(std::string_view bytes) noexcept {
+    std::uint64_t hash = 0;
+    for (const char c : bytes) {
+        hash = (hash * kBase) + static_cast<unsigned char>(c);
+    }
+    return hash;
+}
+
+}  // namespace
+
+void SecretFinder::hold(std::string_view secret) {
+    if (secret.size() < kShortestKnownSecret) {
+        return;
+    }
+    std::vector<Digest>& digests = by_length_[secret.size()];
+    std::string sha = models::sha256_hex(secret);
+    if (std::ranges::any_of(digests, [&sha](const Digest& held) { return held.sha256 == sha; })) {
+        return;
+    }
+    digests.push_back(Digest{fingerprint_of(secret), std::move(sha)});
+}
+
+std::size_t SecretFinder::size() const noexcept {
+    std::size_t count = 0;
+    for (const auto& [length, digests] : by_length_) {
+        count += digests.size();
+    }
+    return count;
+}
+
+std::vector<SecretSpan> SecretFinder::find(std::string_view text) const {
+    std::vector<SecretSpan> found;
+    for (const auto& [length, digests] : by_length_) {
+        if (text.size() < length) {
+            continue;
+        }
+        // B^(length-1): what the byte leaving the window weighed.
+        std::uint64_t top = 1;
+        for (std::size_t i = 1; i < length; ++i) {
+            top *= kBase;
+        }
+        std::uint64_t hash = fingerprint_of(text.substr(0, length));
+        for (std::size_t at = 0;; ++at) {
+            const bool whole = !continuation(text[at]) &&
+                               (at + length == text.size() || !continuation(text[at + length]));
+            if (whole && std::ranges::any_of(digests, [hash](const Digest& held) {
+                    return held.fingerprint == hash;
+                })) {
+                const std::string sha = models::sha256_hex(text.substr(at, length));
+                if (std::ranges::any_of(
+                        digests, [&sha](const Digest& held) { return held.sha256 == sha; })) {
+                    found.push_back(SecretSpan{at, length});
+                }
+            }
+            if (at + length >= text.size()) {
+                break;
+            }
+            hash = ((hash - (top * static_cast<unsigned char>(text[at]))) * kBase) +
+                   static_cast<unsigned char>(text[at + length]);
+        }
+    }
+    std::ranges::sort(found, [](const SecretSpan& a, const SecretSpan& b) { return a.at < b.at; });
+    std::vector<SecretSpan> merged;
+    for (const SecretSpan& span : found) {
+        if (!merged.empty() && span.at <= merged.back().at + merged.back().length) {
+            const std::size_t end =
+                std::max(merged.back().at + merged.back().length, span.at + span.length);
+            merged.back().length = end - merged.back().at;
+            continue;
+        }
+        merged.push_back(span);
+    }
+    return merged;
+}
+
+SecretFinder known_secrets(const harness::Config& config, const CredentialStore* store,
+                           const EnvSnapshot& env, std::span<const std::string> also) {
+    SecretFinder finder;
+    // Rung 1: each entry's own key, whatever its type.
+    for (const auto& [name, entry] : config.backends) {
+        finder.hold(entry.api_key);
+    }
+    // Rung 2: every stored slot, whichever entry would read it.
+    if (store != nullptr) {
+        for (const std::string_view slot : slot_names()) {
+            if (const std::optional<std::string> stored = store->key_for(slot);
+                stored.has_value()) {
+                finder.hold(*stored);
+            }
+        }
+    }
+    // Rung 3: every conventional variable the snapshot holds.
+    for (const std::string_view variable : kAllVariables) {
+        finder.hold(env.get(variable));
+    }
+    for (const std::string& secret : also) {
+        finder.hold(secret);
+    }
+    return finder;
 }
 
 }  // namespace apogee::secrets

@@ -352,7 +352,8 @@ std::string consume_directory_files(const std::vector<std::filesystem::path>& fi
 
 SessionCollection collect_sessions(const std::vector<SessionView>& views,
                                    const harness::CycleSourceConfig& source,
-                                   std::string_view watermark) {
+                                   std::string_view watermark, const FindSecrets& finder,
+                                   const ScrubPaths& paths) {
     SessionCollection collection;
     if (!source.log_consent) {
         collection.error =
@@ -371,7 +372,8 @@ SessionCollection collect_sessions(const std::vector<SessionView>& views,
     }
     std::vector<SessionView> fresh;
     for (const SessionView& view : views) {
-        if (!watermark.empty() && view.started_at <= watermark) {
+        // A `/private` chat is never mined (61a), nor counted as seen.
+        if (view.private_chat || (!watermark.empty() && view.started_at <= watermark)) {
             continue;
         }
         fresh.push_back(view);
@@ -379,7 +381,7 @@ SessionCollection collect_sessions(const std::vector<SessionView>& views,
             collection.newest_started_at = view.started_at;
         }
     }
-    const MinedSessions mined = mine_sessions(fresh, filter);
+    const MinedSessions mined = mine_sessions(fresh, filter, finder, paths);
     collection.lines = mined.lines;
     collection.sessions = mined.sessions;
     collection.skipped = mined.skipped;
@@ -577,7 +579,8 @@ CycleOutcome run_cycle(const CycleRequest& request) {
                 person_id.empty() ? history.sessions_until
                                   : (mark_of == history.sessions_until_of.end() ? std::string{}
                                                                                 : mark_of->second);
-            const SessionCollection mined = collect_sessions(*views, source, watermark);
+            const SessionCollection mined = collect_sessions(
+                *views, source, watermark, request.scrub_finder, request.scrub_paths);
             if (!mined.error.empty()) {
                 outcome.error = "sessions source: " + mined.error;
                 return outcome;

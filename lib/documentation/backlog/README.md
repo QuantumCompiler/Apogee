@@ -8,8 +8,8 @@ The branch is `v0.2.5`; the last published release is [v0.2.4](https://github.co
 
 **Being built now:** nothing. No item in any queue is marked in progress (🚧).
 
-**Still to build: 2 items.**
-- **The CLI:** 2. Track 61, Apogee-tuned training (61a–61b).
+**Still to build: 1 item.**
+- **The CLI:** 1. Track 61, Apogee-tuned training: 61b. 61a shipped 2026-12-09 ([Milestone Z](../assistant/cli/MILESTONES.md#2026-12-09--sessions-as-training-data-backlog-item-61a-apogees-own-sessions-as-training-data))).
 - **The Apple apps:** none in this release; their next is v0.3.0.
 - **The mod:** none in this release; nothing is queued after v0.2.4 yet.
 - **The design:** none planned yet.
@@ -18,7 +18,7 @@ Outside the release, no maintenance item is waiting in any queue.
 
 **No decision of yours blocks an item in this release.** The one open `[user]` call, [Apple apps 8c](darwin/v0.3.0/iphone-and-ipad-distribution.md)'s (join or use the Apple Developer Program, or install by personal sideloading), belongs to v0.3.0.
 
-**Can start today** (nothing gates it): the CLI's 61a, Apogee's own sessions as training data; the tool definitions it records (60a, 60b) shipped in v0.2.4.
+**Can start today** (nothing gates it): the CLI's 61b, an Apogee-tuning regime and its eval; the dataset it trains on (61a) shipped 2026-12-09.
 
 ### The build order
 
@@ -26,20 +26,19 @@ Every item planned for this release, across every product, in the order the work
 
 | Step | Product | # | Item | Status | Waits on |
 |---|---|---|---|---|---|
-| 1 | CLI | 61a | [Apogee's own sessions as training data](cli/v0.2.5/sessions-as-training-data.md) | 🟢 | — |
-| 2 | CLI | 61b | [An Apogee-tuning regime and its eval](cli/v0.2.5/apogee-tuning-regime.md) | 🔒 | CLI 61a |
+| 1 | CLI | 61b | [An Apogee-tuning regime and its eval](cli/v0.2.5/apogee-tuning-regime.md) | 🟢 | — |
 
 Maintenance items are outside this order: they belong to no release (see [Any time: maintenance](#any-time-maintenance)).
 
 ### The CLI ([queue](cli/README.md#v025))
 
-**Track 61, Apogee-tuned training:** Apogee's own sessions, named or as a collection, exported opt-in as step records and preference pairs with private chats never included and secrets scrubbed, staged and reviewed before any trainer sees them (61a); and a tuning regime with a step-level protocol eval, scored on the parsed call against held-out sessions, its promotion held by that gate (61b).
+**Track 61, Apogee-tuned training:** a tuning regime with a step-level protocol eval, scored on the parsed call against held-out sessions, its promotion held by that gate (61b). Its dataset shipped first: Apogee's own sessions, named or as a collection, exported opt-in as step records and preference pairs with private chats never included and secrets scrubbed, staged and reviewed before any trainer sees them (61a, shipped 2026-12-09, [Milestone Z](../assistant/cli/MILESTONES.md#2026-12-09--sessions-as-training-data-backlog-item-61a-apogees-own-sessions-as-training-data)).
 
 **The merge gates hold.** The "Stable: CI must pass" ruleset is in force: `lib/scripts/required-checks.py --verify` exited 0 on 2026-12-09 at the roll to v0.2.5 (the 17 checks v0.2.4's #15 passed, no bypass, the branch up to date).
 
 ### Ties to later releases
 
-No item of a later release waits on this one, and nothing here waits on a later one: the CLI's v0.2.6 (track 66) and the Apple apps' v0.3.0 (tracks 8 and 9) wait on nothing in v0.2.5, and 61a and 61b no longer wait for the Apple platforms (their v0.3.0 apps' sessions join the training record once they ship).
+No item of a later release waits on this one, and nothing here waits on a later one: the CLI's v0.2.6 (track 66) and the Apple apps' v0.3.0 (tracks 8 and 9) wait on nothing in v0.2.5, and 61b no longer waits for the Apple platforms (their v0.3.0 apps' sessions join the training record once they ship).
 
 ## Any time: maintenance
 

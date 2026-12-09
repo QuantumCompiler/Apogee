@@ -436,6 +436,21 @@ TEST_CASE(
     CHECK(read(run_dir / "data" / "train.jsonl") ==
           "{\"messages\": []}\n{\"messages\": []}\n{\"messages\": []}\n");
     CHECK(read(run_dir / "data" / "valid.jsonl") == "{\"messages\": []}\n");
+
+    // An exported step record's `apogee` key (61a) is dropped from the layout.
+    {
+        TrainRequest exported = req;
+        exported.dataset = root.path() / "exported.jsonl";
+        exported.output_dir = root.path() / "runs" / "r2";
+        write(exported.dataset,
+              "{\"messages\": [], \"tools\": [], \"apogee\": {\"chat\": \"c\"}}\n");
+        const DriverRun laid =
+            run_driver(kAssets / "train_mlx.py", apogee::training::train_arguments(exported), stubs,
+                       {{"STUB_LORA_OUTPUT", (root.path() / "lora.txt").string()}});
+        REQUIRE(laid.outcome.ok);
+        CHECK(read(exported.output_dir / "data" / "train.jsonl") ==
+              "{\"messages\": [], \"tools\": []}\n");
+    }
     const std::string recorded = read(record);
     CHECK(recorded.find("lora: --model " + (root.path() / "snap").string() + " --train --data " +
                         (run_dir / "data").string() + " --adapter-path " +

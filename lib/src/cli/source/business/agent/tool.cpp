@@ -161,21 +161,33 @@ std::string definition_hash(const harness::Tool& definition) {
 
 namespace {
 
+/// The answer a confirm function said it gave (61a), on this thread: set by
+/// `say_confirm_answer` while the confirm runs, read back once it returns.
+/// Only the static `kPermission*` words are ever held.
+thread_local std::string_view
+    said_answer;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+/// What the gate decided, and which rung decided it (61a).
+struct Verdict {
+    bool allowed = false;
+    std::string_view permission = kPermissionDenied;
+};
+
 /// The gate's resolution of one target. `late_detail`, when set, is what the
 /// person asked is shown beside it, worked out only once someone is about to
 /// be asked (52a): a file writer's diff reads the file, and a call the
 /// checker settles -- allowed by the config, accept-edits, an `always` --
 /// never shows it. `website` says the target is a host: an outbound tool's,
 /// or one a tool reaches while it runs (57x).
-bool resolve(const Tool& tool, std::string_view target, std::string_view detail,
-             const std::function<std::string()>& late_detail, const DispatchContext& context,
-             std::string_view call_id, bool website) {
+Verdict resolve(const Tool& tool, std::string_view target, std::string_view detail,
+                const std::function<std::string()>& late_detail, const DispatchContext& context,
+                std::string_view call_id, bool website) {
     // An address the gate cannot read is not one it can allow. The tool's own
     // parser is what named the target, so a call it could not name one for is
     // a call it would refuse anyway; denying here keeps that true even for a
     // tool that forgot to.
     if (website && target.empty()) {
-        return false;
+        return Verdict{false, kPermissionDenied};
     }
 
     const GateRequest request{tool.name, target, detail, website, tool.edits, call_id};
@@ -183,9 +195,9 @@ bool resolve(const Tool& tool, std::string_view target, std::string_view detail,
 
     switch (decision) {
         case Permission::Allow:
-            return true;
+            return Verdict{true, kPermissionAllowed};
         case Permission::Deny:
-            return false;
+            return Verdict{false, kPermissionDenied};
         case Permission::Ask:
             break;
     }
@@ -194,26 +206,52 @@ bool resolve(const Tool& tool, std::string_view target, std::string_view detail,
     // has no user present, and allowing a destructive operation because no one
     // was around to object is the wrong direction to fail.
     if (!context.confirm) {
-        return false;
+        return Verdict{false, kPermissionUnasked};
     }
+    said_answer = {};
+    bool allowed = false;
     if (!late_detail) {
-        return context.confirm(request);
+        allowed = context.confirm(request);
+    } else {
+        const std::string shown = late_detail();
+        allowed =
+            context.confirm(GateRequest{tool.name, target, shown, website, tool.edits, call_id});
     }
-    const std::string shown = late_detail();
-    return context.confirm(GateRequest{tool.name, target, shown, website, tool.edits, call_id});
+    const std::string_view said = std::exchange(said_answer, std::string_view{});
+    if (!allowed) {
+        return Verdict{false, kPermissionNo};
+    }
+    return Verdict{true, said.empty() ? kPermissionYes : said};
 }
 
-}  // namespace
-
-bool permitted_target(const Tool& tool, std::string_view target, std::string_view detail,
-                      const DispatchContext& context, std::string_view call_id) {
+Verdict resolve_target(const Tool& tool, std::string_view target, std::string_view detail,
+                       const DispatchContext& context, std::string_view call_id) {
     // A target named while the tool runs is a website for a tool that
     // reaches hosts, though its own calls are not gated (57x): one rule here,
     // never a case in the tool.
     return resolve(tool, target, detail, {}, context, call_id, tool.outbound || tool.reaches_hosts);
 }
 
-namespace {
+Verdict resolve_call(const Tool& tool, std::string_view arguments, const DispatchContext& context,
+                     std::string_view call_id) {
+    // A read-only tool never prompts. Asking about every read trains the user
+    // to approve without reading, which is worse than not asking.
+    if (!gated(tool)) {
+        return Verdict{true, kPermissionUngated};
+    }
+    // A call that cannot act on what it names is never asked about (57o).
+    if (tool.target_refusal && !tool.target_refusal(arguments).empty()) {
+        return Verdict{false, kPermissionDenied};
+    }
+    const std::string target =
+        tool.describe_target ? tool.describe_target(arguments) : std::string{};
+    if (!tool.describe_detail) {
+        return resolve(tool, target, {}, {}, context, call_id, tool.outbound);
+    }
+    return resolve(
+        tool, target, {}, [&tool, arguments] { return tool.describe_detail(arguments); }, context,
+        call_id, tool.outbound);
+}
 
 /// The surface's reason for a refusal, as a sentence ending in a space, or
 /// empty (39b).
@@ -229,25 +267,23 @@ std::string refusal_reason(const Tool& tool, std::string_view target, std::strin
 
 }  // namespace
 
+void say_confirm_answer(std::string_view word) noexcept {
+    // The constant itself, never the caller's view: it outlives the call.
+    for (const std::string_view known : {kPermissionYes, kPermissionSession, kPermissionAlways}) {
+        if (word == known) {
+            said_answer = known;
+        }
+    }
+}
+
+bool permitted_target(const Tool& tool, std::string_view target, std::string_view detail,
+                      const DispatchContext& context, std::string_view call_id) {
+    return resolve_target(tool, target, detail, context, call_id).allowed;
+}
+
 bool permitted(const Tool& tool, std::string_view arguments, const DispatchContext& context,
                std::string_view call_id) {
-    // A read-only tool never prompts. Asking about every read trains the user
-    // to approve without reading, which is worse than not asking.
-    if (!gated(tool)) {
-        return true;
-    }
-    // A call that cannot act on what it names is never asked about (57o).
-    if (tool.target_refusal && !tool.target_refusal(arguments).empty()) {
-        return false;
-    }
-    const std::string target =
-        tool.describe_target ? tool.describe_target(arguments) : std::string{};
-    if (!tool.describe_detail) {
-        return resolve(tool, target, {}, {}, context, call_id, tool.outbound);
-    }
-    return resolve(
-        tool, target, {}, [&tool, arguments] { return tool.describe_detail(arguments); }, context,
-        call_id, tool.outbound);
+    return resolve_call(tool, arguments, context, call_id).allowed;
 }
 
 ToolOutcome dispatch(const ToolRegistry& registry, const harness::ToolCall& call,
@@ -262,9 +298,14 @@ ToolOutcome dispatch(const ToolRegistry& registry, const harness::ToolCall& call
                             tool->origin.kind == ToolOriginKind::Client)
             ? std::string_view{tool->origin.server}
             : std::string_view{};
-    const auto report = [&context, &call, device](ToolCallState state, std::string_view target) {
+    // Which rung decided (61a), said on every report after `Pending`.
+    std::string_view decided = kPermissionUngated;
+    const auto report = [&context, &call, device, &decided](ToolCallState state,
+                                                            std::string_view target) {
         if (context.on_call) {
-            context.on_call(ToolCallReport{call.id, call.name, state, target, device});
+            context.on_call(
+                ToolCallReport{call.id, call.name, state, target, device,
+                               state == ToolCallState::Pending ? std::string_view{} : decided});
         }
     };
     if (tool == nullptr) {
@@ -306,6 +347,7 @@ ToolOutcome dispatch(const ToolRegistry& registry, const harness::ToolCall& call
     // write that cannot land, and the model reads the tool's own refusal.
     if (tool->target_refusal) {
         if (const std::string why = tool->target_refusal(call.arguments); !why.empty()) {
+            decided = kPermissionDenied;
             report(ToolCallState::Failed, named);
             return ToolOutcome{harness::valid_utf8(why), true};
         }
@@ -317,6 +359,7 @@ ToolOutcome dispatch(const ToolRegistry& registry, const harness::ToolCall& call
     } else if (tool->outbound) {
         const std::string& target = named;
         if (target.empty()) {
+            decided = kPermissionDenied;
             report(ToolCallState::Failed, named);
             return ToolOutcome{"Error: could not tell which website '" + call.name +
                                    "' would reach from these arguments, so nothing was sent. "
@@ -325,7 +368,10 @@ ToolOutcome dispatch(const ToolRegistry& registry, const harness::ToolCall& call
         }
         const std::string detail =
             tool->describe_detail ? tool->describe_detail(call.arguments) : std::string{};
-        if (!asked([&] { return permitted_target(*tool, target, detail, context, call.id); })) {
+        const Verdict verdict =
+            asked([&] { return resolve_target(*tool, target, detail, context, call.id); });
+        decided = verdict.permission;
+        if (!verdict.allowed) {
             report(ToolCallState::Failed, named);
             return ToolOutcome{"Error: permission to reach " + target +
                                    " was not given, so nothing was sent to it. " +
@@ -334,15 +380,22 @@ ToolOutcome dispatch(const ToolRegistry& registry, const harness::ToolCall& call
                                    "instead.",
                                true};
         }
-    } else if (!asked([&] { return permitted(*tool, call.arguments, context, call.id); })) {
-        report(ToolCallState::Failed, named);
-        const std::string reason = refusal_reason(*tool, named, {}, context);
-        return ToolOutcome{
-            (reason.empty() ? "Error: the user denied permission to run '" + call.name + "'. "
-                            : "Error: '" + call.name + "' was not run: " + reason) +
-                "Do not retry it; continue without it or ask what to do "
-                "instead.",
-            true};
+    } else {
+        const Verdict verdict =
+            asked([&] { return resolve_call(*tool, call.arguments, context, call.id); });
+        decided = verdict.permission;
+        if (!verdict.allowed) {
+            report(ToolCallState::Failed, named);
+            const std::string reason = refusal_reason(*tool, named, {}, context);
+            // The words the model reads are the same for every refusing rung
+            // (61a): which rung it was is the record's, never the model's.
+            return ToolOutcome{
+                (reason.empty() ? "Error: the user denied permission to run '" + call.name + "'. "
+                                : "Error: '" + call.name + "' was not run: " + reason) +
+                    "Do not retry it; continue without it or ask what to do "
+                    "instead.",
+                true};
+        }
     }
 
     if (context.on_status) {

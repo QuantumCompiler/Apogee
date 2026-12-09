@@ -4,12 +4,12 @@
 |---|---|
 | **Type** | ✨ Feature |
 | **Project** | CLI |
-| **Status** | 🔒 Blocked (61a) |
+| **Status** | 🟢 Ready |
 | **Fix version** | v0.2.5 |
 | **Component** | Training: the protocol eval, `datasets holdout`, the trainers and the `apogee` regime |
 | **Labels** | `training` `eval` `privacy` `additive` |
 | **Epic** | Track 61 · Apogee-tuned training |
-| **Blocked by** | [61a](sessions-as-training-data.md) |
+| **Blocked by** | — |
 | **Blocks** | — |
 | **Reporter** | The Apple-platforms spike and brainstorm (2026-11-07), on the user's vision |
 | **Created** | 2026-11-07 |
@@ -18,7 +18,7 @@
 
 ## Summary
 
-Nothing measures a model on Apogee's own protocol: the only scorer reads a reply's text, and the trainers drop a step's offered tool definitions. This item trains a student on [61a](sessions-as-training-data.md)'s dataset of the person's own sessions and measures the result: a step-level protocol eval scored on the call the provider actually parsed, a bundled `apogee-protocol` suite, a held-out split of whole sessions, and a shipped `apogee` regime whose promotion the protocol gate holds.
+Nothing measures a model on Apogee's own protocol: the only scorer reads a reply's text, and the trainers drop a step's offered tool definitions. This item trains a student on [61a](../../../assistant/cli/MILESTONES.md#2026-12-09--sessions-as-training-data-backlog-item-61a-apogees-own-sessions-as-training-data)'s dataset of the person's own sessions and measures the result: a step-level protocol eval scored on the call the provider actually parsed, a bundled `apogee-protocol` suite, a held-out split of whole sessions, and a shipped `apogee` regime whose promotion the protocol gate holds.
 
 ## Description
 
@@ -32,7 +32,7 @@ Nothing measures a model on Apogee's own protocol: the only scorer reads a reply
 
 The user's vision, 2026-11-07: Apogee is a private, self-hosted harness that feels like Claude on every device the person owns. A strong machine (for example 512 GB of RAM and a finely tuned large model) serves the person's own desktops and phones, and Apogee does what frontier harnesses do, with local models. A local model only feels like that if it is good at Apogee itself: calling the tools it is offered with arguments they accept, taking no for an answer, asking through `ask_user` when someone can answer, and ending a turn with an answer instead of a call written out as text.
 
-[61a](sessions-as-training-data.md) turns the person's own sessions into training data. This item trains on that data and measures the result.
+[61a](../../../assistant/cli/MILESTONES.md#2026-12-09--sessions-as-training-data-backlog-item-61a-apogees-own-sessions-as-training-data) turns the person's own sessions into training data. This item trains on that data and measures the result.
 
 **The shape of the design.** This item delivers four things:
 - **The protocol eval.** A step-level suite format; seven deterministic checks run over the call the provider actually parsed; and scoring of a run or of any registered local backend.
@@ -137,7 +137,7 @@ Source paths under `lib/src/cli/source/`; `assets/…` and `tests/…` under `li
   - 53's runtime adapters.
   - The schema validator `structured.h` already uses for structured output.
 - Siblings:
-  - [61a](sessions-as-training-data.md) supplies the dataset.
+  - [61a](../../../assistant/cli/MILESTONES.md#2026-12-09--sessions-as-training-data-backlog-item-61a-apogees-own-sessions-as-training-data) supplies the dataset.
   - [60a](../../../assistant/cli/MILESTONES.md#2026-12-05--one-tool-definition-backlog-item-60a-one-definition-for-every-tool) supplies the definitions a step offers. Its own Reference names 61a's use of them, a recorded call's class read from the definition and not from a name, and this item reads them through 61a's records.
   - [60b](../../../assistant/cli/MILESTONES.md#2026-12-05--device-tools-backlog-item-60b-a-connected-device-offers-its-own-files-and-shell) and [59b](../../../assistant/cli/MILESTONES.md#2026-11-29--machine-mode-over-the-network-backlog-item-59b-one-protocol-two-transports) are why held-out sessions include a desktop's own files and shell.
   - The Apple platforms land whole in [GUI 9c](../../darwin/v0.3.0/three-apple-platforms-whole.md) after this item (v0.3.0, since 2026-12-09); nothing here waits on them.
@@ -177,7 +177,7 @@ Hermetic: a temp `APOGEE_HOME`, the mock trainer, the mock backend scripting `to
 | Does the cycle read the protocol score? | `[default]` | The cycle keeps today's sources and gate. Letting it read the protocol score is a later item. |
 | How do the trainers learn `tools`? | `[default]` | From the line itself. `train_peft.py` passes it to `apply_chat_template`, and `train_mlx.py` keeps it in the data directory it lays out, after checking at build time that the installed mlx-lm renders it. A trainer that cannot render `tools` refuses a dataset that carries it, naming the trainer, and never trains on the line without it. |
 | What does the regime train on, and what of 61a's preference pairs? | `[default]` | The regime trains SFT on 61a's step records only. A dataset in 61a's `preference` shape is refused by an SFT stage, naming the shape. A preference trainer over 61a's pairs (`prompt`, `chosen`, `rejected`) is a later item, and this item settles only that the pairs are kept as 61a writes them. |
-| Who owns the dataset: its record format, consent, review, scrubbing and corrections? | `(consumed decision)` | [61a](sessions-as-training-data.md) owns the dataset: its record format, its consent, its review, its scrubbing of secrets and paths, and the person's corrections, which are the person's own (61a has no teacher rewriting a step). This item owns what is done with the accepted dataset: the trainers reading `tools`, the preference-trainer call above, the split, the suite cut from it, the eval and the regime. |
+| Who owns the dataset: its record format, consent, review, scrubbing and corrections? | `(consumed decision)` | [61a](../../../assistant/cli/MILESTONES.md#2026-12-09--sessions-as-training-data-backlog-item-61a-apogees-own-sessions-as-training-data) owns the dataset: its record format, its consent, its review, its scrubbing of secrets and paths, and the person's corrections, which are the person's own (61a has no teacher rewriting a step). This item owns what is done with the accepted dataset: the trainers reading `tools`, the preference-trainer call above, the split, the suite cut from it, the eval and the regime. |
 | Who owns the definition's JSON, and how a device's definitions reach a session? | `(consumed decision)` | [60a](../../../assistant/cli/MILESTONES.md#2026-12-05--one-tool-definition-backlog-item-60a-one-definition-for-every-tool) owns the definition's JSON, and steps carry it unchanged. [60b](../../../assistant/cli/MILESTONES.md#2026-12-05--device-tools-backlog-item-60b-a-connected-device-offers-its-own-files-and-shell) owns how a device's definitions reach a session. |
 
 ## Decision log
@@ -201,6 +201,6 @@ Hermetic: a temp `APOGEE_HOME`, the mock trainer, the mock backend scripting `to
 
 ## Links
 
-- **Blocked by:** [61a](sessions-as-training-data.md) · **Blocks:** —
-- **Follows from:** [61a](sessions-as-training-data.md) (the dataset, and its consumed decision handing this item the trainers' `tools` gap); [GUI 9c](../../darwin/v0.3.0/three-apple-platforms-whole.md) (the Apple platforms whole, after this item since 2026-12-09)
+- **Blocked by:** — · **Blocks:** —
+- **Follows from:** [61a](../../../assistant/cli/MILESTONES.md#2026-12-09--sessions-as-training-data-backlog-item-61a-apogees-own-sessions-as-training-data) (the dataset, and its consumed decision handing this item the trainers' `tools` gap); [GUI 9c](../../darwin/v0.3.0/three-apple-platforms-whole.md) (the Apple platforms whole, after this item since 2026-12-09)
 - **Relates to:** [60a](../../../assistant/cli/MILESTONES.md#2026-12-05--one-tool-definition-backlog-item-60a-one-definition-for-every-tool) (the definitions a step offers), [60b](../../../assistant/cli/MILESTONES.md#2026-12-05--device-tools-backlog-item-60b-a-connected-device-offers-its-own-files-and-shell) and [59b](../../../assistant/cli/MILESTONES.md#2026-11-29--machine-mode-over-the-network-backlog-item-59b-one-protocol-two-transports) (why held-out sessions include a desktop's own files and shell), [59a](../../../assistant/cli/MILESTONES.md#2026-11-29--paired-devices-backlog-item-59a-the-harness-server-admits-only-the-persons-devices) (a paired device cannot start a run or a promotion); 42a/42b, 53, 53c (precedents); [ADR 0001](../../../adrs/cli/layer-enforcement.md), [ADR 0002](../../../adrs/cli/mode-parity.md), [ADR 0006](../../../adrs/cli/backwards-compatibility.md); [the model families](../../../assistant/cli/DEVELOPER.md#on-real-weights-the-model-families)
