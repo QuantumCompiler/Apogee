@@ -500,18 +500,24 @@ The standing upkeep queue *(created 2026-10-03, the user's call)* — release-ag
 
 ### v0.2.6 — One executable (track 66)
 
-From the 2026-12-05 spike (the user's request): every dependency bundled into the one executable. The core already ships alone; the user's calls take every feature in, relicense Apogee to GPLv3 for the GPL links, and link curl statically on Linux. The vendor CLIs, the person's own forge logins, Xcode, the shell and the person's MCP servers stay outside.
+From the 2026-12-05 spike (the user's request): every dependency bundled into the one executable. The core already ships alone, and the user's calls took every feature in. **Rewritten 2026-12-09 from the no-external-dependencies spike** (the user's calls, reversing the relicensing): Apogee stays MIT and depends on nothing outside itself, a hard rule; no GPL code is linked; what git, `pdftotext` and ffmpeg did is done by Apogee's own code written from public specifications; the small libraries are replaced by Apogee's own code; the build fetches nothing from the network; and the programs that cannot be bundled or owned (the vendor CLIs, the person's own forge logins, the operating system's tools, the shell, the editor, the person's MCP servers) are a named exceptions list.
 
-- [ ] **Apogee relicensed to GPLv3** *(66a — [backlog](../../backlog/cli/v0.2.6/relicense-to-gplv3.md))* — the licence, a notices file built in and printed by `apogee licenses`, the source offer in every release.
-- [ ] **Linux ships alone too** *(66b — [backlog](../../backlog/cli/v0.2.6/linux-ships-alone.md))* — curl over the built-in mbedTLS, the C++ runtime static.
-- [ ] **ffmpeg linked in** *(66c — [backlog](../../backlog/cli/v0.2.6/ffmpeg-in-process.md), gated on 66a, split first)* — media decoded and encoded in-process, no Homebrew step.
-- [ ] **PDFs read in-process** *(66d — [backlog](../../backlog/cli/v0.2.6/pdfs-in-process.md), gated on 66a)*.
-- [ ] **git in-process** *(66e — [backlog](../../backlog/cli/v0.2.6/git-in-process.md), split first)* — libgit2, every hardening kept.
+- [ ] **The rule: no external dependencies, MIT kept** *(66h — [backlog](../../backlog/cli/v0.2.6/the-no-external-dependencies-rule.md))* — the ADR and licence allowlist, the notices built in and printed by `apogee licenses`, three checks.
+- [ ] **Every dependency's source lives in the repository** *(66i — [backlog](../../backlog/cli/v0.2.6/dependency-sources-in-the-repo.md))* — a clean checkout builds offline.
+- [ ] **Linux ships alone too** *(66b — [backlog](../../backlog/cli/v0.2.6/linux-ships-alone.md), gated on 66i)* — curl over the built-in mbedTLS, the C++ runtime static.
+- [ ] **Media in-process, no ffmpeg** *(66c — [backlog](../../backlog/cli/v0.2.6/media-in-process.md), gated on 66h, split first)* — the operating system's frameworks on macOS and Windows, Apogee's own code on Linux, no Homebrew step.
+- [ ] **PDFs read in-process** *(66d — [backlog](../../backlog/cli/v0.2.6/pdfs-in-process.md), gated on 66h, split first)* — Apogee's own text extractor from the PDF standard.
+- [ ] **git read in-process** *(66e — [backlog](../../backlog/cli/v0.2.6/git-in-process.md), gated on 66h, split first)* — Apogee's own reader, every hardening kept.
 - [ ] **The Python runtime comes with Apogee** *(66f — [backlog](../../backlog/cli/v0.2.6/bundled-python-runtime.md))* — no system python3.
 - [ ] **The Python packages come with Apogee** *(66g — [backlog](../../backlog/cli/v0.2.6/bundled-python-packages.md), gated on 66f, split first)* — never pip from the internet; one open question for the user: how they ship.
+- [ ] **The exceptions list** *(66j — [backlog](../../backlog/cli/v0.2.6/the-exceptions-list.md), gated on 66h)* — the only outside programs Apogee may start.
+- [ ] **The small libraries become Apogee's own** *(66k — [backlog](../../backlog/cli/v0.2.6/small-libraries-first-party.md), gated on 66h, split first)* — argument parsing, line editing, YAML, JSON, JSON Schema, HTTP, QR codes, the terminal UI.
+
+*Cancelled 2026-12-09 (the user's call): Apogee relicensed to GPLv3 (66a — [backlog](../../backlog/cli/v0.2.6/relicense-to-gplv3.md)); its notices and `apogee licenses` moved to 66h.*
 
 ## Unspecced ideas
 
+- **The big engines become Apogee's own code** *(2026-12-09, the user's direction: everything in the executable is Apogee's own eventually, split into future tickets; recorded in [SPEC.md](SPEC.md) → Background)* — after track 66's outside programs and small libraries, one future track each, none specced yet: llama.cpp (the local inference engine); SQLite; tree-sitter and its grammars; mbedTLS and curl (TLS and HTTP transport); the Python stack (each Python-driven feature — MLX inference, conversion, training, video, speech — replaced by a native engine, by its own spike); Catch2 (the tests' framework). Until each lands, the component stays as permissive third-party code pinned in the repository with its notice.
 - **GUI sibling applications** *(committed direction 2026-08-24; one app per platform under `lib/src/darwin|linux|windows`, the macOS one, `lib/src/darwin`, begun 2026-10-20)* — graphical front-ends shipped alongside the harness, powering the CLI directly over stdin/stdout via the structured JSONL machine mode (never a localhost port; mutations shell out to the same CLI commands). Its contract exists — see the [machine-mode protocol](../../reference/cli/machine-mode.md) (shipped 2026-09-06) — and since 2026-10-20 the GUI is planned in its own docs: the spec every GUI app shares in [`assistant/gui/`](../gui/SPEC.md), the Apple apps' roadmap and milestones (A–H so far) in [`assistant/darwin/`](../darwin/ROADMAP.md), and their backlog in [`backlog/darwin/`](../../backlog/darwin/README.md). *(The "No TUI, ever" that used to close this line was revised 2026-10-04, the user's call: an in-binary full-screen TUI is now specced — v0.1.6, 32b–32d — standing beside the GUI direction, not replacing it.)*
 
 ## Ideas / candidate features

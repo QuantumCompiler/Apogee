@@ -119,6 +119,7 @@ No **[user]** call blocks this item.
 | An environment made from a system Python before this ships? | `[default]` | Kept and used; `check` names its origin and `train setup --rebuild` as the way onto the bundled one. Rebuilding unasked would re-install gigabytes. |
 | Embedded in the binary, or unpacked from a file beside it? | `[default]` | Embedded: the binary ships alone (the user's call). Growth about 20–35 MB per target (estimate). |
 | Which 3.12 patch? | `[default]` | The newest python-build-standalone release of 3.12 on the build day, pinned by hash; a later one is a deliberate bump. |
+| Do the pinned CPython build and the wheels live in the repository, as the CLI's C++ sources do under [66i](dependency-sources-in-the-repo.md)? | `[default]` | No. They are gigabytes of prebuilt files per target, too large for the repository. The release pipeline takes them at packaging time by pinned version and recorded hash, refusing any mismatch, and a user's machine never downloads them. They are named in [66h](the-no-external-dependencies-rule.md)'s rule as the one packaging-time input, and the user may veto this. |
 
 ## Decision log
 
@@ -130,6 +131,7 @@ No **[user]** call blocks this item.
 | 2026-12-05 | CPython 3.12: the newest version inside every set's range (3.11–3.12). | the spike |
 | 2026-12-05 | python-build-standalone: relocatable, published per target, the interpreter uv and others install. | the spike |
 | 2026-12-09 | **Re-targeted from v0.2.7 to v0.2.6** (the user's call), when track 61 moved from v0.2.6 to v0.2.5 and the Apple platforms from v0.2.5 to v0.3.0. The id and the gates are unchanged. | the user |
+| 2026-12-09 | **Kept** (the no-external-dependencies spike). The relicensing above is cancelled: Apogee stays MIT. Python and its packages still come inside Apogee now (the user's call the same day); they are permissive third-party code, the stopgap, and replacing each Python feature with Apogee's own native code is later spikes. The notices are [66h](the-no-external-dependencies-rule.md)'s. | the user |
 
 ## Out of scope
 
@@ -141,5 +143,5 @@ No **[user]** call blocks this item.
 
 - **Blocked by:** — · **Blocks:** [66g](bundled-python-packages.md)
 - **Relates to:**
-  - [66a](relicense-to-gplv3.md): the third-party notices list CPython and the libraries its build carries.
-  - [66e](git-in-process.md), [66c](ffmpeg-in-process.md), [66d](pdfs-in-process.md), [66b](linux-ships-alone.md): the track's other walls.
+  - [66h](the-no-external-dependencies-rule.md): the third-party notices list CPython and the libraries its build carries.
+  - [66e](git-in-process.md), [66c](media-in-process.md), [66d](pdfs-in-process.md), [66b](linux-ships-alone.md), [66i](dependency-sources-in-the-repo.md), [66j](the-exceptions-list.md), [66k](small-libraries-first-party.md): the track's other items. Cancelled: [66a](relicense-to-gplv3.md).

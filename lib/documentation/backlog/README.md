@@ -16,7 +16,7 @@ The branch is `v0.2.5`; the last published release is [v0.2.4](https://github.co
 
 Outside the release, no maintenance item is waiting in any queue.
 
-**No decision of yours blocks an item in this release.** The one open `[user]` call, [Apple apps 8c](darwin/v0.3.0/iphone-and-ipad-distribution.md)'s (join or use the Apple Developer Program, or install by personal sideloading), belongs to v0.3.0.
+**No decision of yours blocks an item in this release.** Two `[user]` calls are open in later releases: [CLI 66g](cli/v0.2.6/bundled-python-packages.md)'s (the Python packages inside one large executable, or as Apogee's own runtime packs), in v0.2.6, and [Apple apps 8c](darwin/v0.3.0/iphone-and-ipad-distribution.md)'s (join or use the Apple Developer Program, or install by personal sideloading), in v0.3.0.
 
 **Can start today** (nothing gates it): the CLI's 61b, an Apogee-tuning regime and its eval; the dataset it trains on (61a) shipped 2026-12-09.
 
@@ -53,10 +53,10 @@ One row per release, with each track linked. Follow a link to see the items and 
 
 | Release | CLI | Apple apps | Mod |
 |---|---|---|---|
-| v0.2.6 | [Track 66, one executable](cli/README.md#v026) (66a–66g) | — | — |
+| v0.2.6 | [Track 66, one executable](cli/README.md#v026) (66b–66k; 66a cancelled), rewritten 2026-12-09: no external dependencies, MIT kept | — | — |
 | v0.3.0 | — | [Track 8, iPad, and track 9, iPhone, the foldable and the three platforms whole](darwin/README.md#v030) (8a–8c, 9a–9c) | — |
 
-On 2026-11-18 (the user's call), v0.2.4 took in v0.2.6 and v0.2.7, v0.2.5 took in v0.3.0, and v0.3.1 became v0.2.6. The items kept their ids. On 2026-12-09 (the user's call), the Apple apps' v0.2.5 became v0.3.0, the CLI's v0.2.6 (track 61) became v0.2.5, and its v0.2.7 (track 66) became v0.2.6; the items kept their ids and gates, and nothing had shipped under any of them.
+On 2026-11-18 (the user's call), v0.2.4 took in v0.2.6 and v0.2.7, v0.2.5 took in v0.3.0, and v0.3.1 became v0.2.6. The items kept their ids. On 2026-12-09 (the user's call), the Apple apps' v0.2.5 became v0.3.0, the CLI's v0.2.6 (track 61) became v0.2.5, and its v0.2.7 (track 66) became v0.2.6; the items kept their ids and gates, and nothing had shipped under any of them. On 2026-12-09 (the user's call, from the no-external-dependencies spike), track 66 was rewritten: Apogee stays MIT, 66a (the GPLv3 relicensing) was cancelled, 66c–66e became Apogee's own code, and 66h–66k were added.
 
 The design has nothing planned yet, and the mod nothing after v0.2.4.
 

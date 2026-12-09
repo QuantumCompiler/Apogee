@@ -4,19 +4,21 @@
 |---|---|
 | **Type** | 🛠️ Task |
 | **Project** | CLI |
-| **Status** | 🟢 Ready |
+| **Status** | ❌ Cancelled |
 | **Fix version** | v0.2.6 |
 | **Component** | The repository's licence (LICENSE, README, the mod's manifests), a notices asset compiled into the binary, a new `apogee licenses` verb, and the release packaging (`package.sh`, the package action, the release script, the Mac app's and the mod's zips) |
 | **Labels** | `licence` `one-executable` `release-packaging` |
 | **Epic** | Track 66 · one executable |
 | **Blocked by** | — |
-| **Blocks** | [66c](ffmpeg-in-process.md), [66d](pdfs-in-process.md) |
+| **Blocks** | — |
 | **Reporter** | the one-executable spike, 2026-12-05 (the user's request) |
 | **Created** | 2026-12-05 |
 
 ---
 
 ## Summary
+
+**Cancelled 2026-12-09 (the user's call).** Apogee stays MIT and depends on nothing outside itself; no GPL code is linked. The rule that replaces this item is [66h](the-no-external-dependencies-rule.md), which also takes over the notices and `apogee licenses` described below. The rest of this document is kept as the record of the 2026-12-05 plan; nothing in it is to be built.
 
 Apogee is MIT-licensed today, which keeps GPL code (ffmpeg built with x264 and libass, poppler) out of the binary. By the user's call of 2026-12-05 Apogee becomes GPLv3. This item changes the licence everywhere it is stated, carries a notice for every component linked or shipped inside the binary (compiled in and printed by a new `apogee licenses`), and makes every release archive carry the licence, the notices and the source offer GPLv3 requires. It is the enabler of track 66: 66c and 66d link GPL code and wait on it.
 
@@ -155,6 +157,7 @@ No **[user]** call blocks this item.
 | 2026-12-05 | Placement: a new later release, v0.2.6, CLI track 66. This item is 66a, the enabler, gating 66c and 66d. | the user |
 | 2026-12-05 | The notices are generated from the pinned sources' own licence files and drift-checked, never hand-kept; Windows' static curl closure is read at configure time because it is whatever MSYS2's pkg-config answers. | the spike |
 | 2026-12-09 | **Re-targeted from v0.2.7 to v0.2.6** (the user's call), when track 61 moved from v0.2.6 to v0.2.5 and the Apple platforms from v0.2.5 to v0.3.0. The id and the gates are unchanged. | the user |
+| 2026-12-09 | **Cancelled.** The no-external-dependencies spike reversed the relicensing: Apogee stays MIT, no GPL or LGPL code is linked or copied in, and what ffmpeg, poppler and git did is done by Apogee's own code written from public specifications. Recorded in SPEC.md → Background (revised 2026-12-09). The notices asset, `apogee licenses`, and LICENSE and NOTICES.txt in the archives move to [66h](the-no-external-dependencies-rule.md); the licence change and the source offer are dropped. | the user |
 
 ## Out of scope
 
@@ -166,6 +169,7 @@ No **[user]** call blocks this item.
 
 ## Links
 
-- **Blocked by:** — · **Blocks:** [66c](ffmpeg-in-process.md), [66d](pdfs-in-process.md)
-- **Sibling:** [66b](linux-ships-alone.md), [66e](git-in-process.md), [66f](bundled-python-runtime.md), [66g](bundled-python-packages.md): the rest of track 66. Each adds its components to the notices.
-- **Follows from:** the one-executable spike (2026-12-05); [SPEC.md](../../../assistant/cli/SPEC.md) → Background, the revision dated 2026-12-05.
+- **Blocked by:** — · **Blocks:** —
+- **Replaced by:** [66h](the-no-external-dependencies-rule.md), the rule: no external dependencies, MIT kept.
+- **Sibling:** [66b](linux-ships-alone.md), [66c](media-in-process.md), [66d](pdfs-in-process.md), [66e](git-in-process.md), [66f](bundled-python-runtime.md), [66g](bundled-python-packages.md), [66i](dependency-sources-in-the-repo.md), [66j](the-exceptions-list.md), [66k](small-libraries-first-party.md): track 66 as rewritten 2026-12-09.
+- **Follows from:** the one-executable spike (2026-12-05); reversed by the no-external-dependencies spike (2026-12-09); [SPEC.md](../../../assistant/cli/SPEC.md) → Background, the revisions dated 2026-12-05 and 2026-12-09.
