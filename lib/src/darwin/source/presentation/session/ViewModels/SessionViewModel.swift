@@ -116,6 +116,11 @@ public final class SessionViewModel {
     /// too.
     private var launching: Int?
     private var launches = 0
+    /// The launch whose child `session` and `outbox` are, by its number: a
+    /// child's leaving clears them only while they are still its own -- a
+    /// newer launch may have opened its child while the old one's last
+    /// events were still being read (CI fix, 2026-12-08).
+    private var childLaunch: Int?
     /// Whether any child of this session has spoken: until one has, a line
     /// held is sent once the session starts, not "once it is back" (GUI 6a).
     private var everSpoke = false
@@ -402,6 +407,16 @@ public final class SessionViewModel {
     /// Begins a launch -- the binary located, then its child opened -- by its
     /// own number, superseding any launch still locating.
     private func beginLaunch() {
+        // A launch begins only once the last child has ended: its input is
+        // let go now, though its last events may still be being read, so no
+        // line made from here reaches it (CI fix, 2026-12-08).
+        if outbox != nil || session != nil {
+            outbox?.finish()
+            outbox = nil
+            session = nil
+            childLaunch = nil
+            grantRequest = nil
+        }
         launches += 1
         let number = launches
         launching = number
@@ -453,6 +468,7 @@ public final class SessionViewModel {
             var earlier = readsEarlier ? readEarlier(binary: found.url) : nil
             let session = starter.openChat(binary: found.url, launch: launch)
             self.session = session
+            childLaunch = number
             if let asking = session as? any GrantAsking {
                 // A served session that may offer this Mac's folder (GUI 7b):
                 // its ask is the grant sheet.
@@ -505,9 +521,12 @@ public final class SessionViewModel {
                 observer?(event)
             }
             outbox.finish()
-            self.outbox = nil
-            self.session = nil
-            grantRequest = nil
+            if childLaunch == number {
+                childLaunch = nil
+                self.outbox = nil
+                self.session = nil
+                grantRequest = nil
+            }
             if let refusal, let before = switching { putSuiteBack(before, refusal: refusal) }
         }
     }
@@ -786,8 +805,10 @@ public final class SessionViewModel {
     /// nor with no binary found (GUI 6a).
     private var childToCome: Bool {
         guard !isShutDown else { return false }
-        if outbox != nil { return true }
+        // Ended is ended, though its last events are still being read to the
+        // end of its stream: no line reaches the child that died.
         if transcript.status == .ended { return false }
+        if outbox != nil { return true }
         if case .missing = connection { return false }
         return true
     }

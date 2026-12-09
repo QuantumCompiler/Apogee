@@ -288,7 +288,7 @@ struct SessionLinesTests {
     }
 
     @Test("a setting changed after the death of the child it was held for wins: the relaunch carries the latest, and the held set is never sent after it")
-    func laterSettingAfterADeathWins() async {
+    func laterSettingAfterADeathWins() async throws {
         let first = ScriptedSession("first")
         let second = ScriptedSession("second")
         let (model, _, starter) = await ready(SessionStatesTests.new, children: [first, second])
@@ -301,7 +301,7 @@ struct SessionLinesTests {
         #expect(await eventually { model.transcript.status == .ended })
         #expect(model.intendedSettings == RunSettings(model: "quiet", temperature: 0.4), "what the sheet opens on")
         await model.apply(RunSettings(model: "loud"))
-        #expect(await eventually { starter.openedCount == 2 })
+        try #require(await eventually { starter.openedCount == 2 })
         #expect(starter.launches[1].settings == RunSettings(model: "loud", temperature: 0.4), "the person's latest word, over what was held")
         #expect(model.held == [.attach("notes.md")], "only the sets go into the flags; the rest still waits")
         #expect(model.heldWords == "Sent once the session is back: attach notes.md")
@@ -311,6 +311,37 @@ struct SessionLinesTests {
         #expect(!second.calls.contains { $0.hasPrefix("set:") }, "no older set sent after it")
         #expect(model.held.isEmpty && model.heldWords == nil)
         #expect(model.settings == RunSettings(model: "loud", temperature: 0.4))
+    }
+
+    /// The death drawn is the end of that child, at once: a setting applied
+    /// the moment the ended card shows -- before the child's last events
+    /// have been read to the end of its stream -- starts the session again,
+    /// and the old child's leaving never takes the new one's input with it
+    /// (CI fix, 2026-12-08).
+    @Test("a setting applied the instant the death is drawn starts it again, and the new child keeps its input")
+    func settingTheInstantOfADeath() async throws {
+        let first = ScriptedSession("first")
+        let second = ScriptedSession("second")
+        let (model, _, starter) = await ready(SessionStatesTests.new, children: [first, second])
+        model.draft = "Write me a note."
+        model.submit()
+        #expect(await eventually { first.calls == ["user: Write me a note."] })
+        model.attach("notes.md")
+        first.end(.failed)
+        // No sleep between looks: the first look that sees the death acts,
+        // as a click landing in that instant would.
+        var looks = 0
+        while model.transcript.status != .ended, looks < 100_000 {
+            looks += 1
+            await Task.yield()
+        }
+        try #require(model.transcript.status == .ended)
+        await model.apply(RunSettings(model: "loud"))
+        try #require(await eventually { starter.openedCount == 2 }, "applied after a death, it starts again")
+        #expect(starter.launches[1].settings == RunSettings(model: "loud"))
+        second.emit(SessionStatesTests.new)
+        #expect(await eventually { second.calls == ["attach: notes.md"] }, "the new child's input is its own")
+        #expect(model.held.isEmpty)
     }
 
     @Test("a line made while the new child has not spoken waits behind the lines held for it: they reach it in the order made")

@@ -3270,6 +3270,8 @@ Decisions taken while building (2026-11-08), each for veto:
 - **A private chat deleted while its given-up child was ending** can still be written back by a binary before 55b if the child saves before the SIGTERM lands; the log now says so. Keeping its id for a delete on the next launch stays out of scope until a pass shows the write-back.
 - **A chat an older binary saved for a session paused before any turn** (an empty chat, saved as the child closed) is passed over by the guess and, for the private fallback, never deleted -- as before.
 
+**CI fix (2026-12-08).** PR #15's `build darwin` crashed in `SessionLinesTests/laterSettingAfterADeathWins()`: `starter.launches[1]` trapped because the relaunch never came. A child's event loop shows `.ended` one step before it reaches the end of its stream and lets go of the child; a probe showed the gap in 1,994 of 2,000 runs. A setting applied in that gap found `childToCome` true (it looked at `outbox` before the death), so the setting was held and nothing relaunched. Three changes: `childToCome` now checks for an ended session first; `beginLaunch` lets go of a dead child's input and session; and a loop's cleanup clears `session` and `outbox` only while they are still its own (`childLaunch`), so it never clears a newer child's. A setting applied, or Try again pressed, the moment a death is drawn now behaves as it does a moment later. The test uses `#require` before indexing, and a new case, `settingTheInstantOfADeath`, applies a setting on the first look that sees the death. That case fails on the old code every time.
+
 ### 2026-11-08 — `sessions-reads-stay-current` (backlog item 6b): the Sessions place reads the binary it runs, current and in order
 
 **Why.** Five findings from the second sweep (2026-10-31), each re-read at HEAD the same day, all the Sessions library reading or acting on something stale:
@@ -4143,6 +4145,8 @@ Decisions taken (2026-12-08), each for veto:
 - **The real-binary pass was skipped** (`RealBinaryTests` drives the installed binary).
 - **The app was not launched**: the window, its keys, the occlusion watcher and the menu item were not seen drawn or pressed; the previews were not rendered.
 - **No real launchd**: install, start, stop, restart and remove were proved against a scripted runner only; the window's locate over a server connection (discovery on the channel) is not exercised by a test, since it would run an installed binary.
+
+**CI fix (2026-12-08).** PR #15's `build darwin` failed `ServerOfferAtLaunchTests/doesNotServe()`: two launches' harness reads differed by `auth list` and `config get models.default_video` changing places. Video's `connect` started its models read in a task of its own that nobody awaited, so on a slow runner its two reads landed among Settings' and could even land after the offer's read. `VideoViewModel.connect` now returns that read's task, and `AppViewModel.connectPlaces` awaits it, so every place's launch reads finish before the launch does and the offer is read after all of them. New case: `slowLaunchReadBeforeTheOffer`, which fails on the old code every time.
 
 ### 2026-12-08 — `server-window-devices-and-apps` (backlog item 10d): Devices and Apps in the Apogee Server window
 

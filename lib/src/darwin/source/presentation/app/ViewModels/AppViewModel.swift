@@ -585,7 +585,7 @@ final class AppViewModel {
         await symphonies.connect(binary: sessions.binaryURL)
         mcp.use(binary: sessions.binaryURL)
         await review.connect(binary: sessions.binaryURL)
-        video.connect(binary: sessions.binaryURL)
+        await video.connect(binary: sessions.binaryURL).value
         compose.connect(binary: sessions.binaryURL)
         await voice.connect(binary: sessions.binaryURL)
         await settings.connect(

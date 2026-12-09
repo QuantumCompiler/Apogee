@@ -28,12 +28,19 @@ private final class LoggedRunner: CommandRunning, @unchecked Sendable {
     let log: RunLog
     let reads: [[String]: String]
     let refusing: [[String]: String]
+    /// Runs that take a while, logged once they end rather than as they
+    /// begin.
+    let slow: Set<[String]>
 
-    init(_ who: String, _ log: RunLog, reads: [[String]: String] = [:], refusing: [[String]: String] = [:]) {
+    init(
+        _ who: String, _ log: RunLog, reads: [[String]: String] = [:], refusing: [[String]: String] = [:],
+        slow: Set<[String]> = []
+    ) {
         self.who = who
         self.log = log
         self.reads = reads
         self.refusing = refusing
+        self.slow = slow
     }
 
     func read(binary: URL, _ arguments: [String]) async -> ReadOutcome {
@@ -48,6 +55,7 @@ private final class LoggedRunner: CommandRunning, @unchecked Sendable {
     }
 
     func command(binary: URL, _ arguments: [String]) async -> CommandOutcome {
+        if slow.contains(arguments) { try? await Task.sleep(for: .milliseconds(200)) }
         log.add(who, arguments, binary)
         return .done(stdout: "")
     }
@@ -77,11 +85,13 @@ private func fixture(_ name: String) -> String {
 @Suite("App: the Apogee Server window's offer (GUI 10b)", .timeLimit(.minutes(1)))
 @MainActor
 struct ServerOfferAtLaunchTests {
-    private func launched(_ server: (RunLog) -> LoggedRunner) async -> (AppViewModel, RunLog) {
+    private func launched(
+        slow: Set<[String]> = [], _ server: (RunLog) -> LoggedRunner
+    ) async -> (AppViewModel, RunLog) {
         let log = RunLog()
         let app = AppViewModel(
             info: nil, preferences: Preferences(store: MemoryStore(["route": "models"])), starter: FoundStarter(),
-            runner: LoggedRunner("harness", log), children: ChildRegistry(), serverRunner: server(log))
+            runner: LoggedRunner("harness", log, slow: slow), children: ChildRegistry(), serverRunner: server(log))
         await app.start()
         return (app, log)
     }
@@ -107,6 +117,19 @@ struct ServerOfferAtLaunchTests {
         #expect(!app.server.offered)
         #expect(ServerKeyMap.wayIn(offered: app.server.offered).isEmpty, "no item, no key")
         #expect(app.server.said.isEmpty)
+    }
+
+    /// Every place's launch reads are done when the launch is: none is left
+    /// running behind it to land among the next place's, or after the offer
+    /// (CI fix, 2026-12-08).
+    @Test("a launch read that takes a while still lands before the offer is read")
+    func slowLaunchReadBeforeTheOffer() async {
+        let video = ["config", "get", "models.default_video"]
+        let (_, log) = await launched(slow: [video]) { LoggedRunner("server", $0, reads: Self.none) }
+        let read = log.all.firstIndex { $0.who == "harness" && $0.arguments == video }
+        let firstServer = log.all.firstIndex { $0.who == "server" }
+        #expect(read != nil, "the video's default read as part of the launch")
+        #expect(firstServer != nil && read != nil && firstServer! > read!, "the offer after it")
     }
 
     @Test("an older binary: one status read, refused, and nothing said anywhere")

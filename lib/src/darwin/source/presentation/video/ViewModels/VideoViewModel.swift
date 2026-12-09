@@ -105,10 +105,15 @@ public final class VideoViewModel {
         self.home = home
     }
 
-    public func connect(binary: URL?) {
+    /// Handed the binary: the records read again, and the models read on it
+    /// -- the read returned, so a launch that connects every place awaits it
+    /// and none of it lands after the launch's own reads (CI fix,
+    /// 2026-12-08).
+    @discardableResult
+    public func connect(binary: URL?) -> Task<Void, Never> {
         self.binary = binary
         refresh()
-        Task { await readModels() }
+        return Task { await readModels() }
     }
 
     // MARK: - The library
