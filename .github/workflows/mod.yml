@@ -108,6 +108,9 @@ jobs:
     name: build mod
     needs: changes
     runs-on: ubuntu-24.04
+    # A whole run takes a few minutes; a test that waits forever ends here,
+    # failed, instead of holding the check open for GitHub's six hours.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
         if: needs.changes.outputs.mod == 'true'
