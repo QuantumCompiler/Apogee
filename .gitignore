@@ -6,6 +6,10 @@ build/
 # schemes). The shared scheme lives in xcshareddata/ and is committed.
 xcuserdata/
 
+# A clang index store that editor indexing writes into the project when it
+# misreads a -Xcc flag as its store path (v5/records, v5/units). Never source.
+-Xcc/
+
 # CMake / tooling byproducts
 compile_commands.json
 CMakeUserPresets.json
