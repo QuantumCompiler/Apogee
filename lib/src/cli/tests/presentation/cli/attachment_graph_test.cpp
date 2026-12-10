@@ -324,3 +324,52 @@ TEST_CASE("what a build left out, by kind, and the one line", "[commands][attach
     CHECK(attachment_graph_line(cancelled, 0, 0) ==
           "graph: not built -- cancelled; attach it again to build it");
 }
+
+TEST_CASE("the line names the code languages the graph skipped, never documents or data",
+          "[commands][attachments][graph][APG-30]") {
+    apogee::logger::AttachmentGraph graph;
+    graph.label = "app";
+    graph.supported = {{"javascript", 6}, {"python", 2}, {"bash", 1}};
+    // The reported iOS tree, its Swift now read and Objective-C beside it:
+    // only code is named, even where the parentheses fold a kind away.
+    graph.skipped = {{".swift", 98},   {".html", 75},   {".md", 57},   {".json", 3},
+                     {".xcscheme", 2}, {".pbxproj", 1}, {".plist", 1}, {".png", 1}};
+    graph.skipped.erase(".swift");
+    graph.skipped[".m"] = 40;
+    graph.skipped[".mm"] = 1;
+    CHECK(attachment_graph_line(graph, 556, 1833) ==
+          "graph: 556 nodes, 1833 edges (supported: javascript 6, python 2, bash 1; skipped: "
+          ".html 75, .md 57, .m 40, .json 3, .xcscheme 2, .mm 1, .pbxproj 1, .plist 1, and 1 "
+          "more); "
+          "Objective-C isn't supported yet: 40 .m files indexed as text only; Objective-C++ "
+          "isn't supported yet: 1 .mm file indexed as text only");
+    // One language over two extensions is one clause, its extensions counted.
+    graph.skipped = {{".kts", 1}, {".kt", 3}, {".md", 2}, {"third_party/", 4}};
+    CHECK(attachment_graph_line(graph, 1, 1)
+              .ends_with("; Kotlin isn't supported yet: 3 .kt, 1 .kts files indexed as text only"));
+    // Documents, data, reasons and vendored directories are only counted.
+    graph.skipped = {{".md", 2}, {".json", 1}, {"binary", 1}, {"third_party/", 4}};
+    CHECK(attachment_graph_line(graph, 1, 1) ==
+          "graph: 1 node, 1 edge (supported: javascript 6, python 2, bash 1; skipped: "
+          "third_party/ 4, .md 2, .json 1, binary 1)");
+}
+
+TEST_CASE("a folder of Swift builds its graph, and its Objective-C is named as skipped",
+          "[commands][attachments][graph][APG-30]") {
+    const Scratch scratch;
+    const std::filesystem::path tree = scratch.tree("swift", "ios");
+    std::ofstream{tree / "Bridge.m"} << "#import <Foundation/Foundation.h>\n";
+    std::ofstream{tree / "README.md"} << "an app\n";
+
+    const AttachmentGraphOutcome built =
+        build_attachment_graph(scratch.store("chat"), job_for(tree), {});
+    REQUIRE(built.state == AttachmentGraphOutcome::State::Built);
+    CHECK(built.record.supported == std::map<std::string, std::int64_t>{{"swift", 4}});
+    CHECK(built.record.skipped == std::map<std::string, std::int64_t>{{".m", 1}, {".md", 1}});
+    CHECK(built.nodes > 0);
+    const std::string line = attachment_graph_line(built.record, built.nodes, built.edges);
+    CHECK(
+        line.ends_with("(supported: swift 4; skipped: .m 1, .md 1); Objective-C isn't "
+                       "supported yet: 1 .m file indexed as text only"));
+    CHECK(line.find("Swift isn't supported") == std::string::npos);
+}

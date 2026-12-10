@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "embedstore/store.h"
+#include "graph/code_languages.h"
 #include "operations/graph_sources.h"
 #include "tools/graph_nav.h"
 
@@ -76,6 +77,43 @@ constexpr std::string_view kUnsupported = "unsupported language (";
 
 [[nodiscard]] std::string counted(std::int64_t count, std::string_view noun) {
     return std::to_string(count) + " " + std::string{noun} + (count == 1 ? "" : "s");
+}
+
+/// The code a build left out because no vendored grammar reads its language
+/// (APG-30), one clause per language -- `Kotlin isn't supported yet: 3 .kt,
+/// 1 .kts files indexed as text only` -- the most files first, ties by name;
+/// empty when every skipped kind is a document, data or a reason.
+[[nodiscard]] std::string unsupported_code_text(const std::map<std::string, std::int64_t>& kinds) {
+    struct Language {
+        std::int64_t files = 0;
+        std::vector<std::pair<std::string, std::int64_t>> extensions;
+    };
+
+    std::map<std::string, Language> languages;
+    for (const auto& [kind, count] : kinds) {
+        const std::string_view language = graph::unsupported_code_language(kind);
+        if (language.empty()) {
+            continue;
+        }
+        Language& entry = languages[std::string{language}];
+        entry.files += count;
+        entry.extensions.emplace_back(kind, count);
+    }
+    std::vector<std::pair<std::string, Language>> sorted{languages.begin(), languages.end()};
+    std::ranges::stable_sort(
+        sorted, [](const auto& a, const auto& b) { return a.second.files > b.second.files; });
+    std::string out;
+    for (auto& [language, entry] : sorted) {
+        std::ranges::stable_sort(entry.extensions,
+                                 [](const auto& a, const auto& b) { return a.second > b.second; });
+        std::string files;
+        for (const auto& [extension, count] : entry.extensions) {
+            files += (files.empty() ? "" : ", ") + std::to_string(count) + " " + extension;
+        }
+        out += (out.empty() ? "" : "; ") + language + " isn't supported yet: " + files +
+               (entry.files == 1 ? " file" : " files") + " indexed as text only";
+    }
+    return out;
 }
 
 }  // namespace
@@ -157,9 +195,16 @@ std::string attachment_graph_line(const logger::AttachmentGraph& graph, std::int
     if (!graph.absent.empty()) {
         return "graph: not built -- " + graph.absent + "; attach it again to build it";
     }
-    return "graph: " + counted(nodes, "node") + ", " + counted(edges, "edge") +
-           " (supported: " + kinds_text(graph.supported) +
-           "; skipped: " + kinds_text(graph.skipped) + ")";
+    std::string line = "graph: " + counted(nodes, "node") + ", " + counted(edges, "edge") +
+                       " (supported: " + kinds_text(graph.supported) +
+                       "; skipped: " + kinds_text(graph.skipped) + ")";
+    // Code the graph left out is named by its language, never only counted
+    // among the documents in the parentheses (APG-30).
+    if (const std::string unsupported = unsupported_code_text(graph.skipped);
+        !unsupported.empty()) {
+        line += "; " + unsupported;
+    }
+    return line;
 }
 
 graph::GraphTarget attachment_graph_target(const AttachmentGraphScope& scope) {

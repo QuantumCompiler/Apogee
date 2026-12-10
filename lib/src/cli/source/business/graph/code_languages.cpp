@@ -296,6 +296,43 @@ constexpr std::string_view kBashQuery = R"QUERY(
 (command name: (command_name (word) @_cmd) argument: [(word) (string) (raw_string) (concatenation)] @import.path (#any-of? @_cmd "source" ".")) @import.relative
 )QUERY";
 
+// Swift (APG-30). The grammar reads `class`, `struct`, `enum`, `actor` and
+// `extension` as one `class_declaration`, told apart by its
+// `declaration_kind`: an extension is a scope segment with no node of its
+// own, as a Rust impl is, so its members are the extended type's. A call is
+// a `call_expression` whose first child is the callee; a type's
+// initializer call (`Circle(radius: 1)`) is one too. A type is matched by
+// its node, never by a `type:` or `return_type:` field: the pinned parser
+// files every type under the `name` field its hidden type rules carry, so
+// those two fields match nothing.
+constexpr std::string_view kSwiftQuery = R"QUERY(
+(class_declaration declaration_kind: ["class" "struct" "enum" "actor"] name: (_) @name body: (_) @body) @definition.class
+(class_declaration declaration_kind: "extension" name: (_) @name body: (_) @body) @scope.impl
+(protocol_declaration name: (type_identifier) @name body: (_) @body) @definition.class
+(typealias_declaration name: (type_identifier) @name) @definition.class
+
+(function_declaration name: (simple_identifier) @name [(user_type) (array_type) (dictionary_type) (optional_type) (function_type) (tuple_type) (existential_type) (opaque_type) (metatype) (protocol_composition_type)]? @return.type body: (_) @body) @definition.function
+(init_declaration name: "init" @name body: (_) @body) @definition.function
+(deinit_declaration "deinit" @name body: (_) @body) @definition.function
+(protocol_function_declaration name: (simple_identifier) @name [(user_type) (array_type) (dictionary_type) (optional_type) (function_type) (tuple_type) (existential_type) (opaque_type) (metatype) (protocol_composition_type)]? @return.type) @declaration.function
+(init_declaration name: "init" @name !body) @declaration.function
+
+(class_declaration name: (_) @inherit.child (inheritance_specifier inherits_from: (_) @inherit.base))
+(protocol_declaration name: (_) @inherit.child (inheritance_specifier inherits_from: (_) @inherit.base))
+
+(call_expression . [(simple_identifier) (navigation_expression)] @call.target (call_suffix)) @call
+(constructor_expression constructed_type: (user_type) @call.target) @call
+
+(import_declaration (identifier) @import.path) @import
+
+(parameter (simple_identifier) @param.name . [(user_type) (array_type) (dictionary_type) (optional_type) (function_type) (tuple_type) (existential_type) (opaque_type) (metatype) (protocol_composition_type)] @param.type)
+(parameter (simple_identifier) @param.name . (parameter_modifiers) . [(user_type) (array_type) (dictionary_type) (optional_type) (function_type) (tuple_type) (existential_type) (opaque_type) (metatype) (protocol_composition_type)] @param.type)
+(statements (property_declaration name: (pattern bound_identifier: (simple_identifier) @local.name) (type_annotation [(user_type) (array_type) (dictionary_type) (optional_type) (function_type) (tuple_type) (existential_type) (opaque_type) (metatype) (protocol_composition_type)] @local.type)))
+(class_body (property_declaration name: (pattern bound_identifier: (simple_identifier) @field.name) (type_annotation [(user_type) (array_type) (dictionary_type) (optional_type) (function_type) (tuple_type) (existential_type) (opaque_type) (metatype) (protocol_composition_type)] @field.type)))
+(enum_class_body (property_declaration name: (pattern bound_identifier: (simple_identifier) @field.name) (type_annotation [(user_type) (array_type) (dictionary_type) (optional_type) (function_type) (tuple_type) (existential_type) (opaque_type) (metatype) (protocol_composition_type)] @field.type)))
+(protocol_body (protocol_property_declaration name: (pattern bound_identifier: (simple_identifier) @field.name) (type_annotation [(user_type) (array_type) (dictionary_type) (optional_type) (function_type) (tuple_type) (existential_type) (opaque_type) (metatype) (protocol_composition_type)] @field.type)))
+)QUERY";
+
 // ---- Extensions, builtins, wrappers ----------------------------------------
 
 constexpr std::array<std::string_view, 1> kCExtensions{".c"};
@@ -311,6 +348,7 @@ constexpr std::array<std::string_view, 1> kJavaExtensions{".java"};
 constexpr std::array<std::string_view, 1> kCSharpExtensions{".cs"};
 constexpr std::array<std::string_view, 2> kRubyExtensions{".rb", ".rake"};
 constexpr std::array<std::string_view, 2> kBashExtensions{".sh", ".bash"};
+constexpr std::array<std::string_view, 1> kSwiftExtensions{".swift"};
 
 constexpr std::array<std::string_view, 30> kCBuiltins{
     "void",     "bool",     "char",   "short",  "int",       "long",    "float",   "double",
@@ -347,9 +385,16 @@ constexpr std::array<std::string_view, 21> kCSharpBuiltins{
     "void",   "bool",   "byte", "sbyte",   "char",  "decimal", "double",
     "float",  "int",    "uint", "long",    "ulong", "short",   "ushort",
     "object", "string", "var",  "dynamic", "nint",  "nuint",   "readonly"};
+// The standard library's own value types, in every file's scope as `Int`
+// is: never a reference worth a node.
+constexpr std::array<std::string_view, 22> kSwiftBuiltins{
+    "Int",    "Int8",      "Int16", "Int32",  "Int64", "UInt",   "UInt8",     "UInt16",
+    "UInt32", "UInt64",    "Float", "Double", "Bool",  "String", "Character", "Void",
+    "Any",    "AnyObject", "Self",  "Never",  "some",  "any"};
+constexpr std::array<std::string_view, 1> kSwiftWrappers{"Optional"};
 constexpr std::span<const std::string_view> kNone{};
 
-constexpr std::array<CodeLanguage, 12> kLanguages{{
+constexpr std::array<CodeLanguage, kCodeLanguageCount> kLanguages{{
     {CodeLanguageId::C,
      "c",
      "C",
@@ -485,6 +530,18 @@ constexpr std::array<CodeLanguage, 12> kLanguages{{
      kNone,
      kBashQuery,
      {}},
+    {CodeLanguageId::Swift,
+     "swift",
+     "Swift",
+     "tree-sitter-swift 0.7.3",
+     ".",
+     Qualification::Global,
+     "module",
+     kSwiftExtensions,
+     kSwiftBuiltins,
+     kSwiftWrappers,
+     kSwiftQuery,
+     {}},
 }};
 
 [[nodiscard]] std::string lower(std::string_view text) {
@@ -573,6 +630,40 @@ bool tree_has_cpp(const std::vector<std::string>& paths) {
 std::string code_extractor_id(const CodeLanguage& language) {
     return std::string{language.name} + ":" + std::string{language.grammar} + ":extractor-" +
            std::to_string(kCodeExtractorVersion);
+}
+
+std::string_view unsupported_code_language(std::string_view extension) {
+    struct Known {
+        std::string_view extension;
+        std::string_view language;
+    };
+
+    // Code no vendored grammar reads, by its usual extensions; a document,
+    // data, markup or an image is never in it. An extension two languages
+    // share names the one a folder of code is likelier to hold (`.m` is
+    // Objective-C here, not MATLAB).
+    static constexpr std::array<Known, 37> kKnown{{
+        {".clj", "Clojure"},     {".cljs", "Clojure"},   {".cr", "Crystal"},
+        {".dart", "Dart"},       {".elm", "Elm"},        {".erl", "Erlang"},
+        {".ex", "Elixir"},       {".exs", "Elixir"},     {".f90", "Fortran"},
+        {".fs", "F#"},           {".fsx", "F#"},         {".groovy", "Groovy"},
+        {".hs", "Haskell"},      {".jl", "Julia"},       {".kt", "Kotlin"},
+        {".kts", "Kotlin"},      {".lua", "Lua"},        {".m", "Objective-C"},
+        {".ml", "OCaml"},        {".mli", "OCaml"},      {".mm", "Objective-C++"},
+        {".nim", "Nim"},         {".php", "PHP"},        {".pl", "Perl"},
+        {".pm", "Perl"},         {".ps1", "PowerShell"}, {".r", "R"},
+        {".scala", "Scala"},     {".sol", "Solidity"},   {".svelte", "Svelte"},
+        {".vb", "Visual Basic"}, {".vue", "Vue"},        {".zig", "Zig"},
+        {".zsh", "Zsh"},         {".fish", "Fish"},      {".sc", "Scala"},
+        {".hrl", "Erlang"},
+    }};
+    const std::string folded = lower(extension);
+    for (const Known& known : kKnown) {
+        if (known.extension == folded) {
+            return known.language;
+        }
+    }
+    return {};
 }
 
 std::string code_language_names() {

@@ -119,6 +119,7 @@ struct Tokens {
         case CodeLanguageId::Python:
         case CodeLanguageId::Rust:
         case CodeLanguageId::Ruby:
+        case CodeLanguageId::Swift:
             return "self";
         case CodeLanguageId::C:
         case CodeLanguageId::Go:
@@ -129,11 +130,12 @@ struct Tokens {
 }
 
 /// Whether a bare name inside a method may name a member of its class (and
-/// its bases): C++, Java, C#, Ruby. Python, JavaScript, TypeScript, Rust and
-/// Go need the receiver spelled out.
+/// its bases): C++, Java, C#, Ruby, Swift. Python, JavaScript, TypeScript,
+/// Rust and Go need the receiver spelled out.
 [[nodiscard]] bool members_in_scope(CodeLanguageId id) {
     return id == CodeLanguageId::C || id == CodeLanguageId::Cpp || id == CodeLanguageId::Java ||
-           id == CodeLanguageId::CSharp || id == CodeLanguageId::Ruby;
+           id == CodeLanguageId::CSharp || id == CodeLanguageId::Ruby ||
+           id == CodeLanguageId::Swift;
 }
 
 [[nodiscard]] std::string parent_dir(std::string_view path) {
@@ -931,6 +933,13 @@ private:
                     } else {
                         import_edge(file, unresolved(item.path, file, item.line), item.line, false);
                     }
+                    break;
+                }
+                case CodeLanguageId::Swift: {
+                    // `import Foundation`: a whole module, its names visible
+                    // unqualified. A module is a build target, never a
+                    // declaration in the tree, so it is named and left.
+                    import_edge(file, unresolved(item.path, file, item.line), item.line, false);
                     break;
                 }
                 case CodeLanguageId::Bash: {

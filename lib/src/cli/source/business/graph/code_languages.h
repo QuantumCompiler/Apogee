@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -50,11 +51,19 @@ enum class CodeLanguageId : std::uint8_t {
     CSharp,
     Ruby,
     Bash,
+    Swift,
 };
+
+/// How many languages the roster holds: one past the last id. Every table
+/// indexed by `CodeLanguageId` is this long, so a language added is a
+/// language every such table has room for (APG-30: `code_build`'s parser
+/// cache was 12 long, and the thirteenth language's parser read past it).
+inline constexpr std::size_t kCodeLanguageCount =
+    static_cast<std::size_t>(CodeLanguageId::Swift) + 1;
 
 /// How a language turns a definition's place into its qualified name.
 enum class Qualification : std::uint8_t {
-    /// C, C++, Ruby: one global namespace; scopes nest by name. A C/C++
+    /// C, C++, Ruby, Swift: one global namespace; scopes nest by name. A C/C++
     /// definition with internal linkage is qualified by its file.
     Global,
     /// Python: the module is the file's path, dotted.
@@ -124,6 +133,13 @@ inline constexpr int kCodeExtractorVersion = 1;
 /// `cpp:tree-sitter-cpp v0.23.4:extractor-1`. A different value means
 /// re-parse; the language before the first `:` is what `graph stats` counts.
 [[nodiscard]] std::string code_extractor_id(const CodeLanguage& language);
+
+/// The programming language a file extension (`.m`, `.kt`, lower-case, the
+/// dot included) belongs to when no vendored grammar claims it --
+/// `Objective-C`, `Kotlin` -- or empty when the extension is not one of code
+/// this roster knows of (a document, data, an image). What lets an attach say
+/// which code its graph left out (APG-30), rather than only count extensions.
+[[nodiscard]] std::string_view unsupported_code_language(std::string_view extension);
 
 /// Every `--lang` name, comma-separated -- for help text and refusals.
 [[nodiscard]] std::string code_language_names();

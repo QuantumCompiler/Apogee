@@ -112,6 +112,9 @@ void forget_attachment_graph(const std::filesystem::path& store_path, const std:
 /// The one notice line, repeated by `/attachments`:
 /// `graph: 412 nodes, 1820 edges (supported: cpp 30, python 2; skipped: .md 3)`
 /// -- or, absent, `graph: not built -- cancelled; attach it again to build it`.
+/// Code skipped because no vendored grammar reads its language is named after
+/// the parentheses (APG-30): `...; skipped: .m 40, .md 3); Objective-C isn't
+/// supported yet: 40 .m files indexed as text only`.
 [[nodiscard]] std::string attachment_graph_line(const logger::AttachmentGraph& graph,
                                                 std::int64_t nodes, std::int64_t edges);
 

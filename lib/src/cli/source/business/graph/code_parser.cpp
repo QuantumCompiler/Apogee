@@ -23,6 +23,7 @@ const TSLanguage* tree_sitter_java();
 const TSLanguage* tree_sitter_c_sharp();
 const TSLanguage* tree_sitter_ruby();
 const TSLanguage* tree_sitter_bash();
+const TSLanguage* tree_sitter_swift();
 }
 
 namespace apogee::graph {
@@ -83,6 +84,8 @@ using CursorPtr = std::unique_ptr<TSQueryCursor, CursorDeleter>;
             return tree_sitter_ruby();
         case CodeLanguageId::Bash:
             return tree_sitter_bash();
+        case CodeLanguageId::Swift:
+            return tree_sitter_swift();
     }
     return nullptr;
 }

@@ -23,6 +23,7 @@
 #include "contracts/config.h"
 #include "contracts/layout.h"
 #include "embedstore/store.h"
+#include "graph/code_languages.h"
 #include "harness/harness.h"
 #include "operations/graph_sources.h"
 #include "operations/retrieval.h"
@@ -1345,7 +1346,9 @@ TEST_CASE("a folder of code builds its graph in the chat's index, as graph build
     CHECK(graph_line->starts_with("graph: " + std::to_string(stats.nodes) + " nodes, " +
                                   std::to_string(stats.edges) + " edges (supported: "));
     CHECK(graph_line->find("python 4") != std::string::npos);
-    CHECK(graph_line->ends_with("; skipped: .golden 12)"));
+    // One golden per roster language, none of them parsed.
+    const std::size_t languages = apogee::graph::code_languages().size();
+    CHECK(graph_line->ends_with("; skipped: .golden " + std::to_string(languages) + ")"));
 
     CHECK(std::ranges::find(fixture.warned, *graph_line) == fixture.warned.end());
 
@@ -1353,7 +1356,7 @@ TEST_CASE("a folder of code builds its graph in the chat's index, as graph build
     REQUIRE(fixture.session.attachments.size() == 1);
     REQUIRE(fixture.session.attachments[0].graph.has_value());
     CHECK(fixture.session.attachments[0].graph->label == "code");
-    CHECK(fixture.session.attachments[0].graph->supported.size() == 12);
+    CHECK(fixture.session.attachments[0].graph->supported.size() == languages);
     const std::vector<std::string> described = attached.describe();
     REQUIRE(described.size() == 1);
     CHECK(described[0].ends_with("; " + *graph_line));

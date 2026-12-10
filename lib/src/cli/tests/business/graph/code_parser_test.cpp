@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "graph/code_extract.h"
@@ -119,9 +120,10 @@ TEST_CASE("deep nesting around a syntax error is walked on the heap, never the s
 
 TEST_CASE("the roster: names, aliases, extensions and the header rule",
           "[graph][code][languages]") {
-    CHECK(apogee::graph::code_languages().size() == 12);
+    CHECK(apogee::graph::code_languages().size() == 13);
     CHECK(apogee::graph::code_language_names() ==
-          "c, cpp, python, javascript, typescript, tsx, go, rust, java, csharp, ruby, bash");
+          "c, cpp, python, javascript, typescript, tsx, go, rust, java, csharp, ruby, bash, "
+          "swift");
     CHECK(apogee::graph::code_language_by_name("C++")->id == CodeLanguageId::Cpp);
     CHECK(apogee::graph::code_language_by_name("py")->id == CodeLanguageId::Python);
     CHECK(apogee::graph::code_language_by_name("c#")->id == CodeLanguageId::CSharp);
@@ -132,6 +134,7 @@ TEST_CASE("the roster: names, aliases, extensions and the header rule",
     CHECK(code_language_for_path("a/b.rs", false)->id == CodeLanguageId::Rust);
     CHECK(code_language_for_path("x.d.ts", false)->id == CodeLanguageId::TypeScript);
     CHECK(code_language_for_path("Rakefile.rake", false)->id == CodeLanguageId::Ruby);
+    CHECK(code_language_for_path("App/Model.swift", false)->id == CodeLanguageId::Swift);
     CHECK(code_language_for_path("notes.txt", false) == nullptr);
     CHECK(code_language_for_path("Makefile", false) == nullptr);
     CHECK(code_language_for_path(".bashrc", false) == nullptr);
@@ -140,6 +143,21 @@ TEST_CASE("the roster: names, aliases, extensions and the header rule",
     CHECK(code_language_for_path("a.h", true)->id == CodeLanguageId::Cpp);
     CHECK(apogee::graph::tree_has_cpp({"a.c", "a.h", "b.cc"}));
     CHECK_FALSE(apogee::graph::tree_has_cpp({"a.c", "a.h"}));
+
+    // Code no vendored grammar reads is named by its language (APG-30);
+    // documents, data and the roster's own extensions are not.
+    using apogee::graph::unsupported_code_language;
+    CHECK(unsupported_code_language(".m") == "Objective-C");
+    CHECK(unsupported_code_language(".KT") == "Kotlin");
+    CHECK(unsupported_code_language(".md").empty());
+    CHECK(unsupported_code_language(".json").empty());
+    CHECK(unsupported_code_language(".swift").empty());
+    CHECK(unsupported_code_language("no extension").empty());
+    for (const apogee::graph::CodeLanguage& roster : apogee::graph::code_languages()) {
+        for (const std::string_view extension : roster.extensions) {
+            CHECK(unsupported_code_language(extension).empty());
+        }
+    }
 
     // The extractor a file's facts came from: language, grammar pin, version.
     CHECK(apogee::graph::code_extractor_id(language(CodeLanguageId::Go)) ==

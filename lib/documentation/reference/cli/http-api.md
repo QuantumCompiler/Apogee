@@ -2597,7 +2597,7 @@ byte-identical. Body: `name`, and `collections` (collection names) or
 `sources` (27k: source trees, each an **absolute** directory, recorded
 normalized as the CLI records it) or both; `languages` (the trees' grammars:
 `c`, `cpp`, `python`, `javascript`, `typescript`, `tsx`, `go`, `rust`,
-`java`, `csharp`, `ruby`, `bash`; empty for all), `extract_backend`, `hops`
+`java`, `csharp`, `ruby`, `bash`, `swift`; empty for all), `extract_backend`, `hops`
 (1 or 2), `max_entities` optional. A tree that is not a directory yet is a
 `warnings` entry; a relative tree, two trees with one directory name, a tree
 named like a member collection, or an unknown language is a `400`. The CLI's rules, answered as `400`: a plain name, at
