@@ -1022,11 +1022,10 @@ NameList list_names(std::string_view kind, const CompletionContext& context) {
         // The configured first, then the store's weights by format (45a).
         list.names = config.backend_names();
         order_names(list.names);
+        // Every model and each of its handles: a model shows its sets (APG-33).
         for (const std::string& name :
              stored_models(store_roots(config), true, true, true, true, true)) {
-            if (name.find('/') != std::string::npos) {
-                list.names.push_back(name);  // a handle; a bare model name is no weights
-            }
+            list.names.push_back(name);
         }
         list.none = "no backends configured and the model store is empty";
         list.as_listed = true;

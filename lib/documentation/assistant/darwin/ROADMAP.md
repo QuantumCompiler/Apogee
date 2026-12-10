@@ -122,13 +122,13 @@ Opened 2026-11-14 from the admin-mode and people spike (the CLI's tracks 62 and 
 
 ## In progress
 
-*(Nothing for the Apple apps in v0.2.6: the CLI's one executable is the release; the apps' next is v0.3.0.)*
+*(Nothing for the Apple apps in v0.2.6; the apps' next is v0.3.0.)*
 
 ---
 
 ## Up next
 
-*(The CLI's v0.2.6, one executable, plans nothing for the Apple apps.)*
+*(The CLI's one executable, spread over v0.2.7, v0.2.8 and v0.2.9 since 2026-12-10 (the user's call), plans nothing for the Apple apps; v0.3.0 follows it.)*
 
 ### v0.3.0 — Track 8, iPad, and track 9, iPhone, the foldable and the three platforms whole
 
@@ -149,6 +149,7 @@ The plan's target: macOS, iPadOS and iOS fully working (the user's call, 2026-11
 ## Fast follow
 
 - [x] **A base model is flagged in the chat pickers and never chosen for the person** — maintenance item [APG-28](https://quantumcompiler.atlassian.net/browse/APG-28) *(shipped 2026-12-10 — [MILESTONES → Milestone A](MILESTONES.md#2026-12-10--base-models-flagged-in-pickers-apg-28-a-base-model-is-flagged-in-the-chat-pickers-and-never-chosen-for-the-person))*: `google/gemma-4-12B`, a base model, was offered in the chat pickers like any other and its turns failed; with the CLI's half stating `base_model` on `models list`, the settings sheet and the execute door show it as `<name> (base)`, the Backends table marks it, and no picker chooses one on the person's behalf.
+- [x] **A model's several-sets `models info` is read without a set's facts made up** — maintenance item [APG-33](https://quantumcompiler.atlassian.net/browse/APG-33) *(shipped 2026-12-10 — [MILESTONES → Milestone A](MILESTONES.md#2026-12-10--models-info-several-sets-tolerated-apg-33-a-models-several-sets-document-is-read-without-a-sets-facts-made-up))*: the CLI's `models info <model>` now shows a model's sets; the app never asks a bare model name, and `ModelInfo` reads the new several-sets document's fields with no set's facts, pinned by a test.
 - [x] **An answer cut off at its length limit offers Continue** — maintenance item [APG-25](https://quantumcompiler.atlassian.net/browse/APG-25) *(shipped 2026-12-10 — [MILESTONES → Milestone A](MILESTONES.md#2026-12-10--answer-cut-off-offers-continue-apg-25-an-answer-cut-off-at-its-length-limit-says-so-and-offers-continue))*: a long answer stopped mid-sentence and was drawn as finished, the CLI saying `stop`; with the CLI's half saying `length`, the window marks the answer cut off and offers Continue, which sends "Please continue." as a turn.
 - [x] **Every name the app passes is read as a name** — maintenance item M23 *(shipped 2026-11-27 — [MILESTONES → Milestone E](MILESTONES.md#2026-11-27--every-name-the-app-passes-is-read-as-a-name-maintenance-item-m23-every-name-the-app-passes-is-read-as-a-name))*: measured 2026-11-26, 78 of 81 name positions the app built were refused by the parser for a name like `-x`, and a typed `-h` in a create form was toasted as success. Every other argv the app builds is on M21's builder, every positional after `--`, every shown line through `Argv.shown`; a layering rule, a verdict sweep recorded from the built CLI and a preview-reads test keep it.
 - [x] **A job's notes reach the person** — maintenance item M22 *(shipped 2026-11-26 — [MILESTONES → Milestone E](MILESTONES.md#2026-11-26--jobs-notes-reach-the-person-maintenance-item-m22-a-jobs-notes-reach-the-person))*: measured 2026-11-26, a job that exits 0 showed one stdout line and never read stderr, so the CLI's `apogee embed: could not register …`, `apogee graph: could not set graph.enabled …` and `apogee knowledge: validated by …` never reached the person, and the 8 KiB tail lost a head note on a long run. A supervised job now reads its stderr as lines, opt-in and capped, and keeps a successful run's house-voice notes word for word (`JobNotes`). Collections, Records and Graph show them on `styles`' said-card, promoted from Models' narration card, the toast still the outcome line. The design drew the three states first, as presets over the same recordings. It released the CLI's M58.

@@ -2,6 +2,8 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <set>
 #include <sstream>
@@ -330,6 +332,115 @@ TEST_CASE("models info on a stored set carries a typed data beside its prose fie
     // A backend's document carries no data: its typed facts are its config's.
     CHECK_FALSE(document(read(home, {"models", "info", "local", "--output-format", "json"}))
                     .contains("data"));
+}
+
+namespace {
+
+/// The body's line for `label`, whole, or empty.
+[[nodiscard]] std::string line_of(const std::string& body, const std::string& label) {
+    for (const std::string& line : lines(body)) {
+        if (line.starts_with(label + ":")) {
+            return line;
+        }
+    }
+    return {};
+}
+
+}  // namespace
+
+TEST_CASE("models info on a model with one set shows that set, as naming it does",
+          "[reads][json][models][typed]") {
+    // APG-33: `models info google--embeddinggemma-2` refused, naming its one
+    // set; a read shows it -- text and document exactly as the handle's.
+    const CliHome home{kConfig};
+    const std::filesystem::path dir = home.models() / "org--embed" / "safetensors" / "aaaaaaaaaaaa";
+    std::filesystem::create_directories(dir);
+    std::ofstream{dir / "config.json"} << R"({"architectures": ["Qwen3ForCausalLM"]})";
+    std::ofstream{dir / "model.safetensors"} << "weights";
+    const std::string handle = "org--embed/safetensors/aaaaaaaaaaaa";
+
+    const Read named = read(home, {"models", "info", handle});
+    REQUIRE(named.code == 0);
+    const Read model = read(home, {"models", "info", "org--embed"});
+    INFO(model.out << model.err);
+    REQUIRE(model.code == 0);
+    CHECK(model.out == named.out);
+    CHECK(model.err.find("name one set") == std::string::npos);
+    CHECK(document(read(home, {"models", "info", "org--embed", "--output-format", "json"})) ==
+          document(read(home, {"models", "info", handle, "--output-format", "json"})));
+    // `<model>/<format>` narrows to that format's sets, the one here.
+    CHECK(read(home, {"models", "info", "org--embed/safetensors"}).out == named.out);
+}
+
+TEST_CASE("models info on a model with several sets summarizes each, a document per set",
+          "[reads][json][models][typed]") {
+    // APG-33: a GGUF, a SafeTensors set and an MLX model under one model --
+    // no refusal; each set's handle and what it is, its base-model line kept
+    // (APG-28), and in JSON each set's own document under data.sets.
+    const CliHome home{kConfig};
+    const std::filesystem::path gguf =
+        home.models() / "org--m" / "gguf" / "aaaaaaaaaaaa" / "m-Q4_K_M.gguf";
+    std::filesystem::create_directories(gguf.parent_path());
+    std::ofstream{gguf, std::ios::binary} << apogee::testing::quantizable_gguf();
+    const std::filesystem::path snapshot =
+        home.models() / "org--m" / "safetensors" / "bbbbbbbbbbbb";
+    std::filesystem::create_directories(snapshot);
+    std::ofstream{snapshot / "config.json"} << R"({"architectures": ["Qwen3ForCausalLM"]})";
+    std::ofstream{snapshot / "model.safetensors"} << "weights";
+    apogee::testing::write_mlx_model(home.models() / "org--m" / "mlx" / "cccccccccccc");
+    const std::vector<std::string> handles{
+        "org--m/gguf/aaaaaaaaaaaa", "org--m/safetensors/bbbbbbbbbbbb", "org--m/mlx/cccccccccccc"};
+
+    const Read text = read(home, {"models", "info", "org--m"});
+    INFO(text.out << text.err);
+    REQUIRE(text.code == 0);
+    CHECK(text.out.starts_with("model:        org--m\nsets:         3 -- '"));
+    std::size_t at = 0;
+    for (const std::string& handle : handles) {
+        INFO(handle);
+        // In the store's order, each a summary of what naming it shows.
+        const std::size_t found = text.out.find("weights:      " + handle + "\n", at);
+        REQUIRE(found != std::string::npos);
+        at = found;
+        const std::string whole = read(home, {"models", "info", handle}).out;
+        for (const std::string label : {"architecture", "template", "kind"}) {
+            if (const std::string said = line_of(whole, label); !said.empty()) {
+                CHECK(text.out.find(said + "\n", found) != std::string::npos);
+            }
+        }
+        CHECK(text.out.find("lineage:") == std::string::npos);  // a summary, not the whole
+    }
+    CHECK(text.out.find("format:       GGUF\n") != std::string::npos);
+    CHECK(text.out.find("format:       SafeTensors -- full weights") != std::string::npos);
+    CHECK(text.out.find("format:       MLX") != std::string::npos);
+    // The GGUF's template line, a base model's mark where it is one (APG-28).
+    CHECK(text.out.find(line_of(read(home, {"models", "info", handles[0]}).out, "template")) !=
+          std::string::npos);
+
+    const nlohmann::json record =
+        document(read(home, {"models", "info", "org--m", "--output-format", "json"}));
+    CHECK(record.at("name") == "org--m");
+    CHECK(record.at("fields") == apogee::commands::render_record_document(text.out).at("fields"));
+    CHECK(record.at("data").at("model") == "org--m");
+    const nlohmann::json& sets = record.at("data").at("sets");
+    REQUIRE(sets.size() == handles.size());
+    for (std::size_t i = 0; i < handles.size(); ++i) {
+        INFO(handles[i]);
+        CHECK(sets[i] ==
+              document(read(home, {"models", "info", handles[i], "--output-format", "json"})));
+    }
+
+    // A format narrows it: one set left, shown whole.
+    CHECK(read(home, {"models", "info", "org--m/mlx"}).out ==
+          read(home, {"models", "info", handles[2]}).out);
+
+    // Left alone: delete on the whole model still only plans without --yes,
+    // every set kept.
+    const Read plan = read(home, {"models", "delete", "org--m"});
+    CHECK(plan.code == 0);
+    CHECK(plan.out.find("will remove:") != std::string::npos);
+    CHECK(std::filesystem::exists(gguf));
+    CHECK(std::filesystem::exists(snapshot / "model.safetensors"));
 }
 
 TEST_CASE("the reads that gained a JSON face offer --output-format at completion, and take it",

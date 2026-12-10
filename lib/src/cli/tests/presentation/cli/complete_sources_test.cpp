@@ -319,14 +319,15 @@ TEST_CASE("the store's models complete by name and by handle, per format",
           std::vector<std::string>{"333333333333"});
     CHECK(home.names(c::kGgufIdValue).names.empty());  // no model named yet
 
-    // `models info` shows a backend or one set of weights (M4): both, by
-    // handle -- a whole model is not one thing to show.
+    // `models info` shows a backend or stored weights (M4): by handle, and
+    // since APG-33 a whole model too -- its one set, or a summary of each.
     const std::vector<std::string> info = home.names(c::kBackendOrWeightsValue).names;
     CHECK(has(info, "claude"));
     CHECK(has(info, "org--both/gguf/111111111111"));
     CHECK(has(info, "org--both/safetensors/222222222222"));
     CHECK(has(info, "org--gguf/gguf/333333333333"));
-    CHECK_FALSE(has(info, "org--both"));
+    CHECK(has(info, "org--both"));
+    CHECK(has(info, "org--gguf"));
 }
 
 TEST_CASE("delete offers backends whose model is stored; add-backend the stored GGUFs none has",

@@ -549,11 +549,11 @@ TEST_CASE("what a chain makes says where it came from, and its snapshot folds ou
     REQUIRE(home.run({"models", "list", "--quiet", "--no-color", "--all"}, &out) == 0);
     CHECK(out.find("org--vision/safetensors/aaaaaaaaaaaa") != std::string::npos);
 
-    // A whole model is not one thing to show: info names what it holds.
-    CHECK(home.run({"models", "info", "org--vision", "--quiet"}, &out) == 1);
-    CHECK(out.find("'org--vision' is a model -- name one set of its weights:") !=
-          std::string::npos);
-    CHECK(out.find("  " + f16_handle) != std::string::npos);
+    // A whole model is a read of every set it holds (APG-33): each named.
+    CHECK(home.run({"models", "info", "org--vision", "--quiet"}, &out) == 0);
+    CHECK(out.find("model:        org--vision\n") != std::string::npos);
+    CHECK(out.find("weights:      " + f16_handle + "\n") != std::string::npos);
+    CHECK(out.find("weights:      org--vision/safetensors/aaaaaaaaaaaa\n") != std::string::npos);
 }
 
 TEST_CASE("a chain stopped at a quantize resumes with the command it printed, making nothing twice",

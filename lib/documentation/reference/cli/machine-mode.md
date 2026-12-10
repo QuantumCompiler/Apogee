@@ -2350,7 +2350,17 @@ text, never a document here ([tools.md](tools.md#refreshing-what-you-list-graph_
   `pulled`, `converted`, `quantized`, `trained`). Each is what the format's own
   reader states — the GGUF header, an MLX model's files — and `null` where it
   states nothing (a pipeline's window, any cache but a GGUF's): an unknown is
-  never guessed. Since M20, a SafeTensors set's `data` also carries
+  never guessed. Since APG-33 `models info` on a whole stored model (`<model>`,
+  or `<model>/<format>` for one format's sets) is a read, never a refusal: a
+  model holding one set prints exactly the document naming that set prints
+  (its `name` the set's handle); one holding several prints `name` as given,
+  `fields` the text's summary record (`model`, `sets`, then each set's
+  `weights` line and its `format`, `kind`, `architecture`, `size`, `template`
+  and `repair` lines where it has them), and `data: {"model": <model>, "sets":
+  [ … ]}` -- each element exactly the document `models info <handle>`
+  prints for that set, in the store's order (GGUF, SafeTensors, MLX,
+  pipeline, voice). A client reading one set's `data.format` finds none on
+  such a document and should read `data.sets`. Since M20, a SafeTensors set's `data` also carries
   `converts_to`, the formats `models convert` takes it to — `["gguf","mlx"]`
   for a language model's weights, `[]` for a draft head's or a diffusion
   model's, which every conversion refuses. Since 53i a draft head's is

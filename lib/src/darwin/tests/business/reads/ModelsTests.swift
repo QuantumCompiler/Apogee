@@ -106,6 +106,20 @@ struct ModelsTests {
         #expect(before != nil && before?.kind == nil && before?.vectorWidth == nil && before?.mlxConversion == nil)
     }
 
+    @Test("models info on a whole model with several sets (the CLI's APG-33) is tolerated: its fields read, no set's facts made up")
+    func aModelsSeveralSets() throws {
+        // The shape the build-tree binary printed for `models info org--m
+        // --output-format json` over two SafeTensors sets, each set's document trimmed.
+        let text = #"{"data":{"model":"org--m","sets":[{"data":{"format":"safetensors","handle":"org--m/safetensors/aaaaaaaaaaaa","bytes":41,"lineage":[]},"fields":[{"field":"weights","value":"org--m/safetensors/aaaaaaaaaaaa"}],"name":"org--m/safetensors/aaaaaaaaaaaa"},{"data":{"format":"safetensors","handle":"org--m/safetensors/bbbbbbbbbbbb","bytes":41,"lineage":[]},"fields":[{"field":"weights","value":"org--m/safetensors/bbbbbbbbbbbb"}],"name":"org--m/safetensors/bbbbbbbbbbbb"}]},"fields":[{"field":"model","value":"org--m"},{"field":"sets","value":"2 -- 'apogee models info <set>' shows one in full"},{"field":"weights","value":"org--m/safetensors/aaaaaaaaaaaa"},{"field":"format","value":"SafeTensors -- full weights, trainable, not runnable"},{"field":"weights","value":"org--m/safetensors/bbbbbbbbbbbb"}],"name":"org--m"}"#
+        let info = ModelInfo(document: try #require(ReadDocument(text: text)))
+        #expect(info.name == "org--m")
+        #expect(info.field("model") == "org--m")
+        #expect(info.fields.count == 5)
+        // `data` holds the model and its sets, never one set's facts: nothing is read as a set.
+        #expect(info.data?.format == nil && info.data?.handle == nil && info.data?.bytes == nil)
+        #expect(info.data?.lineage == [] && info.memory == nil)
+    }
+
     @Test("Roles under a described default suite: exactly the six roles the CLI resolves, never its suite or footprint field; the suite by its name, typed or from the field (GUI 6d)")
     func rolesUnderADescribedSuite() throws {
         // Recorded from apogee-dev over a sandbox: `duo`, described "two", the default.
