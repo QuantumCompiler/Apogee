@@ -13,10 +13,23 @@ namespace {
     if (event == root.end() || !event->is_object()) {
         return std::nullopt;
     }
-    // Only content_block_delta carries content. message_start,
-    // content_block_start/stop, message_delta and message_stop are framing --
-    // see the header on why those are dropped rather than switched over.
-    if (event->value("type", std::string{}) != "content_block_delta") {
+    // Only content_block_delta carries content, and message_delta why the
+    // message stopped (APG-25). message_start, content_block_start/stop and
+    // message_stop are framing -- see the header on why those are dropped
+    // rather than switched over.
+    const std::string type = event->value("type", std::string{});
+    if (type == "message_delta") {
+        const auto delta = event->find("delta");
+        if (delta == event->end() || !delta->is_object()) {
+            return std::nullopt;
+        }
+        const auto stop = delta->find("stop_reason");
+        if (stop == delta->end() || !stop->is_string()) {
+            return std::nullopt;
+        }
+        return CliEvent{StopReason{.reason = stop->get<std::string>()}};
+    }
+    if (type != "content_block_delta") {
         return std::nullopt;
     }
 
@@ -234,6 +247,8 @@ std::string describe(const CliEvent& event) {
                 return "result:" + (named ? value.error_subtype : std::string{"error"});
             } else if constexpr (std::is_same_v<T, MessageError>) {
                 return "error:" + value.kind;
+            } else if constexpr (std::is_same_v<T, StopReason>) {
+                return "stop:" + value.reason;
             } else {
                 return "notice:" + value.kind;
             }

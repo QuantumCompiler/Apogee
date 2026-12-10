@@ -72,6 +72,16 @@ std::string claude_effort(const harness::Thinking& thinking) {
     return std::string{harness::to_string(*thinking.effort)};
 }
 
+harness::FinishReason claude_cli_finish(std::string_view stop_reason) noexcept {
+    if (stop_reason == "max_tokens") {
+        return harness::FinishReason::Length;
+    }
+    if (stop_reason == "refusal") {
+        return harness::FinishReason::ContentFilter;
+    }
+    return harness::FinishReason::Stop;
+}
+
 std::string claude_cli_failure(const TurnComplete& complete, bool login_hint) {
     std::string message = "the Claude CLI reported ";
     message += complete.error_subtype.empty() || complete.error_subtype == "success"
@@ -336,6 +346,8 @@ ClaudeCliProvider::TurnOutcome ClaudeCliProvider::pump_turn(platform::ChildProce
                     done = true;
                 } else if constexpr (std::is_same_v<T, MessageError>) {
                     message_error = event.kind;
+                } else if constexpr (std::is_same_v<T, StopReason>) {
+                    outcome.stop_reason = event.reason;
                 } else if constexpr (std::is_same_v<T, Notice>) {
                     if (options.on_status) {
                         harness::StatusEvent status;
@@ -489,6 +501,7 @@ harness::ChatResponse ClaudeCliProvider::stream_chat(const harness::ChatRequest&
         response.message = harness::ChatMessage::assistant(
             outcome.complete.final_text.empty() ? outcome.answer : outcome.complete.final_text);
         response.model = options_.model;
+        response.finish_reason = claude_cli_finish(outcome.stop_reason);
         return response;
     }
 
@@ -580,7 +593,7 @@ harness::ChatResponse ClaudeCliProvider::stream_chat(const harness::ChatRequest&
     response.message = harness::ChatMessage::assistant(
         outcome.answer.empty() ? outcome.complete.final_text : outcome.answer);
     response.model = options_.model;
-    response.finish_reason = harness::FinishReason::Stop;
+    response.finish_reason = claude_cli_finish(outcome.stop_reason);
     response.usage.prompt_tokens = outcome.complete.input_tokens;
     response.usage.completion_tokens = outcome.complete.output_tokens;
 

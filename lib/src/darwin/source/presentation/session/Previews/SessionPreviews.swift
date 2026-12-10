@@ -554,6 +554,18 @@ enum SessionPreview {
         return transcript
     }
 
+    /// An answer stopped at its output cap, mid-sentence: its result said
+    /// `length`, so it is drawn cut off with Continue (TranscriptTests'
+    /// `cutOff`, APG-25).
+    static var cutOff: Transcript {
+        folded([
+            bareSession, #"{"type":"answer_start","turn":1}"#,
+            #"{"type":"answer_delta","text":"Group the settings by using `Form` for standard spacing, and","turn":1}"#,
+            #"{"type":"answer_end","turn":1}"#,
+            #"{"type":"result","text":"Group the settings by using `Form` for standard spacing, and","finish_reason":"length","turn":1,"usage":{"input_tokens":412,"output_tokens":8192}}"#,
+        ], typed: "Walk me through a settings screen in SwiftUI.")
+    }
+
     /// A turn whose line never reached the child -- a stop had closed its
     /// input first -- drawn not sent under it (SessionLinesTests'
     /// `turnNotSent`).

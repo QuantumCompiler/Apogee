@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <random>
 #include <set>
 #include <stdexcept>
@@ -273,7 +274,8 @@ TEST_CASE(
     // The model directory's own recommendation, then its family's card.
     CHECK(line["sampling"]["temperature"] == 0.6);
     CHECK(line["sampling"]["top_p"] == 0.9);
-    CHECK(line["max_tokens"] == 2048);
+    // The default cap (APG-25): 8192, on a model whose window is not known.
+    CHECK(line["max_tokens"] == 8192);
     CHECK(line["thinking"] == true);
     CHECK(line["session"] == true);
 
@@ -1982,4 +1984,27 @@ TEST_CASE("the ladder turns away a set whose kind no mlx entry runs, by the one 
     }
     // A directory with no config.json is the model rungs' to name, never the kind's.
     CHECK(apogee::backends::probe_mlx_kind("local", "/nowhere/at/all").ready());
+}
+
+TEST_CASE("the default output cap is 8192, held to a smaller window; a request's own is kept",
+          "[backends][mlx][request][APG-25]") {
+    // APG-25: 2048 cut a long chat answer off mid-sentence. A cap past the
+    // whole window could never be reached, so it is held to the window.
+    const auto cap_sent = [](std::int64_t context_size, std::optional<std::int64_t> asked) {
+        DriverState state;
+        state.replies = {numbered(text("ok")) + done()};
+        MlxLocalProvider::Options options = Fixture::defaults();
+        options.context_size = context_size;
+        Fixture fixture{state, options};
+        ChatRequest request;
+        request.messages.push_back(ChatMessage::user("q"));
+        request.max_tokens = asked;
+        (void)fixture.provider->chat(request, {});
+        return fixture.written(0, 0)["max_tokens"].get<std::int64_t>();
+    };
+    CHECK(cap_sent(32768, std::nullopt) == 8192);
+    CHECK(cap_sent(4096, std::nullopt) == 4096);
+    CHECK(cap_sent(4096, 512) == 512);
+    CHECK(MlxLocalProvider::Options{}.max_tokens == 8192);
+    CHECK(apogee::backends::mlx::GenerateRequest{}.max_tokens == 8192);
 }

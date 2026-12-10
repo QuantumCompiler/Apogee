@@ -208,6 +208,20 @@ std::vector<MockTurn> parse_mock_script(const nlohmann::json& script) {
         if (!turn.tool_calls.empty()) {
             turn.finish_reason = harness::FinishReason::ToolCalls;
         }
+        // Why the turn says it stopped (APG-25): `"length"` stands in for an
+        // answer cut off at its output cap, which a real model needs a long
+        // answer to reach.
+        if (const auto finish = entry.find("finish_reason"); finish != entry.end()) {
+            const std::optional<harness::FinishReason> reason =
+                finish->is_string() ? harness::finish_reason_from_string(finish->get<std::string>())
+                                    : std::nullopt;
+            if (!reason.has_value()) {
+                throw std::runtime_error(
+                    "mock script: finish_reason must be one of stop, length, tool_calls, "
+                    "content_filter, cancelled or other");
+            }
+            turn.finish_reason = *reason;
+        }
         out.push_back(std::move(turn));
     }
     return out;

@@ -63,7 +63,7 @@ struct GenerateRequest {
     std::vector<harness::Tool> tools;
     /// The values the sampling ladder resolved (26h); the driver guesses none.
     ResolvedSampling sampling;
-    std::int64_t max_tokens = 2048;
+    std::int64_t max_tokens = 8192;
     /// Where the reply ends if the model writes one of these.
     std::vector<std::string> stop;
     /// The template's own thinking switch (26i).

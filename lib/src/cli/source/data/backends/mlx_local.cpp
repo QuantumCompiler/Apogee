@@ -1387,6 +1387,14 @@ mlx::GenerateRequest MlxLocalProvider::make_request(const harness::ChatRequest& 
     generate.tools = request.tools;
     generate.sampling = sampling_for(request);
     generate.max_tokens = request.max_tokens.value_or(options_.max_tokens);
+    // A cap past the whole window could never be reached: held to it, as the
+    // llamacpp backend's generation is held to its context (APG-25). A
+    // request's own cap is its business.
+    if (!request.max_tokens.has_value()) {
+        if (const std::int64_t window = context_window(); window > 0) {
+            generate.max_tokens = std::min(generate.max_tokens, window);
+        }
+    }
     generate.thinking = !request.thinking.off();
     generate.session = !side;
 

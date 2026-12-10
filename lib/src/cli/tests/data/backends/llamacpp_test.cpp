@@ -612,6 +612,24 @@ TEST_CASE("generation stops at the cap and says it was truncated", "[backends][l
     CHECK(response.finish_reason == apogee::harness::FinishReason::Length);
 }
 
+TEST_CASE("with no cap of its own, an answer runs to 8192 tokens and says it was cut off",
+          "[backends][llamacpp][stream][APG-25]") {
+    // APG-25: the default was 2048, and a long chat answer stopped
+    // mid-sentence there. The user's call: 8192, still lowered by config.
+    CHECK(LlamaCppProvider::Options{}.max_tokens == 8192);
+    Fixture fixture;
+    (void)fixture.provider->chat(turn({ChatMessage::user("prime the vocabulary")}), {});
+    const std::int32_t token = fixture.runtime->model->id_for("prime");
+    auto session = fixture.runtime->model->contexts.front();
+    session->script.assign(9000, token);  // never ends on its own
+    session->sampled = 0;
+    session->context_capacity = 20000;
+
+    const auto response = fixture.provider->chat(turn({ChatMessage::user("go")}), {});
+    CHECK(response.usage.completion_tokens == 8192);
+    CHECK(response.finish_reason == apogee::harness::FinishReason::Length);
+}
+
 TEST_CASE("cancellation is honoured between tokens", "[backends][llamacpp][stream]") {
     // Not merely at entry: a local model generating a long answer is exactly
     // when a user reaches for Ctrl-C.

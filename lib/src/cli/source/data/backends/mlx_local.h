@@ -413,8 +413,9 @@ public:
         /// to it as a WAV file of the turn's own (53g).
         bool audio = false;
         std::string audio_gap{};
-        /// Cap on generated tokens when the request sets none.
-        std::int64_t max_tokens = 2048;
+        /// Cap on generated tokens when the request sets none: 8192, as the
+        /// llamacpp backend's (APG-25), held to the model's window.
+        std::int64_t max_tokens = 8192;
         /// The window, when the entry sets one; 0 leaves it to the model.
         std::int64_t context_size = 0;
         /// What `config.json` says the model was trained for (27b), 0 when it

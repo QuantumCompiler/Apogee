@@ -4198,3 +4198,30 @@ TEST_CASE("the owner's always on stdio edits the config as before, whatever gran
         }
     }
 }
+
+TEST_CASE("a driven answer cut off at its output cap ends in finish_reason length, and goes on",
+          "[chat][cli][machine][APG-25]") {
+    // APG-25: a long answer stopped mid-sentence while its `result` said
+    // `stop` -- the result was built without the loop's finish reason -- so
+    // no driver could say it was cut off or offer to go on.
+    HelperChat chat{
+        nlohmann::json::array({{{"text", "The first half, cut off mid-"},
+                                {"finish_reason", "length"},
+                                {"usage", {{"prompt_tokens", 40}, {"completion_tokens", 8192}}}},
+                               {{"text", "sentence, and the rest."}}}),
+        {"Long Answer"}};
+    const std::string input = std::string{R"({"type":"user","text":"explain it at length"})"} +
+                              "\n" + R"({"type":"user","text":"Please continue."})" + "\n";
+    INFO(chat.out << chat.err);
+    REQUIRE(chat.run({"chat", "--input-format", "stream-json", "--output-format", "stream-json"},
+                     input) == 0);
+    const std::vector<nlohmann::json> events = driven_events(chat.out);
+    CHECK(finishes_of(events) == std::vector<std::string>{"length", "stop"});
+    // Its usage rides the result too, as `complete`'s does.
+    const auto first = std::ranges::find_if(
+        events, [](const nlohmann::json& event) { return event.at("type") == "result"; });
+    REQUIRE(first != events.end());
+    CHECK(first->at("text") == "The first half, cut off mid-");
+    REQUIRE(first->contains("usage"));
+    CHECK(first->at("usage").at("output_tokens") == 8192);
+}

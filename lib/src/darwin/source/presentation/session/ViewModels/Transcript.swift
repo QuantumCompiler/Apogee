@@ -480,6 +480,12 @@ public struct Transcript: Equatable {
                 append(.answer(Answer(text: result.text, finished: true, usage: nil)), turn: turn)
             }
             finishAnswers(turn, usage: result.usage)
+            // An answer stopped at its output cap, mid-sentence perhaps: the
+            // result says `length` (APG-25), and the answer says it was cut
+            // off, so the person can have it go on.
+            if result.finishReason == Answer.cutOffReason {
+                markCutOff(turn)
+            }
             // The CLI's word for the model that answered: the label follows
             // it -- a switch by `set` takes effect only from the next turn,
             // and only the answer proves it ran (GUI M10).
@@ -662,6 +668,16 @@ public struct Transcript: Equatable {
         }
     }
 
+    /// The turn's last answer was cut off at its output cap (APG-25).
+    private mutating func markCutOff(_ turn: Int?) {
+        guard let index = items.lastIndex(where: { item in
+            if case .answer = item.content, isLive(item, turn) { true } else { false }
+        }), case .answer(var answer) = items[index].content else { return }
+        answer.cutOff = true
+        items[index].content = .answer(answer)
+        revision += 1
+    }
+
     private mutating func finishAnswers(_ turn: Int?, usage: Usage?) {
         for index in items.indices where isLive(items[index], turn) {
             if case .answer(var answer) = items[index].content {
@@ -775,6 +791,13 @@ public struct Answer: Equatable {
     public var finished: Bool
     /// The turn's tokens, when the provider reported them.
     public var usage: Usage?
+    /// It stopped at its output cap, not where the model ended it: its
+    /// result's `finish_reason` was `length` (APG-25). The window says so and
+    /// offers Continue.
+    public var cutOff = false
+
+    /// The `finish_reason` of an answer cut off at its output cap.
+    public static let cutOffReason = "length"
 }
 
 public struct QuestionCard: Equatable {

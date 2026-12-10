@@ -41,7 +41,9 @@
 namespace apogee::agentloop {
 
 /// The answer's reserve when neither the request nor its backend names a
-/// `max_tokens`: the larger of the providers' own defaults.
+/// `max_tokens`. Not raised with the local engines' 8192 cap (APG-25): it
+/// would take prompt room from every small window, and a local answer that
+/// outruns it stops at its context's capacity, said as `length`.
 inline constexpr std::int64_t kDefaultReplyReserve = 4096;
 
 /// A finished turn's tool result this size or smaller is sent whole: a stub

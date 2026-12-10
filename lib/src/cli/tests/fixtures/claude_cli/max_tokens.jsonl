@@ -1,0 +1,9 @@
+{"type":"system","subtype":"init","session_id":"22222222-3333-4444-5555-666666666666","model":"claude-sonnet-5","tools":[],"cwd":"/tmp"}
+{"type":"stream_event","event":{"type":"message_start","message":{"role":"assistant"}}}
+{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}}
+{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"A long answer that stops by using"}}}
+{"type":"stream_event","event":{"type":"content_block_stop","index":0}}
+{"type":"stream_event","event":{"type":"message_delta","delta":{"stop_reason":"max_tokens"},"usage":{"output_tokens":8192}}}
+{"type":"stream_event","event":{"type":"message_stop"}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"A long answer that stops by using"}]}}
+{"type":"result","subtype":"success","is_error":false,"session_id":"22222222-3333-4444-5555-666666666666","result":"A long answer that stops by using","num_turns":1,"total_cost_usd":0.05,"usage":{"input_tokens":30,"output_tokens":8192}}
