@@ -30,6 +30,7 @@
 #include "agentloop/retriever.h"
 #include "agentloop/review_context.h"
 #include "agentloop/structured.h"
+#include "agentloop/turn_tools.h"
 #include "agentloop/validate.h"
 #include "ansi/ansi.h"
 #include "ansi/inert.h"
@@ -2268,8 +2269,14 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
             // (APG-25).
             response.finish_reason = outcome.run.finish_reason;
             response.usage = outcome.run.usage;
+            // What the turn's tools did (APG-34), in a session whose tools
+            // can change something: a turn that ran none says so, so an
+            // answer claiming edits can be told from one that made them.
+            const bool says_tools =
+                tools_on() && says_turn_tools(harness.config(), session.backend, offered);
             machine_reporter.emit_result(
-                response, outcome.structured.has_value() ? &*outcome.structured : nullptr);
+                response, outcome.structured.has_value() ? &*outcome.structured : nullptr,
+                says_tools ? &outcome.run.tools : nullptr);
             close_turn();
         }
 
@@ -3209,7 +3216,7 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
             // A signal stops the turn as a closed input ends the session
             // (57a): the turn cancelled, the session closed after it.
             session_end.turn(turn.token);
-            run_chat_turn(
+            const ChatTurnResult outcome = run_chat_turn(
                 harness, session, input, tools_on() ? offered : nullptr, selection.get(),
                 member_calls.get(), flags->tools ? out.ask_fn() : agentloop::AskFn{},
                 ToolGate{permission,
@@ -3223,6 +3230,15 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
                 },
                 rag_settings, review_note, &attached, &recall, turn.token, summarizing(), standing);
             session_end.turn({});
+            // The turn's end, in a session whose tools can change something
+            // (APG-34): what its tools did, or that none ran -- so an answer
+            // claiming edits can be told from one that made them. A chat
+            // with no such tools says nothing new.
+            if (outcome.completed && tools_on() &&
+                says_turn_tools(harness.config(), session.backend, offered)) {
+                out.print_line(
+                    style.dim("[tools] " + agentloop::turn_tools_clause(outcome.run.tools)));
+            }
         }
         if (session_end.requested()) {
             break;

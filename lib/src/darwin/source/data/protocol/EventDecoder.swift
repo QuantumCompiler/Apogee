@@ -77,7 +77,7 @@ public enum EventDecoder {
             return .result(
                 TurnResult(
                     text: text, model: string("model"), finishReason: string("finish_reason"), usage: usage,
-                    verdict: SchemaVerdict(.object(fields))))
+                    verdict: SchemaVerdict(.object(fields)), tools: fields["tools"].flatMap { TurnTools($0) }))
         case "question":
             guard let questions = fields["questions"]?.arrayValue else { return nil }
             return .question(

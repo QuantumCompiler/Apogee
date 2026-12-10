@@ -135,6 +135,77 @@ struct TranscriptTests {
         #expect(shape(transcript).last == "user: again")
     }
 
+    @Test("every turn of a tools session says what its tools did beside its answer; a turn that ran none says so (APG-34)")
+    func toolsTurns() {
+        var transcript = Transcript()
+        transcript.apply(decoded(#"{"type":"session","protocol_version":1,"model":"m","capabilities":{"tools":true}}"#))
+        transcript.userSent("make it a package")
+        for line in [
+            #"{"type":"tool_call","id":"c1","name":"write_file","state":"done","target":"/w/Package.swift","turn":1}"#,
+            #"{"type":"answer_start","turn":1}"#, #"{"type":"answer_delta","text":"Wrote it.","turn":1}"#,
+            #"{"type":"answer_end","turn":1}"#,
+            #"{"type":"result","text":"Wrote it.","finish_reason":"stop","turn":1,"tools":{"ran":5,"failed":1,"files_changed":["/w/Package.swift","/w/Sources/App.swift","/w/Sources/Model.swift","/w/Sources/View.swift"],"commands":["swift build"]}}"#,
+        ] {
+            transcript.apply(decoded(line))
+        }
+        #expect(
+            shape(transcript).last
+                == "answer: Wrote it. [5 tools ran (1 failed) · changed Package.swift, App.swift, Model.swift and 1 more · ran swift build]")
+        // The ticket's turn: edits claimed, no tool run.
+        transcript.userSent("turn this demo into a real xcode project that I can run")
+        for line in [
+            #"{"type":"answer_start","turn":2}"#,
+            #"{"type":"answer_delta","text":"I've updated the following files to make the project ready for Xcode.","turn":2}"#,
+            #"{"type":"answer_end","turn":2}"#,
+            #"{"type":"result","text":"I've updated the following files to make the project ready for Xcode.","finish_reason":"stop","turn":2,"tools":{"ran":0,"failed":0,"files_changed":[],"commands":[]}}"#,
+        ] {
+            transcript.apply(decoded(line))
+        }
+        #expect(
+            shape(transcript).last
+                == "answer: I've updated the following files to make the project ready for Xcode. [No tools ran this turn; no files changed]")
+        guard case .answer(let claimed) = transcript.items.last?.content else {
+            Issue.record("no answer")
+            return
+        }
+        #expect(claimed.toolsLine?.noneRan == true)
+        // A turn whose tools ran and whose answer is empty still says it.
+        transcript.userSent("just write it")
+        transcript.apply(
+            decoded(#"{"type":"result","text":"","finish_reason":"stop","turn":3,"tools":{"ran":1,"failed":0,"files_changed":["/w/a.txt"],"commands":[]}}"#))
+        #expect(shape(transcript).last == "answer:  [1 tool ran · changed a.txt]")
+        #expect(transcript.answeredTurns == 3)
+    }
+
+    @Test("a result that says nothing of tools -- no tools session, or an older binary -- draws no tools row (APG-34)")
+    func noToolsSaid() {
+        var transcript = Transcript()
+        transcript.apply(decoded(#"{"type":"session","protocol_version":1,"model":"m"}"#))
+        transcript.userSent("hello")
+        transcript.apply(decoded(#"{"type":"result","text":"hi","finish_reason":"stop","turn":1}"#))
+        #expect(shape(transcript) == ["user: hello", "answer: hi"])
+        guard case .answer(let answer) = transcript.items.last?.content else {
+            Issue.record("no answer")
+            return
+        }
+        #expect(answer.toolsLine == nil)
+        // An empty result saying nothing of tools still draws nothing.
+        transcript.userSent("again")
+        transcript.apply(decoded(#"{"type":"result","text":"","finish_reason":"stop","turn":2}"#))
+        #expect(shape(transcript).last == "user: again")
+    }
+
+    @Test("the tools line's help names every file and command whole (APG-34)")
+    func toolsDetail() {
+        let line = ToolsLine(TurnTools(ran: 2, failed: 0, filesChanged: ["/w/Sources/App.swift"], commands: ["xcodebuild -scheme Demo build"]))
+        #expect(line.text == "2 tools ran · changed App.swift · ran xcodebuild -scheme Demo build")
+        #expect(line.detail == "changed /w/Sources/App.swift\nran xcodebuild -scheme Demo build")
+        #expect(!line.noneRan)
+        let refused = ToolsLine(TurnTools(ran: 0, failed: 2, filesChanged: [], commands: []))
+        #expect(refused.text == "No tools ran this turn (2 calls refused or failed); no files changed")
+        #expect(refused.detail.isEmpty)
+    }
+
     @Test("a failed turn shows the CLI's words exactly, and the input is the user's again")
     func error() {
         var transcript = Transcript()

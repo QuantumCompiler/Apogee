@@ -154,7 +154,32 @@ constexpr std::array<FieldSpec, 2> kUsage{{
     {"output_tokens", "integer", true, "Tokens generated.", {}, {}},
 }};
 
-constexpr std::array<FieldSpec, 8> kResult{{
+constexpr std::array<FieldSpec, 4> kTurnTools{{
+    {"ran", "integer", true, "Tool calls that reached their tool and ran.", {}, {}},
+    {"failed",
+     "integer",
+     true,
+     "Tool calls that ended failed, as their tool_call events say: an error result, or a call "
+     "refused unrun.",
+     {},
+     {}},
+    {"files_changed",
+     "array",
+     true,
+     "The files the turn's file-editing calls changed, each once, in order; empty when none "
+     "did.",
+     {},
+     "string"},
+    {"commands",
+     "array",
+     true,
+     "The commands the turn ran, in order, as the permission gate names them; empty when none "
+     "ran.",
+     {},
+     "string"},
+}};
+
+constexpr std::array<FieldSpec, 9> kResult{{
     {"text", "string", true, "The whole answer, reasoning never in it.", {}, {}},
     {"model", "string", true, "The model that answered.", {}, {}},
     {"finish_reason",
@@ -196,6 +221,13 @@ constexpr std::array<FieldSpec, 8> kResult{{
      "first; empty when it conforms.",
      {},
      "string"},
+    {"tools",
+     "object",
+     false,
+     "What the turn's tools did (APG-34), on a turn of a session offering tools that can change "
+     "something: zero and empty when none ran. Absent elsewhere, and from an older build.",
+     kTurnTools,
+     {}},
 }};
 
 constexpr std::array<FieldSpec, 2> kOption{{

@@ -15,6 +15,7 @@
 #include "agentloop/reasoning_summary.h"
 #include "agentloop/reporter.h"
 #include "agentloop/tool_selection.h"
+#include "agentloop/turn_tools.h"
 #include "agentloop/validate.h"
 #include "contracts/types.h"
 #include "harness/harness.h"
@@ -220,6 +221,11 @@ struct RunResult {
     /// offered none. A session's driver merges it into `Session::record`
     /// before the turn's save.
     logger::SessionRecord record;
+
+    /// What the turn's tools did (APG-34): the calls that ran and failed,
+    /// the files changed and the commands run, classified by the registry's
+    /// flags -- all zero and empty for a turn that ran none.
+    TurnTools tools;
 
     /// The standing answer check (27g), when the active suite's
     /// `validate.answers` is `always` and the answer was checked. Said

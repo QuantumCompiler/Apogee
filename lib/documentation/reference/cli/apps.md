@@ -146,7 +146,7 @@ apogee complete -m mock --output-format stream-json "Say hello"
 
 <!-- apps-expect: local-complete-stream -->
 ```jsonl
-{"type":"session","protocol_version":1,"capabilities":{"schema":"2026-12-05"}}
+{"type":"session","protocol_version":1,"capabilities":{"schema":"2026-12-10"}}
 {"type":"answer_delta","text":"mock res"}
 {"type":"result","text":"mock response","finish_reason":"stop"}
 ```
@@ -265,7 +265,7 @@ apogee __capabilities
 {
   "object": "capabilities",
   "protocol_version": 1,
-  "schema": "2026-12-05",
+  "schema": "2026-12-10",
   "caller": {"kind": "local"},
   "backends": [
     {"name": "finder"}, {"name": "mock", "default": true}, {"name": "postings"},
@@ -288,7 +288,7 @@ curl -s -H "Authorization: Bearer $APOGEE_TOKEN" "$APOGEE_SERVER/v1/harness/capa
 {
   "object": "capabilities",
   "protocol_version": 1,
-  "schema": "2026-12-05",
+  "schema": "2026-12-10",
   "caller": {"kind": "app", "name": "portfolio"},
   "backends": [
     {"name": "finder", "openai": true}, {"name": "mock", "default": true, "openai": true},
@@ -441,6 +441,14 @@ apogee chat --input-format stream-json --output-format stream-json --tools -m fi
 {"type":"tool_request","call_id":"dt-1","device":"stdio","name":"search_postings","arguments":{"query":"swift"}}
 {"type":"result","text":"You have 3 saved Swift postings."}
 ```
+
+A session with `--tools` offers Apogee's own writers too, so each of its
+`result`s also says what the turn's tools did -- `tools`, with `ran`,
+`failed`, `files_changed` and `commands` (APG-34): show it beside the answer,
+and an answer that claims edits on a turn whose `tools.ran` is 0 can be told
+for what it is. It is absent from an older binary's results; read absent as
+"not said" ([machine-mode.md → What a turn's tools
+did](machine-mode.md#what-a-turns-tools-did-resulttools)).
 
 **The OpenAI door**: the standard function-calling round trip, unchanged. The
 model's call is handed back with `finish_reason: "tool_calls"`:

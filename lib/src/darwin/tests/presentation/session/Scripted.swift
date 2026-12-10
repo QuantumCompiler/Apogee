@@ -60,7 +60,8 @@ func shape(_ transcript: Transcript) -> [String] {
         switch item.content {
         case .user(let text): "user: \(text)"
         case .activity(let a): "activity\(a.live ? " live" : ""): \(a.reasoning)|\(a.lines.joined(separator: ","))"
-        case .answer(let a): "answer\(a.finished ? "" : " streaming")\(a.cutOff ? " cut off" : ""): \(a.text)"
+        case .answer(let a):
+            "answer\(a.finished ? "" : " streaming")\(a.cutOff ? " cut off" : ""): \(a.text)\(a.toolsLine.map { " [\($0.text)]" } ?? "")"
         case .notice(let text): "notice: \(text)"
         case .warning(let text): "warning: \(text)"
         case .recalled(let recall): "recalled: \(recall.chats.map(\.name).joined(separator: ","))"

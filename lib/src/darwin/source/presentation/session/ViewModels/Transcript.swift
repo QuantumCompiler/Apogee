@@ -478,8 +478,18 @@ public struct Transcript: Equatable {
             if !answered && !result.text.isEmpty {
                 // A driver that dropped every delta still has the answer.
                 append(.answer(Answer(text: result.text, finished: true, usage: nil)), turn: turn)
+            } else if !answered, result.tools != nil {
+                // A turn that answered nothing still says what its tools did
+                // (APG-34): an empty answer carries the row.
+                append(.answer(Answer(text: "", finished: true, usage: nil)), turn: turn)
             }
             finishAnswers(turn, usage: result.usage)
+            // What the turn's tools did, as the CLI counted them (APG-34):
+            // beside the answer, so one that claims edits no tool made can
+            // be told from one whose files were written.
+            if let tools = result.tools {
+                markTools(turn, tools)
+            }
             // An answer stopped at its output cap, mid-sentence perhaps: the
             // result says `length` (APG-25), and the answer says it was cut
             // off, so the person can have it go on.
@@ -668,6 +678,16 @@ public struct Transcript: Equatable {
         }
     }
 
+    /// The turn's last answer carries what its tools did (APG-34).
+    private mutating func markTools(_ turn: Int?, _ tools: TurnTools) {
+        guard let index = items.lastIndex(where: { item in
+            if case .answer = item.content, isLive(item, turn) { true } else { false }
+        }), case .answer(var answer) = items[index].content else { return }
+        answer.tools = tools
+        items[index].content = .answer(answer)
+        revision += 1
+    }
+
     /// The turn's last answer was cut off at its output cap (APG-25).
     private mutating func markCutOff(_ turn: Int?) {
         guard let index = items.lastIndex(where: { item in
@@ -798,6 +818,66 @@ public struct Answer: Equatable {
 
     /// The `finish_reason` of an answer cut off at its output cap.
     public static let cutOffReason = "length"
+    /// What the turn's tools did, as its result said (APG-34); `nil` where
+    /// the result said nothing -- a session with no tools that change
+    /// anything, a read-back turn, an older binary -- and nothing is drawn.
+    public var tools: TurnTools? = nil
+
+    /// The row under the answer that says what its tools did (APG-34), or
+    /// `nil` when its result said nothing.
+    public var toolsLine: ToolsLine? { tools.map(ToolsLine.init) }
+}
+
+/// What one turn's tools did, in the words the window draws under its answer
+/// (APG-34): the CLI's count, never the answer's own claim.
+public struct ToolsLine: Equatable {
+    /// The line: "No tools ran this turn; no files changed", or "2 tools ran
+    /// · changed App.swift, Package.swift · ran swift build".
+    public let text: String
+    /// Every file changed and command run whole, for the line's help.
+    public let detail: String
+    /// No tool ran: the line is drawn so it is seen beside an answer that
+    /// says otherwise.
+    public let noneRan: Bool
+
+    /// The most files or commands the line names before it counts the rest.
+    public static let named = 3
+
+    public init(_ tools: TurnTools) {
+        noneRan = tools.noneRan
+        var parts: [String] = []
+        if tools.noneRan {
+            var head = "No tools ran this turn"
+            if tools.failed > 0 {
+                head += " (\(tools.failed) \(tools.failed == 1 ? "call" : "calls") refused or failed)"
+            }
+            parts.append(head)
+        } else {
+            var head = "\(tools.ran) \(tools.ran == 1 ? "tool" : "tools") ran"
+            if tools.failed > 0 { head += " (\(tools.failed) failed)" }
+            parts.append(head)
+        }
+        parts.append(
+            tools.filesChanged.isEmpty
+                ? "no files changed" : "changed " + Self.list(tools.filesChanged.map(Self.fileName)))
+        if !tools.commands.isEmpty {
+            parts.append("ran " + Self.list(tools.commands))
+        }
+        text = parts.joined(separator: tools.noneRan ? "; " : " · ")
+        detail = (tools.filesChanged.map { "changed \($0)" } + tools.commands.map { "ran \($0)" })
+            .joined(separator: "\n")
+    }
+
+    /// The first `named` joined, the rest counted.
+    private static func list(_ items: [String]) -> String {
+        let shown = items.prefix(named).joined(separator: ", ")
+        return items.count > named ? "\(shown) and \(items.count - named) more" : shown
+    }
+
+    /// A path's last component: the line stays short, its help says it whole.
+    private static func fileName(_ path: String) -> String {
+        path.split(separator: "/", omittingEmptySubsequences: true).last.map(String.init) ?? path
+    }
 }
 
 public struct QuestionCard: Equatable {

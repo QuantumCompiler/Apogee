@@ -411,10 +411,19 @@ RunResult run(const harness::Harness& harness, std::vector<harness::ChatMessage>
     // Each call's state, for a surface that draws each call (56a) -- and its
     // permission word, kept for the turn's record (61a).
     std::string last_permission;
-    dispatch_context.on_call = [&reporter, &last_permission](const agent::ToolCallReport& report) {
+    // And whether it reached its tool, and what it named: what the turn's
+    // tools say it did (APG-34).
+    bool last_ran = false;
+    std::string last_target;
+    dispatch_context.on_call = [&reporter, &last_permission, &last_ran,
+                                &last_target](const agent::ToolCallReport& report) {
         if (!report.permission.empty()) {
             last_permission = std::string{report.permission};
         }
+        if (report.state == agent::ToolCallState::Running) {
+            last_ran = true;
+        }
+        last_target = std::string{report.target};
         reporter.on_tool_call(report);
     };
     // The turn's record (61a): kept only when the run offers tools, so a
@@ -827,12 +836,16 @@ RunResult run(const harness::Harness& harness, std::vector<harness::ChatMessage>
                 }
 
                 last_permission.clear();
+                last_ran = false;
+                last_target.clear();
                 const agent::ToolOutcome outcome =
                     agent::dispatch(*options.tools, call, dispatch_context);
                 record_call(call,
                             last_permission.empty() ? agent::kPermissionUngated
                                                     : std::string_view{last_permission},
                             outcome.is_error);
+                count_call(result.tools, options.tools->find(call.name), last_target, last_ran,
+                           outcome.is_error);
                 if (outcome.unavailable) {
                     withdrawn.insert(call.name);
                 }

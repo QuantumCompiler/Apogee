@@ -281,14 +281,25 @@ void JsonReporter::on_answer_end() {
 }
 
 void JsonReporter::emit_result(const harness::ChatResponse& response,
-                               const agentloop::StructuredResult* structured) {
+                               const agentloop::StructuredResult* structured,
+                               const agentloop::TurnTools* tools) {
     nlohmann::json object = event("result");
-    object.update(result_fields(response, structured));
+    object.update(result_fields(response, structured, tools));
     write(object);
 }
 
+nlohmann::json turn_tools_json(const agentloop::TurnTools& tools) {
+    nlohmann::json object = nlohmann::json::object();
+    object["ran"] = tools.ran;
+    object["failed"] = tools.failed;
+    object["files_changed"] = tools.files_changed;
+    object["commands"] = tools.commands;
+    return object;
+}
+
 nlohmann::json result_fields(const harness::ChatResponse& response,
-                             const agentloop::StructuredResult* structured) {
+                             const agentloop::StructuredResult* structured,
+                             const agentloop::TurnTools* tools) {
     nlohmann::json object = nlohmann::json::object();
     // The whole answer, so a driver that dropped every delta still has it --
     // the same reason stream_chat returns the complete response as well as
@@ -314,6 +325,12 @@ nlohmann::json result_fields(const harness::ChatResponse& response,
         object["conforms"] = structured->conforms;
         object["attempts"] = structured->attempts;
         object["errors"] = structured->errors;
+    }
+    if (tools != nullptr) {
+        // What the turn's tools did (APG-34), on a turn of a session whose
+        // tools can change something: a turn that ran none says so, so an
+        // answer claiming edits can be told from one that made them.
+        object["tools"] = turn_tools_json(*tools);
     }
     return object;
 }

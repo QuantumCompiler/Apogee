@@ -11,6 +11,7 @@
 #include "agentloop/rag.h"
 #include "agentloop/side_call.h"
 #include "agentloop/structured.h"
+#include "agentloop/turn_tools.h"
 #include "cli/chat_attachments.h"
 #include "cli/chat_history.h"
 #include "cli/chat_recall.h"
@@ -18,6 +19,7 @@
 #include "contracts/config.h"
 #include "contracts/errors.h"
 #include "logger/operational.h"
+#include "operations/backend_names.h"
 #include "tasks/unattended.h"
 #include "tools/delegate.h"
 
@@ -360,11 +362,14 @@ ChatTurnResult run_chat_turn(
             delegate_notes.push_back(note);
         }
     }
+    // What a delegate's sub-session's tools did is this turn's (APG-34).
+    agentloop::TurnTools delegated;
     const tools::DelegateScope delegate_scope{tools::DelegateContext{.harness = &harness,
                                                                      .tools = tools,
                                                                      .parent = loop_options,
                                                                      .reporter = &reporter,
-                                                                     .notes = delegate_notes}};
+                                                                     .notes = delegate_notes,
+                                                                     .turn_tools = &delegated}};
     try {
         agentloop::RunResult result;
         if (response_schema.empty()) {
@@ -374,6 +379,7 @@ ChatTurnResult run_chat_turn(
                                                            reporter, response_schema);
             result = outcome.structured->run;
         }
+        result.tools.merge(delegated);
         // What the turn's tool steps did (61a), saved with the turn.
         session.record.merge(result.record);
         ++session.turns;
@@ -420,6 +426,16 @@ ChatTurnResult run_chat_turn(
     // than at exit.
     logger::save(session);
     return outcome;
+}
+
+bool says_turn_tools(const harness::Config& config, std::string_view backend,
+                     const agent::ToolRegistry* offered) {
+    if (offered == nullptr || !agentloop::offers_writers(*offered)) {
+        return false;
+    }
+    const harness::BackendConfig* entry =
+        config.find_backend(configured_backend_key(config, std::string{backend}));
+    return entry == nullptr || !harness::is_vendor_cli(entry->type);
 }
 
 }  // namespace apogee::commands

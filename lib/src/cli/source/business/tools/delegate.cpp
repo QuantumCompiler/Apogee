@@ -223,6 +223,9 @@ agent::ToolOutcome run_delegate(const DelegateContext& context, std::string_view
         narrator.finish();
         said.tokens(result.tokens.tokens);
     }
+    if (context.turn_tools != nullptr) {
+        context.turn_tools->merge(result.tools);
+    }
 
     // What it did, in one line: its calls, its tools, its spend.
     std::map<std::string, int> used;

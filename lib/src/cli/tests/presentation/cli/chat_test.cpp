@@ -29,6 +29,7 @@
 #include "cli/chat_history.h"
 #include "cli/chat_recall.h"
 #include "cli/chat_session.h"
+#include "cli/chat_turn.h"
 #include "cli/registry.h"
 #include "cli/root.h"
 #include "contracts/config.h"
@@ -4224,4 +4225,133 @@ TEST_CASE("a driven answer cut off at its output cap ends in finish_reason lengt
     CHECK(first->at("text") == "The first half, cut off mid-");
     REQUIRE(first->contains("usage"));
     CHECK(first->at("usage").at("output_tokens") == 8192);
+}
+
+namespace {
+
+/// A turn that writes a file, then one that claims edits and calls nothing
+/// (APG-34's session: "I've updated the following files…", no tool run).
+[[nodiscard]] nlohmann::json writes_then_claims() {
+    return nlohmann::json::array(
+        {{{"tool_calls",
+           {{{"name", "write_file"}, {"arguments", {{"path", "out.txt"}, {"content", "hello"}}}}}}},
+         {{"text", "Wrote out.txt."}},
+         {{"text", "I've updated the following files to make the project ready for Xcode."}}});
+}
+
+/// Each `result` event's `tools`, or null where it carries none.
+[[nodiscard]] std::vector<nlohmann::json> tools_of(const std::vector<nlohmann::json>& events) {
+    std::vector<nlohmann::json> out;
+    for (const nlohmann::json& event : events) {
+        if (event.at("type") == "result") {
+            out.push_back(event.contains("tools") ? event.at("tools") : nlohmann::json{});
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("a driven tools turn's result says what its tools did, and a turn that ran none says so",
+          "[chat][cli][machine][APG-34]") {
+    // APG-34: a turn that called no tool answered "I've updated the following
+    // files" exactly as the turns that wrote files had, and nothing told the
+    // two apart.
+    HelperChat chat{writes_then_claims(), {"Project Files"}};
+    sandboxed(chat);
+    const std::string input = std::string{R"({"type":"user","text":"write it"})"} + "\n" +
+                              R"({"type":"user","text":"make it a real Xcode project"})" + "\n";
+    INFO(chat.out << chat.err);
+    REQUIRE(chat.run({"chat", "--tools", "--allow", "write_file", "--input-format", "stream-json",
+                      "--output-format", "stream-json"},
+                     input) == 0);
+    const std::vector<nlohmann::json> tools = tools_of(driven_events(chat.out));
+    REQUIRE(tools.size() == 2);
+    REQUIRE(tools[0].is_object());
+    CHECK(tools[0].at("ran") == 1);
+    CHECK(tools[0].at("failed") == 0);
+    REQUIRE(tools[0].at("files_changed").size() == 1);
+    CHECK(tools[0].at("files_changed")[0].get<std::string>().ends_with("out.txt"));
+    CHECK(tools[0].at("commands") == nlohmann::json::array());
+    CHECK(tools[1] == nlohmann::json{{"ran", 0},
+                                     {"failed", 0},
+                                     {"files_changed", nlohmann::json::array()},
+                                     {"commands", nlohmann::json::array()}});
+}
+
+TEST_CASE("a tools chat's turn ends with what its tools did; a chat without tools looks unchanged",
+          "[chat][cli][APG-34]") {
+    HelperChat chat{writes_then_claims(), {"Project Files"}};
+    sandboxed(chat);
+    INFO(chat.out << chat.err);
+    REQUIRE(chat.run({"chat", "--tools", "--allow", "write_file"},
+                     "write it\nmake it a real Xcode project\n") == 0);
+    CHECK(chat.err.find("[tools] 1 tool ran; changed ") != std::string::npos);
+    CHECK(chat.err.find("out.txt") != std::string::npos);
+    CHECK(chat.err.find("[tools] no tools ran this turn; no files changed") != std::string::npos);
+    // The answer alone on stdout, as ever.
+    CHECK(chat.out.find("[tools]") == std::string::npos);
+
+    // No tools: no line, and no `tools` on a driven result.
+    HelperChat plain{texts({"an answer"}), {"Plain"}};
+    REQUIRE(plain.run({"chat"}, "hello\n") == 0);
+    CHECK((plain.out + plain.err).find("[tools]") == std::string::npos);
+    HelperChat driven{texts({"an answer"}), {"Plain"}};
+    REQUIRE(driven.run({"chat", "--input-format", "stream-json", "--output-format", "stream-json"},
+                       std::string{R"({"type":"user","text":"hello"})"} + "\n") == 0);
+    const std::vector<nlohmann::json> none = tools_of(driven_events(driven.out));
+    REQUIRE(none.size() == 1);
+    CHECK(none[0].is_null());
+}
+
+TEST_CASE("complete --tools says what its tools did, on stderr and on its result",
+          "[chat][cli][complete][APG-34]") {
+    HelperChat chat{writes_a_file(), {"unused"}};
+    sandboxed(chat);
+    INFO(chat.out << chat.err);
+    REQUIRE(chat.run({"complete", "--tools", "--allow", "write_file", "write it"}) == 0);
+    CHECK(chat.err.find("[tools] 1 tool ran; changed ") != std::string::npos);
+    CHECK(chat.out.find("[tools]") == std::string::npos);
+
+    HelperChat machine{writes_a_file(), {"unused"}};
+    sandboxed(machine);
+    REQUIRE(machine.run({"complete", "--tools", "--allow", "write_file", "--output-format",
+                         "stream-json", "write it"}) == 0);
+    const std::vector<nlohmann::json> tools = tools_of(driven_events(machine.out));
+    REQUIRE(tools.size() == 1);
+    REQUIRE(tools[0].is_object());
+    CHECK(tools[0].at("ran") == 1);
+    CHECK(tools[0].at("files_changed").size() == 1);
+}
+
+TEST_CASE("a vendor CLI's turns say nothing of tools: it runs its own, which Apogee never counts",
+          "[chat][cli][APG-34]") {
+    apogee::harness::Config config;
+    apogee::harness::BackendConfig local;
+    local.type = apogee::harness::BackendType::LlamaCpp;
+    config.backends.emplace("local", local);
+    apogee::harness::BackendConfig claude;
+    claude.type = apogee::harness::BackendType::ClaudeCli;
+    config.backends.emplace("claude", claude);
+
+    apogee::agent::ToolRegistry writers;
+    apogee::agent::Tool write;
+    write.name = "write_file";
+    write.kind = "edit";
+    write.writes = true;
+    write.edits = true;
+    write.run = [](std::string_view) { return apogee::agent::ToolOutcome{"wrote"}; };
+    writers.add(write);
+    apogee::agent::ToolRegistry readers;
+    apogee::agent::Tool read;
+    read.name = "read_file";
+    read.kind = "read";
+    read.run = [](std::string_view) { return apogee::agent::ToolOutcome{"text"}; };
+    readers.add(read);
+
+    using apogee::commands::says_turn_tools;
+    CHECK(says_turn_tools(config, "local", &writers));
+    CHECK_FALSE(says_turn_tools(config, "local", &readers));
+    CHECK_FALSE(says_turn_tools(config, "local", nullptr));
+    CHECK_FALSE(says_turn_tools(config, "claude", &writers));
 }

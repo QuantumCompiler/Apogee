@@ -2438,13 +2438,25 @@ DataProtocol	conformance	ToolCall: Swift.Sendable		s:12DataProtocol8ToolCallV: s
 DataProtocol	struct	TurnResult	struct TurnResult	s:12DataProtocol10TurnResultV
 DataProtocol	property	TurnResult.finishReason	let finishReason: String?	s:12DataProtocol10TurnResultV12finishReasonSSSgvp
 DataProtocol	init	TurnResult.init(text:model:finishReason:usage:verdict:)	init(text: String, model: String?, finishReason: String?, usage: Usage?, verdict: SchemaVerdict? = nil)	s:12DataProtocol10TurnResultV4text5model12finishReason5usage7verdictACSS_SSSgAiA5UsageVSgAA13SchemaVerdictVSgtcfc
+DataProtocol	init	TurnResult.init(text:model:finishReason:usage:verdict:tools:)	init(text: String, model: String?, finishReason: String?, usage: Usage?, verdict: SchemaVerdict?, tools: TurnTools?)	s:12DataProtocol10TurnResultV4text5model12finishReason5usage7verdict5toolsACSS_SSSgAjA5UsageVSgAA13SchemaVerdictVSgAA0C5ToolsVSgtcfc
 DataProtocol	property	TurnResult.model	let model: String?	s:12DataProtocol10TurnResultV5modelSSSgvp
 DataProtocol	property	TurnResult.text	let text: String	s:12DataProtocol10TurnResultV4textSSvp
+DataProtocol	property	TurnResult.tools	let tools: TurnTools?	s:12DataProtocol10TurnResultV5toolsAA0C5ToolsVSgvp
 DataProtocol	property	TurnResult.usage	let usage: Usage?	s:12DataProtocol10TurnResultV5usageAA5UsageVSgvp
 DataProtocol	property	TurnResult.verdict	let verdict: SchemaVerdict?	s:12DataProtocol10TurnResultV7verdictAA13SchemaVerdictVSgvp
 DataProtocol	property	TurnResult.wasCancelled	var wasCancelled: Bool { get }	s:12DataProtocol10TurnResultV12wasCancelledSbvp
 DataProtocol	conformance	TurnResult: Swift.Equatable		s:12DataProtocol10TurnResultV: s:SQ
 DataProtocol	conformance	TurnResult: Swift.Sendable		s:12DataProtocol10TurnResultV: s:s8SendableP
+DataProtocol	struct	TurnTools	struct TurnTools	s:12DataProtocol9TurnToolsV
+DataProtocol	property	TurnTools.commands	let commands: [String]	s:12DataProtocol9TurnToolsV8commandsSaySSGvp
+DataProtocol	property	TurnTools.failed	let failed: Int	s:12DataProtocol9TurnToolsV6failedSivp
+DataProtocol	property	TurnTools.filesChanged	let filesChanged: [String]	s:12DataProtocol9TurnToolsV12filesChangedSaySSGvp
+DataProtocol	init	TurnTools.init(_:)	init?(_ value: JSONValue)	s:12DataProtocol9TurnToolsVyACSgAA9JSONValueOcfc
+DataProtocol	init	TurnTools.init(ran:failed:filesChanged:commands:)	init(ran: Int, failed: Int, filesChanged: [String], commands: [String])	s:12DataProtocol9TurnToolsV3ran6failed12filesChanged8commandsACSi_SiSaySSGAHtcfc
+DataProtocol	property	TurnTools.noneRan	var noneRan: Bool { get }	s:12DataProtocol9TurnToolsV7noneRanSbvp
+DataProtocol	property	TurnTools.ran	let ran: Int	s:12DataProtocol9TurnToolsV3ranSivp
+DataProtocol	conformance	TurnTools: Swift.Equatable		s:12DataProtocol9TurnToolsV: s:SQ
+DataProtocol	conformance	TurnTools: Swift.Sendable		s:12DataProtocol9TurnToolsV: s:s8SendableP
 DataProtocol	struct	Usage	struct Usage	s:12DataProtocol5UsageV
 DataProtocol	init	Usage.init(inputTokens:outputTokens:)	init(inputTokens: Int?, outputTokens: Int?)	s:12DataProtocol5UsageV11inputTokens06outputE0ACSiSg_AFtcfc
 DataProtocol	property	Usage.inputTokens	let inputTokens: Int?	s:12DataProtocol5UsageV11inputTokensSiSgvp

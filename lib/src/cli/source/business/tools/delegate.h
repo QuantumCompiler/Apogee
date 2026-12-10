@@ -51,6 +51,10 @@ struct DelegateContext {
     /// as the sub-session's system context: a plan-mode parent's delegate
     /// plans too, and a project's rules bind it.
     std::vector<std::string> notes;
+    /// Where the sub-session's tools are added (APG-34), so the parent's turn
+    /// says the files its delegate changed and the commands it ran; null for
+    /// none.
+    agentloop::TurnTools* turn_tools = nullptr;
 };
 
 /// Makes `context` the one `delegate` uses on this thread, for the life of

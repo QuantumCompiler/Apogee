@@ -110,4 +110,11 @@ ChatTurnResult run_chat_turn(
     bool summarize_reasoning = false, const std::vector<std::string>& standing = {},
     std::string_view response_schema = {});
 
+/// Whether a turn on `backend` with `offered` tools says what its tools did
+/// (APG-34): the tools include a writer, and the backend is not a vendor CLI
+/// -- which runs its own tools outside Apogee's loop, so a count of Apogee's
+/// would say "none ran" over files the CLI wrote. Null `offered` is no tools.
+[[nodiscard]] bool says_turn_tools(const harness::Config& config, std::string_view backend,
+                                   const agent::ToolRegistry* offered);
+
 }  // namespace apogee::commands

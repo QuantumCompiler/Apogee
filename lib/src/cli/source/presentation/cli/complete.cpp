@@ -21,9 +21,11 @@
 #include "agentloop/reporter.h"
 #include "agentloop/retriever.h"
 #include "agentloop/structured.h"
+#include "agentloop/turn_tools.h"
 #include "ansi/ansi.h"
 #include "backends/factory.h"
 #include "cli/chat_attachments.h"
+#include "cli/chat_turn.h"
 #include "cli/embed.h"
 #include "cli/helpers.h"
 #include "cli/permissions.h"
@@ -489,7 +491,12 @@ harness::ChatResponse run_one(const harness::Harness& harness, const harness::Co
             harness::ChatResponse response;
             response.message = harness::ChatMessage::assistant(result.answer);
             response.model = model;
-            reporter.emit_result(response, verdict.has_value() ? &*verdict : nullptr);
+            // What the run's tools did (APG-34), when they could change
+            // something, as a chat turn's result says it.
+            const bool says_tools =
+                flags.tools && says_turn_tools(config, model, &machine_registry);
+            reporter.emit_result(response, verdict.has_value() ? &*verdict : nullptr,
+                                 says_tools ? &result.tools : nullptr);
             if (!verdict.has_value() || verdict->conforms) {
                 return response;
             }
@@ -692,6 +699,13 @@ harness::ChatResponse run_one(const harness::Harness& harness, const harness::Co
             reporter.status().print_line(reporter_options.style.tag(ansi::Role::Warning) +
                                          " tool-call limit reached; answered without tools");
         }
+        // What the run's tools did (APG-34), when they could change
+        // something: on stderr, as chat's end-of-turn line says it.
+        const bool says_tools = flags.tools && says_turn_tools(config, model, &registry);
+        if (says_tools) {
+            reporter.status().print_line(reporter_options.style.dim(
+                "[tools] " + agentloop::turn_tools_clause(result.tools)));
+        }
 
         harness::ChatResponse response;
         response.message = harness::ChatMessage::assistant(result.answer);
@@ -701,7 +715,8 @@ harness::ChatResponse run_one(const harness::Harness& harness, const harness::Co
         if (flags.document) {
             // One document (59h), on failure too: a decoder reads `conforms`.
             write_document(std::cout,
-                           result_fields(response, verdict.has_value() ? &*verdict : nullptr));
+                           result_fields(response, verdict.has_value() ? &*verdict : nullptr,
+                                         says_tools ? &result.tools : nullptr));
         } else if (verdict.has_value() && verdict->conforms && verdict->json.has_value()) {
             // The conforming JSON, compact, and nothing else: `| jq` works.
             std::cout << verdict->json->dump(-1, ' ', false,

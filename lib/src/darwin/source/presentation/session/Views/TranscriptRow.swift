@@ -26,8 +26,20 @@ struct TranscriptRow: View {
             VStack(alignment: .leading, spacing: Spacing.xs) {
                 // The model's markdown drawn, live and read back alike; the
                 // edge of one still streaming read tolerantly.
-                MarkdownText(answer.text, streaming: !answer.finished)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !answer.text.isEmpty || answer.tools == nil {
+                    MarkdownText(answer.text, streaming: !answer.finished)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if let tools = answer.toolsLine {
+                    // What the turn's tools did, as the CLI counted them
+                    // (APG-34): an answer claiming edits no tool made reads
+                    // beside "No tools ran this turn".
+                    Label(tools.text, systemImage: tools.noneRan ? "wrench.and.screwdriver" : "hammer")
+                        .font(.apogeeMeta)
+                        .foregroundStyle(tools.noneRan ? Palette.warning : Palette.textSecondary)
+                        .textSelection(.enabled)
+                        .help(tools.detail.isEmpty ? tools.text : tools.detail)
+                }
                 if let usage = answer.usage {
                     Text(Self.tokens(usage))
                         .font(.apogeeMeta)
@@ -357,6 +369,15 @@ struct EndedCard: View {
     let model = SessionPreview.session(SessionPreview.mockActor)
     VStack(alignment: .leading, spacing: Spacing.m) {
         ForEach(SessionPreview.stopped.items) { TranscriptRow(item: $0, model: model) }
+    }
+    .frame(width: 720)
+    .padding(Spacing.xl)
+}
+
+#Preview("A tools turn: what its tools did, and a turn that ran none") {
+    let model = SessionPreview.session(SessionPreview.mockActor)
+    VStack(alignment: .leading, spacing: Spacing.m) {
+        ForEach(SessionPreview.toolsTurns.items) { TranscriptRow(item: $0, model: model) }
     }
     .frame(width: 720)
     .padding(Spacing.xl)

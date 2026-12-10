@@ -5,7 +5,7 @@ public enum ApogeeKit {
     /// its types read (`x-apogee.schema` of the binary it was built against).
     /// A binary that announces an older date still works for everything it
     /// has; a typed call it lacks fails as `KitUnavailable`, naming the date.
-    public static let schema = "2026-12-05"
+    public static let schema = "2026-12-10"
 }
 
 /// A capability a typed call of the package needs from the binary, with the
@@ -21,7 +21,8 @@ public enum KitFeature: String, Sendable, Equatable, CaseIterable {
 
     /// The schema date the feature needs (machine-mode.md: 59g moved the
     /// date to 2026-11-30 and 59h kept it; 60a moved it to 2026-12-05, the
-    /// day 60c shipped under).
+    /// day 60c shipped under; APG-34's `result.tools` moved it to 2026-12-10,
+    /// read tolerantly, so no feature here needs that date).
     public var since: String {
         switch self {
         case .capabilities, .structuredOutput: "2026-11-30"

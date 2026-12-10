@@ -16,6 +16,7 @@
 #include "agentloop/question.h"
 #include "agentloop/reporter.h"
 #include "agentloop/structured.h"
+#include "agentloop/turn_tools.h"
 #include "contracts/types.h"
 #include "machine/protocol.h"
 #include "tasks/ledger.h"
@@ -187,8 +188,11 @@ public:
     /// A turn that carried a schema (59h) passes its verdict: the result then
     /// carries `json` (when the answer parsed), `conforms`, `attempts` and
     /// `errors` -- and only then, so a plain turn's result is as it was.
+    /// A turn of a session offering tools that can change something passes
+    /// what its tools did (APG-34): the result then carries `tools`.
     void emit_result(const harness::ChatResponse& response,
-                     const agentloop::StructuredResult* structured = nullptr);
+                     const agentloop::StructuredResult* structured = nullptr,
+                     const agentloop::TurnTools* tools = nullptr);
 
     /// Emits a `question` event: `ask_user`, over the protocol.
     ///
@@ -490,7 +494,12 @@ struct DriverMessage {
 /// writes, and the one document `complete --output-format json` prints -- one
 /// shape for every Apogee door.
 [[nodiscard]] nlohmann::json result_fields(const harness::ChatResponse& response,
-                                           const agentloop::StructuredResult* structured = nullptr);
+                                           const agentloop::StructuredResult* structured = nullptr,
+                                           const agentloop::TurnTools* tools = nullptr);
+
+/// A turn's `tools` (APG-34): `{ran, failed, files_changed, commands}`, every
+/// field always present -- zero and empty for a turn that ran no tool.
+[[nodiscard]] nlohmann::json turn_tools_json(const agentloop::TurnTools& tools);
 
 /// The run settings a `set` line moves (52d), in the order they apply:
 /// exactly the ones the session's slash commands move -- since 56a the

@@ -213,9 +213,13 @@ StructuredResult run_bound(const harness::Harness& harness,
     const auto attempt = [&]() {
         // Both attempts' steps are the turn's record (61a).
         logger::SessionRecord earlier = std::move(result.run.record);
+        // And both attempts' tools are the turn's (APG-34).
+        TurnTools earlier_tools = std::move(result.run.tools);
         result.run = run(harness, history, attempt_options, reporter);
         earlier.merge(result.run.record);
         result.run.record = std::move(earlier);
+        earlier_tools.merge(result.run.tools);
+        result.run.tools = std::move(earlier_tools);
         result.answer = result.run.answer;
         result.attempts += 1;
         if (!result.run.pending_calls.empty()) {
