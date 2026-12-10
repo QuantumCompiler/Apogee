@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "backends/llamacpp_tokens.h"
+#include "contracts/behavior.h"
 #include "contracts/errors.h"
 #include "modelstore/gguf_inspect.h"
 #include "support/fake_llama.h"
@@ -2253,11 +2254,12 @@ TEST_CASE("a model file with no chat template is said to be a base model, once a
     // Named by its file, not its whole path; what it is, and what to do.
     CHECK(first.lines.front().starts_with("apogee-template-bare.gguf ships no chat template"));
     CHECK(first.lines.front().find("base (pretrained) model") != std::string::npos);
-    CHECK(first.lines.front().find("cannot use tools") != std::string::npos);
+    CHECK(first.lines.front().find("cannot hold a conversation or use tools") != std::string::npos);
     CHECK(first.lines.front().find("'-it' or '-Instruct'") != std::string::npos);
-    // The one wording `models info` uses too (26r).
+    // The one wording every surface says (26r, APG-28): outside the store's
+    // layout there is no repository to name candidates from.
     CHECK(first.lines.front() == "apogee-template-bare.gguf ships no chat template, so it is " +
-                                     apogee::models::base_model_note());
+                                     apogee::harness::base_model_words());
     // And the fact itself crosses as plain data, for the surfaces to act on.
     CHECK(provider.model_behavior().base_model);
 

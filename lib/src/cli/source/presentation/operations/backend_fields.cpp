@@ -19,6 +19,7 @@
 #include "contracts/layout.h"
 #include "contracts/mcp_serve.h"
 #include "contracts/suggested_command.h"
+#include "modelstore/base_model.h"
 #include "modelstore/mlx_info.h"
 #include "modelstore/store.h"
 #include "operations/renames.h"
@@ -407,6 +408,20 @@ std::string role_refusal(std::string_view name, const harness::BackendConfig& ba
            harness::render(
                {.verbs = {"config", "set-default-embedding"}, .parts = {harness::operand(name)}}) +
            "') and models." + std::string{field} + " at a backend that chats";
+}
+
+bool entry_is_base_model(const harness::BackendConfig& backend) {
+    if ((backend.type != harness::BackendType::LlamaCpp &&
+         backend.type != harness::BackendType::Mlx) ||
+        backend.model_path.empty()) {
+        return false;
+    }
+    return models::is_base_model(
+        std::filesystem::path{harness::expand_env_and_home(backend.model_path)});
+}
+
+bool takes_chat_default(std::string_view name, const harness::BackendConfig& backend) {
+    return role_refusal(name, backend, "default").empty() && !entry_is_base_model(backend);
 }
 
 AddedBackend add_backend_text(std::string_view content, std::string_view name,

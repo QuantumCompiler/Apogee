@@ -51,7 +51,7 @@ void write_file(const std::filesystem::path& path, const std::string& bytes) {
 std::filesystem::path store_gguf(const CliHome& home, const std::string& id,
                                  const std::string& name, bool projector = false) {
     const std::filesystem::path file = home.models() / "org--m" / "gguf" / id / name;
-    write_file(file, apogee::testing::minimal_gguf("llama"));
+    write_file(file, apogee::testing::chat_gguf("llama"));  // a chat model, not a base one (APG-28)
     if (projector) {
         write_file(file.parent_path() / (file.stem().string() + "-mmproj.gguf"), "projector");
     }
@@ -593,7 +593,7 @@ std::filesystem::path scan_gguf(const apogee::testing::CliHome& home, const std:
                                 const std::string& id, const std::string& name,
                                 bool projector = false) {
     const std::filesystem::path file = home.models() / model / "gguf" / id / name;
-    write_file(file, apogee::testing::minimal_gguf("llama"));
+    write_file(file, apogee::testing::chat_gguf("llama"));  // a chat model, not a base one (APG-28)
     if (projector) {
         write_file(file.parent_path() / (file.stem().string() + "-mmproj.gguf"), "projector");
     }

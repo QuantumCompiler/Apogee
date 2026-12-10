@@ -68,4 +68,16 @@ struct RowsThatChatTests {
         #expect(there.contains("claude-api"), "an API entry is served")
         #expect(roster.filter { there.contains($0.backend) }.allSatisfy { !$0.isVendorCLI })
     }
+
+    @Test("a base model's row says so as the binary states it, and still chats; no other row is one (the CLI's APG-28)")
+    func baseModels() {
+        let rows = ModelRow.list(from: ModelsTests.store("store-list-base-model"))
+        let base = Dictionary(uniqueKeysWithValues: rows.map { ($0.name, $0.isBaseModel) })
+        #expect(base["gemma-4-12B-F16"] == true)
+        #expect(base["gemma-4-12B-it-F16"] == false)
+        #expect(rows.allSatisfy { $0.chats }, "a base model chats when the person picks it: only the default skips it")
+        #expect(ModelRow.baseBackends(rows) == ["gemma-4-12B-F16"])
+        let older = ModelRow.list(from: ModelsTests.store("store-list-kinds-registered"))
+        #expect(older.allSatisfy { !$0.isBaseModel } && ModelRow.baseBackends(older).isEmpty, "a binary before APG-28 states none")
+    }
 }

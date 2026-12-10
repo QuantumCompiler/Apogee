@@ -318,6 +318,14 @@ public final class ModelsViewModel {
         return ["MLX · " + kind.word] + (row.quant.map { [$0] } ?? [])
     }
 
+    /// The flag a Backends row carries when the binary states it is a base
+    /// model (the CLI's APG-28): "base", beside its name, as the chat
+    /// pickers flag it; `nil` for every other row, and every row of a binary
+    /// before APG-28.
+    public static func baseMark(_ row: ModelRow) -> String? {
+        row.isBaseModel ? "base" : nil
+    }
+
     /// Whether `row`'s drafter is read with the list: an `mlx` entry whose row
     /// states its kind. Only an `mlx` entry takes a `draft:` (the CLI's 53i),
     /// and a binary that states no kind (before 53e) has no drafters, so

@@ -1,4 +1,5 @@
 import BusinessReads
+import DataProtocol
 import Foundation
 import InfrastructureProcess
 import Testing
@@ -316,5 +317,15 @@ struct ModelsViewModelTests {
         let model = ModelsViewModel(runner: runner)
         await model.connect(binary: Self.binary)
         #expect(model.rolesSuite == nil && model.roles.count == 6)
+    }
+
+    @Test("a Backends row the binary states is a base model carries the base flag; no other row does (the CLI's APG-28)")
+    func baseFlag() {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../business/reads/Fixtures/store-list-base-model.json")
+        let rows = ModelRow.list(from: ReadDocument(text: (try? String(contentsOf: url, encoding: .utf8)) ?? "")!)
+        let marks = Dictionary(uniqueKeysWithValues: rows.map { ($0.name, ModelsViewModel.baseMark($0)) })
+        #expect(marks["gemma-4-12B-F16"] == "base")
+        #expect(marks["gemma-4-12B-it-F16"] == .some(nil))
     }
 }

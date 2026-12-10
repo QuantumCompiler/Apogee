@@ -173,6 +173,9 @@ struct ModelTable: View {
                     if let mark = model.drafterMark(row) {
                         DrafterGlyph(mark: mark)
                     }
+                    if let base = ModelsViewModel.baseMark(row) {
+                        Text(base).font(.apogeeMeta).foregroundStyle(Palette.textSecondary)
+                    }
                     if !row.roles.isEmpty {
                         Text(row.roles).font(.apogeeMeta.monospaced()).foregroundStyle(Palette.accent).lineLimit(1)
                     }

@@ -18,10 +18,12 @@
 #include "backends/local_prompt.h"
 #include "backends/markup_filter.h"
 #include "backends/native_tool_calls.h"
+#include "contracts/behavior.h"
 #include "contracts/errors.h"
 #include "contracts/layout.h"
 #include "events/bus.h"
 #include "logger/operational.h"
+#include "modelstore/base_model.h"
 #include "modelstore/footprint.h"
 #include "modelstore/gguf_inspect.h"
 
@@ -547,7 +549,7 @@ harness::ModelBehavior LlamaCppProvider::model_behavior() const {
     harness::ModelBehavior behavior = behavior_for(profile());
     // From the header alone, so asking needs no model load (26r).
     const models::GgufInfo& info = header();
-    behavior.base_model = info.parsed && !info.has_chat_template;
+    behavior.base_model = models::is_base_model(info);  // the one predicate (APG-28)
     return behavior;
 }
 
@@ -1285,15 +1287,18 @@ void LlamaCppProvider::notice_if_toolless(const harness::ChatRequest& request,
         return;
     }
     if (const models::GgufInfo& info = header(); info.parsed && !info.has_chat_template) {
-        // No template at all is almost always a base model, and that is what
-        // the user needs to hear -- once a conversation, tools or not -- rather
-        // than a note about tools that reads like a bug in Apogee. Its answer
-        // runs in a guessed framing, which it ends at the framing's markers.
+        // No template at all is a base model, and that is what the user
+        // needs to hear -- once a conversation, tools or not -- rather than a
+        // note about tools that reads like a bug in Apogee: in the one
+        // wording (APG-28), its release's candidates named where the store's
+        // layout says which repository it came from. Its answer runs in a
+        // guessed framing, which it ends at the framing's markers.
         if (!template_noticed_) {
             template_noticed_ = true;
             const std::string file = std::filesystem::path{options_.model}.filename().string();
             notice(options, (file.empty() ? options_.model : file) +
-                                " ships no chat template, so it is " + models::base_model_note());
+                                " ships no chat template, so it is " +
+                                harness::base_model_words(models::stored_repo(options_.model)));
         }
         return;
     }

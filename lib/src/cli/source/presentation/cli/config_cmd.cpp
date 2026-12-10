@@ -24,6 +24,7 @@
 #include "cli/helpers.h"
 #include "cli/notes.h"
 #include "cli/video_generate.h"
+#include "contracts/behavior.h"
 #include "contracts/config.h"
 #include "contracts/config_edit.h"
 #include "contracts/config_migrate.h"
@@ -36,6 +37,7 @@
 #include "graph/code_languages.h"
 #include "httpserver/http_types.h"
 #include "machine/json_reporter.h"
+#include "modelstore/base_model.h"
 #include "modelstore/mlx_info.h"
 #include "modelstore/store.h"
 #include "operations/backend_fields.h"
@@ -664,7 +666,20 @@ struct StoreScanRow {
     std::string registered_as;        ///< backends already on this path
     std::string skip;                 ///< why --register leaves it alone
     bool embeds = false;              ///< an embedding model's directory (53h)
+    bool base_model = false;          ///< no chat template (APG-28)
 };
+
+/// The note a door says when it adds an entry over a base model (APG-28):
+/// what it is, in the one wording, its instruction-tuned release's
+/// candidates named from the store's layout -- registered all the same,
+/// since training starts from one, and never made the chat default.
+[[nodiscard]] std::string base_entry_note(std::string_view name,
+                                          const std::filesystem::path& model) {
+    return "note: '" + std::string{name} + "' is " +
+           harness::base_model_words(models::stored_repo(model)) +
+           " -- registered all the same (a base model is what fine-tuning starts from), never "
+           "made the chat default";
+}
 
 [[nodiscard]] bool scan_registerable(const StoreScanRow& row) {
     return row.registered_as.empty() && row.skip.empty();
@@ -696,6 +711,7 @@ struct StoreScanRow {
         row.type = std::string{models::backend_type_for_format(models::kGgufFormat)};
         row.path = stored.file.lexically_normal();
         row.projector = stored.projector;
+        row.base_model = models::is_base_model(stored.file);
         rows.push_back(std::move(row));
     }
     for (const models::StoredMlx& stored : models::list_store_mlx(roots)) {
@@ -710,6 +726,7 @@ struct StoreScanRow {
             row.skip = models::describe_mlx_kind(kind.word);
         } else {
             row.embeds = kind.embeds();
+            row.base_model = models::is_base_model(stored.dir);
         }
         rows.push_back(std::move(row));
     }
@@ -765,6 +782,9 @@ void render_store_scan(const std::vector<StoreScanRow>& rows, std::size_t snapsh
             state = "backend: " + row.registered_as;
         } else if (!row.skip.empty()) {
             state = "not registered -- " + row.skip;
+        }
+        if (row.base_model) {
+            state += " (a base model)";  // APG-28: said where it is listed
         }
         std::string line = row.name;
         line.append(width + 2 - row.name.size(), ' ');
@@ -876,8 +896,9 @@ void bind_scan(CLI::App& parent, const RootContext& context) {
                 backend.mmproj_path = row.projector.string();
             }
             // Each entry as `add-backend` writes it (M33): the default too,
-            // when none is set and the entry chats.
-            const bool chats = role_refusal(row.name, backend, "default").empty();
+            // when none is set and the entry chats and is no base model
+            // (APG-28).
+            const bool chats = takes_chat_default(row.name, backend);
             bool default_set = false;
             apply_edit(path, [&row, &backend, chats, &default_set](std::string_view content) {
                 AddedBackend added =
@@ -895,6 +916,9 @@ void bind_scan(CLI::App& parent, const RootContext& context) {
                       << "\n";
             if (default_set) {
                 std::cout << default_set_words(row.name) << "\n";
+            }
+            if (row.base_model) {
+                say_note("config", base_entry_note(row.name, row.path));
             }
         }
         std::cout << "registered " << registerable << " backend(s) in " << path.string() << "\n";
@@ -1148,8 +1172,9 @@ void bind_add_backend(CLI::App& parent, const RootContext& context) {
             fail(refused);
         }
         // The first entry that chats becomes the default when none is set,
-        // said (M33, 28b's rule): never one over an embedding set.
-        const bool chats = role_refusal(flags->name, backend, "default").empty();
+        // said (M33, 28b's rule): never one over an embedding set, nor over
+        // a base model (APG-28).
+        const bool chats = takes_chat_default(flags->name, backend);
         bool default_set = false;
         apply_edit(path, [flags, &backend, chats, &default_set](std::string_view content) {
             AddedBackend added =
@@ -1160,6 +1185,10 @@ void bind_add_backend(CLI::App& parent, const RootContext& context) {
         std::cout << "added backend '" << flags->name << "' to " << path.string() << "\n";
         if (default_set) {
             std::cout << default_set_words(flags->name) << "\n";
+        }
+        if (entry_is_base_model(backend)) {
+            say_note("config", base_entry_note(flags->name,
+                                               harness::expand_env_and_home(backend.model_path)));
         }
     });
 }

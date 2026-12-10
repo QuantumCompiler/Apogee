@@ -22,6 +22,9 @@
 
 #include "backends/adapters.h"
 #include "backends/factory.h"
+#include "backends/mlx_protocol.h"
+#include "contracts/assets.h"
+#include "contracts/behavior.h"
 #include "contracts/errors.h"
 #include "contracts/layout.h"
 #include "contracts/suggested_command.h"
@@ -492,6 +495,44 @@ TEST_CASE("a request the driver cannot answer fails the turn, and the child live
     CHECK(fixture.provider->has_live_child());
     CHECK(fixture.provider->chat(ask("again"), {}).message.content.plain_text() == "fine");
     CHECK(fixture.provider->spawn_count() == 1);
+}
+
+TEST_CASE("a base model's turn the driver cannot place is refused in a base model's words",
+          "[backends][mlx][failure][APG-28]") {
+    // The ticket's four failing turns on gemma-4-12B-4bit: the driver's own
+    // words named neither the cause nor the way out. Said as llama.cpp's
+    // warning says it, its release's candidates named from the store's
+    // layout -- the driver, and its hash, unchanged.
+    const std::string refusal = std::string{R"({"type":"error","id":{id},"kind":"request",)"} +
+                                R"("message":")" +
+                                std::string{apogee::backends::mlx::kNoTemplateRefusal} + "\"}\n";
+    DriverState state;
+    state.replies = {refusal, numbered(text("fine")) + done()};
+    MlxLocalProvider::Options options = Fixture::defaults();
+    options.model = "gemma-4-12B-4bit";
+    options.model_dir = "/store/models/google--gemma-4-12B/mlx/abcdef012345";
+    options.info.chat_template = false;
+    Fixture fixture{state, options};
+    CHECK_THROWS_WITH(fixture.provider->chat(ask("hi"), {}),
+                      "local: the MLX driver could not answer: gemma-4-12B-4bit ships no chat "
+                      "template, so it is " +
+                          apogee::harness::base_model_words("google/gemma-4-12B"));
+    CHECK(apogee::harness::base_model_words("google/gemma-4-12B").find("google/gemma-4-12B-it") !=
+          std::string::npos);
+    CHECK(fixture.provider->model_behavior().base_model);
+    // A request error: the child lives on.
+    CHECK(fixture.provider->chat(ask("again"), {}).message.content.plain_text() == "fine");
+
+    // The words matched are the seeded driver's own, byte for byte.
+    bool found = false;
+    for (const apogee::harness::BundledScript& script : apogee::harness::bundled_mlx_scripts()) {
+        if (script.name == "mlx_generate.py") {
+            found = true;
+            CHECK(script.text.find("\"" + std::string{apogee::backends::mlx::kNoTemplateRefusal} +
+                                   "\"") != std::string_view::npos);
+        }
+    }
+    CHECK(found);
 }
 
 TEST_CASE("a cancelled turn asks the driver to stop, waits for its done, and keeps the model",

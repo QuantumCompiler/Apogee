@@ -194,6 +194,8 @@ public final class SessionLibraryViewModel {
     private var kinds: [String: ModelKind] = [:]
     /// The configured backends a chat runs on, from `models list` (M4).
     private var backends: [String] = []
+    /// Which of them `models list` states are base models (the CLI's APG-28).
+    public private(set) var baseModels: Set<String> = []
     /// The server's vendor-CLI entries, not offered to chat there (GUI 7c).
     public private(set) var notServed: [String] = []
     private var modelsRead = false
@@ -521,8 +523,10 @@ public final class SessionLibraryViewModel {
         // server refuses it by name (GUI 7c); it stays listed in Models.
         let rows = ModelRow.list(from: models)
         backends = ModelRow.chatBackends(rows, onServer: Reach(binary: found.url).onServer)
+        baseModels = ModelRow.baseBackends(rows)
         notServed = Reach(binary: found.url).onServer ? rows.filter(\.isVendorCLI).map(\.backend) : []
         current.modelChoices = backends
+        current.baseModelChoices = baseModels
     }
 
     /// The window of the model a session runs on, for its meter: `models
@@ -804,6 +808,20 @@ public final class SessionLibraryViewModel {
     /// in the CLI's words).
     public var modelChoices: [String] { backends }
 
+    /// A door's model as its picker shows it: flagged "(base)" when the
+    /// binary states it is a base model (the CLI's APG-28).
+    public func modelChoiceLabel(_ backend: String) -> String {
+        SessionViewModel.modelChoiceLabel(backend, base: baseModels)
+    }
+
+    /// The model a picker may choose on the person's behalf: the first
+    /// choice that is no base model -- a base model continues text, so it is
+    /// never the chat default (the CLI's APG-28) -- or none, which leaves the
+    /// configured default to the CLI.
+    public var suggestedModel: String {
+        modelChoices.first { !baseModels.contains($0) } ?? ""
+    }
+
     /// Whether the door's session has a suite to orchestrate: one named, or
     /// the default. Bare, the CLI refuses `--orchestrate`.
     public var canOrchestrate: Bool {
@@ -985,6 +1003,7 @@ public final class SessionLibraryViewModel {
         }
         current.onAction = { [weak self] action in self?.act(action) }
         current.modelChoices = backends
+        current.baseModelChoices = baseModels
     }
 
     /// Ends the open session's child -- its launch called off, a turn in it

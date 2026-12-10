@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <functional>
 
+#include "contracts/behavior.h"
 #include "contracts/errors.h"
 #include "contracts/suggested_command.h"
 #include "modelstore/pipeline_info.h"
@@ -258,6 +259,19 @@ HfText fetch_repo_text(backends::HttpClient& client, const HfRef& ref, HfRepoKin
     out.text = std::move(response.body);
     out.ok = true;
     return out;
+}
+
+std::string find_instruct_release(backends::HttpClient& client, const HfRef& ref,
+                                  std::string_view token,
+                                  const harness::CancellationToken& cancellation) {
+    for (const std::string& candidate : harness::instruct_release_candidates(ref.repo)) {
+        const HfRef sibling{.owner = ref.owner, .repo = candidate};
+        if (fetch_repo_text(client, sibling, HfRepoKind::Model, "config.json", token, cancellation)
+                .ok) {
+            return sibling.repo_id();
+        }
+    }
+    return {};
 }
 
 bool dataset_file_wanted(std::string_view path) noexcept {

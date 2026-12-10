@@ -78,6 +78,22 @@ public final class SessionViewModel {
     /// The models the settings sheet offers: the configured backends a chat
     /// runs on, as the library hands them (`ModelRow.chatBackends`, M4).
     public var modelChoices: [String] = []
+    /// Which of `modelChoices` the binary states are base models (the CLI's
+    /// APG-28, `ModelRow.baseBackends`): offered, each flagged as one.
+    public var baseModelChoices: Set<String> = []
+
+    /// A model choice as a picker shows it: its name, flagged "(base)" when
+    /// the binary states it is a base model, which continues text rather
+    /// than answering (the CLI's APG-28).
+    public func modelChoiceLabel(_ backend: String) -> String {
+        Self.modelChoiceLabel(backend, base: baseModelChoices)
+    }
+
+    /// The label every chat picker shows a backend by (the session's
+    /// settings sheet and the execute door alike).
+    public static func modelChoiceLabel(_ backend: String, base: Set<String>) -> String {
+        base.contains(backend) ? "\(backend) (base)" : backend
+    }
     /// What the window should present for the person: files, settings.
     public var presenting: Presenting?
     /// The folder the session works in, which `@` completes paths from.

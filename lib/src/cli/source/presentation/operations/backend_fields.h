@@ -149,6 +149,20 @@ struct BackendFieldsOutcome {
 [[nodiscard]] std::string role_refusal(std::string_view name, const harness::BackendConfig& backend,
                                        std::string_view field);
 
+/// Whether the entry runs a base (pretrained) model (APG-28): a `llamacpp`
+/// or `mlx` entry whose model's files carry no chat template, by the store's
+/// one predicate (`models::is_base_model`). Every other entry, and one whose
+/// model cannot be read, is not.
+[[nodiscard]] bool entry_is_base_model(const harness::BackendConfig& backend);
+
+/// Whether a door may make the entry `models.default` on someone's behalf
+/// (M33, APG-28): it chats (`role_refusal` for `default` empty) and is no
+/// base model -- which continues text, so is registered but never offered as
+/// the chat default. What every door that adds an entry hands
+/// `add_backend_text` as `chats`; pointing the role at one by hand (`config
+/// set-default`) stays the person's call.
+[[nodiscard]] bool takes_chat_default(std::string_view name, const harness::BackendConfig& backend);
+
 /// What adding an entry left (M33): the config's text, and whether
 /// `models.default` was pointed at the entry.
 struct AddedBackend {

@@ -32,4 +32,11 @@ struct HfRef {
 /// The directory a snapshot or a downloaded dataset lands in: `owner--repo`.
 [[nodiscard]] std::string repo_directory_name(const HfRef& ref);
 
+/// The repository a store directory named by `repo_directory_name` most
+/// likely came from (APG-28): its first `--` read back as the `/`, so
+/// `google--gemma-4-12B` is `google/gemma-4-12B`. Empty for a name with no
+/// `--` -- an Ollama copy, a hand-placed model. A suggestion's source, never
+/// a reference anything fetches by.
+[[nodiscard]] std::string repo_from_directory_name(std::string_view name);
+
 }  // namespace apogee::models

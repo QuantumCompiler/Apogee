@@ -2318,6 +2318,17 @@ text, never a document here ([tools.md](tools.md#refreshing-what-you-list-graph_
   its pairing is `can_draft: false`, its `refusal` saying there is no drafter
   at its path. An entry that names no drafter (or has no `model_path`), and
   every other row, has no `draft`; each stream-json line carries it the same.
+  Since APG-28 a row over a base (pretrained) model carries `base_model:
+  true`: a GGUF whose header has no `tokenizer.chat_template` (and is no
+  projector, no embedding model), or an MLX or SafeTensors directory of a
+  kind that chats whose files hold no chat template (`tokenizer_config.json`'s
+  `chat_template`, `chat_template.jinja` or `chat_template.json`) -- a fact
+  read from the files, never a name. The table says `(base)` after its model.
+  Such an entry is registered like any other, but `config scan --register`,
+  `config add-backend`, the admin twin and a pull's `--register` never make it
+  `models.default`; a client choosing a chat model on the person's behalf
+  should skip it, and may offer it flagged. Every other row has no
+  `base_model`.
 - **`models info`** and **`models status`**: their `label: value` record as
   `fields`, in order, each label as printed and a value's indented continuation
   joined to it with a newline. The values are the same words the human view

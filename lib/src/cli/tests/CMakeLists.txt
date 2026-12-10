@@ -137,6 +137,7 @@ add_library(apogee_tests_data OBJECT
     data/modelstore/mlx_info_test.cpp
     data/modelstore/pipeline_info_test.cpp
     data/modelstore/voice_info_test.cpp
+    data/modelstore/base_model_test.cpp
     data/contracts/sha256_test.cpp
     data/contracts/converter_support_test.cpp
     data/modelstore/store_test.cpp

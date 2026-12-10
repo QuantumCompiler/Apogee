@@ -480,6 +480,13 @@ GgufInfo inspect_gguf(std::istream& in, std::uint64_t size) {
                     text.find("reasoning_content") != std::string::npos;
                 continue;
             }
+            if (key.ends_with(".pooling_type")) {
+                // Written for a model that embeds (APG-28): a template's
+                // absence says nothing about one of those.
+                info.pools = true;
+                skip_value(cursor, type);
+                continue;
+            }
             if (is_attention_key(key)) {
                 attention.insert_or_assign(key, read_integers(cursor, type));
                 continue;
@@ -536,6 +543,7 @@ GgufInfo inspect_gguf(std::istream& in, std::uint64_t size) {
         info.architecture.clear();
         info.name.clear();
         info.has_chat_template = false;
+        info.pools = false;
         info.template_thinking = {};
         info.projector_vision = false;
         info.projector_audio = false;
@@ -561,12 +569,6 @@ std::string file_type_name(std::uint32_t file_type) {
     const auto named =
         std::ranges::find(kNames, file_type, &std::pair<std::uint32_t, std::string_view>::first);
     return named == kNames.end() ? std::string{} : std::string{named->second};
-}
-
-std::string base_model_note() {
-    return "most likely a base (pretrained) model: it continues text rather than answering, so "
-           "what it says can be confidently wrong, and it cannot use tools. For chat, use its "
-           "instruction-tuned release, usually named '-it' or '-Instruct'";
 }
 
 }  // namespace apogee::models
