@@ -1138,15 +1138,27 @@ void check_models(CheckReport& report, const CheckInputs& inputs) {
     // time (2026-09-23). A live run's is claimed by its process and never
     // listed, so the fix below cannot pull one out from under it.
     const std::vector<models::AbandonedStaging> leftovers = models::find_abandoned_staging(roots);
+    // Since APG-27 a download's `<id>.staging` tree is one, and so is an
+    // owner marker whose folder is gone: nothing resumes either, so the fix
+    // is the way out.
     if (!leftovers.empty()) {
         std::uintmax_t bytes = 0;
+        std::size_t markers = 0;
         for (const models::AbandonedStaging& leftover : leftovers) {
             bytes += leftover.bytes;
+            markers += leftover.marker ? 1U : 0U;
+        }
+        const std::size_t folders = leftovers.size() - markers;
+        std::string what;
+        if (folders > 0) {
+            what = std::to_string(folders) + " staging folder(s)";
+        }
+        if (markers > 0) {
+            what += (what.empty() ? "" : " and ") + std::to_string(markers) + " owner marker(s)";
         }
         add(report, Status::Warn, "Models", "leftovers",
-            std::to_string(leftovers.size()) +
-                " staging folder(s) an interrupted pull, convert or quantize left behind, " +
-                format_progress_size(static_cast<std::int64_t>(bytes)),
+            what + " an interrupted pull, convert or quantize left behind, " +
+                format_progress_size(static_cast<std::int64_t>(bytes)) + " -- nothing resumes them",
             harness::printed_program() + " check --fix");
     }
 
@@ -3730,15 +3742,27 @@ std::vector<std::string> apply_fixes(const CheckInputs& inputs) {
     // Staging an interrupted run left in the model store: Apogee's own
     // scratch, never the user's file, and never a live run's (see the
     // `leftovers` row). Removing it is a repair like seeding one.
+    // What it freed is said: each one's size, and the sum when there are
+    // several (APG-27).
+    std::uintmax_t freed = 0;
+    std::size_t leftovers_removed = 0;
     for (const models::AbandonedStaging& leftover :
          models::find_abandoned_staging(check_roots(inputs))) {
         if (const std::string error = models::remove_weights(leftover.dir); error.empty()) {
             done.push_back("removed " + leftover.dir.string() + " (" +
-                           format_progress_size(static_cast<std::int64_t>(leftover.bytes)) +
+                           (leftover.marker
+                                ? std::string{"an owner marker"}
+                                : format_progress_size(static_cast<std::int64_t>(leftover.bytes))) +
                            ", left by an interrupted run)");
+            freed += leftover.bytes;
+            ++leftovers_removed;
         } else {
             done.push_back(error);
         }
+    }
+    if (leftovers_removed > 1) {
+        done.push_back("freed " + format_progress_size(static_cast<std::int64_t>(freed)) +
+                       " in the model store (" + std::to_string(leftovers_removed) + " leftovers)");
     }
     // A scaffolded server that lost its execute bit is a repair of the same
     // kind: the file is the user's, its mode is the install's.

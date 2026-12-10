@@ -845,6 +845,35 @@ std::vector<ModelRow> build_model_rows(const harness::Config& config,
                        " models migrate' to move it into the model store";
             rows.push_back(std::move(row));
         }
+
+        // What an interrupted pull, convert or quantize left (APG-27): two
+        // pulls stopped mid-download held 29 GB here that no listing showed.
+        // Nothing resumes a partial -- a pull run again starts its download
+        // over -- so the way out is the one that frees it.
+        for (const models::AbandonedStaging& leftover : models::find_abandoned_staging(roots)) {
+            ModelRow row;
+            row.backend = "(not configured)";
+            row.type = "-";
+            std::filesystem::path shown = leftover.dir.lexically_relative(roots.safetensors);
+            if (shown.empty() || *shown.begin() == "..") {
+                shown = leftover.dir.lexically_relative(roots.models);
+            }
+            row.model = shown.generic_string();
+            row.provenance = "local";
+            row.attention = true;
+            row.architecture = "-";
+            row.profile = "-";
+            row.state = "interrupted";
+            row.verified = "-";
+            row.bytes = leftover.bytes;
+            row.note = (leftover.marker
+                            ? std::string{"an owner marker an interrupted run left"}
+                            : "an interrupted run's staging, " +
+                                  format_progress_size(static_cast<std::int64_t>(leftover.bytes)) +
+                                  " -- nothing resumes it") +
+                       "; run '" + harness::printed_program() + " check --fix' to remove it";
+            rows.push_back(std::move(row));
+        }
     }
 
     // Every record read: where each file came from (M4). A GGUF made from a

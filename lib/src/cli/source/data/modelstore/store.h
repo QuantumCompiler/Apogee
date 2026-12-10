@@ -176,10 +176,28 @@ struct WeightsHandle {
 /// an id. Removed when the staging directory is committed or removed.
 [[nodiscard]] std::filesystem::path staging_owner_path(const std::filesystem::path& staging);
 
-/// A staging directory an interrupted pull, convert or quantize left behind.
+/// Writes `staging`'s owner marker (`staging_owner_path`): this process's id.
+/// What `incoming_path` does for its own name, and what a download into a
+/// known id (`<id>`, filled as `<id>.staging` by `acquire_tree`) does for
+/// that name (APG-27), so a pull that dies there leaves a tree whose owner
+/// is provably gone. Best effort, as the marker always was.
+void claim_staging(const std::filesystem::path& staging);
+
+/// Gives back what `claim_staging` took: the marker goes, and a format
+/// directory -- then a model directory -- that nothing else is in goes with
+/// it, as `remove_weights` tidies. What the name holds is never touched.
+void release_staging_claim(const std::filesystem::path& staging);
+
+/// What an interrupted pull, convert or quantize left behind.
 struct AbandonedStaging {
+    /// The staging directory -- `.incoming-<random>`, or a download's
+    /// `<name>.staging` -- or, when `marker` is set, the owner file alone.
     std::filesystem::path dir;
     std::uintmax_t bytes = 0;
+    /// An owner marker whose directory is gone (APG-27): a failed pull that
+    /// removed its staging and not its claim, or a claim on a name that was
+    /// committed. Removing it removes that file alone.
+    bool marker = false;
 };
 
 /// Every abandoned staging directory under both roots: its owner marker names
@@ -187,6 +205,13 @@ struct AbandonedStaging {
 /// nothing in it has changed for an hour. One a live process owns is never
 /// listed. A killed `models convert` left two 52 GB copies of a model this way
 /// (2026-09-23): Ctrl-C during the hash, which nothing cleaned up after.
+/// Since APG-27 a download's `<id>.staging` tree is one too (two pulls left
+/// 29 GB of partial shards that nothing listed), and so is an owner marker
+/// whose directory is gone and whose process is not running. A process is
+/// gone by `platform::process_running`, the rule `PidLock` reads a stale lock
+/// by: a reused id reads as running, which errs toward keeping. Nothing
+/// resumes a partial download -- the ladder discards one of unknown
+/// provenance (`acquire_tree`) -- so what is listed is only ever freed.
 [[nodiscard]] std::vector<AbandonedStaging> find_abandoned_staging(const StoreRoots& roots);
 
 struct Commit {

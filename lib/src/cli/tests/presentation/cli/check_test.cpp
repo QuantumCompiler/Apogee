@@ -1969,6 +1969,51 @@ TEST_CASE("staging an interrupted run left is reported and removed; a live run's
     CHECK(row_with(after, "leftovers") == nullptr);
 }
 
+TEST_CASE("a download's partial tree and a bare owner marker are leftovers --fix frees, said",
+          "[commands][check][models][APG-27]") {
+    // 29 GB of partial shards in two `<id>.staging` trees, and owner markers
+    // whose folders were gone, sat in the store with no row saying so
+    // (2026-12-09).
+    Install install;
+    install.seed();
+    install.write("models/g--big/safetensors/742682a1a41d.staging/m.safetensors.partial",
+                  std::string(4096, 'p'));
+    install.write("models/g--big/safetensors/742682a1a41d.owner", "999999999\n");
+    install.write("models/g--small/safetensors/.incoming-22a907d2309b.owner", "999999999\n");
+    // A live pull's claim, its tree not yet made: never touched.
+    install.write("models/g--small/safetensors/.incoming-8624cece4116.owner",
+                  std::to_string(apogee::platform::current_process_id()) + "\n");
+    CheckInputs inputs = inputs_for(install);
+
+    const CheckReport report = run_checks(inputs);
+    const apogee::commands::CheckRow* leftovers = row_with(report, "leftovers");
+    REQUIRE(leftovers != nullptr);
+    CHECK(leftovers->status == Status::Warn);
+    INFO(leftovers->detail);
+    CHECK(leftovers->detail.find("1 staging folder(s) and 1 owner marker(s)") != std::string::npos);
+    CHECK(leftovers->detail.find("4 KiB") != std::string::npos);
+    CHECK(leftovers->detail.find("nothing resumes them") != std::string::npos);
+    CHECK(leftovers->remedy == "apogee check --fix");
+
+    const std::vector<std::string> fixed = apogee::commands::apply_fixes(inputs);
+    const auto said = [&fixed](std::string_view what) {
+        return std::ranges::any_of(fixed, [what](const std::string& line) {
+            return line.find(what) != std::string::npos;
+        });
+    };
+    CHECK(said("742682a1a41d.staging (4 KiB, left by an interrupted run)"));
+    CHECK(said(".incoming-22a907d2309b.owner (an owner marker, left by an interrupted run)"));
+    CHECK(said("freed 4 KiB in the model store (2 leftovers)"));
+    const std::filesystem::path big = install.root / "models/g--big/safetensors";
+    CHECK_FALSE(std::filesystem::exists(big / "742682a1a41d.staging"));
+    CHECK_FALSE(std::filesystem::exists(big / "742682a1a41d.owner"));
+    const std::filesystem::path small = install.root / "models/g--small/safetensors";
+    CHECK_FALSE(std::filesystem::exists(small / ".incoming-22a907d2309b.owner"));
+    CHECK(std::filesystem::exists(small / ".incoming-8624cece4116.owner"));
+    const CheckReport after = run_checks(inputs);
+    CHECK(row_with(after, "leftovers") == nullptr);
+}
+
 TEST_CASE("stored models are checked by the handle the other verbs take",
           "[commands][check][models]") {
     Install install;

@@ -2,8 +2,10 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <csignal>
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -14,9 +16,11 @@
 #include <vector>
 
 #include "cli/helpers.h"
+#include "cli/interrupt.h"
 #include "cli/models_pull.h"
 #include "contracts/sha256.h"
 #include "modelstore/store.h"
+#include "platform/termination.h"
 #include "support/cli_home.h"
 #include "support/env_guard.h"
 #include "support/gguf_builder.h"
@@ -37,14 +41,34 @@ using apogee::backends::HttpRequest;
 using apogee::backends::HttpResponse;
 using apogee::testing::CliHome;
 
+/// How a hub serves beyond its files (APG-27).
+struct HubOptions {
+    /// Whether the tree carries each shard's LFS digest. Without one on
+    /// every shard a snapshot's id waits for its bytes, and the pull
+    /// downloads into `.incoming-<random>`; with them, into `<id>`.
+    bool digests = true;
+    /// A file the tree lists whose download answers 404 -- a gated file
+    /// asked for without its license, a file gone since the listing.
+    std::string missing{};
+    /// The signal the interrupted file raises: a Ctrl-C, or a SIGTERM.
+    int signal = SIGINT;
+    /// Called as the interrupted file is half served, before its signal:
+    /// what the store holds mid-download.
+    std::function<void()> during{};
+};
+
 /// A Hugging Face repository in memory: the model card's listing, the tree
 /// with its sizes and LFS digests, and each file -- the one named
 /// `interrupted` met by a Ctrl-C halfway through its bytes, or the listing
 /// itself when `interrupted` is `listing`.
 class ScriptedHub final : public apogee::backends::HttpTransport {
 public:
-    ScriptedHub(std::string repo, std::map<std::string, std::string> files, std::string interrupted)
-        : repo_{std::move(repo)}, files_{std::move(files)}, interrupted_{std::move(interrupted)} {}
+    ScriptedHub(std::string repo, std::map<std::string, std::string> files, std::string interrupted,
+                HubOptions options = {})
+        : repo_{std::move(repo)},
+          files_{std::move(files)},
+          interrupted_{std::move(interrupted)},
+          options_{std::move(options)} {}
 
     HttpResponse send(const HttpRequest& request, const apogee::backends::BodySink& sink,
                       const apogee::harness::CancellationToken& cancellation) override {
@@ -67,14 +91,17 @@ public:
         const std::string prefix = "https://huggingface.co/" + repo_ + "/resolve/main/";
         if (request.url.starts_with(prefix)) {
             const auto file = files_.find(request.url.substr(prefix.size()));
-            if (file == files_.end()) {
+            if (file == files_.end() || file->first == options_.missing) {
                 response.status = 404;
                 return response;
             }
             const std::string& bytes = file->second;
             if (file->first == interrupted_) {
                 (void)sink(std::string_view{bytes}.substr(0, bytes.size() / 2));
-                (void)std::raise(SIGINT);
+                if (options_.during) {
+                    options_.during();
+                }
+                (void)std::raise(options_.signal);
                 // The transport notices between chunks, as libcurl's does.
                 cancellation.throw_if_cancelled();
             }
@@ -104,7 +131,7 @@ private:
         nlohmann::json out = nlohmann::json::array();
         for (const auto& [path, bytes] : files_) {
             nlohmann::json item{{"type", "file"}, {"path", path}, {"size", bytes.size()}};
-            if (path.ends_with(".safetensors")) {
+            if (options_.digests && path.ends_with(".safetensors")) {
                 item["lfs"] = {{"oid", apogee::models::sha256_hex(bytes)}, {"size", bytes.size()}};
             }
             out.push_back(item);
@@ -115,6 +142,7 @@ private:
     std::string repo_;
     std::map<std::string, std::string> files_;
     std::string interrupted_;
+    HubOptions options_;
 };
 
 /// One client's handle onto the one hub: a pull makes a client per use.
@@ -324,3 +352,102 @@ TEST_CASE("the register chain's download Ctrl-C'd: where it stopped said, the ca
     CHECK(notices.back() == "  apogee models pull org/tiny --safetensors --register");
     CHECK(home.stored().empty());
 }
+
+// --- APG-27: a pull leaves no claim behind -------------------------------------------
+
+namespace {
+
+/// A `--safetensors` repository of two shards, the second the one cut.
+[[nodiscard]] std::map<std::string, std::string> two_shards() {
+    return {{"config.json", R"({"architectures": ["LlamaForCausalLM"]})"},
+            {"model-00001-of-00002.safetensors", shard(2048)},
+            {"model-00002-of-00002.safetensors", shard(4096)}};
+}
+
+/// Whether any of `paths` is an owner marker.
+[[nodiscard]] bool holds_marker(const std::vector<std::string>& paths) {
+    return std::ranges::any_of(paths,
+                               [](const std::string& path) { return path.ends_with(".owner"); });
+}
+
+}  // namespace
+
+TEST_CASE("a --safetensors pull whose shard fails leaves no owner marker behind",
+          "[commands][models][staging][APG-27]") {
+    // Two embeddinggemma pulls left `.incoming-*.owner` files naming dead
+    // processes, their folders gone (2026-12-09): the failed download removed
+    // its staging tree and the pull failed past the claim on its name.
+    const Home home;
+    for (const bool digests : {false, true}) {
+        INFO("digests published: " << digests);
+        const Ended ended = home.pull(
+            {.ref = "org/tiny", .safetensors = true},
+            std::make_unique<ScriptedHub>(
+                "org/tiny", two_shards(), "",
+                HubOptions{.digests = digests, .missing = "model-00002-of-00002.safetensors"}));
+        INFO(ended.err);
+        CHECK(ended.code == 1);
+        CHECK(home.stored() == std::vector<std::string>{});
+    }
+}
+
+TEST_CASE("a --safetensors pull into a known id claims it while it downloads, and gives it back",
+          "[commands][models][staging][APG-27]") {
+    // The 26B and 31B pulls stopped at 20:59:11 left `<id>.staging` trees of
+    // 25.5 and 3.3 GB that nothing listed: a download into a known id was
+    // never claimed, so nothing could say its owner was gone.
+    const Home home;
+    std::vector<std::string> midway;
+    std::size_t leftovers_midway = 1;
+    const Ended ended =
+        home.pull({.ref = "org/tiny", .safetensors = true},
+                  std::make_unique<ScriptedHub>(
+                      "org/tiny", two_shards(), "model-00002-of-00002.safetensors",
+                      HubOptions{.during = [&home, &midway, &leftovers_midway]() {
+                          midway = home.stored();
+                          leftovers_midway = apogee::models::find_abandoned_staging(
+                                                 apogee::models::StoreRoots::at(home.home.models()))
+                                                 .size();
+                      }}));
+    CHECK(ended.code == apogee::commands::kCancelled);
+    const auto staging = std::ranges::find_if(
+        midway, [](const std::string& path) { return path.ends_with(".staging"); });
+    REQUIRE(staging != midway.end());
+    const std::string id = staging->substr(0, staging->size() - std::string{".staging"}.size());
+    CHECK(std::ranges::find(midway, id + ".owner") != midway.end());
+    // While it ran, it was this process's: never a leftover.
+    CHECK(leftovers_midway == 0);
+    CHECK(home.stored() == std::vector<std::string>{});
+}
+
+#if !defined(_WIN32)
+TEST_CASE("a --safetensors pull stopped by SIGINT or SIGTERM leaves no .incoming owner marker",
+          "[commands][models][staging][interrupt][sigterm][APG-27]") {
+    // The runner stands its own SIGTERM handler; a command's process has none.
+    const auto previous = std::signal(SIGTERM, SIG_DFL);
+    REQUIRE(apogee::platform::termination_signal_free());
+    const Home home;
+    for (const int signal : {SIGINT, SIGTERM}) {
+        for (const bool digests : {false, true}) {
+            INFO("signal " << signal << ", digests published: " << digests);
+            std::vector<std::string> midway;
+            const Ended ended = home.pull(
+                {.ref = "org/tiny", .safetensors = true},
+                std::make_unique<ScriptedHub>(
+                    "org/tiny", two_shards(), "model-00002-of-00002.safetensors",
+                    HubOptions{.digests = digests, .signal = signal, .during = [&home, &midway]() {
+                                   midway = home.stored();
+                               }}));
+            INFO(ended.err);
+            CHECK(ended.code == apogee::commands::kCancelled);
+            CHECK(
+                apogee::commands::InterruptScope::exit_code(ended.code) ==
+                (signal == SIGTERM ? apogee::commands::kTerminated : apogee::commands::kCancelled));
+            // Claimed while it ran; nothing of it, the claim included, after.
+            CHECK(holds_marker(midway));
+            CHECK(home.stored() == std::vector<std::string>{});
+        }
+    }
+    (void)std::signal(SIGTERM, previous);
+}
+#endif
