@@ -1526,6 +1526,8 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
             }
         }
         tasks::TurnResult result;
+        harness::FinishReason chat_finish = harness::FinishReason::Stop;
+        harness::Usage chat_usage;
         try {
             const ChatTurnResult chat =
                 run_chat_turn(harness, session, request.message, task.tools ? &observed : nullptr,
@@ -1539,6 +1541,8 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
             result.answer = chat.run.answer;
             result.tokens = chat.run.tokens.tokens;
             result.tokens_estimated = chat.run.tokens.estimated;
+            chat_finish = chat.run.finish_reason;
+            chat_usage = chat.run.usage;
         } catch (const tasks::UnansweredQuestion& question) {
             result.question = question.question();
         }
@@ -1554,6 +1558,10 @@ void drive(const RootContext& context, const MachineBudgetSource& machine, const
                 response.message = session.messages.empty() ? harness::ChatMessage::assistant("")
                                                             : session.messages.back();
                 response.model = session.backend;
+                // The final call's reason and the turn's usage, as chat's
+                // result carries them (APG-25).
+                response.finish_reason = chat_finish;
+                response.usage = chat_usage;
                 machine_reporter->emit_result(response);
             } else if (!result.question.empty()) {
                 machine_reporter->emit_error(

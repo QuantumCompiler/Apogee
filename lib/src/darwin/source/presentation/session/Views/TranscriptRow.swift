@@ -33,6 +33,21 @@ struct TranscriptRow: View {
                         .font(.apogeeMeta)
                         .foregroundStyle(Palette.textTertiary)
                 }
+                if answer.cutOff {
+                    // Stopped at its output cap, not where the model ended
+                    // it (APG-25): said, and Continue offered while no turn
+                    // has followed it.
+                    HStack(spacing: Spacing.s) {
+                        Label("Cut off: the answer reached its length limit", systemImage: "scissors")
+                            .font(.apogeeMeta)
+                            .foregroundStyle(Palette.warning)
+                        if model.canContinue(item.id) {
+                            Button("Continue") { model.continueAnswer() }
+                                .disabled(!model.transcript.acceptsInput)
+                                .help("Asks the model to go on from where the answer stopped")
+                        }
+                    }
+                }
             }
         case .notice(let text):
             QuietLine(symbol: "info.circle", text: text)
@@ -345,6 +360,16 @@ struct EndedCard: View {
     }
     .frame(width: 720)
     .padding(Spacing.xl)
+}
+
+#Preview("Cut off at the length limit -- Continue, the session taking turns") {
+    let model = SessionPreview.session(SessionPreview.mockActor)
+    VStack(alignment: .leading, spacing: Spacing.m) {
+        ForEach(SessionPreview.cutOff.items) { TranscriptRow(item: $0, model: model) }
+    }
+    .frame(width: 720)
+    .padding(Spacing.xl)
+    .task { await SessionPreview.ready(model) }
 }
 
 #Preview("Not sent: a stop closed the child's input first -- Send again, the session taking turns") {

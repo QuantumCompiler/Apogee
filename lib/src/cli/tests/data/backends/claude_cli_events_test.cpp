@@ -77,6 +77,7 @@ using apogee::backends::claude_cli::parse_stream;
         "tool_use.jsonl",          "api_retry.jsonl",
         "error_max_turns.jsonl",   "truncated_mid_object.jsonl",
         "noise_before_json.jsonl", "expired_login.jsonl",
+        "max_tokens.jsonl",
     };
     return kFixtures;
 }
@@ -347,4 +348,24 @@ TEST_CASE("a user message renders as one JSONL line", "[backends][claude_cli]") 
     CHECK(parsed.at("type") == "user");
     CHECK(parsed.at("message").at("role") == "user");
     CHECK(parsed.at("message").at("content").at(0).at("text") == "hi\nthere");
+}
+
+TEST_CASE("a message's stop reason is an event, and the last one said is the answer's",
+          "[backends][claude_cli][replay][APG-25]") {
+    // APG-25: an answer cut off at its output cap reads `max_tokens` on its
+    // message_delta, and the chat must be able to say so.
+    CHECK(described(parse_stream(read_fixture("max_tokens.jsonl"))) ==
+          std::vector<std::string>{"notice:init", "text:A long answer that stops by using",
+                                   "stop:max_tokens", "result:success"});
+    const std::vector<std::string> plain =
+        described(parse_stream(read_fixture("simple_text.jsonl")));
+    CHECK(std::ranges::find(plain, "stop:end_turn") != plain.end());
+    // A delta with no reason, or one not a string, is framing as before.
+    CHECK_FALSE(apogee::backends::claude_cli::parse_line(
+                    R"({"type":"stream_event","event":{"type":"message_delta","delta":{}}})")
+                    .has_value());
+    CHECK_FALSE(
+        apogee::backends::claude_cli::parse_line(
+            R"({"type":"stream_event","event":{"type":"message_delta","delta":{"stop_reason":null}}})")
+            .has_value());
 }

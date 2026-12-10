@@ -111,6 +111,30 @@ struct TranscriptTests {
         #expect(transcript.status == .ready)
     }
 
+    @Test("an answer its result says reached the length limit is marked cut off; one that stopped is not (APG-25)")
+    func cutOff() {
+        var transcript = Transcript()
+        transcript.apply(decoded(#"{"type":"session","protocol_version":1,"model":"m"}"#))
+        transcript.userSent("explain it at length")
+        for line in [
+            #"{"type":"answer_start","turn":1}"#, #"{"type":"answer_delta","text":"by using Form for","turn":1}"#,
+            #"{"type":"answer_end","turn":1}"#,
+            #"{"type":"result","text":"by using Form for","finish_reason":"length","turn":1,"usage":{"input_tokens":40,"output_tokens":8192}}"#,
+        ] {
+            transcript.apply(decoded(line))
+        }
+        #expect(shape(transcript) == ["user: explain it at length", "answer cut off: by using Form for"])
+        #expect(transcript.status == .ready)
+        #expect(transcript.answeredTurns == 1, "an answer cut off is still an answered turn")
+        transcript.userSent(SessionViewModel.continuation)
+        transcript.apply(decoded(#"{"type":"result","text":"standard spacing.","finish_reason":"stop","turn":2}"#))
+        #expect(shape(transcript).suffix(2) == ["user: Please continue.", "answer: standard spacing."])
+        // A result with no answer drawn and no text marks nothing.
+        transcript.userSent("again")
+        transcript.apply(decoded(#"{"type":"result","text":"","finish_reason":"length","turn":3}"#))
+        #expect(shape(transcript).last == "user: again")
+    }
+
     @Test("a failed turn shows the CLI's words exactly, and the input is the user's again")
     func error() {
         var transcript = Transcript()

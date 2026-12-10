@@ -93,6 +93,15 @@ struct MessageError {
     std::string kind{};
 };
 
+/// Why the model's message stopped, in the vendor's own words, when the CLI
+/// streams it (Claude Code's `message_delta`, `stop_reason`: `end_turn`,
+/// `tool_use`, `max_tokens`, ...). A turn of several messages says it once
+/// each; the last one said is the answer's (APG-25). `max_tokens` is an
+/// answer cut off at its output cap, reported as `length`.
+struct StopReason {
+    std::string reason{};
+};
+
 /// Something worth telling the user that is not part of the answer: session
 /// init, an API retry, a rate-limit change.
 struct Notice {
@@ -101,6 +110,6 @@ struct Notice {
 };
 
 using CliEvent = std::variant<TextDelta, ThinkingDelta, ThinkingTokens, ToolUseStart, ToolOutcome,
-                              TurnComplete, MessageError, Notice>;
+                              TurnComplete, MessageError, Notice, StopReason>;
 
 }  // namespace apogee::backends

@@ -2262,6 +2262,12 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
             response.message = session.messages.empty() ? harness::ChatMessage::assistant("")
                                                         : session.messages.back();
             response.model = session.backend;
+            // Why the final call stopped, and what the turn used, as
+            // `complete`'s result says them: an answer cut off at its output
+            // cap is `length`, so a driver can say so and offer to go on
+            // (APG-25).
+            response.finish_reason = outcome.run.finish_reason;
+            response.usage = outcome.run.usage;
             machine_reporter.emit_result(
                 response, outcome.structured.has_value() ? &*outcome.structured : nullptr);
             close_turn();

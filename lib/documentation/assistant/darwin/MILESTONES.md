@@ -548,6 +548,33 @@ Decisions taken (2026-11-21), each for veto:
 
 ---
 
+### 2026-12-10 — `answer-cut-off-offers-continue` (APG-25): an answer cut off at its length limit says so and offers Continue
+
+**Why.** A long answer stopped mid-sentence -- the ticket's session ended at 1,612 characters, "…by using `Form` for standard spacing" -- and the window drew it as finished, so the person had to see it was cut off and type "Please continue." themselves. The CLI said `stop` on that turn's `result` (its half of APG-25, [the CLI's MILESTONES](../cli/MILESTONES.md#2026-12-10--chat-says-an-answer-was-cut-off-apg-25-a-chat-answer-cut-off-at-its-cap-says-length)); now it says `length`, and the app reads it.
+
+- [x] **The transcript marks it** (`PresentationSession`, `ViewModels/Transcript.swift`): a `result` whose `finish_reason` is `length` (`Answer.cutOffReason`) marks the turn's last answer `cutOff`; it still counts as an answered turn. Read from the field `ProtocolEvent.Result.finishReason` already decoded, so ApogeeKit is unchanged and its interface baseline untouched.
+- [x] **Continue** (`ViewModels/SessionViewModel.swift`): `continueAnswer()` sends `continuation`, "Please continue.", as a turn through the window's one send path, the draft left as it was, and nothing while a turn runs; `canContinue(_:)` offers it only while no turn has been sent since the answer (as `canResend` does for Send again).
+- [x] **The row** (`Views/TranscriptRow.swift`): under a cut-off answer, "Cut off: the answer reached its length limit" in the warning colour with a scissors symbol, and a Continue button (help: "Asks the model to go on from where the answer stopped"), disabled until the session takes a turn. New strings are SwiftUI literals, as every string in the app is: the app has no string catalog yet.
+- [x] **Its preview**, "Cut off at the length limit -- Continue, the session taking turns", over `SessionPreview.cutOff`, a hand-written stream in the recorded shape (`Previews/SessionPreviews.swift`).
+- [x] **Tests:** `TranscriptTests` "an answer its result says reached the length limit is marked cut off; one that stopped is not (APG-25)" (the mark, still an answered turn, the continuation's `stop` answer unmarked, a result with no answer marking nothing); `SessionLinesTests` "an answer cut off at its length limit offers Continue, which sends the continuation turn and is offered no more (APG-25)" (over `ScriptedSession`: the row drawn cut off, Continue sends `user: Please continue.`, the draft kept, offered no more once sent, nothing sent mid-turn). `shape` (`Scripted.swift`) draws `answer cut off: …`.
+- [x] **Docs:** DEVELOPER.md's `PresentationSession` row and the window's tests; the CLI's machine-mode reference says what `length` means.
+
+**Decisions** (the user's calls, final): the app half is in APG-25; when a result's `finish_reason` is `length`, the app marks the answer cut off and offers a Continue that sends a continuation turn.
+
+**Decisions made while building** (2026-12-10, each recorded for veto):
+- **Continue sends "Please continue."**, the words the person typed in the ticket, as an ordinary turn -- no new protocol line, so any binary takes it.
+- **Offered until another turn is sent**, then gone, so an old cut-off answer high in the transcript offers nothing that would no longer follow it.
+- **Not drawn in the design app first.** The state is one line and one button on the existing answer row; the design queue may want it drawn beside the session board.
+- **A turn read back from a saved chat is never marked**: `chats show` keeps no finish reason.
+
+**Verified.**
+- **Red first, by mutation:** with the `length` check never matching, both new cases failed (2 of 2); restored, they pass.
+- **The suite**, the shared scheme `Apogee` (Debug, `xcodebuild … test`, the project's bundles): **1,346 of 1,346** by the result bundle's `totalTestCount`, no Swift warning; ApogeeKit's own scheme with `-skip-testing:BusinessSessionTests/RealBinaryTests`: **418 of 418**, unchanged code.
+
+**Not verified.**
+- **No live pass of the app** (never launched in this item): the row and its button are seen only in their preview's code, not on screen.
+- **CI has not run.**
+
 ## Milestone B — The design's screens
 
 **Goal.** The whole of the design (`lib/design/spec`: the 29-screen prototype, its layout and contract boards) built around the shipped session window (track 1's design-completion split, grown 2026-10-20 from that day's spike, the user's call): every place the sidebar names, its states, and the overlays, each drawn from the commands and events the CLI already offers -- and where a CLI growth was missing when the item was specced, on the contract board's stated fallback, upgraded once the growth shipped (track 52, the CLI's Milestone AO). Hermetic tests throughout: scripted reads and streams, no binary, no window.

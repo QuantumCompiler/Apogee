@@ -257,6 +257,29 @@ struct SessionLinesTests {
         #expect(!model.canResend(row), "sent again: offered no more")
     }
 
+    @Test("an answer cut off at its length limit offers Continue, which sends the continuation turn and is offered no more (APG-25)")
+    func continueCutOff() async {
+        let (model, child, _) = await ready(SessionStatesTests.new)
+        model.draft = "Explain it at length."
+        model.submit()
+        #expect(await eventually { child.calls == ["user: Explain it at length."] })
+        child.emit(#"{"type":"answer_start","turn":1}"#)
+        child.emit(#"{"type":"answer_delta","text":"by using Form for","turn":1}"#)
+        child.emit(#"{"type":"result","text":"by using Form for","finish_reason":"length","turn":1}"#)
+        #expect(await eventually { model.transcript.status == .ready })
+        #expect(shape(model.transcript) == ["user: Explain it at length.", "answer cut off: by using Form for"])
+        let row = model.transcript.items.last!.id
+        #expect(model.canContinue(row))
+        model.draft = "kept"
+        model.continueAnswer()
+        #expect(await eventually { child.calls == ["user: Explain it at length.", "user: Please continue."] })
+        #expect(model.draft == "kept", "the draft is the person's, untouched")
+        #expect(!model.canContinue(row), "a turn followed it: offered no more")
+        // Mid-turn, Continue sends nothing.
+        model.continueAnswer()
+        #expect(child.calls.count == 2)
+    }
+
     // MARK: - 6a, finding 6: held lines outlive a death
 
     @Test("a setting held mid-turn when the child dies stays said -- sent when the session starts again, no turn left to end -- and Start again sends it to the new child")

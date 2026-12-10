@@ -692,6 +692,26 @@ public final class SessionViewModel {
         send(text)
     }
 
+    /// The turn Continue sends after an answer cut off at its output cap
+    /// (APG-25): the model's own words go on from where they stopped.
+    public nonisolated static let continuation = "Please continue."
+
+    /// Asks the model to go on with an answer cut off at its output cap
+    /// (APG-25), as a turn of its own -- whatever is in the draft stays there.
+    public func continueAnswer() {
+        guard transcript.acceptsInput, outbox != nil else { return }
+        send(Self.continuation)
+    }
+
+    /// Whether the cut-off answer `id` offers Continue: no turn has been sent
+    /// since it, so going on still follows it.
+    public func canContinue(_ id: Int) -> Bool {
+        !transcript.items.contains { item in
+            guard item.id > id, case .user = item.content else { return false }
+            return true
+        }
+    }
+
     /// Whether the not-sent row `id` offers Send again: no turn has been sent
     /// since it.
     public func canResend(_ id: Int) -> Bool {

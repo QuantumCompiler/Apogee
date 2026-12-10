@@ -954,3 +954,34 @@ TEST_CASE("the failure wording leaves the /login hint out when asked to",
                                           .error_type = "authentication_failed"},
                              false) == "the Claude CLI reported an error: authentication_failed");
 }
+
+TEST_CASE("an answer Claude Code cut off at its output cap finishes as length",
+          "[backends][claude_cli][stream][APG-25]") {
+    // APG-25: the last `stop_reason` streamed is the answer's; `max_tokens`
+    // is `length`.
+    const std::string cut =
+        R"({"type":"stream_event","event":{"type":"message_delta","delta":{"stop_reason":"max_tokens"}}})"
+        "\n";
+    const std::string script = turn_script("Cut off");
+    // The reason streams before the turn's result line.
+    const std::string with_cap = script.substr(0, script.find(R"({"type":"result")")) + cut +
+                                 script.substr(script.find(R"({"type":"result")"));
+    Fixture fixture{{with_cap, turn_script("Whole.")}};
+
+    const auto first = fixture.provider->chat(turn({ChatMessage::user("explain")}), {});
+    CHECK(first.message.content.plain_text() == "Cut off");
+    CHECK(first.finish_reason == apogee::harness::FinishReason::Length);
+    // A turn that says nothing of why it stopped is `stop`, as before.
+    const auto second = fixture.provider->chat(
+        turn({ChatMessage::user("explain"), ChatMessage::assistant("Cut off"),
+              ChatMessage::user("Please continue.")}),
+        {});
+    CHECK(second.finish_reason == apogee::harness::FinishReason::Stop);
+
+    using apogee::backends::claude_cli_finish;
+    CHECK(claude_cli_finish("max_tokens") == apogee::harness::FinishReason::Length);
+    CHECK(claude_cli_finish("refusal") == apogee::harness::FinishReason::ContentFilter);
+    CHECK(claude_cli_finish("end_turn") == apogee::harness::FinishReason::Stop);
+    CHECK(claude_cli_finish("tool_use") == apogee::harness::FinishReason::Stop);
+    CHECK(claude_cli_finish("") == apogee::harness::FinishReason::Stop);
+}

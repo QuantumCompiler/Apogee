@@ -7,6 +7,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "backends/cli_event.h"
@@ -98,6 +99,12 @@ struct ClaudeCliInvocation {
 /// `--bare` never reads the Claude login and /login cannot mend it.
 [[nodiscard]] std::string claude_cli_failure(const TurnComplete& complete, bool login_hint = true);
 
+/// The answer's finish reason from the last `stop_reason` Claude Code
+/// streamed (APG-25): `max_tokens` is `length` -- cut off at the output cap --
+/// and `refusal` is `content_filter`; anything else, `tool_use` included (the
+/// CLI runs its own tools) and nothing said at all, is `stop`.
+[[nodiscard]] harness::FinishReason claude_cli_finish(std::string_view stop_reason) noexcept;
+
 class ClaudeCliProvider final : public harness::LLMProvider,
                                 public harness::StatusReporting,
                                 public harness::ModelBehaviorReporting {
@@ -187,6 +194,8 @@ private:
     struct TurnOutcome {
         TurnComplete complete;
         std::string answer;
+        /// The last message's `stop_reason` (APG-25); empty when none said.
+        std::string stop_reason;
         bool timed_out = false;
         bool child_died = false;
     };

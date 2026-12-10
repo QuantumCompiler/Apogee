@@ -301,6 +301,10 @@ struct TurnOutput {
     bool hit_limit = false;
     /// The structured run's verdict (59h), for the stream's `result`.
     std::optional<agentloop::StructuredResult> verdict;
+    /// Why the final call stopped and what the run used, for the stream's
+    /// `result` (APG-25): an answer cut off at its cap is `length`.
+    harness::FinishReason finish_reason = harness::FinishReason::Stop;
+    harness::Usage usage{};
 };
 
 std::string render_output(const TurnOutput& turn, Rendering rendering) {
@@ -707,12 +711,16 @@ void AnalyzeCommand::bind(CLI::App& root, const RootContext& context) {
                 turn.conforms = result.conforms;
                 turn.errors = result.errors;
                 turn.hit_limit = result.run.hit_iteration_limit;
+                turn.finish_reason = result.run.finish_reason;
+                turn.usage = result.run.usage;
                 turn.verdict = result;
             } else {
                 const agentloop::RunResult result =
                     agentloop::run(harness, history, options, reporter);
                 turn.answer = result.answer;
                 turn.hit_limit = result.hit_iteration_limit;
+                turn.finish_reason = result.finish_reason;
+                turn.usage = result.usage;
                 if (flags->json || flags->markdown || flags->text) {
                     turn.json = agentloop::extract_json(turn.answer);
                 }
@@ -772,6 +780,8 @@ void AnalyzeCommand::bind(CLI::App& root, const RootContext& context) {
                 harness::ChatResponse response;
                 response.message = harness::ChatMessage::assistant(turn.answer);
                 response.model = model;
+                response.finish_reason = turn.finish_reason;
+                response.usage = turn.usage;
                 // The verdict on the result (59h), as every door's: the exit
                 // code stays 0, as before.
                 reporter.emit_result(response, turn.verdict.has_value() ? &*turn.verdict : nullptr);

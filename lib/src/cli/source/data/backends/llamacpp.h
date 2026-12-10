@@ -98,8 +98,11 @@ public:
         /// which is what Metal wants; 0 forces CPU.
         std::int64_t gpu_layers = 999;
 
-        /// Cap on generated tokens when the request does not set one.
-        std::int64_t max_tokens = 2048;
+        /// Cap on generated tokens when the request does not set one: 8192
+        /// (APG-25, the user's call -- 2048 cut a long chat answer off
+        /// mid-sentence). Generation still stops at the context's capacity,
+        /// and says `length` there too.
+        std::int64_t max_tokens = 8192;
 
         /// The config's rung of the sampling ladder, and its seed (26h): below
         /// the request's own, above the model file's recommendation.
