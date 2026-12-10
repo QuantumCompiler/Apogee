@@ -35,7 +35,7 @@ struct ExecuteDoorSheet: View {
                     Picker("Model", selection: $library.executeForm.model) {
                         Text(library.executeForm.suite == nil ? "The default backend" : "The suite's chat member").tag("")
                         ForEach(library.modelChoices, id: \.self) { backend in
-                            Text(backend).tag(backend)
+                            Text(library.modelChoiceLabel(backend)).tag(backend)
                         }
                     }
                     .labelsHidden()
@@ -143,7 +143,7 @@ struct ExecuteDoorSheet: View {
         .task {
             await library.start(inView: false)
             await library.openExecuteDoor()
-            library.executeForm.model = library.modelChoices.first ?? ""
+            library.executeForm.model = library.suggestedModel
         }
 }
 

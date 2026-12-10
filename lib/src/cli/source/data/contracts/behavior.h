@@ -67,4 +67,25 @@ struct ModelBehavior {
     [[nodiscard]] bool has_opener(std::string_view candidate) const noexcept;
 };
 
+/// The repositories a base model's instruction-tuned release is most often
+/// published as, by name alone (APG-28): `<repo>-it` (Google's naming), then
+/// `<repo>-Instruct`. A suggestion's candidates, never a fact: whether one
+/// exists is the hub's to say (`models::find_instruct_release`). Empty for an
+/// empty `repo`.
+[[nodiscard]] std::vector<std::string> instruct_release_candidates(std::string_view repo);
+
+/// What a base (pretrained) model is, in the one wording every surface says
+/// it in (APG-28): the pull's and the conversion's note, `config scan
+/// --register`, `models info`, llama.cpp's warning and the MLX driver's
+/// refusal -- and what a later surface that meets one (`train eval`, APG-42)
+/// says. A clause a caller completes: "<what> is " + this, or "… so it is " +
+/// this. Read from the files, never a name: the caller has already found no
+/// chat template.
+///
+/// The instruction-tuned release it names: `release`, when the hub said it
+/// exists; else `repo`'s candidates as a guess ("perhaps …"); else the
+/// naming in general.
+[[nodiscard]] std::string base_model_words(std::string_view repo = {},
+                                           std::string_view release = {});
+
 }  // namespace apogee::harness

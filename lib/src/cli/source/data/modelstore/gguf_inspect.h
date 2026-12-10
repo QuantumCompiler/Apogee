@@ -160,10 +160,15 @@ struct GgufInfo {
     AttentionHeader attention;
 
     /// Whether the header carries `tokenizer.chat_template`: the model's own
-    /// statement of how a conversation is framed. A file without one is
-    /// almost always a base (pretrained) model, which continues text rather
-    /// than answering.
+    /// statement of how a conversation is framed. A file without one is a
+    /// base (pretrained) model, which continues text rather than answering
+    /// (`is_base_model`, APG-28).
     bool has_chat_template = false;
+
+    /// Whether the header carries `<architecture>.pooling_type` (APG-28): the
+    /// converter writes it for a model that embeds, which has no chat
+    /// template and is no base model either.
+    bool pools = false;
 
     /// What the chat template says about reasoning (26i), read from its text.
     struct TemplateThinking {
@@ -228,11 +233,6 @@ struct GgufInfo {
 /// adapter's gate scored it). Empty for a number it does not define,
 /// `kUnknownFileType` among them.
 [[nodiscard]] std::string file_type_name(std::uint32_t file_type);
-
-/// What a model file with no chat template is, in the one wording the
-/// conversation's warning and `models info` share (26r): "most likely a base
-/// (pretrained) model: it continues text rather than answering, so …".
-[[nodiscard]] std::string base_model_note();
 
 /// Reads a header from `in`, a stream of `size` bytes positioned at its start:
 /// what the path overload does once the file is open, with the same

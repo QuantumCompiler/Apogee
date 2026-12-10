@@ -63,7 +63,8 @@ struct OllamaStore {
     apogee::testing::EnvGuard guard{"OLLAMA_MODELS", dir.path().string()};
 
     explicit OllamaStore(const std::string& architecture = "llama", bool broken_projector = false) {
-        const std::string gguf = apogee::testing::minimal_gguf(architecture);
+        // An ordinary chat model's header: not a base model (APG-28).
+        const std::string gguf = apogee::testing::chat_gguf(architecture);
         const std::string digest = apogee::models::sha256_hex(gguf);
         const std::filesystem::path blob = dir.path() / "blobs" / ("sha256-" + digest);
         const std::filesystem::path manifest =

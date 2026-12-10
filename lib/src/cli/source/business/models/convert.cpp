@@ -9,6 +9,7 @@
 #include <system_error>
 
 #include "contracts/suggested_command.h"
+#include "modelstore/base_model.h"
 #include "modelstore/mlx_info.h"
 #include "modelstore/snapshot.h"
 #include "modelstore/voice_info.h"
@@ -78,21 +79,7 @@ Encoders snapshot_encoders(const std::filesystem::path& snapshot) {
 }
 
 bool snapshot_has_chat_template(const std::filesystem::path& snapshot) {
-    std::error_code code;
-    if (std::filesystem::is_regular_file(snapshot / "chat_template.jinja", code) ||
-        std::filesystem::is_regular_file(snapshot / "chat_template.json", code)) {
-        return true;
-    }
-    std::ifstream in{snapshot / "tokenizer_config.json", std::ios::binary};
-    if (!in) {
-        return false;
-    }
-    const nlohmann::json config = nlohmann::json::parse(in, nullptr, false);
-    if (!config.is_object()) {
-        return false;
-    }
-    const auto found = config.find("chat_template");
-    return found != config.end() && !found->is_null() && !found->empty();
+    return directory_has_chat_template(snapshot);  // the store's one reader (APG-28)
 }
 
 bool is_encoder_tensor(std::string_view name) noexcept {

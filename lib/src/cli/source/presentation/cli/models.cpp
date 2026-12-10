@@ -24,6 +24,7 @@
 #include "backends/sampling.h"
 #include "cli/helpers.h"
 #include "cli/models_pull.h"
+#include "contracts/behavior.h"
 #include "contracts/converter_support.h"
 #include "contracts/layout.h"
 #include "contracts/paths.h"
@@ -31,6 +32,7 @@
 #include "harness/roles.h"
 #include "machine/json_reporter.h"
 #include "models/lineage.h"
+#include "modelstore/base_model.h"
 #include "modelstore/gguf_inspect.h"
 #include "modelstore/kv_cache.h"
 #include "modelstore/mlx_info.h"
@@ -517,6 +519,8 @@ std::vector<ModelRow> build_model_rows(const harness::Config& config,
                 const models::MlxKind kind = there ? models::read_mlx_kind(dir) : models::MlxKind{};
                 if (there) {
                     row.kind = kind.word;
+                    // No chat template in a directory that chats (APG-28).
+                    row.base_model = models::is_base_model(dir);
                 }
                 if (readiness.ready() && !files.complete) {
                     row.state = "cannot load";
@@ -613,6 +617,7 @@ std::vector<ModelRow> build_model_rows(const harness::Config& config,
             row.note = info.parse_error;
         } else {
             row.state = "ok";
+            row.base_model = models::is_base_model(info);  // APG-28
             row.architecture = info.architecture.empty() ? "(absent)" : info.architecture;
             // The same ladder the provider uses, asked the same way -- so this
             // column cannot claim a profile the run would not resolve.
@@ -652,6 +657,7 @@ std::vector<ModelRow> build_model_rows(const harness::Config& config,
 
             const models::GgufInfo info = models::inspect_gguf(stored.file);
             row.state = info.parsed ? "ok" : "unreadable";
+            row.base_model = models::is_base_model(info);  // APG-28
             row.architecture = info.parsed && !info.architecture.empty() ? info.architecture : "-";
             row.profile = info.parsed
                               ? describe_profile(info.architecture, stored.file.filename().string())
@@ -686,6 +692,7 @@ std::vector<ModelRow> build_model_rows(const harness::Config& config,
                 record.has_value() && !record->source.empty() ? record->source : "local";
             const std::string architecture = models::snapshot_architecture(stored.dir);
             row.architecture = architecture.empty() ? "-" : architecture;
+            row.base_model = models::is_base_model(stored.dir);  // APG-28
             row.profile = "-";
             row.state = "safetensors";
             row.verified = record.has_value()
@@ -755,6 +762,7 @@ std::vector<ModelRow> build_model_rows(const harness::Config& config,
             // what it is and what uses it in place of a backend's summary.
             const models::MlxKind kind = models::read_mlx_kind(stored.dir);
             row.kind = kind.word;
+            row.base_model = models::is_base_model(stored.dir);  // APG-28
             if (info.complete && !kind.backend()) {
                 row.note = models::describe_mlx_kind(kind.word);
             }
@@ -1021,6 +1029,11 @@ std::string render_model_table(const std::vector<ModelRow>& all_rows, const ansi
             // line (57p), while the JSON listing keeps it as the file has it.
             ModelRow shown = row;
             shown.architecture = ansi::inert_line(shown.architecture);
+            if (shown.base_model) {
+                // Marked where a person picks one by (APG-28); the JSON says
+                // it as `base_model`.
+                shown.model += " (base)";
+            }
             table.rows.push_back(std::move(shown));
         }
     }
@@ -1154,6 +1167,11 @@ nlohmann::json model_row_json(const ModelRow& row) {
             draft["refusal"] = row.draft->refusal;
         }
         object["draft"] = std::move(draft);
+    }
+    if (row.base_model) {
+        // No chat template (APG-28): continues text, never offered to chat
+        // by default. Absent on every other row.
+        object["base_model"] = true;
     }
     if (row.components > 0) {
         object["components"] = row.components;
@@ -1377,11 +1395,13 @@ void render_gguf(std::ostream& out, const std::filesystem::path& path,
     out << "tensors:      " << info.tensors << " total, " << info.text_tensors << " text\n";
     out << "size:         " << (info.file_size / (1024LL * 1024)) << " MiB\n";
     if (!info.is_projector()) {
-        // A file without one is almost always a base model, and a chat with
-        // it reads as a broken chat unless it is said where a user looks.
+        // A file without one is a base model, and a chat with it reads as a
+        // broken chat unless it is said where a user looks -- in the one
+        // wording (APG-28).
         out << "template:     "
-            << (info.has_chat_template ? std::string{"the model's own"}
-                                       : "none, so it is " + models::base_model_note())
+            << (info.has_chat_template
+                    ? std::string{"the model's own"}
+                    : "none, so it is " + harness::base_model_words(models::stored_repo(path)))
             << "\n";
         render_window(out, info, backend);
         render_sampling(out, info, backend, path);

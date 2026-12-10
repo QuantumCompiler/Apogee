@@ -30,6 +30,7 @@
 #include "cli/models_migrate.h"
 #include "cli/notes.h"
 #include "contracts/backend_door.h"
+#include "contracts/behavior.h"
 #include "contracts/config.h"
 #include "contracts/config_edit.h"
 #include "contracts/converter_support.h"
@@ -42,6 +43,7 @@
 #include "models/quantize.h"
 #include "models/source_hf.h"
 #include "models/source_ollama.h"
+#include "modelstore/base_model.h"
 #include "modelstore/gguf_inspect.h"
 #include "modelstore/mlx_info.h"
 #include "modelstore/pipeline_info.h"
@@ -345,14 +347,32 @@ std::string projector_failure(const std::string& error) {
     return error;
 }
 
-/// What a snapshot with no chat template is said to be: a base model, whose
-/// GGUF continues text rather than answering -- which reads as a broken chat
-/// unless it is said. One wording, standalone and chained (M3), one line
-/// (CLI-M60: its two lines joined with ` -- `, as CLI-M58 joins a note).
-[[nodiscard]] std::string base_model_note() {
-    return "note: this model has no chat template -- it is a base model, which continues "
-           "text rather than answering -- to chat, convert its instruction-tuned release "
-           "(often named '-it' or '-Instruct'); a base model is what fine-tuning starts from.";
+/// What a pull or a conversion says of a base model it finds (APG-28): the
+/// one wording (`harness::base_model_words`) after the repository it came
+/// from, the instruction-tuned release named -- `release`, when the hub said
+/// it exists, else `repo`'s candidates as a guess -- then what was done with
+/// it all the same (`done`: "stored", "converted", "registered"), since a
+/// base model is what fine-tuning starts from. A registered one is never
+/// made the chat default (`takes_chat_default`). One line (CLI-M60), said
+/// once, before anything registers.
+[[nodiscard]] std::string base_model_note(std::string_view repo, std::string_view release,
+                                          std::string_view done) {
+    return "note: " + (repo.empty() ? std::string{"this model"} : std::string{repo}) + " is " +
+           harness::base_model_words(repo, release) + " -- " + std::string{done} +
+           " all the same, as a base model is what fine-tuning starts from" +
+           (done == "registered" ? ", never as the chat default" : "");
+}
+
+/// The repository a stored model's directory name says it came from.
+[[nodiscard]] std::string repo_of(std::string_view model) {
+    return models::repo_from_directory_name(model);
+}
+
+/// The instruction-tuned release of `ref`, asked of the hub over `client`
+/// (APG-28): a base model's note names it where it exists.
+[[nodiscard]] std::string release_of(backends::HttpClient& client, const models::HfRef& ref,
+                                     const harness::CancellationToken& cancellation) {
+    return models::find_instruct_release(client, ref, models::hf_token({}), cancellation);
 }
 
 /// The architecture `ref`'s `config.json` names that no bundled converter
@@ -1648,13 +1668,22 @@ void print_mlx_drafter_hint(const models::StoredMlx& stored) {
 /// The one thing to type once a chain has registered `name` (M3, M16): chat
 /// with it -- or, for an embedding model's entry, which answers no chat,
 /// point the embedding role at it (55d), on either route.
-[[nodiscard]] std::string next_step(const std::string& name, bool embedding) {
-    return embedding
-               ? "point the embedding role at it:  " +
-                     harness::render({.verbs = {"config", "set-default-embedding"},
-                                      .parts = {harness::operand(name)}})
-               : "chat with one:  " +
-                     harness::render({.verbs = {"chat"}, .parts = {harness::option("-m", name)}});
+[[nodiscard]] std::string next_step(const std::string& name, bool embedding,
+                                    bool base_model = false) {
+    if (embedding) {
+        return "point the embedding role at it:  " +
+               harness::render({.verbs = {"config", "set-default-embedding"},
+                                .parts = {harness::operand(name)}});
+    }
+    if (base_model) {
+        // A base model continues text (APG-28): never sent to a chat.
+        return "continue text with one:  " +
+               harness::render({.verbs = {"complete"},
+                                .parts = {harness::option("-m", name),
+                                          harness::placeholder("<text to continue>")}});
+    }
+    return "chat with one:  " +
+           harness::render({.verbs = {"chat"}, .parts = {harness::option("-m", name)}});
 }
 
 /// The two commands that put an MLX embedding model to use (53h): an `mlx`
@@ -2450,8 +2479,8 @@ ConvertedMlx convert_model_to_mlx(const models::StoreRoots& roots, std::string_v
             print_mlx_embedding_hint(stored_at(roots, out.model, out.dir));
             return out;
         }
-        if (!models::snapshot_has_chat_template(source.path)) {
-            say_note("models", base_model_note());
+        if (models::is_base_model(source.path)) {
+            say_note("models", base_model_note(repo_of(source.model), {}, "converted"));
         }
         print_mlx_backend_hint(stored_at(roots, out.model, out.dir));
     }
@@ -2616,7 +2645,8 @@ ConvertedModel convert_model(const models::StoreRoots& roots, std::string_view g
     ConvertedModel out;
     out.model = source.model;
     out.embedding = models::snapshot_embedding_model(source.path).has_value();
-    out.base_model = !out.embedding && !models::snapshot_has_chat_template(source.path);
+    // The store's one predicate (APG-28): no chat template in a set that chats.
+    out.base_model = !out.embedding && models::is_base_model(source.path);
     const auto finish = [&out, chained]() {
         if (!chained) {
             for (const std::string& warning : out.warnings) {
@@ -2650,8 +2680,9 @@ ConvertedModel convert_model(const models::StoreRoots& roots, std::string_view g
             std::cout << "(to convert it again, delete it first: "
                       << models_delete(done->model + "/gguf/" + done->id) << ")\n";
         }
-        if (out.base_model) {
-            out.warnings.push_back(base_model_note());
+        if (out.base_model && !chained) {
+            // A chain says it itself, before it registers anything (APG-28).
+            out.warnings.push_back(base_model_note(repo_of(source.model), {}, "converted"));
         }
         out.file = done->file;
         out.projector = done->projector;
@@ -2794,8 +2825,9 @@ ConvertedModel convert_model(const models::StoreRoots& roots, std::string_view g
                                " -- the model works for text; it cannot read " + encoders.reads() +
                                " without one");
     }
-    if (out.base_model) {
-        out.warnings.push_back(base_model_note());
+    if (out.base_model && !chained) {
+        // A chain says it itself, before it registers anything (APG-28).
+        out.warnings.push_back(base_model_note(repo_of(source.model), {}, "converted"));
     }
     if (!done.has_value() && models::is_known_unrunnable(model_info.architecture)) {
         out.warnings.push_back("warning: architecture '" + model_info.architecture +
@@ -3048,8 +3080,9 @@ struct Registration {
 /// very edit `config add-backend <name> --type llamacpp --model-path <file>
 /// [--mmproj-path <projector>]` makes, byte for byte, `models.default` with
 /// the first when none is set, said (M33) -- never an embedding model's,
-/// which answers no chat. An entry already naming the same files is left as
-/// it is: a resumed chain registers what is missing and nothing twice.
+/// which answers no chat, nor a base model's, which continues text (APG-28). An entry already
+/// naming the same files is left as it is: a resumed chain registers what is missing and nothing
+/// twice.
 void register_backends(const std::filesystem::path& config_path,
                        const std::vector<Registration>& wanted, bool base_model, bool embedding,
                        ChainLog& log) {
@@ -3083,14 +3116,16 @@ void register_backends(const std::filesystem::path& config_path,
             backend.model_path = entry.file.string();
             backend.mmproj_path = entry.projector.string();
             bool default_set = false;
+            // Never an embedding model, nor a base model (APG-28), as the default.
+            const bool chats = !embedding && !base_model;
             try {
-                harness::edit_config_file(config_path, [&entry, &backend, embedding,
-                                                        &default_set](std::string_view content) {
-                    AddedBackend added =
-                        add_backend_text(content, entry.name, backend, false, !embedding);
-                    default_set = added.default_set;
-                    return std::move(added.text);
-                });
+                harness::edit_config_file(
+                    config_path, [&entry, &backend, chats, &default_set](std::string_view content) {
+                        AddedBackend added =
+                            add_backend_text(content, entry.name, backend, false, chats);
+                        default_set = added.default_set;
+                        return std::move(added.text);
+                    });
             } catch (const std::exception& e) {
                 fail(e.what());
             }
@@ -3100,11 +3135,9 @@ void register_backends(const std::filesystem::path& config_path,
             }
         }
         done.push_back(entry.name);
-        log.ready.push_back(entry.name +
-                            (base_model ? "  (a base model: it continues text rather than "
-                                          "answering -- to chat, convert its instruction-tuned "
-                                          "release)"
-                                        : std::string{}));
+        // Marked as `models list` marks it (APG-28); its note was said
+        // before anything registered.
+        log.ready.push_back(entry.name + (base_model ? "  (a base model)" : std::string{}));
         if (embedding) {
             // What the entry is for (M21, 55d): the embedding role, as the
             // MLX route says it.
@@ -3112,7 +3145,7 @@ void register_backends(const std::filesystem::path& config_path,
         }
     }
     if (!wanted.empty()) {
-        log.next = next_step(wanted.back().name, embedding);
+        log.next = next_step(wanted.back().name, embedding, base_model);
     }
 }
 
@@ -3217,6 +3250,10 @@ void run_register_chain(const RegisterChainRequest& request, const ChainTools& t
     std::string snapshot_from = request.snapshot_from;
     const bool pulls = !request.pull_ref.empty();
     std::optional<models::HfRef> pull_ref;
+    // A stored set that is a base model (APG-28): said before the chain is
+    // announced, as the pull's is said the moment its set lands -- either
+    // way before anything registers.
+    bool stored_base = false;
     if (pulls) {
         pull_ref = models::parse_hf_ref(request.pull_ref);
         if (!looks_like_hf(request.pull_ref) || !pull_ref.has_value() || !pull_ref->file.empty()) {
@@ -3233,6 +3270,7 @@ void run_register_chain(const RegisterChainRequest& request, const ChainTools& t
         // is announced, as `convert` alone refuses it (APG-26).
         refuse_unconvertible(source.path);
         model = source.model;
+        stored_base = models::is_base_model(source.path);
         if (!source.id.empty()) {
             snapshot = source.model + "/safetensors/" + source.id;
             snapshot_from.clear();
@@ -3293,37 +3331,47 @@ void run_register_chain(const RegisterChainRequest& request, const ChainTools& t
     std::vector<QuantizedModel> quants;
     std::vector<ChainStage> stages;
     if (pulls) {
-        stages.push_back({"pull " + request.pull_ref + "'s full weights", [&](ChainLog& chain) {
-                              // Ctrl-C stops the download as it stops a
-                              // conversion (55c), under the chain's scope,
-                              // which every stage joins (57i).
-                              const InterruptScope interrupt;
-                              backends::HttpClient client{tools.transport()};
-                              PulledSnapshot pulled;
-                              try {
-                                  pulled = pull_snapshot(request.pull_ref, roots, client,
-                                                         InterruptScope::token(),
-                                                         /*chained=*/true);
-                              } catch (const harness::CancelledError&) {
-                                  // Stopped in a request, before a byte was staged.
-                                  say_cancelled("nothing was written");
-                              }
-                              note_stored(pulled.model, models::kSafetensorsFormat, pulled.id);
-                              snapshot = pulled.model + "/safetensors/" + pulled.id;
-                              // A set no GGUF is made of -- a draft head, a
-                              // diffusion model -- stops here, its refusal
-                              // naming its one door: no stage after this one
-                              // could run, so there is nothing to resume (55d).
-                              if (const SnapshotChoice landed =
-                                      choose_snapshot(roots, snapshot, {});
-                                  !landed.error.empty()) {
-                                  chain.resume.clear();
-                                  fail(landed.error);
-                              }
-                              // Everything after the pull runs offline: resuming
-                              // need not reach Hugging Face again.
-                              chain.resume = convert_resume(snapshot);
-                          }});
+        stages.push_back(
+            {"pull " + request.pull_ref + "'s full weights", [&](ChainLog& chain) {
+                 // Ctrl-C stops the download as it stops a
+                 // conversion (55c), under the chain's scope,
+                 // which every stage joins (57i).
+                 const InterruptScope interrupt;
+                 backends::HttpClient client{tools.transport()};
+                 PulledSnapshot pulled;
+                 try {
+                     pulled =
+                         pull_snapshot(request.pull_ref, roots, client, InterruptScope::token(),
+                                       /*chained=*/true);
+                 } catch (const harness::CancelledError&) {
+                     // Stopped in a request, before a byte was staged.
+                     say_cancelled("nothing was written");
+                 }
+                 note_stored(pulled.model, models::kSafetensorsFormat, pulled.id);
+                 snapshot = pulled.model + "/safetensors/" + pulled.id;
+                 // A set no GGUF is made of -- a draft head, a
+                 // diffusion model -- stops here, its refusal
+                 // naming its one door: no stage after this one
+                 // could run, so there is nothing to resume (55d).
+                 const SnapshotChoice landed = choose_snapshot(roots, snapshot, {});
+                 if (!landed.error.empty()) {
+                     chain.resume.clear();
+                     fail(landed.error);
+                 }
+                 // A base model is said as it lands, its
+                 // instruction-tuned release asked of the hub --
+                 // before a conversion or a registration
+                 // (APG-28).
+                 if (models::is_base_model(landed.path)) {
+                     say_note("models", base_model_note(
+                                            pull_ref->repo_id(),
+                                            release_of(client, *pull_ref, InterruptScope::token()),
+                                            "registered"));
+                 }
+                 // Everything after the pull runs offline: resuming
+                 // need not reach Hugging Face again.
+                 chain.resume = convert_resume(snapshot);
+             }});
     }
     stages.push_back({"convert to F16", [&](ChainLog& chain) {
                           f16 = convert_model(roots, snapshot, snapshot_from, "f16",
@@ -3359,6 +3407,9 @@ void run_register_chain(const RegisterChainRequest& request, const ChainTools& t
              register_backends(request.config_path, wanted, f16.base_model, f16.embedding, chain);
          }});
 
+    if (stored_base) {
+        say_note("models", base_model_note(repo_of(model), {}, "registered"));
+    }
     std::cout << (pulls ? "pulling " + request.pull_ref + ", then " : std::string{})
               << "converting it to F16"
               << (levels.empty() ? std::string{} : ", quantizing it to " + joined)
@@ -3375,7 +3426,8 @@ namespace {
 /// chats, said (M33). An entry already naming the same directory is left as
 /// it is: a resumed chain registers what is missing and nothing twice.
 void register_mlx_backend(const std::filesystem::path& config_path, const std::string& name,
-                          const std::filesystem::path& dir, bool embedding, ChainLog& log) {
+                          const std::filesystem::path& dir, bool embedding, bool base_model,
+                          ChainLog& log) {
     if (InterruptScope::token().stop_requested()) {
         say_cancelled("nothing was written");  // stopped before it (57i)
     }
@@ -3396,7 +3448,7 @@ void register_mlx_backend(const std::filesystem::path& config_path, const std::s
         harness::BackendConfig backend;
         backend.type = harness::BackendType::Mlx;
         backend.model_path = dir.string();
-        const bool chats = role_refusal(name, backend, "default").empty();
+        const bool chats = takes_chat_default(name, backend);
         bool default_set = false;
         try {
             harness::edit_config_file(
@@ -3413,8 +3465,9 @@ void register_mlx_backend(const std::filesystem::path& config_path, const std::s
             std::cout << default_set_words(name) << "\n";
         }
     }
-    log.ready.push_back(name);
-    log.next = next_step(name, embedding);
+    // Marked as `models list` marks it (APG-28).
+    log.ready.push_back(name + (base_model ? "  (a base model)" : std::string{}));
+    log.next = next_step(name, embedding, base_model);
 }
 
 }  // namespace
@@ -3465,6 +3518,8 @@ void run_mlx_register_chain(const MlxRegisterRequest& request,
     check_registrations(roots, request.config_path, source.model, names, models::kMlxFormat);
     // An embedding model's entries embed, and chat with nothing (53h).
     const bool embedding = models::snapshot_embedding_model(source.path).has_value();
+    // A base model's are registered, never as the chat default (APG-28).
+    const bool base_model = !embedding && models::is_base_model(source.path);
 
     ChainLog log;
     std::vector<harness::CommandPart> resume{harness::option("--mlx")};
@@ -3498,14 +3553,16 @@ void run_mlx_register_chain(const MlxRegisterRequest& request,
                  if (embedding) {
                      // What the entry is for (53h): the embedding role.
                      chain.note(embedding_role_note(names[index]));
-                 } else if (!models::snapshot_has_chat_template(source.path)) {
-                     chain.note(base_model_note());
                  }
              }});
         stages.push_back({"register " + names[index], [&, index](ChainLog& chain) {
                               register_mlx_backend(request.config_path, names[index],
-                                                   made[index].dir, embedding, chain);
+                                                   made[index].dir, embedding, base_model, chain);
                           }});
+    }
+    if (base_model) {
+        // Said before anything registers (APG-28).
+        say_note("models", base_model_note(repo_of(source.model), {}, "registered"));
     }
     std::cout << "converting it to MLX at " << joined << " and registering "
               << (names.size() == 1 ? "it" : std::to_string(names.size()) + " backends") << "\n\n";
@@ -3905,6 +3962,14 @@ void pull_stored(const PullRequest& request, const TransportMaker& transport,
         }
         const PulledSnapshot pulled =
             pull_snapshot(ref, roots, client, cancellation, /*chained=*/false);
+        // A base model is said as it lands, its instruction-tuned release
+        // asked of the hub (APG-28).
+        if (const std::optional<models::HfRef> parsed = models::parse_hf_ref(ref);
+            parsed.has_value() && models::is_base_model(pulled.dir)) {
+            say_note("models",
+                     base_model_note(parsed->repo_id(), release_of(client, *parsed, cancellation),
+                                     "stored"));
+        }
         note_stored(pulled.model, models::kSafetensorsFormat, pulled.id);
         return;
     }
@@ -3954,6 +4019,11 @@ void pull_stored(const PullRequest& request, const TransportMaker& transport,
             }
             if (listing.ok && listing.gguf_files.empty() && listing.mlx()) {
                 const auto pulled = pull_mlx(ref, roots, *client, cancellation);
+                if (models::is_base_model(pulled.dir)) {
+                    say_note("models",
+                             base_model_note(hf.repo_id(), release_of(*client, hf, cancellation),
+                                             "stored"));  // APG-28
+                }
                 note_stored(pulled.model, models::kMlxFormat, pulled.dir.filename().string());
                 return;
             }
@@ -4087,6 +4157,15 @@ void pull_stored(const PullRequest& request, const TransportMaker& transport,
         }
     }
 
+    if (models::is_base_model(model_file)) {
+        // A GGUF with no chat template (APG-28): from Hugging Face its
+        // instruction-tuned release asked of the hub; from Ollama's store
+        // there is no repository to name.
+        say_note("models", base_model_note(entry.has_value() ? std::string{} : hf.repo_id(),
+                                           client != nullptr ? release_of(*client, hf, cancellation)
+                                                             : std::string{},
+                                           "stored"));
+    }
     print_backend_hint(model_file, projector);
     note_stored(model, models::kGgufFormat, id);
 }

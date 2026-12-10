@@ -161,6 +161,18 @@ private:
     return builder.bytes();
 }
 
+/// `minimal_gguf` with a chat template: an instruction-tuned model's
+/// header. Without one a GGUF is a base model (APG-28), said so wherever it
+/// lands -- a fixture standing for an ordinary chat model wants this.
+[[nodiscard]] inline std::string chat_gguf(std::string_view architecture) {
+    GgufBuilder builder;
+    builder.magic().u32(3).u64(1).u64(2);
+    builder.string_kv("general.architecture", architecture);
+    builder.string_kv("tokenizer.chat_template", "{{ messages }}");
+    builder.tensor("token_embd.weight");
+    return builder.bytes();
+}
+
 /// The smallest GGUF llama.cpp will really quantize (M3): a llama with the
 /// hyperparameters its loader asks for, and one 256x4 F16 tensor of zeros,
 /// laid out at GGUF's 32-byte alignment. About 2 KiB -- a real quantization

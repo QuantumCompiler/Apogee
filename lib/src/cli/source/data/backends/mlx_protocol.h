@@ -54,6 +54,13 @@ namespace apogee::backends::mlx {
 /// The protocol version this build speaks; the driver's `ready` names its.
 inline constexpr int kProtocolVersion = 1;
 
+/// The driver's `error` text, kind `request`, for a turn on a model that
+/// ships no chat template to place it in (its vision engine's, `generate_in`):
+/// exactly as the seeded driver writes it, so the provider can say it as a
+/// base model's words (APG-28). `mlx_local_test` holds the two together.
+inline constexpr std::string_view kNoTemplateRefusal =
+    "the model ships no chat template to place a turn in";
+
 /// One `generate` request.
 struct GenerateRequest {
     /// Increasing per provider, so a late event from a cancelled request is

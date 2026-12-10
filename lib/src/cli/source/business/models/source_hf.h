@@ -204,6 +204,17 @@ struct HfText {
                                      const harness::CancellationToken& cancellation,
                                      std::size_t limit = 1024 * 1024);
 
+/// The instruction-tuned release of the base model `ref` names, where the
+/// hub has one (APG-28): the first of its name's candidates
+/// (`harness::instruct_release_candidates` -- `<repo>-it`, then
+/// `<repo>-Instruct`, in the same owner's space) whose `config.json` it
+/// serves, as `owner/repo`; empty when it serves neither or cannot be
+/// reached. One small read per candidate, said nowhere: the caller names
+/// what it finds in a base model's words.
+[[nodiscard]] std::string find_instruct_release(backends::HttpClient& client, const HfRef& ref,
+                                                std::string_view token,
+                                                const harness::CancellationToken& cancellation);
+
 /// Whether `path` is a dataset data file worth downloading.
 [[nodiscard]] bool dataset_file_wanted(std::string_view path) noexcept;
 

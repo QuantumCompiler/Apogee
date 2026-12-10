@@ -42,4 +42,12 @@ std::string repo_directory_name(const HfRef& ref) {
     return name;
 }
 
+std::string repo_from_directory_name(std::string_view name) {
+    const std::size_t at = name.find("--");
+    if (at == 0 || at == std::string_view::npos || at + 2 >= name.size()) {
+        return {};
+    }
+    return std::string{name.substr(0, at)} + "/" + std::string{name.substr(at + 2)};
+}
+
 }  // namespace apogee::models

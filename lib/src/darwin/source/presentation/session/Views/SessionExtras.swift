@@ -226,7 +226,7 @@ struct SettingsSheet: View {
                 if !model.modelChoices.isEmpty {
                     Picker("Configured", selection: binding(\.model)) {
                         Text("—").tag("")
-                        ForEach(model.modelChoices, id: \.self) { Text($0).tag($0) }
+                        ForEach(model.modelChoices, id: \.self) { Text(model.modelChoiceLabel($0)).tag($0) }
                     }
                 }
                 Picker("Thinking", selection: binding(\.think)) {

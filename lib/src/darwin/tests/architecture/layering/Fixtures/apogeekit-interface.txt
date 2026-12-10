@@ -1049,6 +1049,7 @@ BusinessReads	conformance	ModelRow.Draft: Swift.Sendable		s:13BusinessReads8Mode
 BusinessReads	property	ModelRow.architecture	let architecture: String	s:13BusinessReads8ModelRowV12architectureSSvp
 BusinessReads	property	ModelRow.backend	let backend: String	s:13BusinessReads8ModelRowV7backendSSvp
 BusinessReads	property	ModelRow.backendType	let backendType: String	s:13BusinessReads8ModelRowV11backendTypeSSvp
+BusinessReads	type.method	ModelRow.baseBackends(_:)	static func baseBackends(_ rows: [ModelRow]) -> Set<String>	s:13BusinessReads8ModelRowV12baseBackendsyShySSGSayACGFZ
 BusinessReads	property	ModelRow.bytes	let bytes: Int?	s:13BusinessReads8ModelRowV5bytesSiSgvp
 BusinessReads	type.method	ModelRow.chatBackends(_:)	static func chatBackends(_ rows: [ModelRow]) -> [String]	s:13BusinessReads8ModelRowV12chatBackendsySaySSGSayACGFZ
 BusinessReads	type.method	ModelRow.chatBackends(_:onServer:)	static func chatBackends(_ rows: [ModelRow], onServer: Bool) -> [String]	s:13BusinessReads8ModelRowV12chatBackends_8onServerSaySSGSayACG_SbtFZ
@@ -1060,6 +1061,7 @@ BusinessReads	type.method	ModelRow.folded(in:)	static func folded(in document: R
 BusinessReads	property	ModelRow.format	let format: String?	s:13BusinessReads8ModelRowV6formatSSSgvp
 BusinessReads	property	ModelRow.group	let group: String	s:13BusinessReads8ModelRowV5groupSSvp
 BusinessReads	property	ModelRow.id	var id: String { get }	s:13BusinessReads8ModelRowV2idSSvp
+BusinessReads	property	ModelRow.isBaseModel	let isBaseModel: Bool	s:13BusinessReads8ModelRowV06isBaseC0Sbvp
 BusinessReads	property	ModelRow.isStored	var isStored: Bool { get }	s:13BusinessReads8ModelRowV8isStoredSbvp
 BusinessReads	property	ModelRow.isVendorCLI	var isVendorCLI: Bool { get }	s:13BusinessReads8ModelRowV11isVendorCLISbvp
 BusinessReads	property	ModelRow.kind	var kind: ModelKind? { get }	s:13BusinessReads8ModelRowV4kindAA0C4KindOSgvp

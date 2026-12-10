@@ -7,6 +7,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
+#include <memory>
 #include <random>
 #include <sstream>
 #include <streambuf>
@@ -19,8 +21,10 @@
 #include "cli/models_pull.h"
 #include "cli/registry.h"
 #include "cli/root.h"
+#include "contracts/behavior.h"
 #include "contracts/config.h"
 #include "contracts/layout.h"
+#include "contracts/sha256.h"
 #include "contracts/suggested_command.h"
 #include "models/quantize.h"
 #include "modelstore/gguf_inspect.h"
@@ -29,6 +33,7 @@
 #include "support/env_guard.h"
 #include "support/gguf_builder.h"
 #include "training/python_env.h"
+#include "transport/http_client.h"
 
 /// `apogee models convert` end to end, in process, with the Python converter
 /// played by a shell script: the model, its projector beside it, a projector
@@ -120,6 +125,11 @@ void write_file(const std::filesystem::path& path, const std::string& bytes) {
     return builder.bytes();
 }
 
+/// An instruction-tuned model's GGUF: its chat template in the header.
+[[nodiscard]] std::string templated_gguf() {
+    return apogee::testing::chat_gguf("qwen35");
+}
+
 struct Home {
     apogee::testing::TempDir root{"convert-cli-" + std::to_string(std::random_device{}())};
     apogee::testing::EnvGuard guard{"APOGEE_HOME", root.path().string()};
@@ -139,47 +149,61 @@ struct Home {
         const apogee::training::PythonEnv env{apogee::harness::training_venv_dir()};
         write_file(env.record_path(), R"({"base_python": "/usr/bin/python3", "created_at": "x",
                                          "sets": ["convert"]})");
-        write_file(home / "fixtures" / "model.gguf", apogee::testing::minimal_gguf("qwen35"));
+        // What the converter writes: an instruction-tuned set's GGUF carries
+        // its chat template, a base model's none (APG-28) -- chosen below by
+        // the set's own tokenizer_config.json, as the real converter copies it.
+        write_file(home / "fixtures" / "model.gguf", templated_gguf());
+        write_file(home / "fixtures" / "base.gguf", apogee::testing::minimal_gguf("qwen35"));
         write_file(home / "fixtures" / "projector.gguf", projector_gguf());
-        write_file(env.interpreter(),
-                   "#!/bin/sh\n"
-                   "echo \"$*\" >> '" +
-                       calls.string() +
-                       "'\n"
-                       "out=''; projector=0\n"
-                       "while [ $# -gt 0 ]; do\n"
-                       "  case \"$1\" in\n"
-                       "    --outfile) out=\"$2\"; shift ;;\n"
-                       "    --mmproj) projector=1 ;;\n"
-                       "  esac\n"
-                       "  shift\n"
-                       "done\n"
-                       "if [ $projector = 1 ]; then\n"
-                       "  if [ -f '" +
-                       refuse_projector.string() +
-                       "' ]; then\n"
-                       "    echo 'Model Qwen3_5ForConditionalGeneration is not supported' >&2\n"
-                       "    exit 1\n"
-                       "  fi\n"
-                       "  cp '" +
-                       (home / "fixtures" / "projector.gguf").string() +
-                       "' \"$out\"\n"
-                       "else\n"
-                       "  if [ -f '" +
-                       refuse_model.string() +
-                       "' ]; then\n"
-                       "    echo 'converter crashed' >&2\n"
-                       "    exit 1\n"
-                       "  fi\n"
-                       "  cp '" +
-                       (home / "fixtures" / "model.gguf").string() +
-                       "' \"$out\"\n"
-                       "fi\n");
+        write_file(
+            env.interpreter(),
+            "#!/bin/sh\n"
+            "echo \"$*\" >> '" +
+                calls.string() +
+                "'\n"
+                "out=''; projector=0; snap=''\n"
+                "while [ $# -gt 0 ]; do\n"
+                "  case \"$1\" in\n"
+                "    --outfile) out=\"$2\"; shift ;;\n"
+                "    --mmproj) projector=1 ;;\n"
+                "    *) [ -d \"$1\" ] && snap=\"$1\" ;;\n"
+                "  esac\n"
+                "  shift\n"
+                "done\n"
+                "made='" +
+                (home / "fixtures" / "base.gguf").string() +
+                "'\n"
+                "if grep -q chat_template \"$snap/tokenizer_config.json\" 2>/dev/null; then\n"
+                "  made='" +
+                (home / "fixtures" / "model.gguf").string() +
+                "'\n"
+                "fi\n"
+                "if [ $projector = 1 ]; then\n"
+                "  if [ -f '" +
+                refuse_projector.string() +
+                "' ]; then\n"
+                "    echo 'Model Qwen3_5ForConditionalGeneration is not supported' >&2\n"
+                "    exit 1\n"
+                "  fi\n"
+                "  cp '" +
+                (home / "fixtures" / "projector.gguf").string() +
+                "' \"$out\"\n"
+                "else\n"
+                "  if [ -f '" +
+                refuse_model.string() +
+                "' ]; then\n"
+                "    echo 'converter crashed' >&2\n"
+                "    exit 1\n"
+                "  fi\n"
+                "  cp \"$made\" \"$out\"\n"
+                "fi\n");
         std::filesystem::permissions(env.interpreter(), std::filesystem::perms::owner_all);
     }
 
-    /// A SafeTensors set in the store, declaring a vision encoder or not.
-    void add_snapshot(const std::string& model, bool vision) const {
+    /// A SafeTensors set in the store, declaring a vision encoder or not;
+    /// with a chat template (an instruction-tuned release) or, by default
+    /// for a text-only one, without (a base model, APG-28).
+    void add_snapshot(const std::string& model, bool vision, bool chat_template = false) const {
         const std::filesystem::path dir =
             roots.safetensors / model / "safetensors" / "aaaaaaaaaaaa";
         write_file(dir / "config.json",
@@ -187,8 +211,8 @@ struct Home {
                               "vision_config": {"depth": 27}})"
                           : R"({"architectures": ["Qwen3ForCausalLM"]})");
         write_file(dir / "model.safetensors", "weights");
-        if (vision) {
-            // An instruction-tuned release; the text-only one stands for a base model.
+        if (vision || chat_template) {
+            // An instruction-tuned release; a text-only one stands for a base model.
             write_file(dir / "tokenizer_config.json", R"({"chat_template": "{{ messages }}"})");
         }
     }
@@ -322,13 +346,12 @@ TEST_CASE("a text-only model is converted once, with no projector attempted",
     CHECK(stored.front().projector.empty());
     CHECK(said.merged.find("projector") == std::string::npos);
     CHECK(said.merged.find("--mmproj-path") == std::string::npos);
-    // No chat template: a base model, said so -- converted all the same. One
-    // stderr line in the house voice, its two lines joined (CLI-M60).
+    // No chat template: a base model, said so in the one wording (APG-28),
+    // its release's candidates named from the store's name -- converted all
+    // the same. One stderr line in the house voice (CLI-M60).
     CHECK(said.err ==
-          "apogee models: note: this model has no chat template -- it is a base model, which "
-          "continues text rather than answering -- to chat, convert its instruction-tuned "
-          "release (often named '-it' or '-Instruct'); a base model is what fine-tuning starts "
-          "from.\n");
+          "apogee models: note: org/text is " + apogee::harness::base_model_words("org/text") +
+              " -- converted all the same, as a base model is what fine-tuning starts from\n");
     CHECK(said.out.find("chat template") == std::string::npos);
 }
 
@@ -745,37 +768,42 @@ TEST_CASE("a chain run again registers nothing twice", "[commands][models][conve
     CHECK(home.converter_calls().size() == 1);
 }
 
-TEST_CASE("a base model is registered, its note said once and beside its name",
-          "[commands][models][convert][register][M60]") {
+TEST_CASE("a base model is registered, said once before anything registers, never the default",
+          "[commands][models][convert][register][M60][APG-28]") {
     const Home home;
     home.add_snapshot("org--text", false);  // no chat template
     FakeQuantizer quantizer;
     Said said;
     REQUIRE(chain(home, "org--text", {"Q4_K_M"}, quantizer, &said));
     INFO(said.merged);
-    // Said once, on stderr in the house voice (CLI-M60), though both the
-    // convert and the quantize noticed it.
-    const std::string note =
-        "apogee models: note: this model has no chat template -- it is a base model, which "
-        "continues text rather than answering -- to chat, convert its instruction-tuned release "
-        "(often named '-it' or '-Instruct'); a base model is what fine-tuning starts from.\n";
+    // Said once, on stderr in the house voice (CLI-M60), in the one wording
+    // (APG-28), though the conversion noticed it too.
+    const std::string note = "apogee models: note: org/text is " +
+                             apogee::harness::base_model_words("org/text") +
+                             " -- registered all the same, as a base model is what fine-tuning "
+                             "starts from, never as the chat default\n";
     CHECK(said.err == note);
     CHECK(said.out.find("chat template") == std::string::npos);
-    // stdout keeps the result: what is ready, each with its aside, and the
-    // one thing to type last.
+    // stdout keeps the result: what is ready, each marked as `models list`
+    // marks it, and the one thing to type last -- never a chat.
     CHECK(said.out.find("\nready:\n") != std::string::npos);
-    CHECK(said.out.find("text-F16  (a base model") != std::string::npos);
-    CHECK(said.out.find("text-Q4KM  (a base model") != std::string::npos);
-    CHECK(said.out.ends_with("\nchat with one:  apogee chat -m text-Q4KM\n"));
-    // On one pipe, where the summary said it: after the entries, before the
-    // next step.
+    CHECK(said.out.find("  text-F16  (a base model)\n") != std::string::npos);
+    CHECK(said.out.find("  text-Q4KM  (a base model)\n") != std::string::npos);
+    CHECK(said.out.find("chat with one") == std::string::npos);
+    CHECK(said.out.find("\ncontinue text with one:  apogee complete -m text-Q4KM ") !=
+          std::string::npos);
+    // On one pipe: before the chain is announced, so before anything
+    // registers (APG-28).
     const std::size_t at = said.merged.find(note);
     REQUIRE(at != std::string::npos);
-    CHECK(said.merged.find("text-Q4KM  (a base model") < at);
-    CHECK(at < said.merged.find("chat with one:"));
+    CHECK(at < said.merged.find("converting it to F16"));
+    CHECK(at < said.merged.find("registered text-F16"));
+    // Registered, and never made the chat default on the person's behalf.
     const apogee::harness::Config config = apogee::harness::load_config(home.config_path);
     CHECK(config.backends.contains("text-F16"));
     CHECK(config.backends.contains("text-Q4KM"));
+    CHECK(config.models.default_backend.empty());
+    CHECK(said.out.find("models.default set") == std::string::npos);
 }
 
 TEST_CASE("a projector that does not come along to a quantization is one stderr line",
@@ -904,8 +932,11 @@ TEST_CASE("the whole chain, llama.cpp quantizing for real in a child of the buil
     // The converter's output is a model llama.cpp can quantize: 2 KiB, built
     // here -- the real quantizer, and nothing downloaded.
     const Home home;
+    // Its header carries no chat template, so the snapshot has none either:
+    // a base model both ways, as the chain and a hand-typed add-backend read
+    // it (APG-28) -- the stub converter answers a base snapshot with base.gguf.
     home.add_snapshot("org--text", false);
-    write_file(home.home / "fixtures" / "model.gguf", apogee::testing::quantizable_gguf());
+    write_file(home.home / "fixtures" / "base.gguf", apogee::testing::quantizable_gguf());
     const std::string pristine = read_file(home.config_path);
     std::string out;
     {
@@ -1099,7 +1130,7 @@ TEST_CASE("a chain Ctrl-C'd mid-quantize exits 130, leaves no staging, and its s
     // default action -- no `error`, no `stopped at`, the partial GGUF left
     // under `.incoming-*` for `check` to call abandoned.
     const Home home;
-    home.add_snapshot("org--text", false);
+    home.add_snapshot("org--text", false, /*chat_template=*/true);
     const std::string pristine = read_file(home.config_path);
     std::stringbuf buffer;
     const ChainEnd ended =
@@ -1131,7 +1162,7 @@ TEST_CASE("a chain Ctrl-C'd mid-quantize exits 130, leaves no staging, and its s
 
     // As text: the same exit and words on a terminal.
     const Home text_home;
-    text_home.add_snapshot("org--text", false);
+    text_home.add_snapshot("org--text", false, /*chat_template=*/true);
     std::stringbuf text_buffer;
     const ChainEnd text =
         run_chain_on(text_home, {"Q4_K_M"}, interrupted_quantizer(), /*stream=*/false, text_buffer);
@@ -1151,7 +1182,7 @@ TEST_CASE("a Ctrl-C inside the register stage stops it there, what it registered
     // never added, the chain says where it stopped, and the stream ends on
     // the cancel. The resume registers the rest and nothing twice.
     const Home home;
-    home.add_snapshot("org--text", false);
+    home.add_snapshot("org--text", false, /*chat_template=*/true);
     FakeQuantizer quantizer;
     RaisingBuffer buffer{"registered text-F16"};
     const ChainEnd ended = run_chain_on(home, {"Q4_K_M"}, quantizer.get(), /*stream=*/true, buffer);
@@ -1182,7 +1213,7 @@ TEST_CASE("a Ctrl-C between two stages is the next stage's stop, never lost",
     // stage is announced, before it runs. Nothing of it begins, and the stop
     // is said where it landed.
     const Home home;
-    home.add_snapshot("org--text", false);
+    home.add_snapshot("org--text", false, /*chat_template=*/true);
     const std::string pristine = read_file(home.config_path);
     FakeQuantizer quantizer;
     RaisingBuffer buffer{"[3/3] register 2 backends"};
@@ -1199,7 +1230,7 @@ TEST_CASE("a Ctrl-C between two stages is the next stage's stop, never lost",
     // A SIGINT as the quantizer returns: the stage's hash sees it, and the
     // finished file is not committed.
     const Home late_home;
-    late_home.add_snapshot("org--text", false);
+    late_home.add_snapshot("org--text", false, /*chat_template=*/true);
     FakeQuantizer finishing;
     const apogee::commands::Quantizer inner = finishing.get();
     const apogee::commands::Quantizer late =
@@ -1227,7 +1258,7 @@ TEST_CASE("models quantize Ctrl-C'd mid-run exits 130 and leaves nothing staged"
     // The standalone verb reaches the same quantizer (finding 1's second
     // door): its run under one scope, the stop said as a stopped hash's is.
     const Home home;
-    home.add_snapshot("org--text", false);
+    home.add_snapshot("org--text", false, /*chat_template=*/true);
     FakeQuantizer quantizer;
     std::string out;
     REQUIRE(chain(home, "org--text", {}, quantizer, &out));  // the F16 alone
@@ -1263,6 +1294,211 @@ TEST_CASE("models quantize Ctrl-C'd mid-run exits 130 and leaves nothing staged"
     std::cout.rdbuf(again_out);
     std::cerr.rdbuf(again_err);
     (void)stored_at(home, "org--text", "text-Q4_K_M.gguf");
+}
+
+// ---- a base model pulled and registered (APG-28) ---------------------------
+
+namespace {
+
+/// Hugging Face as the base repository the ticket pulled -- its files, a
+/// config the bundled converter supports, a tokenizer with no chat template
+/// -- and, when `with_release`, its instruction-tuned sibling `<repo>-it`,
+/// whose config is all the lookup reads. Every request counted by URL.
+class BaseModelHub final : public apogee::backends::HttpTransport {
+public:
+    BaseModelHub(bool with_release, std::shared_ptr<std::map<std::string, int>> asked)
+        : with_release_{with_release}, asked_{std::move(asked)} {}
+
+    apogee::backends::HttpResponse send(
+        const apogee::backends::HttpRequest& request, const apogee::backends::BodySink& sink,
+        const apogee::harness::CancellationToken& cancellation) override {
+        cancellation.throw_if_cancelled();
+        apogee::backends::HttpResponse response;
+        response.status = 404;
+        const auto reply = [&](const std::string& body) {
+            response.status = 200;
+            if (sink) {
+                (void)sink(body);
+            } else {
+                response.body = body;
+            }
+        };
+        ++(*asked_)[request.url];
+        const std::string hub = "https://huggingface.co/";
+        const std::string base = hub + "google/gemma-4-12B";
+        if (request.url == hub + "api/models/google/gemma-4-12B/tree/main?recursive=true") {
+            nlohmann::json tree = nlohmann::json::array();
+            for (const auto& [path, bytes] : files()) {
+                nlohmann::json item{{"type", "file"}, {"path", path}, {"size", bytes.size()}};
+                if (path.ends_with(".safetensors")) {
+                    item["lfs"] = {{"oid", apogee::models::sha256_hex(bytes)},
+                                   {"size", bytes.size()}};
+                }
+                tree.push_back(item);
+            }
+            reply(tree.dump());
+        } else if (request.url.starts_with(base + "/resolve/main/")) {
+            const std::string path = request.url.substr(base.size() + 14);
+            for (const auto& [name, bytes] : files()) {
+                if (name == path) {
+                    reply(bytes);
+                }
+            }
+        } else if (with_release_ && request.url == base + "-it/resolve/main/config.json") {
+            reply(R"({"architectures": ["Qwen3ForCausalLM"]})");
+        }
+        return response;
+    }
+
+private:
+    [[nodiscard]] static std::vector<std::pair<std::string, std::string>> files() {
+        return {{"config.json", R"({"architectures": ["Qwen3ForCausalLM"]})"},
+                {"model.safetensors", "fake shard bytes\n"},
+                {"tokenizer.json", R"({"model": {"type": "BPE"}})"},
+                {"tokenizer_config.json", R"({"bos_token": "<bos>"})"}};
+    }
+
+    bool with_release_;
+    std::shared_ptr<std::map<std::string, int>> asked_;
+};
+
+/// `models pull google/gemma-4-12B --safetensors [--register-with F16]` on
+/// `home`, over the hub; false when it threw.
+bool pull_base(const Home& home, bool registers, bool with_release, Said* said,
+               const std::shared_ptr<std::map<std::string, int>>& asked) {
+    *said = {};
+    const SaidCapture captured{*said};
+    FakeQuantizer quantizer;
+    try {
+        apogee::commands::run_pull(
+            apogee::commands::PullRequest{
+                .roots = home.roots,
+                .config_path = home.config_path,
+                .ref = "google/gemma-4-12B",
+                .safetensors = true,
+                .registers = registers,
+                .register_with =
+                    registers ? std::vector<std::string>{"F16"} : std::vector<std::string>{},
+            },
+            ChainTools{.quantize = quantizer.get(), .transport = [with_release, asked]() {
+                           return std::make_unique<BaseModelHub>(with_release, asked);
+                       }});
+    } catch (...) {
+        return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "pulling a base model says so and names its instruction-tuned release before "
+    "registering it",
+    "[commands][models][pull][register][APG-28]") {
+    const Home home;
+    const auto asked = std::make_shared<std::map<std::string, int>>();
+    Said said;
+    REQUIRE(pull_base(home, /*registers=*/true, /*with_release=*/true, &said, asked));
+    INFO(said.merged);
+    // The ticket's pull: a base model, said once on stderr in the one wording
+    // (CLI-M60), the release the hub serves named.
+    const std::string note =
+        "apogee models: note: google/gemma-4-12B is " +
+        apogee::harness::base_model_words("google/gemma-4-12B", "google/gemma-4-12B-it") +
+        " -- registered all the same, as a base model is what fine-tuning "
+        "starts from, never as the chat default\n";
+    CHECK(said.err == note);
+    CHECK(note.find("use its instruction-tuned release, google/gemma-4-12B-it -- ") !=
+          std::string::npos);
+    // Asked of the hub once: the `-it` sibling's config, and nothing else of
+    // it (the `-Instruct` candidate is not needed).
+    CHECK((*asked)["https://huggingface.co/google/gemma-4-12B-it/resolve/main/config.json"] == 1);
+    CHECK(asked->count("https://huggingface.co/google/gemma-4-12B-Instruct/resolve/main/"
+                       "config.json") == 0);
+    // Before it registers: on one pipe, ahead of the conversion and the
+    // registration.
+    const std::size_t at = said.merged.find(note);
+    REQUIRE(at != std::string::npos);
+    CHECK(at < said.merged.find("[2/3] convert to F16"));
+    CHECK(at < said.merged.find("registered gemma-4-12B-F16"));
+    // Registered all the same -- training is a real use -- marked, and never
+    // the chat default.
+    CHECK(said.out.find("  gemma-4-12B-F16  (a base model)\n") != std::string::npos);
+    const apogee::harness::Config config = apogee::harness::load_config(home.config_path);
+    CHECK(config.backends.contains("gemma-4-12B-F16"));
+    CHECK(config.models.default_backend.empty());
+}
+
+TEST_CASE(
+    "a base model with no release on the hub names its candidates; stored alone, it is "
+    "said too",
+    "[commands][models][pull][APG-28]") {
+    const auto asked = std::make_shared<std::map<std::string, int>>();
+    SECTION("registering, no sibling served") {
+        const Home home;
+        Said said;
+        REQUIRE(pull_base(home, /*registers=*/true, /*with_release=*/false, &said, asked));
+        INFO(said.merged);
+        CHECK(said.err ==
+              "apogee models: note: google/gemma-4-12B is " +
+                  apogee::harness::base_model_words("google/gemma-4-12B") +
+                  " -- registered all the same, as a base model is what fine-tuning starts from, "
+                  "never as the chat default\n");
+        CHECK(said.err.find("perhaps google/gemma-4-12B-it or google/gemma-4-12B-Instruct") !=
+              std::string::npos);
+    }
+    SECTION("stored, not registered") {
+        const Home home;
+        Said said;
+        REQUIRE(pull_base(home, /*registers=*/false, /*with_release=*/true, &said, asked));
+        INFO(said.merged);
+        CHECK(said.err ==
+              "apogee models: note: google/gemma-4-12B is " +
+                  apogee::harness::base_model_words("google/gemma-4-12B", "google/gemma-4-12B-it") +
+                  " -- stored all the same, as a base model is what fine-tuning "
+                  "starts from\n");
+        CHECK(apogee::harness::load_config(home.config_path).backends.size() == 1);
+    }
+}
+
+TEST_CASE(
+    "config scan --register and add-backend register a base model, say so, and never make "
+    "it the default",
+    "[commands][config][scan][APG-28]") {
+    const Home home;
+    // A base model's GGUF and an instruction-tuned one, in the store.
+    write_file(home.roots.models / "google--gemma-4-12B" / "gguf" / "aaaaaaaaaaaa" /
+                   "gemma-4-12B-F16.gguf",
+               apogee::testing::minimal_gguf("qwen35"));
+    std::string out;
+    Said said;
+    REQUIRE(home.run({"config", "scan"}, &said) == 0);
+    CHECK(said.out.find("not registered (a base model)") != std::string::npos);
+    REQUIRE(home.run({"config", "scan", "--register"}, &said) == 0);
+    INFO(said.merged);
+    CHECK(said.err.find("apogee config: note: 'gemma-4-12B-F16' is " +
+                        apogee::harness::base_model_words("google/gemma-4-12B") +
+                        " -- registered all the same") != std::string::npos);
+    CHECK(said.out.find("models.default set") == std::string::npos);
+    apogee::harness::Config config = apogee::harness::load_config(home.config_path);
+    CHECK(config.backends.contains("gemma-4-12B-F16"));
+    CHECK(config.models.default_backend.empty());
+
+    // By hand, the same: registered, said, never the default.
+    write_file(home.root.path() / "tuned.gguf", templated_gguf());
+    write_file(home.root.path() / "base.gguf", apogee::testing::minimal_gguf("qwen35"));
+    REQUIRE(home.run({"config", "add-backend", "by-hand", "--type", "llamacpp", "--model-path",
+                      (home.root.path() / "base.gguf").string()},
+                     &said) == 0);
+    CHECK(said.err.find("apogee config: note: 'by-hand' is a base (pretrained) model") !=
+          std::string::npos);
+    CHECK(apogee::harness::load_config(home.config_path).models.default_backend.empty());
+    // An instruction-tuned entry still becomes the default when none is set.
+    REQUIRE(home.run({"config", "add-backend", "tuned", "--type", "llamacpp", "--model-path",
+                      (home.root.path() / "tuned.gguf").string()},
+                     &said) == 0);
+    CHECK(said.out.find("models.default set to 'tuned' (none was set)") != std::string::npos);
+    CHECK(said.err.empty());
 }
 
 #endif

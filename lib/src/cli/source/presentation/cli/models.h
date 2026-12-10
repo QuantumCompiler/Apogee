@@ -107,6 +107,12 @@ struct ModelRow {
     /// and whether it drafts beside the entry's model. Absent for every other
     /// row, and then not in the JSON.
     std::optional<ModelDraft> draft{};
+    /// A base (pretrained) model (APG-28): a chat or GGUF model whose files
+    /// carry no chat template, by the store's one predicate
+    /// (`models::is_base_model`). The table marks its model `(base)`, the
+    /// JSON says `base_model: true`; false, and absent there, for every other
+    /// row.
+    bool base_model = false;
     /// For a diffusion pipeline (49a): its components counted and its size
     /// on disk, in bytes -- what it costs the disk, said as a number. Zero
     /// for every other row, and then not in the JSON.

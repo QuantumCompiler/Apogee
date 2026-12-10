@@ -35,6 +35,13 @@ public struct ModelRow: Sendable, Equatable, Identifiable {
     /// M32): absent when none is paired -- and on every row of a binary
     /// before M32, which states none (`statesDrafts` tells the two apart).
     public let draft: Draft?
+    /// Whether it is a base (pretrained) model, as the row's `base_model`
+    /// states it (the CLI's APG-28): a model whose files carry no chat
+    /// template, so it continues text rather than answering. The binary
+    /// decides, from the files, never this app from a name; a row without
+    /// the field -- every other row, and every row of a binary before APG-28
+    /// -- is not one.
+    public let isBaseModel: Bool
 
     /// An `mlx` entry's drafter, as `models list` states it (the CLI's M32,
     /// the check `models info`'s `draft:` line makes): its directory as the
@@ -128,6 +135,14 @@ public struct ModelRow: Sendable, Equatable, Identifiable {
         return names
     }
 
+    /// The configured backends `rows` states are base models (the CLI's
+    /// APG-28): still offered to chat -- a person may want one -- but marked
+    /// as such wherever a chat picks a backend, and never the one a picker
+    /// chooses on its own.
+    public static func baseBackends(_ rows: [ModelRow]) -> Set<String> {
+        Set(rows.filter { !$0.isStored && $0.isBaseModel }.map(\.backend))
+    }
+
     /// How many stored sets `models list` folded away -- those a conversion
     /// consumed -- which `models list --all` lists.
     public static func folded(in document: ReadDocument) -> Int {
@@ -148,7 +163,8 @@ public struct ModelRow: Sendable, Equatable, Identifiable {
                 verified: text("verified"), section: optional("section") ?? "local", group: optional("group") ?? "other",
                 note: optional("note"), format: optional("format"), quant: optional("quant"), window: optional("window"),
                 components: entry["components"]?.intValue, bytes: entry["bytes"]?.intValue,
-                mlxKind: optional("kind").map(MLXKind.init(word:)), draft: Self.draft(entry["draft"]))
+                mlxKind: optional("kind").map(MLXKind.init(word:)), draft: Self.draft(entry["draft"]),
+                isBaseModel: entry["base_model"]?.boolValue ?? false)
             return row.name.isEmpty ? nil : row
         }
     }

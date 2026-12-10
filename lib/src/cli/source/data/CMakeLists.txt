@@ -112,6 +112,8 @@ apogee_add_module(modelstore
     modelstore/store.cpp
     modelstore/hf_ref.h
     modelstore/hf_ref.cpp
+    modelstore/base_model.h
+    modelstore/base_model.cpp
 )
 target_link_libraries(apogee_data_modelstore PRIVATE nlohmann_json::nlohmann_json)
 

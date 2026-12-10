@@ -18,11 +18,13 @@
 #include "backends/think_filter.h"
 #include "contracts/assets.h"
 #include "contracts/backend_door.h"
+#include "contracts/behavior.h"
 #include "contracts/errors.h"
 #include "contracts/layout.h"
 #include "contracts/paths.h"
 #include "contracts/suggested_command.h"
 #include "logger/operational.h"
+#include "modelstore/base_model.h"
 #include "modelstore/mlx_info.h"
 #include "modelstore/snapshot.h"
 #include "platform/platform.h"
@@ -627,17 +629,9 @@ MlxModelInfo inspect_mlx_model(const std::filesystem::path& dir) {
     info.kind = models::read_mlx_kind(dir);
     info.vision = info.kind.word == models::kMlxVision;
     info.through_vlm = loads_through_vlm(info.kind);
-    if (std::filesystem::is_regular_file(dir / "chat_template.jinja", code) ||
-        std::filesystem::is_regular_file(dir / "chat_template.json", code)) {
-        info.chat_template = true;
-    } else {
-        const nlohmann::json tokenizer = read_json(dir / "tokenizer_config.json");
-        if (tokenizer.is_object()) {
-            const auto it = tokenizer.find("chat_template");
-            info.chat_template = it != tokenizer.end() && !it->is_null() &&
-                                 !(it->is_string() && it->get<std::string>().empty());
-        }
-    }
+    // The store's one reader (APG-28), so this backend's base model is the
+    // one `models list` and the pull call one.
+    info.chat_template = models::directory_has_chat_template(dir);
     // The authors' recommendation, as `generation_config.json` states it.
     // `do_sample: false` is their way of saying greedy.
     const nlohmann::json generation = read_json(dir / "generation_config.json");
@@ -1433,12 +1427,26 @@ void MlxLocalProvider::fail_without_event(std::int64_t id, bool timed_out,
 void MlxLocalProvider::fail_with(const mlx::Event& error) {
     if (error.error_kind == "request") {
         throw harness::ProviderError(options_.backend_name,
-                                     "the MLX driver could not answer: " + error.text);
+                                     "the MLX driver could not answer: " + request_refusal(error));
     }
     const std::string message =
         error.text.empty() ? with_tail("the MLX driver failed") : error.text;
     drop_child();
     throw harness::ProviderError(options_.backend_name, message);
+}
+
+std::string MlxLocalProvider::request_refusal(const mlx::Event& error) const {
+    // The driver's own words for a turn on a directory with no chat template
+    // (its vision engine's) name neither the cause nor the way out: said in
+    // llama.cpp's warning's words instead (APG-28), on the C++ side, so the
+    // seeded driver -- and its hash -- stays as it is.
+    if (error.text != mlx::kNoTemplateRefusal) {
+        return error.text;
+    }
+    const std::string name =
+        options_.model.empty() ? options_.model_dir.filename().string() : options_.model;
+    return name + " ships no chat template, so it is " +
+           harness::base_model_words(models::stored_repo(options_.model_dir));
 }
 
 namespace {

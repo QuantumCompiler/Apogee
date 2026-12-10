@@ -373,7 +373,7 @@ HttpResponse admin_create_backend(const AdminConfigContext& context, const HttpR
     }
     // The CLI's own add (M33): the default too, when none is set and the
     // entry chats -- the same bytes, said in the same words.
-    const bool chats = commands::role_refusal(name, backend, "default").empty();
+    const bool chats = commands::takes_chat_default(name, backend);
     bool default_set = false;
     try {
         harness::edit_config_file(context.config_path, [&](std::string_view content) {

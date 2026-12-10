@@ -575,6 +575,29 @@ Decisions taken (2026-11-21), each for veto:
 - **No live pass of the app** (never launched in this item): the row and its button are seen only in their preview's code, not on screen.
 - **CI has not run.**
 
+---
+
+### 2026-12-10 — `base-models-flagged-in-pickers` (APG-28): a base model is flagged in the chat pickers and never chosen for the person
+
+**Why.** `google/gemma-4-12B`, a base (pretrained) model, was pulled and registered as a chat backend with no warning, and the app offered it in its chat pickers like any other -- four turns on it then failed. The CLI's half of APG-28 ([the CLI's MILESTONES](../cli/MILESTONES.md#2026-12-10--base-models-said-marked-never-the-default-apg-28-a-base-model-is-said-marked-and-never-the-chat-default)) decides it from the model's files and states it as `base_model: true` on the `models list` row; the app reads that field and never decides itself.
+
+- [x] **ApogeeKit reads it** (`BusinessReads`, `Models.swift`): `ModelRow.isBaseModel` from the row's `base_model` (false when absent -- every other row, and every row of a binary before APG-28), and `ModelRow.baseBackends(_:)`, the configured backends among the rows that are base models. Two public symbols added; the interface baseline refreshed (`refresh-apogeekit-interface.sh`).
+- [x] **The pickers flag it** (`PresentationSession`, `PresentationSessions`): `SessionViewModel.baseModelChoices` and `modelChoiceLabel(_:)` -- the one label every chat picker shows a backend by, `<name> (base)` for a base model -- read by the settings sheet's Configured picker (`SessionExtras.swift`) and the execute door's Model picker (`ExecuteDoor.swift`), the library handing both the set (`SessionLibraryViewModel.baseModels`, each new session's sheet too).
+- [x] **Never chosen for the person**: `SessionLibraryViewModel.suggestedModel`, the first choice that is no base model, or none -- which leaves the configured default to the CLI; the door's preview that preselects a model asks it. A base model stays offered, flagged: a person may still pick one (training starts from one).
+- [x] **The Backends table** marks the row `base` beside its name (`ModelsViewModel.baseMark`, `ModelsScreen.swift`).
+- [x] **Tests:** `BaseModelChoicesTests` (3: flagged in both pickers and in a new session's sheet; the suggestion skips a base model, and with only base models suggests none; a list from a binary before APG-28 reads as before), `RowsThatChatTests` "a base model's row says so as the binary states it, and still chats", `ModelsViewModelTests` "a Backends row the binary states is a base model carries the base flag" -- over `store-list-base-model.json`, recorded from the branch's built binary (`config scan --register` over an F16 of `google/gemma-4-12B` with no chat template and one of `google/gemma-4-12B-it` with one, in a scratch home).
+
+**Decisions made while building** (2026-12-10, each recorded for veto):
+- **Flagged, not hidden.** The ticket allowed either; a base model stays in the chat pickers as `<name> (base)`, since one may be wanted on purpose and the CLI registers it for that reason, and it is never the one a picker chooses on its own. The training pickers are unchanged: a base model is what fine-tuning starts from.
+- **The flag's words are "(base)"**, as `models list`'s table says it; the Backends row says `base` beside the name. Not drawn in the design app first -- one word on existing rows.
+
+**Verified.**
+- **The suite**, the shared scheme `Apogee` (Debug, `xcodebuild … test`): **1,350 of 1,350** by the result bundle's `totalTestCount` (4 new), no Swift warning of ours; ApogeeKit's own scheme with `-skip-testing:BusinessSessionTests/RealBinaryTests`: **419 of 419** (1 new). `PublicInterfaceTests` holds the refreshed baseline (2,727 symbols).
+
+**Not verified.**
+- **No live pass of the app** (never launched in this item): the flag is seen in its view-models' tests and the views' code, not on screen.
+- **CI has not run.**
+
 ## Milestone B — The design's screens
 
 **Goal.** The whole of the design (`lib/design/spec`: the 29-screen prototype, its layout and contract boards) built around the shipped session window (track 1's design-completion split, grown 2026-10-20 from that day's spike, the user's call): every place the sidebar names, its states, and the overlays, each drawn from the commands and events the CLI already offers -- and where a CLI growth was missing when the item was specced, on the contract board's stated fallback, upgraded once the growth shipped (track 52, the CLI's Milestone AO). Hermetic tests throughout: scripted reads and streams, no binary, no window.

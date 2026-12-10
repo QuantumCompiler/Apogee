@@ -19,6 +19,7 @@
 #include "backends/model_roster.h"
 #include "backends/provider_cache.h"
 #include "cli/helpers.h"
+#include "contracts/behavior.h"
 #include "harness/roles.h"
 #include "modelstore/gguf_inspect.h"
 #include "modelstore/sidecar.h"
@@ -292,11 +293,10 @@ TEST_CASE("info on a readable model reports the header and its resolved profile"
     CHECK(body.find("profile:      qwen3") != std::string::npos);
     CHECK(body.find("1 total, 1 text") != std::string::npos);
     // No template in the header: said, with what that means -- in the
-    // conversation warning's own words (26r), the confidently-wrong sentence
-    // among them.
-    CHECK(body.find("template:     none, so it is " + apogee::models::base_model_note() + "\n") !=
+    // conversation warning's own words (26r, APG-28).
+    CHECK(body.find("template:     none, so it is " + apogee::harness::base_model_words() + "\n") !=
           std::string::npos);
-    CHECK(apogee::models::base_model_note().find("can be confidently wrong") != std::string::npos);
+    CHECK(apogee::harness::base_model_words().find("base (pretrained) model") != std::string::npos);
 }
 
 TEST_CASE("info states the window a local backend gets and what its cache costs",
@@ -390,6 +390,48 @@ TEST_CASE("info says when a model ships its own chat template", "[commands][mode
 
     std::error_code code;
     std::filesystem::remove(path, code);
+}
+
+TEST_CASE("models list marks a base model in its table and its JSON",
+          "[commands][models][APG-28]") {
+    // No chat template in the header: a base model, by the store's one
+    // predicate -- marked where a person picks one, and said as a field.
+    const RealModel base{"gemma4"};
+    apogee::testing::GgufBuilder builder;
+    builder.magic().u32(3).u64(1).u64(2);
+    builder.string_kv("general.architecture", "gemma4");
+    builder.string_kv("tokenizer.chat_template", "{{ messages }}");
+    builder.tensor("token_embd.weight");
+    const std::filesystem::path tuned = base.dir / "tuned.gguf";
+    REQUIRE(builder.write_to(tuned));
+
+    Config config;
+    BackendConfig local;
+    local.type = BackendType::LlamaCpp;
+    local.model_path = base.path.string();
+    config.backends["gemma-4-12B-F16"] = local;
+    local.model_path = tuned.string();
+    config.backends["gemma-4-12B-it-F16"] = local;
+    const std::vector<ModelRow> rows = build_model_rows(config);
+    CHECK(row_for(rows, "gemma-4-12B-F16").base_model);
+    CHECK_FALSE(row_for(rows, "gemma-4-12B-it-F16").base_model);
+
+    const std::string table = render_model_table(rows);
+    CHECK(table.find("real.gguf (base)") != std::string::npos);
+    CHECK(table.find("tuned.gguf (base)") == std::string::npos);
+    const std::string jsonl = render_model_jsonl(rows);
+    bool saw_base = false;
+    std::istringstream lines{jsonl};
+    for (std::string line; std::getline(lines, line);) {
+        const nlohmann::json row = nlohmann::json::parse(line);
+        if (row["backend"] == "gemma-4-12B-F16") {
+            saw_base = true;
+            CHECK(row.value("base_model", false));
+        } else {
+            CHECK_FALSE(row.contains("base_model"));  // absent on every other row
+        }
+    }
+    CHECK(saw_base);
 }
 
 TEST_CASE("a model on disk is listed even when no backend points at it",
