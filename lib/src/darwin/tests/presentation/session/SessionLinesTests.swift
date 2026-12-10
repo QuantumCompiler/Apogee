@@ -257,6 +257,35 @@ struct SessionLinesTests {
         #expect(!model.canResend(row), "sent again: offered no more")
     }
 
+    @Test("a tools session's window says, for every turn, what its tools did -- and that a turn claiming edits ran none (APG-34)")
+    func toolsPerTurn() async {
+        let (model, child, _) = await ready(SessionStatesTests.new)
+        model.draft = "Write the manifest."
+        model.submit()
+        #expect(await eventually { child.calls == ["user: Write the manifest."] })
+        child.emit(#"{"type":"tool_call","id":"c1","name":"write_file","state":"pending","target":"/w/Package.swift","turn":1}"#)
+        child.emit(#"{"type":"tool_call","id":"c1","name":"write_file","state":"done","target":"/w/Package.swift","turn":1}"#)
+        child.emit(#"{"type":"answer_start","turn":1}"#)
+        child.emit(#"{"type":"answer_delta","text":"Wrote Package.swift.","turn":1}"#)
+        child.emit(
+            #"{"type":"result","text":"Wrote Package.swift.","finish_reason":"stop","turn":1,"tools":{"ran":1,"failed":0,"files_changed":["/w/Package.swift"],"commands":[]}}"#)
+        #expect(await eventually { model.transcript.status == .ready })
+        model.draft = "Turn this demo into a real Xcode project."
+        model.submit()
+        #expect(await eventually { child.calls.count == 2 })
+        child.emit(#"{"type":"answer_start","turn":2}"#)
+        child.emit(#"{"type":"answer_delta","text":"I've updated the following files.","turn":2}"#)
+        child.emit(
+            #"{"type":"result","text":"I've updated the following files.","finish_reason":"stop","turn":2,"tools":{"ran":0,"failed":0,"files_changed":[],"commands":[]}}"#)
+        #expect(await eventually { model.transcript.status == .ready })
+        let answers = shape(model.transcript).filter { $0.hasPrefix("answer") }
+        #expect(
+            answers == [
+                "answer: Wrote Package.swift. [1 tool ran · changed Package.swift]",
+                "answer: I've updated the following files. [No tools ran this turn; no files changed]",
+            ])
+    }
+
     @Test("an answer cut off at its length limit offers Continue, which sends the continuation turn and is offered no more (APG-25)")
     func continueCutOff() async {
         let (model, child, _) = await ready(SessionStatesTests.new)

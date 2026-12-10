@@ -86,9 +86,11 @@ def main():
         for row in screen:
             if row.startswith("[9999]"):
                 failures.append(f"a raw server stderr line reached the terminal: {row!r}")
-        # Every non-empty row is Apogee's own.
+        # Every non-empty row is Apogee's own -- `[tools]` its end-of-turn
+        # line on what the turn's tools did (APG-34).
         for row in screen:
             if row.strip() and not (row.startswith("[mcp]") or row.startswith("[apogee]")
+                                    or row.startswith("[tools]")
                                     or "mock response" in row):
                 failures.append(f"a row that is not Apogee's own: {row!r}")
         # The failure is reported, with the tail folded in, on one row.

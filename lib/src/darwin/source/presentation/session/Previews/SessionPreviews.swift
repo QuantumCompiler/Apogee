@@ -554,6 +554,28 @@ enum SessionPreview {
         return transcript
     }
 
+    /// Two turns of a tools session (APG-34): one that wrote files and ran a
+    /// build, then one that claimed edits and ran no tool -- each answer with
+    /// the CLI's count of what its tools did (TranscriptTests' `toolsTurns`).
+    static var toolsTurns: Transcript {
+        var transcript = folded([
+            bareSession, #"{"type":"answer_start","turn":1}"#,
+            #"{"type":"answer_delta","text":"Wrote the package manifest and the app's entry point.","turn":1}"#,
+            #"{"type":"answer_end","turn":1}"#,
+            #"{"type":"result","text":"Wrote the package manifest and the app's entry point.","finish_reason":"stop","turn":1,"tools":{"ran":3,"failed":0,"files_changed":["/work/Demo/Package.swift","/work/Demo/Sources/App.swift"],"commands":["swift build"]}}"#,
+        ], typed: "Make it a Swift package.")
+        transcript.userSent("Turn this demo into a real Xcode project that I can run.")
+        for line in [
+            #"{"type":"answer_start","turn":2}"#,
+            #"{"type":"answer_delta","text":"I've updated the following files to make the project ready for Xcode.","turn":2}"#,
+            #"{"type":"answer_end","turn":2}"#,
+            #"{"type":"result","text":"I've updated the following files to make the project ready for Xcode.","finish_reason":"stop","turn":2,"tools":{"ran":0,"failed":0,"files_changed":[],"commands":[]}}"#,
+        ] {
+            transcript.apply(.event(EventDecoder.decode(line: line)))
+        }
+        return transcript
+    }
+
     /// An answer stopped at its output cap, mid-sentence: its result said
     /// `length`, so it is drawn cut off with Continue (TranscriptTests'
     /// `cutOff`, APG-25).

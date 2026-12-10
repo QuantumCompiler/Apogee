@@ -26,7 +26,7 @@ struct CapabilityDocumentTests {
 
     @Test("held to the binary's $defs/capability_document: every field it names is one this type reads")
     func heldToTheSchema() throws {
-        let schema = try #require(JSONValue.parse(recorded("machine-schema-2026-12-05")))
+        let schema = try #require(JSONValue.parse(recorded("machine-schema-2026-12-10")))
         let definition = try #require(schema["$defs"]?["capability_document"])
         let top = try #require(definition["properties"]?.objectValue)
         #expect(Set(top.keys).isSubset(of: CapabilityDocument.readKeys[""] ?? []))
@@ -84,6 +84,38 @@ struct StructuredOutputLineTests {
         #expect(plain.verdict == nil)
     }
 
+    @Test("a result says what its turn's tools did; an older result says nothing, and an unknown field is ignored (APG-34)")
+    func turnTools() {
+        guard
+            case .result(let wrote) = EventDecoder.decode(
+                line: #"{"type":"result","text":"Wrote it.","finish_reason":"stop","turn":1,"tools":{"ran":2,"failed":1,"files_changed":["/w/App.swift"],"commands":["swift build"],"later":true}}"#
+            ).kind
+        else {
+            Issue.record("no result")
+            return
+        }
+        #expect(wrote.tools == TurnTools(ran: 2, failed: 1, filesChanged: ["/w/App.swift"], commands: ["swift build"]))
+        guard
+            case .result(let claimed) = EventDecoder.decode(
+                line: #"{"type":"result","text":"I've updated the files.","tools":{"ran":0,"failed":0,"files_changed":[],"commands":[]}}"#
+            ).kind
+        else {
+            Issue.record("no result")
+            return
+        }
+        #expect(claimed.tools?.noneRan == true)
+        guard case .result(let older) = EventDecoder.decode(line: #"{"type":"result","text":"hi"}"#).kind else {
+            Issue.record("no result")
+            return
+        }
+        #expect(older.tools == nil, "an older binary says nothing: absent, never zero")
+        guard case .result(let odd) = EventDecoder.decode(line: #"{"type":"result","text":"hi","tools":7}"#).kind else {
+            Issue.record("no result")
+            return
+        }
+        #expect(odd.tools == nil)
+    }
+
     @Test("the session's capabilities say structured_output and client_tools; an older one says neither")
     func capabilities() {
         let session = EventDecoder.decode(
@@ -114,7 +146,7 @@ struct StructuredOutputLineTests {
 struct KitSchemaTests {
     @Test("the package speaks the recorded binary's date; each feature names the date it needs")
     func dates() throws {
-        let branch = try #require(MachineSchema(text: recorded("machine-schema-2026-12-05")))
+        let branch = try #require(MachineSchema(text: recorded("machine-schema-2026-12-10")))
         #expect(ApogeeKit.schema == branch.schema)
         #expect(KitFeature.allCases.allSatisfy { branch.offers($0) && $0.since <= ApogeeKit.schema })
         let older = try #require(MachineSchema(text: recorded("machine-schema")))

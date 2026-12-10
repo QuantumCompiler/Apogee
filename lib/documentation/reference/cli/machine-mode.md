@@ -86,7 +86,7 @@ One JSON object per line on stdout. Every object has a `type`.
 | `todo` | The session's todo, whole (41d): `items`, an array of `{text, state}` -- `state` `pending`, `active` (being done now) or `done` -- in the model's order, empty when it cleared it. Sent each time the model rewrites it with `todo_write` (a session with tools), and once as a resumed session opens, right after `session`, when it was left holding one. Draw it in place of the last: it is the plan, not a log. |
 | `answer_start` / `answer_end` | Bracket one answer's deltas. |
 | `answer_delta` | A chunk of answer text. Concatenate in order. |
-| `result` | Ends a turn. Carries the whole answer, so a driver that dropped every delta still has it. `usage` is **absent** when the provider reported none — absent is not zero. `finish_reason` is why the turn's final model call stopped: `stop`, or `length` when the answer reached its output cap and was cut off -- a driver can say so and offer to go on with a turn of its own ("Please continue."). A local engine's cap is 8,192 tokens unless its backend entry's `max_tokens` lowers it, held to its context; a vendor CLI says `length` only where it streams a reason (Claude Code's `max_tokens`), and the Codex, Gemini and Ollama CLIs, which stream none, say `stop` (APG-25). A turn ended by a `cancel` ends here too, with `finish_reason: "cancelled"` and the text streamed before it. A turn held to a schema (59h) adds its verdict -- `json`, `conforms`, `attempts` and `errors` -- and only such a turn ([Holding a turn to a schema](#holding-a-turn-to-a-schema-userschema)). |
+| `result` | Ends a turn. Carries the whole answer, so a driver that dropped every delta still has it. `usage` is **absent** when the provider reported none — absent is not zero. `finish_reason` is why the turn's final model call stopped: `stop`, or `length` when the answer reached its output cap and was cut off -- a driver can say so and offer to go on with a turn of its own ("Please continue."). A local engine's cap is 8,192 tokens unless its backend entry's `max_tokens` lowers it, held to its context; a vendor CLI says `length` only where it streams a reason (Claude Code's `max_tokens`), and the Codex, Gemini and Ollama CLIs, which stream none, say `stop` (APG-25). A turn ended by a `cancel` ends here too, with `finish_reason: "cancelled"` and the text streamed before it. A turn held to a schema (59h) adds its verdict -- `json`, `conforms`, `attempts` and `errors` -- and only such a turn ([Holding a turn to a schema](#holding-a-turn-to-a-schema-userschema)). A turn of a session whose tools can change something adds `tools`, what they did ([What a turn's tools did](#what-a-turns-tools-did-resulttools), APG-34). |
 | `question` | `ask_user`. Expects a reply; see below. |
 | `error` | A turn failed — it ends the turn in place of a `result`. The machine-readable half of a diagnostic. A vendor CLI's failure says the CLI's own words (57b): `gem: the Gemini CLI reported an error: You have exhausted your daily quota…`, `claude: the Claude CLI reported an error: Failed to authenticate: … -- run claude in a terminal and sign in again with /login` (the way back in added for an expired login alone, and only for a `claude-cli` entry in `subscription` mode: `bare` never reads that login, so its failure is Claude Code's words alone, M34), an Ollama run's `Error:` line. A direct-API or local backend's failure ends its turn here too, never the session (57c) -- the next `user` line is served: a connection refused, dropped or unresolved in curl's words (`claude: request failed: Couldn't connect to server`), an OpenAI stream's own code and message (`gpt: server_error: …`, never `HTTP 0`), a Gemini prompt blocked (`gem: the prompt was blocked (SAFETY)`), a stream cut before its end (`claude: the response stream ended before the answer finished`), a llama.cpp context or decode refused. The session is saved after a failed turn as after any; what failed or was cut is never saved as an answer. |
 
@@ -260,6 +260,40 @@ carrying no `turn`. Progress (`[mcp] connecting: x...`, `[mcp] connected: x (3
 tools)`) is no notice, and a session whose servers all connected says nothing.
 Before 56b these lines reached stderr alone, which still has them. `complete`'s
 one-shot keeps them on stderr.
+
+### What a turn's tools did: `result.tools`
+
+*Since APG-34 (2026-12-10; `capabilities.schema` 2026-12-10).* A model can
+answer "I've updated the following files" on a turn that called no tool at
+all, in the same words as the turns that did. The harness knows which tools
+ran, so in a session offering a tool that can change something -- any tool
+the registry marks a writer: a file tool, `run_command`, a note, an MCP tool
+not marked read-only, a device's -- every turn's `result` says what its tools
+did, a turn that ran none included:
+
+```jsonl
+{"type":"result","text":"Wrote Package.swift.","model":"local","finish_reason":"stop","tools":{"ran":2,"failed":0,"files_changed":["/work/App/Package.swift"],"commands":["swift build"]},"turn":3}
+{"type":"result","text":"I've updated the following files…","model":"local","finish_reason":"stop","tools":{"ran":0,"failed":0,"files_changed":[],"commands":[]},"turn":4}
+```
+
+| Field | Meaning |
+|---|---|
+| `tools.ran` | Tool calls that reached their tool and ran, whatever they returned. The loop's own answers -- `ask_user`, `find_tools`, a repeated call -- are not tools and are not counted. |
+| `tools.failed` | Calls that ended `failed`, as their `tool_call` events say: an error result, or a call refused unrun (the gate, a path outside the root, a tool that does not exist). A refused call is failed and never ran. |
+| `tools.files_changed` | The files the turn's file-editing calls changed (a tool the registry marks as editing a file -- `write_file`, `edit_file`, `delete_file`, a device's), each once, in the order first changed, as the permission gate names them: only a call that ran and did not fail. |
+| `tools.commands` | The commands the turn ran (a tool whose kind is `execute` -- `run_command`, a device's shell), in order, as the gate names them: every one that ran, one that exited non-zero included. |
+
+A delegate's sub-session is the turn's too: its files and commands are
+listed. `tools` is **absent** on a session with no tools, or only readers --
+whose `result` is exactly as before -- on a turn answered by a vendor CLI
+(`claude-cli`, `codex-cli`, `gemini-cli`, `ollama-cli`, which run their own
+tools outside Apogee's loop, so a count of Apogee's would say none ran over
+files the CLI wrote), on a `/play` turn, a cancelled turn's
+`result`, and from a build older than this; a driver reads absent as "not
+said", never as "nothing ran". `complete --tools` carries it on its `result`
+the same way. The terminal says the same at each turn's end, on stderr:
+`[tools] no tools ran this turn; no files changed`, or `[tools] 2 tools ran;
+changed /work/App/Package.swift; ran swift build`.
 
 ### Turns: `turn` and `next_turn`
 

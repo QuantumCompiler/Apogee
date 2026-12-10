@@ -263,16 +263,63 @@ public struct TurnResult: Sendable, Equatable {
     /// The verdict on a turn held to a schema (the CLI's 59h); `nil` for an
     /// ordinary turn, which carries none of its fields.
     public let verdict: SchemaVerdict?
+    /// What the turn's tools did (the CLI's APG-34), on a turn of a session
+    /// offering tools that can change something; `nil` elsewhere and from an
+    /// older binary, which never says it -- read as "not said", never as
+    /// "nothing ran".
+    public let tools: TurnTools?
 
     public init(text: String, model: String?, finishReason: String?, usage: Usage?, verdict: SchemaVerdict? = nil) {
+        self.init(text: text, model: model, finishReason: finishReason, usage: usage, verdict: verdict, tools: nil)
+    }
+
+    /// A result that says what its turn's tools did (APG-34).
+    public init(
+        text: String, model: String?, finishReason: String?, usage: Usage?, verdict: SchemaVerdict?, tools: TurnTools?
+    ) {
         self.text = text
         self.model = model
         self.finishReason = finishReason
         self.usage = usage
         self.verdict = verdict
+        self.tools = tools
     }
 
     public var wasCancelled: Bool { finishReason == "cancelled" }
+}
+
+/// What one turn's tools did (the CLI's APG-34): the `result`'s `tools` --
+/// how many calls ran and failed, the files changed and the commands run, as
+/// the harness counted them, never as the answer says.
+public struct TurnTools: Sendable, Equatable {
+    /// Calls that reached their tool and ran.
+    public let ran: Int
+    /// Calls that ended failed: an error result, or refused unrun.
+    public let failed: Int
+    /// The files changed, each once, in the order first changed.
+    public let filesChanged: [String]
+    /// The commands run, in order.
+    public let commands: [String]
+
+    public init(ran: Int, failed: Int, filesChanged: [String], commands: [String]) {
+        self.ran = ran
+        self.failed = failed
+        self.filesChanged = filesChanged
+        self.commands = commands
+    }
+
+    /// The `tools` object `value` is, or `nil` when it is not one. A field
+    /// missing reads as zero or empty, a field unknown is ignored.
+    public init?(_ value: JSONValue) {
+        guard value.objectValue != nil else { return nil }
+        func strings(_ key: String) -> [String] { value[key]?.arrayValue?.compactMap(\.stringValue) ?? [] }
+        self.init(
+            ran: value["ran"]?.intValue ?? 0, failed: value["failed"]?.intValue ?? 0,
+            filesChanged: strings("files_changed"), commands: strings("commands"))
+    }
+
+    /// Whether no tool ran at all this turn.
+    public var noneRan: Bool { ran == 0 }
 }
 
 /// What Apogee found of an answer held to a schema (the CLI's 59h): the

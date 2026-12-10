@@ -48,6 +48,8 @@ apogee_add_module(agentloop
     agentloop/tool_selection.cpp
     agentloop/tool_summary.h
     agentloop/tool_summary.cpp
+    agentloop/turn_tools.h
+    agentloop/turn_tools.cpp
     agentloop/reasoning_summary.h
     agentloop/reasoning_summary.cpp
     agentloop/thinking.h

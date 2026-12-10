@@ -577,6 +577,35 @@ Decisions taken (2026-11-21), each for veto:
 
 ---
 
+### 2026-12-10 — `tools-turns-show-what-they-did` (APG-34): every tools turn shows what its tools did
+
+**Why.** In a session with tools on, the model wrote files with `write_file` on earlier turns, then, asked to "turn this demo into a real xcode project that I can run", answered "…I've updated the following files to make the project "ready" for Xcode: …" on a turn that ran no tool. The window drew that answer exactly as it drew the turns whose files were written; the person learned otherwise only when the code would not build. The CLI knew which tools ran and said none of it; now each turn's `result` carries `tools` (its half of APG-34, [the CLI's MILESTONES](../cli/MILESTONES.md#2026-12-10--turns-say-what-their-tools-did-apg-34-a-tools-turn-says-what-its-tools-did-or-that-none-ran)), and the app draws it. The app decides nothing: it shows the CLI's count.
+
+- [x] **ApogeeKit reads it** (`DataProtocol`, `ProtocolEvent.swift`, `EventDecoder.swift`): `TurnTools` -- `ran`, `failed`, `filesChanged`, `commands`, `noneRan` -- read tolerantly from a `result`'s `tools` (a field missing is zero or empty, an unknown one ignored, a non-object no tools), and `TurnResult.tools`, `nil` from an older binary or a session with no writer. A second `TurnResult` initializer carries it; the old one stays, so the public interface only grows (baseline refreshed: 14 symbols added, none gone).
+- [x] **The transcript keeps it per turn** (`PresentationSession`, `ViewModels/Transcript.swift`): a `result` with `tools` puts them on the turn's last answer (`Answer.tools`); a turn that answered nothing but said its tools gets an empty answer to carry them. `Answer.toolsLine` is the words (`ToolsLine`): "No tools ran this turn; no files changed" (refusals counted in it), or "3 tools ran · changed Package.swift, App.swift · ran swift build" -- each file by its last component, three of each then the rest counted -- and `detail`, every file and command whole.
+- [x] **The row** (`Views/TranscriptRow.swift`): under each answer of a tools session, the line with a hammer, in the secondary colour -- or, when no tool ran, with a wrench in the warning colour, so an answer claiming edits reads beside it; its help names every file and command whole. An empty answer draws only the line. A result without `tools` draws nothing new.
+- [x] **Its preview**, "A tools turn: what its tools did, and a turn that ran none", over `SessionPreview.toolsTurns`: the ticket's two turns, hand-written in the recorded shape (`Previews/SessionPreviews.swift`).
+- [x] **Tests:** `KitProtocolTests` "a result says what its turn's tools did; an older result says nothing, and an unknown field is ignored (APG-34)"; `TranscriptTests` `toolsTurns` (a turn that wrote four files, failed a call and ran a build; the ticket's claiming turn, drawn "No tools ran this turn; no files changed"; an empty answer carrying its tools; the turns still counted answered), `noToolsSaid` (no row without `tools`) and `toolsDetail` (the help, refusals worded); `SessionLinesTests` `toolsPerTurn` (over `ScriptedSession`, both turns' rows). `shape` (`Scripted.swift`) draws the line after the answer as ` [<line>]`.
+- [x] **Docs:** DEVELOPER.md's `DataProtocol` and `PresentationSession` rows and the window's tests; [reference/darwin/apogeekit.md](../../reference/darwin/apogeekit.md)'s note on `TurnResult.tools`.
+
+**Decisions** (the user's calls, final): the app half is in APG-34, one commit with the CLI's.
+
+**Decisions made while building** (2026-12-10, each recorded for veto):
+- **The line rides the answer**, as APG-25's cut-off mark does, not a transcript item of its own: a new item kind would touch every switch over the transcript's 17 kinds for one line.
+- **"No tools ran" is drawn in the warning colour** on every such turn of a tools session, a question answered without tools included: the turn that matters is indistinguishable from the rest by anything but the answer's wording, which the app does not read.
+- **File names by last component** on the line, the whole path in its help.
+- **Not drawn in the design app first.** One line on the existing answer row; the design queue may want it drawn.
+- **A turn read back from a saved chat shows nothing**: `chats show` keeps no tool count.
+- **`ApogeeKit.schema` moves to 2026-12-10** with the CLI's, over a new recorded fixture, `machine-schema-2026-12-10.json` (from the build-tree binary's `__machine-schema`; it differs from 2026-12-05's only by `result.tools` and the date). No `KitFeature` gates on it: an older CLI sends no `tools` and the app draws nothing new.
+
+**Verified.**
+- The app scheme's tests, `RealBinaryTests` skipped: 1354 of 1354 passed (the result bundle's `totalTestCount`); `ApogeeKit`'s package tests: 420 of 420 passed.
+- The ApogeeKit interface baseline refreshed by its script: 14 symbols added, none removed.
+
+**Not verified.**
+- **No live pass of the app** (never launched in this item): the row is seen only in its preview's code, not on screen.
+- **CI has not run.**
+
 ### 2026-12-10 — `base-models-flagged-in-pickers` (APG-28): a base model is flagged in the chat pickers and never chosen for the person
 
 **Why.** `google/gemma-4-12B`, a base (pretrained) model, was pulled and registered as a chat backend with no warning, and the app offered it in its chat pickers like any other -- four turns on it then failed. The CLI's half of APG-28 ([the CLI's MILESTONES](../cli/MILESTONES.md#2026-12-10--base-models-said-marked-never-the-default-apg-28-a-base-model-is-said-marked-and-never-the-chat-default)) decides it from the model's files and states it as `base_model: true` on the `models list` row; the app reads that field and never decides itself.

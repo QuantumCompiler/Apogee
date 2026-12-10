@@ -149,9 +149,10 @@ EOF
 
 grep -q '"text":"\[tool\] read_file"' "$WORK_DIR/chat.jsonl" \
     || fail "the call was not dispatched: $(cat "$WORK_DIR/chat.jsonl")"
-grep -q '"text":"The secret is pineapple.","turn":1,"type":"result"' "$WORK_DIR/chat.jsonl" \
+# A tools session's result says what its tools did (APG-34): one read ran.
+grep -q '"text":"The secret is pineapple.","tools":{"commands":\[\],"failed":0,"files_changed":\[\],"ran":1},"turn":1,"type":"result"' "$WORK_DIR/chat.jsonl" \
     || fail "the tool's result never reached the answer: $(grep result "$WORK_DIR/chat.jsonl")"
-grep -q '"text":"Still pineapple.","turn":2,"type":"result"' "$WORK_DIR/chat.jsonl" \
+grep -q '"text":"Still pineapple.","tools":{"commands":\[\],"failed":0,"files_changed":\[\],"ran":0},"turn":2,"type":"result"' "$WORK_DIR/chat.jsonl" \
     || fail "the second turn was not answered"
 if grep -q NOISY "$WORK_DIR/chat.jsonl" "$WORK_DIR/chat-err.txt"; then
     fail "the driver's stderr reached the terminal in a chat"

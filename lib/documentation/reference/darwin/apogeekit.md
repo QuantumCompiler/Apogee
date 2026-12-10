@@ -112,6 +112,8 @@ for await event in host.events { … }   // read the host's events, not the sess
 
 The host checks every name by 60c's rule before anything is sent (`^[A-Za-z0-9_-]{1,64}$`; not `ask_user` or `find_tools`; no `mcp__`, `device__` or `app__` prefix; no duplicates; at most 128; at most 64 KB a definition), declares the tools on the `tools` line, answers each `tool_request` with your tool's `tool_result`, and cancels your call's work on `tool_cancel`. Apogee never runs them; what they return is data the model reads.
 
+**What a turn's tools did** (APG-34). In a session with tools, each turn's `TurnResult.tools` is Apogee's own count -- `ran`, `failed`, `filesChanged`, `commands` -- never the answer's word for it: show it beside the answer, so a turn that claims edits with `noneRan` true can be seen for what it is. It is `nil` from a binary older than this, and on a session with no tools that change anything.
+
 ## The sample
 
 `lib/src/darwin/samples/apogee-kit-sample/` is the smallest embedder: a package of its own that depends on the kit by path and imports only its modules and Foundation.
