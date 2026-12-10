@@ -32,6 +32,7 @@
 #include "contracts/backend_door.h"
 #include "contracts/config.h"
 #include "contracts/config_edit.h"
+#include "contracts/converter_support.h"
 #include "contracts/errors.h"
 #include "contracts/layout.h"
 #include "contracts/paths.h"
@@ -314,6 +315,32 @@ std::string projector_failure(const std::string& error) {
            "(often named '-it' or '-Instruct'); a base model is what fine-tuning starts from.";
 }
 
+/// The architecture `ref`'s `config.json` names that no bundled converter
+/// supports (APG-26), read whole before a byte of weights moves -- or empty:
+/// one it supports, one it names none of, or a config that cannot be read,
+/// which the pull itself then reports or lands as ever.
+[[nodiscard]] std::string remote_gguf_unsupported(backends::HttpClient& client,
+                                                  const models::HfRef& ref,
+                                                  const harness::CancellationToken& cancellation) {
+    const models::HfText config = models::fetch_repo_text(
+        client, ref, models::HfRepoKind::Model, "config.json", models::hf_token({}), cancellation);
+    if (!config.ok) {
+        return {};
+    }
+    const nlohmann::json parsed = nlohmann::json::parse(config.text, nullptr, false);
+    return parsed.is_object() ? harness::gguf_unsupported_architecture(parsed) : std::string{};
+}
+
+/// `models convert`'s refusal of a set no bundled converter supports: one
+/// line naming the architecture and the converter's release, said before
+/// anything is announced or any Python is looked for (APG-26).
+void refuse_unconvertible(const std::filesystem::path& snapshot) {
+    if (const std::string architecture = models::snapshot_gguf_unsupported(snapshot);
+        !architecture.empty()) {
+        fail(harness::gguf_unsupported_words(architecture));
+    }
+}
+
 /// The one command that puts a stored model to use, its projector included
 /// -- and for an embedding model (M21), the embedding role pointed at the
 /// entry, since it answers no chat (55d).
@@ -565,7 +592,17 @@ void print_snapshot_next(const models::StoreRoots& roots, const std::filesystem:
         return;
     }
     if (!offers(conversions, models::kGgufFormat)) {
-        std::cout << "\nNo conversion takes these weights.\n";
+        const std::string architecture = models::snapshot_gguf_unsupported(dir);
+        std::cout << "\n"
+                  << (architecture.empty()
+                          ? std::string{"No conversion takes these weights."}
+                          : "Not convertible to a GGUF yet: " +
+                                harness::gguf_unsupported_words(architecture) + ".")
+                  << "\n";
+        if (!architecture.empty() && offers(conversions, models::kMlxFormat)) {
+            std::cout << "An MLX model of it:\n  "
+                      << convert_command(repo_id, {harness::option("--mlx")}) << "\n";
+        }
         return;
     }
     std::cout << "\nA full-weight snapshot: trainable with '" + harness::printed_program() +
@@ -2523,6 +2560,7 @@ ConvertedModel convert_model(const models::StoreRoots& roots, std::string_view g
     if (const std::string damaged = models::damaged_snapshot_error(source.path); !damaged.empty()) {
         fail(damaged + " -- or repair it in place with '" + models_repair(source.model) + "'");
     }
+    refuse_unconvertible(source.path);
     const training::PythonEnv env{harness::training_venv_dir()};
     const std::filesystem::path script = training::converter_script();
     if (const std::string why = training::converter_unavailable(env, script); !why.empty()) {
@@ -3132,18 +3170,22 @@ void run_register_chain(const RegisterChainRequest& request, const ChainTools& t
     std::string snapshot = request.snapshot;
     std::string snapshot_from = request.snapshot_from;
     const bool pulls = !request.pull_ref.empty();
+    std::optional<models::HfRef> pull_ref;
     if (pulls) {
-        const std::optional<models::HfRef> parsed = models::parse_hf_ref(request.pull_ref);
-        if (!looks_like_hf(request.pull_ref) || !parsed.has_value() || !parsed->file.empty()) {
+        pull_ref = models::parse_hf_ref(request.pull_ref);
+        if (!looks_like_hf(request.pull_ref) || !pull_ref.has_value() || !pull_ref->file.empty()) {
             fail("--safetensors takes a Hugging Face repository (owner/repo); '" +
                  request.pull_ref + "' is not one");
         }
-        model = models::repo_directory_name(*parsed);
+        model = models::repo_directory_name(*pull_ref);
     } else {
         const SnapshotChoice source = choose_snapshot(roots, snapshot, snapshot_from);
         if (!source.error.empty()) {
             fail(source.error);
         }
+        // A set no bundled converter supports is refused before the chain
+        // is announced, as `convert` alone refuses it (APG-26).
+        refuse_unconvertible(source.path);
         model = source.model;
         if (!source.id.empty()) {
             snapshot = source.model + "/safetensors/" + source.id;
@@ -3156,6 +3198,24 @@ void run_register_chain(const RegisterChainRequest& request, const ChainTools& t
         names.push_back(backend_name(base, level));
     }
     check_registrations(roots, request.config_path, model, names);
+    if (pulls) {
+        // Its config is read before a byte of weights moves: a chain whose
+        // conversion no bundled converter supports is refused, nothing
+        // downloaded, and the pull that only stores the weights named (APG-26).
+        std::string architecture;
+        {
+            const InterruptScope interrupt;
+            backends::HttpClient client{tools.transport()};
+            architecture = remote_gguf_unsupported(client, *pull_ref, InterruptScope::token());
+        }
+        if (!architecture.empty()) {
+            fail(harness::gguf_unsupported_words(architecture) + " -- nothing was downloaded; '" +
+                 harness::render({.verbs = {"models", "pull"},
+                                  .parts = {harness::operand(request.pull_ref),
+                                            harness::option("--safetensors")}}) +
+                 "' without registering still stores its full weights");
+        }
+    }
 
     std::string joined;
     for (const std::string& level : levels) {
@@ -3782,6 +3842,21 @@ void pull_stored(const PullRequest& request, const TransportMaker& transport,
     const models::StoreRoots& roots = request.roots;
     if (request.safetensors) {
         backends::HttpClient client{transport()};
+        // Stored, never refused: full weights are what training and a later
+        // converter take. Said before the bytes move, as the
+        // unrunnable-architecture notice is, and skipped by --yes (APG-26).
+        if (!request.yes) {
+            if (const std::optional<models::HfRef> parsed = models::parse_hf_ref(ref);
+                parsed.has_value() && looks_like_hf(ref) && parsed->file.empty()) {
+                if (const std::string architecture =
+                        remote_gguf_unsupported(client, *parsed, cancellation);
+                    !architecture.empty()) {
+                    say_note("models", "warning: " + harness::gguf_unsupported_words(architecture) +
+                                           " -- its full weights are stored anyway; pass --yes "
+                                           "to skip this notice.");
+                }
+            }
+        }
         const PulledSnapshot pulled =
             pull_snapshot(ref, roots, client, cancellation, /*chained=*/false);
         note_stored(pulled.model, models::kSafetensorsFormat, pulled.id);

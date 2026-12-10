@@ -11,6 +11,7 @@
 #include <set>
 #include <system_error>
 
+#include "contracts/converter_support.h"
 #include "contracts/suggested_command.h"
 #include "modelstore/sidecar.h"
 #include "modelstore/store.h"
@@ -659,6 +660,18 @@ std::string describe_embedding_model_both(const EmbeddingModel& model) {
            "to an MLX model an mlx backend embeds with";
 }
 
+std::string describe_embedding_model_without_gguf(const EmbeddingModel& model,
+                                                  std::string_view architecture, bool mlx) {
+    std::string modules;
+    for (const std::string& word : model.modules) {
+        modules += (modules.empty() ? "" : ", ") + word;
+    }
+    return "an embedding model (sentence-transformers: " + modules +
+           "): " + harness::gguf_unsupported_words(architecture) +
+           (mlx ? "; through mlx-embeddings it converts to an MLX model an mlx backend embeds with"
+                : "; and no MLX conversion is offered for it");
+}
+
 std::vector<std::string> snapshot_conversions(const std::filesystem::path& dir,
                                               const EmbeddingBuilds& mlx_embeddings,
                                               const DrafterBuilds& mlx_drafters,
@@ -679,20 +692,31 @@ std::vector<std::string> snapshot_conversions(const std::filesystem::path& dir,
         }
         return {};
     }
+    // A GGUF only where the bundled converter has a class for the set's
+    // architecture (APG-26): what it would refuse is never offered.
+    const nlohmann::json config = read_model_config(dir);
+    std::vector<std::string> out;
+    if (harness::gguf_unsupported_architecture(config).empty()) {
+        out.emplace_back(kGgufFormat);
+    }
     if (snapshot_embedding_model(dir).has_value()) {
         // M21's answer, unless the installed mlx-embeddings builds its type
         // (53h): then MLX joins the GGUF, offered second.
-        const nlohmann::json config = read_model_config(dir);
         const std::string type =
             config.is_object() && config.contains("model_type") && config["model_type"].is_string()
                 ? config["model_type"].get<std::string>()
                 : std::string{};
         if (mlx_embeddings && !type.empty() && mlx_embeddings(type)) {
-            return {std::string{kGgufFormat}, std::string{kMlxFormat}};
+            out.emplace_back(kMlxFormat);
         }
-        return {std::string{kGgufFormat}};
+        return out;
     }
-    return {std::string{kGgufFormat}, std::string{kMlxFormat}};
+    out.emplace_back(kMlxFormat);
+    return out;
+}
+
+std::string snapshot_gguf_unsupported(const std::filesystem::path& dir) {
+    return harness::gguf_unsupported_architecture(read_model_config(dir));
 }
 
 std::vector<std::string> snapshot_towers(const std::filesystem::path& dir) {

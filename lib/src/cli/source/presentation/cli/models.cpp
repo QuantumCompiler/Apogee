@@ -24,6 +24,7 @@
 #include "backends/sampling.h"
 #include "cli/helpers.h"
 #include "cli/models_pull.h"
+#include "contracts/converter_support.h"
 #include "contracts/layout.h"
 #include "contracts/paths.h"
 #include "contracts/suggested_command.h"
@@ -696,6 +697,12 @@ std::vector<ModelRow> build_model_rows(const harness::Config& config,
             if (const std::optional<models::DraftHead> head =
                     models::snapshot_draft_head(stored.dir)) {
                 row.note = models::draft_head_note(*head, models::draft_head_bases(roots, *head));
+            } else if (const std::string unsupported =
+                           models::snapshot_gguf_unsupported(stored.dir);
+                       !unsupported.empty()) {
+                // Why it is not configured and no GGUF of it will be (APG-26).
+                row.note = "no bundled converter supports " + unsupported + " (llama.cpp " +
+                           std::string{harness::bundled_converter_release()} + ") -- no GGUF yet";
             }
             if (models::config_is_download_record(stored.dir)) {
                 row.attention = true;
@@ -1524,9 +1531,13 @@ void render_gguf(std::ostream& out, const std::filesystem::path& path,
                 models::snapshot_embedding_model(stored.dir)) {
             // M21's words, unless the installed mlx-embeddings builds it (53h).
             const bool mlx = offer.has_value() && offer->offered();
+            // Never a GGUF the bundled converter would refuse (APG-26).
+            const std::string unsupported = models::snapshot_gguf_unsupported(stored.dir);
             out << "embedding:    "
-                << (mlx ? models::describe_embedding_model_both(*embedding)
-                        : models::describe_embedding_model(*embedding))
+                << (!unsupported.empty() ? models::describe_embedding_model_without_gguf(
+                                               *embedding, unsupported, mlx)
+                    : mlx                ? models::describe_embedding_model_both(*embedding)
+                                         : models::describe_embedding_model(*embedding))
                 << "\n";
         }
         // What sees or hears beside the language model, and which MLX
@@ -1553,9 +1564,23 @@ void render_gguf(std::ostream& out, const std::filesystem::path& path,
         }
     }
     const std::vector<std::string> conversions = set_conversions(stored.dir, offer);
+    // What the bundled GGUF converter has no class for (APG-26), said where
+    // a GGUF would otherwise be offered.
+    const std::string unsupported = head.has_value() || diffusion.has_value()
+                                        ? std::string{}
+                                        : models::snapshot_gguf_unsupported(stored.dir);
     if (!consumed.has_value() && mlx_made.empty() && conversions.empty()) {
         // What no conversion takes is offered none (M20).
-        out << "made from it: nothing -- no conversion takes these weights\n";
+        out << "made from it: nothing -- "
+            << (unsupported.empty()
+                    ? std::string{"no conversion takes these weights"}
+                    : "it can't be converted yet: " + harness::gguf_unsupported_words(unsupported))
+            << "\n";
+    } else if (!consumed.has_value() && mlx_made.empty() && !unsupported.empty()) {
+        // Its one conversion an MLX model, the GGUF's absence said (APG-26).
+        out << "made from it: nothing yet -- '" << convert_mlx(handle)
+            << "' makes an MLX model of it (no GGUF: "
+            << harness::gguf_unsupported_words(unsupported) << ")\n";
     } else if (!consumed.has_value() && mlx_made.empty()) {
         // Only what can work is offered (M21), and only its language model
         // where that is all an installed converter keeps (53f).
@@ -2181,6 +2206,9 @@ namespace {
     data["converts_to"] = nullptr;
     // Which converter its MLX conversion runs (53f), below; null where none.
     data["mlx_conversion"] = nullptr;
+    // A SafeTensors set's architecture the bundled GGUF converter has no class
+    // for, below (APG-26); null everywhere else.
+    data["gguf_unsupported"] = nullptr;
     // An MLX directory's kind, below (53e); null for every other format.
     data["kind"] = nullptr;
     // An MLX embedding model's vector width, below (53h); null otherwise.
@@ -2292,6 +2320,15 @@ namespace {
             const std::optional<MlxOffer> offer = set_mlx_offer(dir);
             data["converts_to"] = set_conversions(dir, offer);
             data["mlx_conversion"] = mlx_conversion_of(offer);
+            // Why `gguf` is missing from `converts_to`, where that is the
+            // bundled converter's want of a class (APG-26); null otherwise.
+            if (const std::string unsupported = models::snapshot_gguf_unsupported(dir);
+                !unsupported.empty()) {
+                data["gguf_unsupported"] = {
+                    {"architecture", unsupported},
+                    {"converter",
+                     "llama.cpp " + std::string{harness::bundled_converter_release()}}};
+            }
             if (const std::optional<models::WanLayout> wan = models::snapshot_wan_layout(dir)) {
                 data["wan_layout"] = {{"class", wan->class_name},
                                       {"whole", wan->whole()},

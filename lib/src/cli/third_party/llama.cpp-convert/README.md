@@ -24,6 +24,12 @@ checks the new revision out under `build/<preset>/_deps/llama_cpp-src`), then
 which records every file vendored now in `retired-digests.txt`, replaces the
 tree from the new revision, and regenerates the compiled-in assets. Build and
 fix whatever the new llama.cpp API broke; the tests say what else moved.
+The release this README names moves with the pin, and so does
+`bundled_converter_release()` (`source/data/contracts/converter_support.cpp`,
+APG-26), which `converter_support_test` holds to both. The architectures the
+converter supports are never listed by hand: `models pull`, `models info` and
+`models convert` read the compiled-in `conversion/__init__.py`'s
+`TEXT_MODEL_MAP`, so a re-vendored converter that learns one updates all three.
 
 **Why `gguf-py/` is vendored.** The converter and its `gguf` package change
 together upstream: a new model's tensors are named in `gguf/constants.py` and
