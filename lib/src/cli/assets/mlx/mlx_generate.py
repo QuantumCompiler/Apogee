@@ -428,6 +428,27 @@ class Reader:
 # ── The model ────────────────────────────────────────────────────────────────
 
 
+def plain_transcript(messages):
+    """A base model's prompt (26r): it has no format of its own, so a plain
+    transcript it can continue -- `System:`, `User:` and `Assistant:` turns
+    -- ended where it writes the assistant's answer; the reader stops it
+    where it would write the next user turn (`\nUser:`). The one writer both
+    engines use (APG-42): the text engine's `render` and the vision engine's
+    `generate_in`. Never a tool: a base model has no format to call one in."""
+    lines = []
+    for message in messages:
+        role = message.get("role", "user")
+        label = {"system": "System", "assistant": "Assistant"}.get(role, "User")
+        content = message.get("content") or ""
+        if isinstance(content, list):
+            # The vision engine's parts with no picture or recording among
+            # them: their text, in order.
+            content = "".join(part.get("text") or "" for part in content
+                              if isinstance(part, dict) and part.get("type") == "text")
+        lines.append(f"{label}: {content}")
+    return "\n\n".join(lines) + "\n\nAssistant:"
+
+
 class Driver:
     # Loaded through mlx-vlm, reading images and hearing recordings:
     # VisionDriver's.
@@ -513,14 +534,7 @@ class Driver:
                 pass
             return text, prompt, boundary
         else:
-            # A base model: no format of its own, so a plain transcript it can
-            # continue, ended where it starts writing the next user turn.
-            lines = []
-            for message in messages:
-                role = message.get("role", "user")
-                label = {"system": "System", "assistant": "Assistant"}.get(role, "User")
-                lines.append(f"{label}: {message.get('content') or ''}")
-            text = "\n\n".join(lines) + "\n\nAssistant:"
+            text = plain_transcript(messages)
         prompt = self.encode(text)
         return text, prompt, len(prompt) - 1
 
@@ -844,16 +858,24 @@ class VisionDriver(Driver):
         except ValueError as e:
             error("request", str(e), rid)
             return
-        if not self.has_template():
-            error("request", "the model ships no chat template to place a turn in", rid)
-            return
         rendered = dict(request, messages=messages)
-        kwargs = {"add_generation_prompt": True, "tokenize": False}
-        if request.get("tools"):
-            kwargs["tools"] = request["tools"]
-        if request.get("thinking") is not None:
-            kwargs["enable_thinking"] = bool(request["thinking"])
-        text = self.tokenizer.apply_chat_template(messages, **kwargs)
+        if not self.has_template():
+            # A base model (APG-42): a text turn is the text engine's plain
+            # transcript, stopped where the text engine stops it. A picture
+            # or a recording has no place in one: refused, in words the
+            # backend says as a base model's (APG-28).
+            if images or audio:
+                refusal = "the model ships no chat template to place an image or recording in"
+                error("request", refusal, rid)
+                return
+            text = plain_transcript(messages)
+        else:
+            kwargs = {"add_generation_prompt": True, "tokenize": False}
+            if request.get("tools"):
+                kwargs["tools"] = request["tools"]
+            if request.get("thinking") is not None:
+                kwargs["enable_thinking"] = bool(request["thinking"])
+            text = self.tokenizer.apply_chat_template(messages, **kwargs)
         reader = self.reader(rendered, text, rid)
         max_tokens = int(request.get("max_tokens") or 2048)
         # The recordings by mlx-vlm's own `audio=` (53g), only when there

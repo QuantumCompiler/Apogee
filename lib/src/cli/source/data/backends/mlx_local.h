@@ -614,9 +614,10 @@ private:
     [[noreturn]] void fail_with(const mlx::Event& error);
 
     /// A request error's words: the driver's own -- or, for its refusal of a
-    /// turn on a directory with no chat template
-    /// (`mlx::kNoTemplateRefusal`), the base model's words every surface
-    /// says (APG-28), naming the cause and the instruction-tuned release.
+    /// picture or a recording sent to a directory with no chat template
+    /// (`mlx::kNoTemplateRefusal`, APG-42), the base model's words every
+    /// surface says (APG-28), naming the cause and the instruction-tuned
+    /// release.
     [[nodiscard]] std::string request_refusal(const mlx::Event& error) const;
 
     /// The cache line for a session turn (`--verbose`).

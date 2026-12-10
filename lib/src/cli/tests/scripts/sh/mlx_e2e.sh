@@ -12,6 +12,8 @@
 # a suite's member held past its idle window between two turns (27e), a
 # vision model's picture read as it is through mlx-vlm -- and, without it,
 # the doctor saying so and the picture refused naming the way (27c) -- a
+# base model on that engine scored whole by `train eval`, its picture
+# refused as a base model's (APG-42) -- a
 # text model's picture described by the vision role instead, a recording
 # heard as it is by an omni model mlx-vlm built on the turn it is attached
 # and read as its transcript after, kept from one whose mlx-vlm has no
@@ -292,6 +294,49 @@ grep -q "From its description: a small picture." "$WORK_DIR/helper.txt" \
     || fail "the text model never answered: $(cat "$WORK_DIR/helper.txt")"
 grep -q "^vlm generate images=1 " "$STUB_MLX_RECORD" \
     || fail "the vision role was never shown the picture: $(cat "$STUB_MLX_RECORD")"
+no_driver_left
+
+# --- a base model on the vision engine (APG-42): its text turns answered -------
+# Every Gemma 4 build declares vision and audio, so its base release loads on
+# this engine -- where every turn was refused, and `train eval` stopped at its
+# first step. A copy of the vision model mlx-vlm built (recorded `vision`, as
+# 53f's conversion records one, so every turn is mlx-vlm's) with no chat
+# template in its files (and a tokenizer that says none): the protocol suite
+# asked whole, each step a plain transcript, one line before the first saying
+# what it is.
+cp -R "$WORK_DIR/eyes" "$WORK_DIR/pretrained" || fail "could not copy the base fixture"
+printf '{"bos_token": "<|begin_of_text|>"}\n' >"$WORK_DIR/pretrained/tokenizer_config.json"
+printf '{"source": "convert", "transform": "mlx_vlm.convert 4bit", "files": [], "kind": "vision"}\n' \
+    >"$WORK_DIR/pretrained/apogee-snapshot.json"
+"$APOGEE_BIN" config add-backend pretrained --type mlx --model-path "$WORK_DIR/pretrained" \
+    >/dev/null 2>&1 || fail "add-backend pretrained"
+printf '["and so the text goes on"]' >"$STUB_MLX_REPLIES"
+: >"$STUB_MLX_RECORD"
+STUB_MLX_TEMPLATE=0 "$APOGEE_BIN" train eval --backend pretrained --suite apogee-protocol \
+    >"$WORK_DIR/base-eval.txt" 2>"$WORK_DIR/base-eval-err.txt" \
+    || fail "train eval on a base model failed: $(cat "$WORK_DIR/base-eval-err.txt")"
+grep -q "protocol eval of pretrained on apogee-protocol" "$WORK_DIR/base-eval.txt" \
+    || fail "no score was printed: $(cat "$WORK_DIR/base-eval.txt")"
+grep -q "/48)" "$WORK_DIR/base-eval.txt" \
+    || fail "the suite was not scored whole: $(cat "$WORK_DIR/base-eval.txt")"
+[ "$(grep -c "is a base (pretrained) model" "$WORK_DIR/base-eval-err.txt")" -eq 1 ] \
+    || fail "the base model was not said once: $(cat "$WORK_DIR/base-eval-err.txt")"
+grep -q "^\[eval\] 'pretrained' is a base (pretrained) model: .*; it is scored all the same, as a reference line, with no tools offered$" \
+    "$WORK_DIR/base-eval-err.txt" \
+    || fail "the base model's line is not the eval's: $(cat "$WORK_DIR/base-eval-err.txt")"
+[ "$(grep -c '^vlm generate images=0 ' "$STUB_MLX_RECORD")" -eq 48 ] \
+    || fail "not every step reached mlx-vlm: $(grep -c '^vlm generate' "$STUB_MLX_RECORD")"
+[ "$(grep -c '^vlm prompt .*\\n\\nAssistant:"$' "$STUB_MLX_RECORD")" -eq 48 ] \
+    || fail "a step was not asked as a plain transcript: $(grep '^vlm prompt' "$STUB_MLX_RECORD" | head -3)"
+grep -q '^template ' "$STUB_MLX_RECORD" && fail "a base model's step went through a template"
+grep -q '<|tools|>' "$STUB_MLX_RECORD" && fail "a base model was offered tools"
+# A picture has no place in a plain transcript: refused, as a base model.
+if (cd "$WORK_DIR/work" && STUB_MLX_TEMPLATE=0 "$APOGEE_BIN" complete -m pretrained \
+        --image photo.png "What is it?" >"$WORK_DIR/out.txt" 2>"$WORK_DIR/err.txt"); then
+    fail "a picture went to a base model: $(cat "$WORK_DIR/out.txt")"
+fi
+grep -q "ships no chat template to place an image or recording in, so it is a base (pretrained) model" \
+    "$WORK_DIR/err.txt" || fail "the picture's refusal did not say base model: $(cat "$WORK_DIR/err.txt")"
 no_driver_left
 
 # --- audio (53g): a recording heard as it is, or honestly not -----------------
