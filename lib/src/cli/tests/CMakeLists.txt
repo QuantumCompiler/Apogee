@@ -138,6 +138,7 @@ add_library(apogee_tests_data OBJECT
     data/modelstore/pipeline_info_test.cpp
     data/modelstore/voice_info_test.cpp
     data/contracts/sha256_test.cpp
+    data/contracts/converter_support_test.cpp
     data/modelstore/store_test.cpp
     data/modelstore/sidecar_test.cpp
     data/transport/jsonl_framer_test.cpp
@@ -383,6 +384,7 @@ add_library(apogee_tests_presentation OBJECT
     presentation/cli/models_pipeline_test.cpp
     presentation/cli/models_voice_test.cpp
     presentation/cli/models_wan_test.cpp
+    presentation/cli/models_converter_support_test.cpp
     presentation/cli/video_runtime_test.cpp
     presentation/cli/video_generate_test.cpp
     presentation/cli/video_cmd_test.cpp

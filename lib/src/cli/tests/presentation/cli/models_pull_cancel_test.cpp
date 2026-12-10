@@ -78,6 +78,12 @@ public:
                 // The transport notices between chunks, as libcurl's does.
                 cancellation.throw_if_cancelled();
             }
+            // A small file read whole -- a config read before the pull
+            // (APG-26) -- asks for its body, with no sink.
+            if (!sink) {
+                response.body = bytes;
+                return response;
+            }
             (void)sink(bytes);
             return response;
         }

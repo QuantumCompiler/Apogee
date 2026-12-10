@@ -51,6 +51,8 @@ apogee_add_module(contracts
     contracts/assets_agents.cpp
     contracts/assets_training.cpp
     contracts/assets_converter.cpp
+    contracts/converter_support.h
+    contracts/converter_support.cpp
     contracts/assets_mlx.cpp
     contracts/assets_mcp.cpp
     contracts/assets_video.cpp

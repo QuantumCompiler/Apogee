@@ -98,6 +98,11 @@ enum class BaseRename : std::uint8_t {
 /// `model_type`, else empty.
 [[nodiscard]] std::string snapshot_architecture(const std::filesystem::path& dir);
 
+/// The architecture `dir`'s `config.json` names that the bundled GGUF
+/// converter has no class for (APG-26, `contracts/converter_support.h`), or
+/// empty: it has one, or the config names none or cannot be read.
+[[nodiscard]] std::string snapshot_gguf_unsupported(const std::filesystem::path& dir);
+
 /// A **draft head** (2026-10-21): weights speculative decoding runs beside a
 /// base model and never alone -- Gemma 4's assistants, a few layers reading
 /// the base's hidden states through a projection, which `config.json` says
@@ -336,6 +341,15 @@ struct EmbeddingModel {
 /// model an mlx backend embeds with".
 [[nodiscard]] std::string describe_embedding_model_both(const EmbeddingModel& model);
 
+/// What an embedding model is where no bundled converter supports its
+/// `architecture` (APG-26): "an embedding model (sentence-transformers: ...):
+/// no bundled converter supports <architecture> -- ... cannot be converted to
+/// a GGUF yet", then, with `mlx`, that mlx-embeddings converts it to an MLX
+/// model an mlx backend embeds with, else that no MLX conversion is offered.
+[[nodiscard]] std::string describe_embedding_model_without_gguf(const EmbeddingModel& model,
+                                                                std::string_view architecture,
+                                                                bool mlx);
+
 /// Whether the mlx-embeddings installed in Apogee's Python environment builds
 /// a model of `model_type` (53h) -- the caller's reading of that environment,
 /// handed down: this floor reads none. Empty, or answering false, decides
@@ -362,7 +376,9 @@ using DrafterBuilds = std::function<bool(std::string_view model_type)>;
 /// the draft-heads change's answer stands: none. Wan's original layout gains
 /// `mlx` alone -- an MLX video model, never a GGUF -- exactly where it is
 /// whole (`snapshot_wan_layout`) and `mlx_video` says mlx-video is installed
-/// (53k); anywhere else M20's answer stands: none.
+/// (53k); anywhere else M20's answer stands: none. And `gguf` is offered only
+/// where the bundled converter has a class for the set's architecture
+/// (`snapshot_gguf_unsupported`, APG-26): never a conversion that would fail.
 [[nodiscard]] std::vector<std::string> snapshot_conversions(
     const std::filesystem::path& dir, const EmbeddingBuilds& mlx_embeddings = {},
     const DrafterBuilds& mlx_drafters = {}, const VideoConverts& mlx_video = {});

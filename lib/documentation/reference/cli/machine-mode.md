@@ -2354,7 +2354,14 @@ text, never a document here ([tools.md](tools.md#refreshing-what-you-list-graph_
   installed, or one without that type, it stays `["gguf"]`. And `mlx` is
   left out wherever the mlx-lm installed in Apogee's Python environment builds
   no model of the set's `model_type`, by its own modules; with none installed
-  nothing is decided, and `mlx` stays. It is decided once, from the set's own
+  nothing is decided, and `mlx` stays. Since APG-26 `gguf` is left out
+  wherever the GGUF converter Apogee bundles has no class for the
+  architecture the set's `config.json` names (its `architectures[0]`, or
+  `text_config.architectures[0]`; a config naming none decides nothing), and
+  `data.gguf_unsupported` then says which -- `{"architecture":
+  "EmbeddingGemma2Model", "converter": "llama.cpp b11151"}` -- `null`
+  everywhere else, so a client never offers a conversion that would fail. It
+  is decided once, from the set's own
   files, by the same functions that make those refusals, and it is `null` on
   the other formats, which are what conversions make. Since 53f a set whose
   `config.json` declares a tower (`vision_config`, `audio_config`, an omni
