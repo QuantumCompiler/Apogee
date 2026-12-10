@@ -1436,16 +1436,16 @@ void MlxLocalProvider::fail_with(const mlx::Event& error) {
 }
 
 std::string MlxLocalProvider::request_refusal(const mlx::Event& error) const {
-    // The driver's own words for a turn on a directory with no chat template
-    // (its vision engine's) name neither the cause nor the way out: said in
-    // llama.cpp's warning's words instead (APG-28), on the C++ side, so the
-    // seeded driver -- and its hash -- stays as it is.
+    // The driver's own words for a picture or a recording sent to a
+    // directory with no chat template (its vision engine's; its text turns
+    // are answered, APG-42) name neither the cause nor the way out: said in
+    // llama.cpp's warning's words instead (APG-28), on the C++ side.
     if (error.text != mlx::kNoTemplateRefusal) {
         return error.text;
     }
     const std::string name =
         options_.model.empty() ? options_.model_dir.filename().string() : options_.model;
-    return name + " ships no chat template, so it is " +
+    return name + " ships no chat template to place an image or recording in, so it is " +
            harness::base_model_words(models::stored_repo(options_.model_dir));
 }
 

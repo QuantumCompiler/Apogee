@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "backends/mlx_protocol.h"
 #include "platform/child_process.h"
 #include "support/env_guard.h"
 #include "transport/jsonl_framer.h"
@@ -1297,4 +1298,146 @@ TEST_CASE(
         CHECK(tiny.next()["kind"] == "protocol");
         CHECK(tiny.close() == 2);
     }
+}
+
+// ---------------------------------------------------------------------------
+// A base model on the vision engine (APG-42)
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/// Every prompt the stub mlx-vlm was handed, in order, decoded.
+std::vector<std::string> vision_prompts(const std::vector<std::string>& record) {
+    std::vector<std::string> out;
+    for (const std::string& line : record) {
+        if (line.starts_with("vlm prompt ")) {
+            out.push_back(json::parse(line.substr(11)).get<std::string>());
+        }
+    }
+    return out;
+}
+
+json system_line(const std::string& text) {
+    return {{"role", "system"}, {"content", text}};
+}
+
+}  // namespace
+
+TEST_CASE(
+    "a base model on the vision engine answers a text turn from the text engine's plain "
+    "transcript and stops where it would write the next user turn; a picture or a recording is "
+    "refused in the words the backend says a base model in",
+    "[backends][mlx][driver][vision][base][APG-42]") {
+    // Every Gemma 4 build declares vision and audio, so loads on this
+    // engine: its base release refused every turn here, and `train eval`
+    // stopped at its first step.
+    REQUIRE_PYTHON();
+    const apogee::testing::TempDir dir{"mlx-driver"};
+    const std::filesystem::path wav = recording(dir.path(), "audio-0.wav", 8);
+    const json conversation = json::array({system_line("Be brief."),
+                                           user("hello"),
+                                           {{"role", "assistant"}, {"content", "Hi."}},
+                                           user("and you?")});
+    // What the text engine writes for a model with no template: its own
+    // transcript, which the vision engine now shares (one writer, 26r).
+    const std::string transcript =
+        "System: Be brief.\n\nUser: hello\n\nAssistant: Hi.\n\nUser: and you?\n\nAssistant:";
+
+    std::int64_t vision_prompt_tokens = 0;
+    {
+        Driver driver{dir,    {{"STUB_MLX_TEMPLATE", "0"}}, {"Fine.\nUser: and more", "after"},
+                      kModel, std::string{kWithVlm},        {"--vision"}};
+        const json ready = driver.next();
+        CHECK(ready["chat_template"] == false);
+        CHECK(ready["vision"] == true);
+
+        // Tools offered or not, the transcript carries none: a base model
+        // has no format to call one in.
+        driver.send(generate(1, conversation, read_file_tool()));
+        const std::vector<json> answered = driver.until_done(1);
+        CHECK(joined(answered, "text") == "Fine.");
+        CHECK(of_type(answered, "tool_call").empty());
+        CHECK(answered.back()["finish"] == "stop");
+        vision_prompt_tokens = answered.back()["prompt_tokens"].get<std::int64_t>();
+
+        // A picture, and a recording: nowhere in a plain transcript to place
+        // either, so refused -- in the driver's words the backend maps to
+        // the base model's (APG-28) -- and the model stays loaded.
+        driver.send(generate(
+            2,
+            json::array({seeing(json::array(
+                {picture("image/png", "QUJD"), {{"type", "text"}, {"text", "What is this?"}}}))})));
+        json refused = driver.until_done(2).back();
+        CHECK(refused["type"] == "error");
+        CHECK(refused["kind"] == "request");
+        CHECK(refused["message"] == std::string{apogee::backends::mlx::kNoTemplateRefusal});
+        driver.send(generate(3, json::array({seeing(json::array({sound(wav)}))})));
+        refused = driver.until_done(3).back();
+        CHECK(refused["message"] == std::string{apogee::backends::mlx::kNoTemplateRefusal});
+
+        driver.send(generate(4, json::array({user("again")})));
+        CHECK(joined(driver.until_done(4), "text") == "after");
+        CHECK(driver.close() == 0);
+
+        const std::vector<std::string> record = driver.record();
+        CHECK(vision_prompts(record) ==
+              std::vector<std::string>{transcript, "User: again\n\nAssistant:"});
+        // No template was asked, and neither refused turn reached mlx-vlm.
+        CHECK(count(record, "template ") == 0);
+        CHECK(count(record, "vlm generate images=0 ") == 2);
+        CHECK(count(record, "vlm generate images=1") == 0);
+        CHECK(count(record, "vlm audio ") == 0);
+        CHECK(count(record, "vlm load ") == 1);
+    }
+    {
+        // The text engine, the same model and turn: the same prompt, read
+        // the same way, ended at the same place.
+        Driver driver{dir, {{"STUB_MLX_TEMPLATE", "0"}}, {"Fine.\nUser: and more"}};
+        CHECK(driver.next()["chat_template"] == false);
+        driver.send(generate(1, conversation, read_file_tool()));
+        const std::vector<json> answered = driver.until_done(1);
+        CHECK(joined(answered, "text") == "Fine.");
+        CHECK(answered.back()["finish"] == "stop");
+        CHECK(answered.back()["prompt_tokens"] == vision_prompt_tokens);
+        CHECK(driver.close() == 0);
+    }
+    // One character per token in the stubs: the prompt counted is the
+    // transcript's own length on both engines.
+    CHECK(vision_prompt_tokens == static_cast<std::int64_t>(transcript.size()));
+}
+
+TEST_CASE(
+    "an instruction-tuned model on the vision engine is asked through its template exactly as "
+    "before: the prompt and the answer, byte for byte",
+    "[backends][mlx][driver][vision][APG-42]") {
+    // The golden half of APG-42: the base model's branch leaves a model with
+    // a template where it was.
+    REQUIRE_PYTHON();
+    const apogee::testing::TempDir dir{"mlx-driver"};
+    Driver driver{dir,
+                  {{"STUB_MLX_TOOLS", "json_tools"}},
+                  {"Fine.\nUser: and more", "I see {images}."},
+                  kModel,
+                  std::string{kWithVlm},
+                  {"--vision"}};
+    CHECK(driver.next()["chat_template"] == true);
+    driver.send(
+        generate(1, json::array({system_line("Be brief."), user("hello")}), read_file_tool()));
+    const std::vector<json> answered = driver.until_done(1);
+    // No `\nUser:` stop for a model with its own format.
+    CHECK(joined(answered, "text") == "Fine.\nUser: and more");
+    CHECK(answered.back()["finish"] == "stop");
+    driver.send(generate(
+        2, json::array({seeing(json::array(
+               {picture("image/png", "QUJD"), {{"type", "text"}, {"text", "What is this?"}}}))})));
+    CHECK(joined(driver.until_done(2), "text") == "I see 1 image: 3 bytes .png.");
+    CHECK(driver.close() == 0);
+
+    const std::vector<std::string> record = driver.record();
+    CHECK(vision_prompts(record) ==
+          std::vector<std::string>{
+              "<|tools|>read_file\n<|system|>Be brief.\n<|user|>hello\n<|assistant|>",
+              "<|user|><|image|>What is this?\n<|assistant|>"});
+    CHECK(count(record, "template messages=2 tools=1 thinking=True") == 1);
+    CHECK(count(record, "template messages=1 tools=0 thinking=True") == 1);
 }

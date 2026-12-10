@@ -497,12 +497,16 @@ TEST_CASE("a request the driver cannot answer fails the turn, and the child live
     CHECK(fixture.provider->spawn_count() == 1);
 }
 
-TEST_CASE("a base model's turn the driver cannot place is refused in a base model's words",
-          "[backends][mlx][failure][APG-28]") {
-    // The ticket's four failing turns on gemma-4-12B-4bit: the driver's own
+TEST_CASE(
+    "a picture or a recording a base model's driver cannot place is refused in a base model's "
+    "words",
+    "[backends][mlx][failure][APG-28][APG-42]") {
+    // APG-28's four failing turns on gemma-4-12B-4bit: the driver's own
     // words named neither the cause nor the way out. Said as llama.cpp's
     // warning says it, its release's candidates named from the store's
-    // layout -- the driver, and its hash, unchanged.
+    // layout. Since APG-42 the driver answers a base model's text turn from
+    // a plain transcript, so what it still refuses is a picture or a
+    // recording, and the words say so.
     const std::string refusal = std::string{R"({"type":"error","id":{id},"kind":"request",)"} +
                                 R"("message":")" +
                                 std::string{apogee::backends::mlx::kNoTemplateRefusal} + "\"}\n";
@@ -515,7 +519,7 @@ TEST_CASE("a base model's turn the driver cannot place is refused in a base mode
     Fixture fixture{state, options};
     CHECK_THROWS_WITH(fixture.provider->chat(ask("hi"), {}),
                       "local: the MLX driver could not answer: gemma-4-12B-4bit ships no chat "
-                      "template, so it is " +
+                      "template to place an image or recording in, so it is " +
                           apogee::harness::base_model_words("google/gemma-4-12B"));
     CHECK(apogee::harness::base_model_words("google/gemma-4-12B").find("google/gemma-4-12B-it") !=
           std::string::npos);

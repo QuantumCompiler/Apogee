@@ -1174,6 +1174,19 @@ frontier reference line, and is refused a held-out suite, which is never
 sent: held-out sessions are scored on local backends only (`llamacpp`,
 `mlx`, `mock`).
 
+A **base (pretrained) model** -- one whose files ship no chat template,
+read from the files, never guessed from a name -- is scored all the same,
+as a **reference line**: it has no chat format and no tool format, so it is
+offered no tool, and every step is asked (on `mlx`, the driver's plain
+`System:` / `User:` / `Assistant:` transcript, which it continues until it
+would write the next user turn; on `llamacpp`, the framing its sessions
+get). One line before the first step says so, in the words every surface
+says a base model in (APG-42), the same on both engines:
+
+```text
+[eval] 'gemma-4-E4B-4bit' is a base (pretrained) model: it continues text and has no chat format, so it cannot hold a conversation or use tools -- for chat, use its instruction-tuned release, perhaps google/gemma-4-E4B-it or google/gemma-4-E4B-Instruct; it is scored all the same, as a reference line, with no tools offered
+```
+
 ### The `apogee` regime
 
 A shipped regime with no kits and no teacher: one stage on the split's

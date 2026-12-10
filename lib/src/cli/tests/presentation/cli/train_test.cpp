@@ -16,6 +16,7 @@
 
 #include "cli/registry.h"
 #include "cli/root.h"
+#include "contracts/behavior.h"
 #include "contracts/config_edit.h"
 #include "modelstore/mlx_info.h"
 #include "modelstore/sidecar.h"
@@ -4586,6 +4587,82 @@ TEST_CASE(
                       &err) == 1);
     CHECK(err.find("was not sent") != std::string::npos);
     CHECK(err.find("local backends only") != std::string::npos);
+}
+
+namespace {
+
+/// What `train eval --backend` says before a base model's first step
+/// (APG-42): APG-28's one wording, with the eval's own clause.
+[[nodiscard]] std::string base_eval_line(const std::string& key) {
+    return "[eval] '" + key + "' is " + apogee::harness::base_model_words() +
+           "; it is scored all the same, as a reference line, with no tools offered\n";
+}
+
+[[nodiscard]] std::size_t occurrences(const std::string& text, const std::string& needle) {
+    std::size_t n = 0;
+    for (std::size_t at = text.find(needle); at != std::string::npos;
+         at = text.find(needle, at + needle.size())) {
+        ++n;
+    }
+    return n;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "train eval --backend on a base model asks every step, prints its score, and says once "
+    "before the first step that it is a base model scored as a reference line -- the same words "
+    "on llama.cpp",
+    "[commands][train][eval][base][APG-42]") {
+    const PipelineFixture fixture{"training:\n  trainer: mock\n"};
+    std::string out;
+    std::string err;
+    // A base model by its files: the mock's script says so, as a model
+    // file with no chat template does (APG-28's one predicate).
+    write_file(fixture.home / "base.json",
+               R"({"base_model": true, "turns": [{"text": "and so the text goes on"}]})");
+    std::string config = read_file(fixture.base.base.config_path);
+    config.insert(config.find("  vendor:\n"), "  pretrained:\n    type: mock\n    model_path: " +
+                                                  (fixture.home / "base.json").string() + "\n");
+    write_file(fixture.base.base.config_path, config);
+
+    REQUIRE(fixture.run({"train", "eval", "--backend", "pretrained", "--suite", "apogee-protocol"},
+                        &out, &err) == 0);
+    // Every step asked -- the run did not stop at its first -- and scored.
+    CHECK(out.find("protocol eval of pretrained on apogee-protocol") != std::string::npos);
+    CHECK(out.find("/48)") != std::string::npos);
+    CHECK(out.find("measured, not gated") != std::string::npos);
+    // One line, once, after the header and before anything a step says.
+    CHECK(occurrences(err, "base (pretrained) model") == 1);
+    const std::size_t header = err.find("[eval] pretrained (mock), protocol suite apogee-protocol");
+    REQUIRE(header != std::string::npos);
+    CHECK(err.find(base_eval_line("pretrained")) == err.find('\n', header) + 1);
+
+    // A text suite says it too.
+    REQUIRE(fixture.run({"train", "eval", "--backend", "pretrained", "--suite", "hello"}, &out,
+                        &err) == 0);
+    CHECK(occurrences(err, base_eval_line("pretrained")) == 1);
+
+    // An instruction-tuned model is told nothing of the kind.
+    REQUIRE(fixture.run({"train", "eval", "--backend", "judge", "--suite", "apogee-protocol"}, &out,
+                        &err) == 0);
+    CHECK(err.find("base (pretrained) model") == std::string::npos);
+
+    // A llama.cpp file with no chat template: the same line, word for word,
+    // said before its first step is asked -- whatever the step then makes of
+    // a header with no weights behind it.
+    const std::filesystem::path gguf = fixture.home / "bare.gguf";
+    write_file(gguf, apogee::testing::minimal_gguf("llama"));
+    config = read_file(fixture.base.base.config_path);
+    config.insert(config.find("  vendor:\n"),
+                  "  bare:\n    type: llamacpp\n    model_path: " + gguf.string() + "\n");
+    write_file(fixture.base.base.config_path, config);
+    (void)fixture.run({"train", "eval", "--backend", "bare", "--suite", "apogee-protocol"}, &out,
+                      &err);
+    CHECK(occurrences(err, base_eval_line("bare")) == 1);
+    const std::size_t bare = err.find("[eval] bare (llamacpp), protocol suite apogee-protocol");
+    REQUIRE(bare != std::string::npos);
+    CHECK(err.find(base_eval_line("bare")) == err.find('\n', bare) + 1);
 }
 
 TEST_CASE("train eval <run> on a protocol suite gates the run against its base and records it",

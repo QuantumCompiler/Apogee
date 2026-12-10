@@ -37,6 +37,7 @@
 #include "cli/train_stream.h"
 #include "contracts/assets.h"
 #include "contracts/backend_door.h"
+#include "contracts/behavior.h"
 #include "contracts/config_edit.h"
 #include "contracts/errors.h"
 #include "contracts/layout.h"
@@ -44,6 +45,7 @@
 #include "contracts/suggested_command.h"
 #include "machine/json_reporter.h"
 #include "models/quantize.h"
+#include "modelstore/base_model.h"
 #include "modelstore/gguf_inspect.h"
 #include "modelstore/mlx_info.h"
 #include "modelstore/sidecar.h"
@@ -1376,10 +1378,14 @@ private:
 /// the trainer's answer budget, a side request -- and the reply as the
 /// provider parsed it, calls and all, so the checks read the call the
 /// provider actually parsed. No tool is run.
+///
+/// A base model (APG-42) is offered no tool, as a session offers it none: it
+/// has no format to call one in, and nothing is put in its way to score.
 class ServedStepRunner final : public training::ProtocolRunner {
 public:
-    explicit ServedStepRunner(std::shared_ptr<harness::LLMProvider> provider)
-        : provider_{std::move(provider)} {}
+    explicit ServedStepRunner(std::shared_ptr<harness::LLMProvider> provider,
+                              bool offer_tools = true)
+        : provider_{std::move(provider)}, offer_tools_{offer_tools} {}
 
     [[nodiscard]] training::ProtocolReply run(
         const training::ProtocolStep& step,
@@ -1388,7 +1394,9 @@ public:
         training::StepRequest built = training::step_request(step);
         harness::ChatRequest request;
         request.messages = std::move(built.messages);
-        request.tools = std::move(built.tools);
+        if (offer_tools_) {
+            request.tools = std::move(built.tools);
+        }
         request.temperature = 0.0;
         request.max_tokens = training::kCandidateMaxTokens;
         request.transient.side_request = true;
@@ -1403,7 +1411,22 @@ public:
 
 private:
     std::shared_ptr<harness::LLMProvider> provider_;
+    bool offer_tools_ = true;
 };
+
+/// The one line `train eval --backend` says before a base model's first step
+/// (APG-42): what it is, in APG-28's one wording -- its instruction-tuned
+/// release's candidates named from the store's layout -- and how it is
+/// scored. It runs, never refused: its score is a reference line. Said when
+/// `ModelBehavior::base_model` is, a fact read from the files, so a
+/// llama.cpp file and an MLX directory say the same.
+[[nodiscard]] std::string base_model_eval_line(std::string_view key,
+                                               const harness::BackendConfig& entry) {
+    const std::filesystem::path model{harness::expand_env_and_home(entry.model_path)};
+    return "[eval] '" + std::string{key} + "' is " +
+           harness::base_model_words(models::stored_repo(model)) +
+           "; it is scored all the same, as a reference line, with no tools offered";
+}
 
 /// Whether an entry may score the person's held-out sessions (61b): a local
 /// backend -- llamacpp, mlx, mock. A cloud backend scores the bundled suite
@@ -1555,7 +1578,9 @@ struct StepRunners {
 /// suite's items through it -- measured and printed, never gated, recorded
 /// nowhere. A vendor CLI is refused: it runs its own loop, not Apogee's. A
 /// cloud backend scores the bundled suite alone, as the frontier reference
-/// line; the person's held-out sessions are never sent to it.
+/// line; the person's held-out sessions are never sent to it. A base model
+/// runs too, offered no tool, with one line before its first step saying
+/// what it is and that its score is a reference line (APG-42).
 void eval_registered_backend(const harness::Config& config,
                              const std::filesystem::path& config_path, const std::string& name,
                              const std::string& suite_name) {
@@ -1593,12 +1618,20 @@ void eval_registered_backend(const harness::Config& config,
     }
     const InterruptScope interrupt;
     const bool tty = platform::is_terminal(platform::StandardStream::Err);
+    // Asked the way every surface asks (the capability probe, through a
+    // harness holding this one provider): a fact from the model's files.
+    harness::Harness probe{config};
+    probe.register_provider(key, provider);
+    probe.use_default_router();
+    const bool base = is_base_model(probe, key);
+    const std::string base_line = base ? base_model_eval_line(key, *entry) + "\n" : "";
     if (!suite.protocol) {
         ServedCandidate candidate{provider};
         training::EvalOptions eval_options;
         eval_options.cancellation = InterruptScope::token();
         std::cerr << "[eval] " << key << " (" << type << "), suite " << suite.label << " ("
-                  << suite.items.size() << " item(s)); no judge: unmatched items skip\n";
+                  << suite.items.size() << " item(s)); no judge: unmatched items skip\n"
+                  << base_line;
         const training::EvalRun result = training::run_eval(suite.items, candidate, eval_options);
         if (result.cancelled) {
             throw CLI::RuntimeError(kCancelled);
@@ -1617,7 +1650,7 @@ void eval_registered_backend(const harness::Config& config,
         std::cout << " -- measured, not gated: no run is recorded\n";
         return;
     }
-    ServedStepRunner runner{provider};
+    ServedStepRunner runner{provider, !base};
     training::ProtocolEvalOptions eval_options;
     eval_options.cancellation = InterruptScope::token();
     eval_options.on_progress = [tty](int done, int total) {
@@ -1626,7 +1659,8 @@ void eval_registered_backend(const harness::Config& config,
         }
     };
     std::cerr << "[eval] " << key << " (" << type << "), protocol suite " << suite.label << " ("
-              << suite.steps.size() << " step(s)), greedy, one answer per step\n";
+              << suite.steps.size() << " step(s)), greedy, one answer per step\n"
+              << base_line;
     const training::ProtocolRun result = training::run_protocol_eval(
         {training::ProtocolSuiteInput{
             .label = suite.label, .bundled = suite.bundled, .steps = suite.steps}},

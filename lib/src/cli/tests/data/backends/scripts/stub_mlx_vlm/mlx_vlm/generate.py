@@ -9,8 +9,12 @@ With a drafter (53i) -- `draft_model` as `load_drafter` handed it back, its
 (`vlm draft <directory> kind=<kind> block=<block or the drafter's>`) and the
 reply comes a verified block at a time, each result several characters, as a
 speculative round's accepted tokens do: the text is the model's own, the
-same as without a drafter, at temperature 0 as at any."""
+same as without a drafter, at temperature 0 as at any.
 
+Every prompt is recorded whole (`vlm prompt <JSON string>`, APG-42), so a
+test can hold the driver to the bytes it handed mlx-vlm."""
+
+import json
 import os
 import time
 
@@ -69,6 +73,9 @@ def stream_generate(model, processor, prompt, image=None, audio=None, **kwargs):
     images = list(image or [])
     recordings = list(audio or [])
     record(f"vlm generate images={len(images)} options={','.join(sorted(kwargs))}")
+    # The prompt exactly as it arrived, one JSON string (APG-42): what a
+    # test holds a template's prompt, and a base model's transcript, to.
+    record(f"vlm prompt {json.dumps(prompt)}")
     for path in images:
         record(f"vlm image {path}")
     for path in recordings:
