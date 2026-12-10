@@ -1086,10 +1086,12 @@ namespace {
 
 /// A home whose default model calls `write_file` with a planted key into the
 /// home's own path, then answers twice -- the ticket's acceptance chat. HOME
-/// is the scratch home too, so its path is the one the scrub writes `~`.
+/// is the scratch home too, so its path is the one the scrub writes `~`; and
+/// USERPROFILE with it, which Windows reads first.
 struct ToolChat {
     Fixture fixture;
     apogee::testing::EnvGuard home_guard{"HOME", fixture.home.path().string()};
+    apogee::testing::EnvGuard profile_guard{"USERPROFILE", fixture.home.path().string()};
     std::filesystem::path work = fixture.home.path() / "work";
 
     ToolChat() {
