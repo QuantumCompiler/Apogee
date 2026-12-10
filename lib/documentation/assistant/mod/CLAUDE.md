@@ -4,7 +4,7 @@ Project context for coding agents working on **the Apogee mod** — the Claude p
 
 ## Reading order & the docs system
 
-`lib/documentation/assistant/mod/` is a docs-as-source-of-truth system — the same lifecycle as the CLI's and GUI's: discussed in chat → ROADMAP (and SPEC on shape changes) → a backlog document, written as a ticket (key `MOD`) → built straight from it → MILESTONES, document deleted. The table of documents and their jobs is the CLI guide's, mirrored; the [backlog README](../../backlog/mod/README.md) carries this queue's format (the Apple apps' [ticket format](../../backlog/darwin/README.md#document-format)) and index. **Repo-wide process is the CLI docs' to record** (the router's rule) — this file states the mod's own rules and deltas, never a second copy.
+`lib/documentation/assistant/mod/` is a docs-as-source-of-truth system — the same lifecycle as the CLI's and GUI's: discussed in chat → ROADMAP (and SPEC on shape changes) → a Jira issue (label `queue-mod`, summary the plain title) → moved to In Progress and built straight from it → MILESTONES, the issue moved to Done with a comment, never deleted. The table of documents and their jobs is the CLI guide's, mirrored; the queue is Jira (the user's call, 2026-12-10), and [`backlog/README.md`](../../backlog/README.md) is the one page on reaching it, what is ready, the [lifecycle](../../backlog/README.md#lifecycle) and the [ticket format](../../backlog/README.md#ticket-format). **Repo-wide process is the CLI docs' to record** (the router's rule) — this file states the mod's own rules and deltas, never a second copy.
 
 ---
 
@@ -83,7 +83,7 @@ The plugin at `lib/src/mod/` ([ADR 0001](../../adrs/mod/layer-enforcement.md): f
 
 ## Working process
 
-The CLI docs' lifecycle, mirrored — read [Working process](../cli/CLAUDE.md#working-process) there. The mod's deltas: mod work lands in **this** tree's boards and queue; an item needing a CLI change (a new document, a served tool) gets a CLI-queue sibling, cross-gated by path, the waiting row's "Waits on" on the [backlog overview](../../backlog/README.md#keeping-this-page-true) naming it (`CLI 58a`), or the tie listed under "Ties to later releases" when that row is in a later release.
+The CLI docs' lifecycle, mirrored — read [Working process](../cli/CLAUDE.md#working-process) there. The mod's deltas: mod work lands in **this** tree's boards, and its Jira issues carry the label `queue-mod`; an item needing a CLI change (a new document, a served tool) is two Jira issues, this one and a sibling labelled `queue-cli`, joined by a "Blocks" link from the one that must ship first ([How the queue is shaped](../../backlog/README.md#how-the-queue-is-shaped); the user's call, 2026-12-10). When an item ships, its issue gets a comment naming the milestone entry and the commit and moves to Done; nothing is deleted and there is no index or overview to update.
 
 **Superpowers** works inside the lifecycle as the CLI docs map it ([Superpowers fits the docs-first lifecycle](../cli/CLAUDE.md#superpowers-fits-the-docs-first-lifecycle), 2026-11-07).
 

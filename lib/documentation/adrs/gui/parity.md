@@ -28,7 +28,7 @@ The TUI never drifted this way because ADR 0010 made its coverage mechanical: on
 
 - **a screen**, named by the module that draws it;
 - **the console** (2b), where the command runs as typed;
-- **a gap**, named by its queued backlog item, never "later";
+- **a gap**, named by its queued ticket's Jira key, never "later";
 - **a carve-out**, with the reason the console refuses it by;
 - **plumbing**, a protocol other programs speak and never a person's page.
 
@@ -49,7 +49,7 @@ The console matches them on the command path the binary would run: past every ro
 ## Consequences
 
 - A command a new CLI adds fails the app's suite the day the fixture is refreshed against that CLI, until it is classified. One the CLI drops fails it too.
-- A gap row names its item, and the test holds that item to the backlog index. When the item ships and its row leaves the index, the test fails until the table names the screen that now draws it. The table cannot claim a gap is queued once it isn't.
+- A gap row names its item by its Jira key (`APG-<n>`), and the test holds the key's shape. Until 2026-12-10 the test also held the item to the markdown backlog index, failing once the item shipped; the queue moved to Jira that day (the user's call), which a hermetic test cannot read, so flipping a shipped gap's row to its screen is now part of shipping the ticket.
 - A screen row names a real module, so the table cannot point at a screen that was never built (the CLI's ADR 0012, doors reachable, adopted).
 - The classification is top-level, but for a family split by verb (since 10b, 2026-12-08: `serve`); otherwise only a refusal may name two words. A command's verbs inside a covered family, such as `models convert` under Models, are each screen item's own scope (2h and 2i found that gap). The console, which runs any verb as typed, is what guarantees reach in the meantime.
 
@@ -60,7 +60,7 @@ The console matches them on the command path the binary would run: past every ro
 - an unclassified word fails by name, as does a classified one the binary no longer has;
 - an empty word list never passes;
 - every screen's module has its folder;
-- every queued item is a row of the GUI backlog's index;
+- every queued item is named by a Jira key (`APG-<n>`);
 - the census is pinned;
 - a family split by verb has every verb the binary answers classified, and no verb row it no longer has (`ParityVerbTests`, since 10b);
 - the refusal set is the TUI exec line's, each refusal of a command the binary has and with a reason (`refusalSet`, `refusalLaw`) -- since 5a read from `tui_parity.cpp`'s `kRefusals` as a set too (`refusalSetIsTheExecLines`) -- and the console refuses each behind every root option (`ConsoleSafetyTests`).

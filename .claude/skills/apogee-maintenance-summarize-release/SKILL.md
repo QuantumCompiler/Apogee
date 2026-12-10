@@ -12,7 +12,7 @@ The optional argument is the version (`v0.1.2` or `0.1.2`). With none, it is the
 
 ## 0. Which applications?
 
-A release is repo-wide: the version pointer, the pipeline and the publishing law live in the CLI's docs (`lib/documentation/assistant/cli/`), and every application contributes its own story from its own folders (`lib/documentation/{assistant,backlog,adrs,reference}/<app>/`, `<app>` one of `cli`, `darwin`, `mod` or `design`), written `<app>` where a step applies per application. Walk the repo-wide machinery once, then each application's boards that the release touched. If the user's asked-for scope is unclear, ask with AskUserQuestion rather than guessing.
+A release is repo-wide: the version pointer, the pipeline and the publishing law live in the CLI's docs (`lib/documentation/assistant/cli/`), and every application contributes its own story from its own folders (`lib/documentation/{assistant,adrs,reference}/<app>/`, `<app>` one of `cli`, `darwin`, `mod` or `design`), written `<app>` where a step applies per application. The work queue is not in the repository: it is the Jira space `APG`, read with the Atlassian MCP server as [`backlog/README.md`](../../../lib/documentation/backlog/README.md) says (cloudId `quantumcompiler.atlassian.net`; a product is its `queue-<app>` label, a release its `fix-v<x.y.z>` label). If the server is missing or refuses, stop and tell the user. Walk the repo-wide machinery once, then each application's boards that the release touched. If the user's asked-for scope is unclear, ask with AskUserQuestion rather than guessing.
 
 ## 1. Pin the release and its range
 
@@ -64,11 +64,13 @@ curl -s "https://api.github.com/repos/QuantumCompiler/Apogee/releases/tags/<tag>
   ```
 
   Read each one whole: what was built, the decisions, and the **recorded costs** — "Not verified", "The cost, named", "Recorded consequence" — which feed Known limitations. Include the working tree (`git diff <base> -- …`) when drafting ahead of the merge.
-- **Items shipped** — backlog documents deleted anywhere in the range (an item created and deleted inside it leaves no net diff, so ask the log):
+- **Items shipped** — the release's closed issues in Jira, by its `fix-` label, read beside the MILESTONES entries above (a maintenance item carries no `fix-` label, so its record is its MILESTONES entry alone; an issue carrying `cancelled` was closed unbuilt and is not a highlight):
 
-  ```bash
-  git log --diff-filter=D --name-only --format= <base>..<end> -- lib/documentation/backlog/<app> | sort -u
   ```
+  project = APG AND labels = "fix-v<x.y.z>" AND statusCategory = Done
+  ```
+
+  A release from before 2026-12-10 has no issues in Jira: its items are the backlog documents its range deleted (`git log --diff-filter=D --name-only --format= <base>..<end> -- lib/documentation/backlog | sort -u`).
 - **Did the CLI change at all?** `lib/scripts/changed.sh cli <base> <end>` — `cli=false` means the release **carries the previous release's CLI archives, copied** (the CLI pipeline builds nothing then), so its binaries are byte for byte the previous release's and report the older CLI version: say so up front, as v0.1.1's notes did for a binary that had not changed. With `cli=true`, `git diff --stat <base>..<end> -- lib/src/cli/source` still tells a pipeline-only change (v0.1.1: the binary functionally identical) from one the binary's user feels.
 - **The history** — `git log --oneline <base>..<end>` for anything the docs missed.
 - **What moves the fixed sections** — `git diff --stat <base>..<end> -- lib/scripts/install.sh lib/scripts/install.ps1 README.md` (Install), `ALL_TARGETS` in `lib/scripts/cicd.sh` (Platforms), `git diff --name-status <base>..<end> -- lib/documentation/reference/<app>` (Reference), and any work that closes a listed limitation (signing, self-update, Windows child processes, TLS on `serve`).
@@ -128,7 +130,7 @@ Section by section:
 
 House style — the published notes' own:
 
-- The audience installs and runs the binary. No backlog item numbers, no milestone letters, no dates, no "user decision" or "the user's call", no session narrative, no links into MILESTONES. Contributor mechanics (workflows, `cicd.sh` flags) appear only when they are the release's subject.
+- The audience installs and runs the binary. No backlog item numbers or Jira keys, no milestone letters, no dates, no "user decision" or "the user's call", no session narrative, no links into MILESTONES. Contributor mechanics (workflows, `cicd.sh` flags) appear only when they are the release's subject.
 - Em dashes (—) in prose; British spelling as the published notes have it ("behaviour"); "Apogee" capitalised; no emoji; plain Markdown GitHub renders.
 - Honest over flattering: a cost is named where it is real, as the published notes do.
 
@@ -139,7 +141,7 @@ Script what can be scripted:
 - nothing internal leaked:
 
   ```bash
-  grep -nE 'item [0-9]|Milestone [A-Z]\b|user decision|user.s call|20[0-9]{2}-[0-9]{2}-[0-9]{2}|backlog/' <draft>
+  grep -nE 'item [0-9]|Milestone [A-Z]\b|user decision|user.s call|20[0-9]{2}-[0-9]{2}-[0-9]{2}|backlog/|APG-[0-9]' <draft>
   ```
 
   (should print nothing);

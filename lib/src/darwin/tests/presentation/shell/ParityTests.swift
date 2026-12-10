@@ -165,13 +165,11 @@ struct ParityTests {
         }
     }
 
-    @Test("a gap names an item the backlog still holds: shipping it flips the row to its screen")
+    @Test("a gap names its Jira ticket by key: the queue is in Jira, so only the key's shape is held here")
     func gapsAreQueued() throws {
-        let index = try String(
-            contentsOf: repoRoot.appendingPathComponent("lib/documentation/backlog/darwin/README.md"), encoding: .utf8)
         for place in ParityTable.places {
             guard case .queued(let item) = place.kind else { continue }
-            #expect(index.contains("| \(item) |"), "\(place.command): \(item) is no row of the backlog -- flip it to its screen")
+            #expect(item.wholeMatch(of: /APG-[1-9][0-9]*/) != nil, "\(place.command): \(item) is no Jira key (APG-<n>) -- name the ticket that gives it its screen")
         }
     }
 

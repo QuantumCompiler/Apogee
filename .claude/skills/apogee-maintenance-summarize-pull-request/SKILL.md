@@ -5,7 +5,7 @@ description: Draft the merge-request description for the current branch — what
 
 # Apogee Pull Request Description
 
-Drafts the MR description for the current branch against `stable` (the repo's main branch; development happens on version-named branches). In this repo the diff largely narrates itself — a deleted backlog document plus a new MILESTONES entry *is* the story of a shipped item — so the description is assembled from evidence, not memory.
+Drafts the MR description for the current branch against `stable` (the repo's main branch; development happens on version-named branches). In this repo the diff largely narrates itself — a new MILESTONES entry, and its Jira issue moved to Done, *is* the story of a shipped item — so the description is assembled from evidence, not memory.
 
 ## 0. Precondition
 
@@ -13,7 +13,7 @@ The docs should already be reconciled — if `apogee-maintenance-update-document
 
 ## 0. Which applications?
 
-Apogee's documentation is split by kind, then by platform ([the router](../../../lib/documentation/CLAUDE.md)): `lib/documentation/{assistant,backlog,adrs,reference}/<app>/`, where `<app>` is **`cli`** (the harness), **`darwin`** (the Apple apps, macOS, iPadOS and iOS, with an item for one OS under `darwin/macos/`, `darwin/ipados/` or `darwin/ios/`, and what binds every GUI app under `gui/`), **`mod`** (the Claude plugin), or **`design`** (the design prototype at `lib/design/`, the reference every GUI app is built from). `unix/` and `windows/` hold the apps not yet built. Written `<app>` below. **The branch decides the scope**: this pass covers every application the diff touched — both homes when both moved, each walked against its own docs. Repo-wide machinery (the pipeline, the release law) is recorded in the CLI's docs and audited once. If the user names a scope the diff disagrees with, ask with AskUserQuestion rather than guessing.
+Apogee's documentation is split by kind, then by platform ([the router](../../../lib/documentation/CLAUDE.md)): `lib/documentation/{assistant,adrs,reference}/<app>/`, where `<app>` is **`cli`** (the harness), **`darwin`** (the Apple apps, macOS, iPadOS and iOS, with what binds every GUI app under `gui/`), **`mod`** (the Claude plugin), or **`design`** (the design prototype at `lib/design/`, the reference every GUI app is built from). Written `<app>` below. The work queue is not in the repository: it is the Jira space `APG`, read with the Atlassian MCP server as [`backlog/README.md`](../../../lib/documentation/backlog/README.md) says (cloudId `quantumcompiler.atlassian.net`; a product is its `queue-<app>` label, a release its `fix-v<x.y.z>` label). If the server is missing or refuses, stop and tell the user. **The branch decides the scope**: this pass covers every application the diff touched — both homes when both moved, each walked against its own docs. Repo-wide machinery (the pipeline, the release law) is recorded in the CLI's docs and audited once. If the user names a scope the diff disagrees with, ask with AskUserQuestion rather than guessing.
 
 ## 1. Gather the evidence
 
@@ -27,9 +27,9 @@ git diff --stat stable...HEAD
 
 Plus `git status` — warn if uncommitted work would be missing from the MR. Then read the branch's documentation deltas, which carry the narrative:
 
-- **Backlog documents deleted** on this branch + their new `MILESTONES.md` (`lib/documentation/assistant/<app>/MILESTONES.md`) entries → the items this MR **ships** (pull each item's goal and acceptance criteria from the milestone entry).
-- **Index rows marked in progress** → items **advanced but not finished**; say what state they're left in.
-- **New dated rows** in item documents' Decision log → the decisions this branch settled (including exercised `[default]` questions).
+- **Jira issues Done under this release** (`project = APG AND labels = "fix-v<x.y.z>" AND statusCategory = Done`, the version being `lib/release/VERSION`; maintenance items carry no `fix-` label, so read them from the MILESTONES entries) + the branch's new `MILESTONES.md` (`lib/documentation/assistant/<app>/MILESTONES.md`) entries → the items this MR **ships** (pull each item's goal and acceptance criteria from the milestone entry, and name it by its Jira key). An issue carrying `cancelled` was closed unbuilt: say so, never "shipped".
+- **Issues In Progress, or back in To Do with a comment on what was left** → items **advanced but not finished**; say what state they're left in.
+- **New dated rows** in the tickets' Decision log → the decisions this branch settled (including exercised `[default]` questions).
 - `ROADMAP.md` (`lib/documentation/assistant/<app>/ROADMAP.md`) checkbox/section changes → release-level framing.
 - New/changed files under `lib/src/`, `lib/scripts/`, `.claude/skills/` → the implementation surface.
 - Changes under `.github/workflows/` that add, remove or rename a job or change a matrix → the merge needs the required checks re-applied first (DEVELOPER.md → Changing the pipeline (`lib/documentation/assistant/cli/DEVELOPER.md#changing-the-pipeline`)); it goes under **Before merging**.

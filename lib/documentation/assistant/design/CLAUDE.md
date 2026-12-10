@@ -1,6 +1,6 @@
 # CLAUDE.md — the design
 
-Context for agents working on **the design prototype**: the reference every Apogee GUI app is built from. It lives at `lib/design/`, and its queue is [`backlog/design/`](../../backlog/design/README.md). The apps themselves have their own homes ([the router](../../CLAUDE.md)). This is the design's one guide (since item 1t, 2026-11-21); [DEVELOPER.md](DEVELOPER.md) has the app file by file.
+Context for agents working on **the design prototype**: the reference every Apogee GUI app is built from. It lives at `lib/design/`, and its queue is [Jira](../../backlog/README.md), the issues labelled `queue-design`. The apps themselves have their own homes ([the router](../../CLAUDE.md)). This is the design's one guide (since item 1t, 2026-11-21); [DEVELOPER.md](DEVELOPER.md) has the app file by file.
 
 ## What the design is
 
@@ -58,7 +58,7 @@ Retired by item 1t on 2026-11-21, after 1s's parity proof: the old one-file prot
 
 ## Working process
 
-The docs-first lifecycle and its conventions are the CLI's ([`assistant/cli/CLAUDE.md`](../cli/CLAUDE.md)); this home states only its deltas. A change is specced in [the backlog](../../backlog/design/README.md) as a ticket (key `DSN`, its [Document format](../../backlog/design/README.md#document-format)), built from its document, and recorded in [MILESTONES.md](MILESTONES.md). Each step that changes the queue's index changes the [backlog overview](../../backlog/README.md#keeping-this-page-true) in the same pass. The plan is [ROADMAP.md](ROADMAP.md).
+The docs-first lifecycle and its conventions are the CLI's ([`assistant/cli/CLAUDE.md`](../cli/CLAUDE.md)); this home states only its deltas. A change is specced as a Jira issue (label `queue-design`, summary the plain title, in the [ticket format](../../backlog/README.md#ticket-format)), moved to In Progress by the session that takes it, built from its ticket, recorded in [MILESTONES.md](MILESTONES.md), and moved to Done with a comment naming the entry and the commit; nothing is deleted and there is no index or overview to update ([Lifecycle](../../backlog/README.md#lifecycle); the user's call, 2026-12-10). A screen an app or the mod waits on is two Jira issues, each with its own `queue-*` label, joined by a "Blocks" link. The plan is [ROADMAP.md](ROADMAP.md).
 
 The design is not an input to any app's build, and CI never reads it, the logo aside (above). Its checks run locally before a commit: `npm run check` in `lib/design/prototype/` ([DEVELOPER.md](DEVELOPER.md#develop-build-and-check)). `changed.sh` and the workflows name nothing of it but the logo, `lib/design/assets/Logo.png`, which `changed.sh gui-darwin` lists because the macOS app's suite holds its icon set to it.
 

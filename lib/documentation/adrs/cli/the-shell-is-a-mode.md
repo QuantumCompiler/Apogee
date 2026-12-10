@@ -12,7 +12,7 @@
 
 Nothing held that gap honest. No record named the shell a mode, the per-change checklist had no line for it, and which commands deliberately get *no* view lived in chat history rather than in a test.
 
-A second spike the same day set the floor this record stands on. It counted **119 leaf surfaces carrying 434 flags**, which rules out a form per verb at that scale: the hand-built-views anti-pattern that took a sibling project's TUI down under its per-view parity burden. It also proved the structural answer live. One exec line, speaking the CLI's own grammar and running each typed command as a captured child of the shell's own binary, makes every verb and flag work in the shell by construction ([37h](../../backlog/cli/README.md)).
+A second spike the same day set the floor this record stands on. It counted **119 leaf surfaces carrying 434 flags**, which rules out a form per verb at that scale: the hand-built-views anti-pattern that took a sibling project's TUI down under its per-view parity burden. It also proved the structural answer live. One exec line, speaking the CLI's own grammar and running each typed command as a captured child of the shell's own binary, makes every verb and flag work in the shell by construction ([37h](../../backlog/README.md)).
 
 ## Decision
 

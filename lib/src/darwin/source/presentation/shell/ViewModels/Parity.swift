@@ -9,8 +9,8 @@ public struct CommandPlace: Sendable, Equatable {
         case screen(module: String)
         /// The console's: run there as typed (2b).
         case console
-        /// A gap, named by the queued item that gives it its screen -- never
-        /// "later".
+        /// A gap, named by the Jira key (`APG-<n>`) of the queued ticket that
+        /// gives it its screen -- never "later".
         case queued(item: String)
         /// No place, on purpose: the console refuses it with this reason.
         case carvedOut(reason: String)

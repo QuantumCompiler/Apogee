@@ -1,99 +1,124 @@
 # Backlog
 
-The work queue, seen one release at a time. This page is the **overview**: what is being built right now, and what each release plans across every product, with every item linked to its document. Each product's own index (its `README.md`, linked below) stays the **authority** on its rows, ids, gates and format. This page mirrors it and is updated in the same pass. The [documentation router](../CLAUDE.md) says which product a change belongs to.
+**The work queue lives in Jira, not in this repository** (the user's call, 2026-12-10). Every pending item of every product (the CLI, the Apple apps, the mod, the design) is an issue in the Jira space **APG** at [quantumcompiler.atlassian.net](https://quantumcompiler.atlassian.net/jira/software/projects/APG/boards). The markdown tickets, the per-product indexes and the release overview that used to live in this directory were migrated there on 2026-12-09 and deleted on 2026-12-10. This page is all that remains here: how an agent reads and changes the queue.
 
-## v0.2.6, the release in progress
+Jira is the **only authority** on what is pending, what is ready, what blocks what, what is being built and in what order. Nothing in the repository restates it: [ROADMAP.md](../assistant/cli/ROADMAP.md) tells each release's story and [MILESTONES.md](../assistant/cli/MILESTONES.md) records what shipped, and both name a pending item by its Jira key. Never answer "what is next?" from a document; ask Jira.
 
-The branch is `v0.2.6`; the last published release is [v0.2.5](https://github.com/QuantumCompiler/Apogee/releases/tag/v0.2.5), released 2026-12-10.
+## Reaching the queue
 
-**Being built now:** nothing. No item in any queue is marked in progress (🚧).
+Use the **Atlassian MCP server** (tools named `mcp__atlassian__*`), with `cloudId` `quantumcompiler.atlassian.net` and the project key `APG`.
 
-**Still to build: 10 items.**
-- **The CLI:** 10. Track 66, one executable (66b–66k; 66a cancelled).
-- **The Apple apps:** none in this release; their next is v0.3.0.
-- **The mod:** none in this release; nothing is queued after v0.2.4 yet.
-- **The design:** none planned yet.
-
-Outside the release, no maintenance item is waiting in any queue.
-
-**One decision of yours is open in this release:** [CLI 66g](cli/v0.2.6/bundled-python-packages.md)'s, whether the Python packages ship inside one large executable or as Apogee's own runtime packs. It blocks 66g alone. Five items are split first, groomed into their sub-items before anyone builds them: [CLI 66c](cli/v0.2.6/media-in-process.md), [66d](cli/v0.2.6/pdfs-in-process.md), [66e](cli/v0.2.6/git-in-process.md), [66g](cli/v0.2.6/bundled-python-packages.md) and [66k](cli/v0.2.6/small-libraries-first-party.md). The other open `[user]` call, [Apple apps 8c](darwin/v0.3.0/iphone-and-ipad-distribution.md)'s (join or use the Apple Developer Program, or install by personal sideloading), belongs to v0.3.0.
-
-**Can start today** (nothing gates it): the CLI's 66f, a Python runtime carried in Apogee; 66h, the rule: no external dependencies, MIT kept; and 66i, every dependency's source in the repo.
-
-### The build order
-
-Every item planned for this release, across every product, in the order the work has to happen. **Step** 1 waits on nothing still pending, so it can start now; an item in step 2 waits on something in step 1, and so on. Items in the same step can be built side by side. Within a step the rows run CLI, Apple apps, mod, design (the apps are the CLI's clients), each in its own index's build order.
-
-| Step | Product | # | Item | Status | Waits on |
-|---|---|---|---|---|---|
-| 1 | CLI | 66f | [A Python runtime carried in Apogee](cli/v0.2.6/bundled-python-runtime.md) | 🟢 | — |
-| 1 | CLI | 66h | [The rule: no external dependencies, MIT kept](cli/v0.2.6/the-no-external-dependencies-rule.md) | 🟢 | — |
-| 1 | CLI | 66i | [Every dependency's source lives in the repo](cli/v0.2.6/dependency-sources-in-the-repo.md) | 🟢 | — |
-| 2 | CLI | 66b | [Linux ships alone too](cli/v0.2.6/linux-ships-alone.md) | 🔒 | CLI 66i |
-| 2 | CLI | 66c | [Media in-process, no ffmpeg](cli/v0.2.6/media-in-process.md) (split first) | 🔒 | CLI 66h |
-| 2 | CLI | 66d | [PDFs read in-process by Apogee's own text extractor](cli/v0.2.6/pdfs-in-process.md) (split first) | 🔒 | CLI 66h |
-| 2 | CLI | 66e | [git read in-process by Apogee's own reader](cli/v0.2.6/git-in-process.md) (split first) | 🔒 | CLI 66h |
-| 2 | CLI | 66g | [The requirement sets come from Apogee](cli/v0.2.6/bundled-python-packages.md) (split first) | 🔒 | CLI 66f |
-| 2 | CLI | 66j | [The exceptions list: the only outside programs](cli/v0.2.6/the-exceptions-list.md) | 🔒 | CLI 66h |
-| 2 | CLI | 66k | [The small libraries become Apogee's own](cli/v0.2.6/small-libraries-first-party.md) (split first) | 🔒 | CLI 66h |
-
-Maintenance items are outside this order: they belong to no release (see [Any time: maintenance](#any-time-maintenance)).
-
-### The CLI ([queue](cli/README.md#v026))
-
-**Track 66, one executable** (rewritten 2026-12-09 from the no-external-dependencies spike, the user's calls): Apogee stays MIT and depends on nothing outside itself. The rule, its licence allowlist and the notices `apogee licenses` prints (66h); every dependency's source in the repository, so a clean checkout builds offline (66i), and Linux shipping alone on it (66b); media, PDFs and git read in-process by Apogee's own code (66c–66e); the Python runtime and packages carried by Apogee, never fetched from the internet (66f, 66g); the exceptions list, the only outside programs Apogee may start (66j); and the small libraries made Apogee's own (66k). 66a, the GPLv3 relicensing, was cancelled.
-
-**The merge gates hold.** The "Stable: CI must pass" ruleset is in force: `lib/scripts/required-checks.py --verify` exited 0 on 2026-12-10 at the roll to v0.2.6 (the 17 checks v0.2.5's #16 passed, no bypass, the branch up to date).
-
-### Ties to later releases
-
-No item of a later release waits on this one, and nothing here waits on a later one: the Apple apps' v0.3.0 (tracks 8 and 9) waits on nothing in v0.2.6.
-
-## Any time: maintenance
-
-Maintenance items aren't tied to a release; any one can be picked up by name.
-
-| Product | # | Item | Status | Waits on |
-|---|---|---|---|---|
-
-## Later releases
-
-One row per release, with each track linked. Follow a link to see the items and their gates in that product's queue.
-
-| Release | CLI | Apple apps | Mod |
-|---|---|---|---|
-| v0.3.0 | — | [Track 8, iPad, and track 9, iPhone, the foldable and the three platforms whole](darwin/README.md#v030) (8a–8c, 9a–9c) | — |
-
-On 2026-11-18 (the user's call), v0.2.4 took in v0.2.6 and v0.2.7, v0.2.5 took in v0.3.0, and v0.3.1 became v0.2.6. The items kept their ids. On 2026-12-09 (the user's call), the Apple apps' v0.2.5 became v0.3.0, the CLI's v0.2.6 (track 61) became v0.2.5, and its v0.2.7 (track 66) became v0.2.6; the items kept their ids and gates, and nothing had shipped under any of them. On 2026-12-09 (the user's call, from the no-external-dependencies spike), track 66 was rewritten: Apogee stays MIT, 66a (the GPLv3 relicensing) was cancelled, 66c–66e became Apogee's own code, and 66h–66k were added.
-
-The design has nothing planned yet, and the mod nothing after v0.2.4.
-
-## The queues
-
-| Folder | Product |
+| To do this | Call |
 |---|---|
-| [`cli/`](cli/) | **The CLI**, the harness itself: commands, backends, the TUI, `serve`, machine mode |
-| `gui/` | **Every GUI app**, what binds every graphical app alike, whatever its language |
-| [`darwin/`](darwin/) | **The Apple apps**, macOS, iPadOS and iOS, one Swift codebase; an item or note for one OS sits in its subfolder |
-| [`mod/`](mod/) | **The mod**, the Claude plugin, driving the same binary |
-| [`design/`](design/) | **The design**, the prototype every GUI app is built from (`lib/design/`) |
-| `unix/` | **The Linux app**, not built yet |
-| `windows/` | **The Windows app**, not built yet |
+| Find issues | `searchJiraIssuesUsingJql` |
+| Read one issue (description, links, attachments) | `getJiraIssue` |
+| Create an issue | `createJiraIssue` |
+| Change fields (description, labels, parent, summary) | `editJiraIssue` |
+| Change status | `transitionJiraIssue` |
+| Comment | `addOrEditJiraIssueComment` |
+| Anything else (issue links, rank, attachments, deletes) | `discover`, then the `execute*` tool it names |
 
-There is no Android queue yet.
+If the server is missing or its calls fail for authorization, **stop and tell the user** (it is re-authorized with `/mcp`). Never fall back on a document, a memory or git history to decide what to build.
 
-## Keeping this page true
+## How the queue is shaped
 
-A skill or session that changes a product's index changes this page in the same pass:
-- **An item is taken:** its row's Status turns 🚧 here and it joins **Being built now**, named with its product and id and linked to its document, in the same pass as its index row and its ticket's header. **Being built now** lists every 🚧 row in every queue, maintenance included, or says "nothing".
-- **An item is put back** (the build stopped without shipping): its Status returns to 🟢 or 🔒, and it leaves **Being built now**.
-- **An item is added:** its row goes into its release's section here, or into Later releases as a track line, with its Status. An item of the release in progress also joins **The build order** at its step.
-- **An item ships:** its row leaves, here and in **The build order**, whose steps are worked out again (an item that waited only on it moves up), and the counts and "can start today" are updated.
-- **An item moves:** its row moves.
-- **An item is split:** its sub-items replace its row.
-- **A gate changes:** the row's "Waits on" changes, and its Status with it (🔒 to 🟢 when its last gate ships); **The build order**'s steps are worked out again.
-- **A release ships:** the next release becomes "in progress", and its items make up **The build order**.
+| In Jira | Means |
+|---|---|
+| **Epic** | One of two kinds (the user's call, 2026-12-10). **A release**, titled by its version and nothing else (`v0.2.6`): all the feature work planned for that version, across every product; its description tells the release's story (its themes, where each came from, what was measured, how it split). **A product's maintenance**, titled `Maintenance: CLI`, `Maintenance: App`, `Maintenance: Mod` or `Maintenance: Design`: bugs and upkeep that belong to no release. A maintenance epic is standing: it never moves to Done. The four are APG-22 (CLI), APG-36 (App), APG-37 (Mod) and APG-38 (Design). |
+| **Story**, **Task**, **Bug** under an epic | One item, sized for one focused session. Story for a new capability, Task for upkeep with no user-visible change, Bug for behaviour that is wrong today. Feature work sits under its release's epic; a bug or upkeep sits under its product's maintenance epic (one that touches two products sits under the one that owns the fix and carries both `queue-` labels). |
+| **Subtask** | One piece of an item that was split (see `split-first`). |
+| **Status** | `To Do` (pending), `In Progress` (a session is building it), `Done` (shipped, or cancelled when it also carries `cancelled`). |
+| **"Blocks" link** | The gate. `A blocks B` means B cannot start until A is Done. Gates name only pending work, never a cycle. |
+| **Rank** | The build order. Higher on the backlog builds first. |
+| **Key** | `APG-<n>` is an item's identity, everywhere: in commits, ROADMAP, MILESTONES and other tickets. |
+| **Summary** | The plain title, nothing in front of it: no id, no track number, no product prefix (the user's call, 2026-12-10). The product is the `queue-` label. |
 
-Each row's Status here is its index row's Status emoji, and the index stays the authority. This page can only show what the indexes say: an item someone builds without marking it 🚧 looks idle here, so taking an item always marks it.
+Labels carry what the space's fields do not:
 
-The docs check (the project-construction validator) catches a stale link, a stale Status, a stale **Being built now**, and a build order that is missing an item of the release in progress or puts one at the wrong step: an item waiting on no other item of the release is step 1, and any other is one step after the latest step it waits on. What it cannot judge — the counts, "can start today", a missing row in a product's section or in Later releases — the backlog skills' validation step compares with the product indexes.
+| Label | Means |
+|---|---|
+| `queue-cli`, `queue-darwin`, `queue-mod`, `queue-design` | The product, and so which contributor docs bind the work (`lib/documentation/assistant/<app>/CLAUDE.md`). An item spanning two carries both. |
+| `fix-v<x.y.z>` | The release the item is planned for, the same version as its epic's title, kept as a label so a release can be searched. An item under a maintenance epic carries none: it belongs to no release and can be taken any time. |
+| `needs-decision` | The description's Open questions table holds a `[user]` question. The item cannot be built until the user answers it. |
+| `split-first` | Too big for one session. It is groomed into Subtasks before anyone builds it; the label comes off when the Subtasks exist, and the item is Done when they all are. |
+| `cancelled` | Closed without being built. A comment says why and whose call it was. |
+| `backlog-<old-id>`, `epic-<queue>-track-<n>` | The id an item or track had in the markdown backlog (`backlog-cli-66h`, `epic-cli-track-66`). SPEC, ROADMAP and MILESTONES entries written before 2026-12-10 cite those ids; find one with `labels = backlog-cli-66h`. New issues do not get them. |
+| `backlog-sync` | Left by the 2026-12-09 migration. Harmless. |
+
+## What is ready for work
+
+An item is **ready** when all of these hold: it is `To Do`; it is not an Epic; it carries neither `needs-decision` nor `split-first`; and every issue that blocks it is Done.
+
+1. List the candidates in build order:
+
+   ```
+   project = APG AND issuetype != Epic AND statusCategory = "To Do" AND (labels is EMPTY OR labels not in (needs-decision, split-first)) ORDER BY Rank ASC
+   ```
+
+   Narrow it with `AND labels = queue-cli` (a product), `AND labels = "fix-v0.2.6"` (a release) or `AND parent = APG-2` (one epic).
+2. For each candidate from the top, read its links (`getJiraIssue`, or ask the search for the `issuelinks` field). It is ready when no "is blocked by" link points at an issue that is not Done.
+3. **The next item** is the first ready one. When the user names a release, a product or maintenance, it is the first ready one inside that.
+
+Other questions:
+
+| Question | JQL |
+|---|---|
+| What is being built now? | `project = APG AND status = "In Progress"` |
+| What waits on the user? | `project = APG AND labels = needs-decision AND statusCategory != Done` |
+| What must be groomed first? | `project = APG AND labels = split-first AND statusCategory != Done` |
+| What is left in a release? | `project = APG AND labels = "fix-v0.2.6" AND statusCategory != Done ORDER BY Rank ASC` |
+| What shipped in a release? | `project = APG AND labels = "fix-v0.2.5" AND statusCategory = Done` |
+| The releases and maintenance queues | `project = APG AND issuetype = Epic AND statusCategory != Done` |
+| A product's maintenance | `project = APG AND parent = <its maintenance epic> AND statusCategory != Done ORDER BY Rank ASC` |
+
+## Lifecycle
+
+1. **Discussed.** A feature is discussed in chat and gets a line in its product's ROADMAP.md (and a dated SPEC.md revision if it changes product shape).
+2. **Specced.** It becomes a Jira issue under its release's epic, or its product's maintenance epic (a release with no epic yet gets one first, titled by its version), written in the [ticket format](#ticket-format), with its labels, its "Blocks" links and its rank. The ROADMAP line names the new key.
+3. **Taken.** Before anything else, the session that takes it transitions it to `In Progress`, so no other session takes it. Then it confirms the Open questions with the user and builds, one item at a time. A session that stops without shipping moves it back to `To Do` and comments on what was left.
+4. **Shipped.** The work is recorded in the product's MILESTONES.md. The issue gets a comment naming the milestone entry and the commit, then moves to `Done`. It is never deleted: Done issues are the record, and boards hide them. A release's epic moves to Done when the release ships; a maintenance epic never does.
+5. **Cancelled.** Label `cancelled`, a comment with the reason and whose call it was, then `Done`.
+
+Changes made while building go on the ticket, in the same pass: an answered question leaves the Open questions table and becomes a Decision-log row (and `needs-decision` comes off with the last `[user]` question); a new gate is a new "Blocks" link; a moved release is a changed parent epic and `fix-` label.
+
+## Ticket format
+
+The description of every Story, Task and Bug, in this order. Jira's own fields carry the type, status, parent, release and gates, so the description does not restate them.
+
+```markdown
+## Summary
+Two or three sentences: what is wrong or missing today, and what this item delivers.
+
+## Description
+### User story            (a Story or Task)
+**As** …, **I want** …, **so that** ….
+### Steps to reproduce / Actual result / Expected result      (a Bug; only what was actually seen)
+### Background
+### Evidence              (measurements with their numbers, `file:line`, probe output; dated)
+
+## Acceptance criteria    (observable: **Given** … **when** … **then** …)
+## Constraints            (the repo invariants it touches, and its own)
+## Technical approach     (a table of files and changes; a **Reference.** paragraph for precedents)
+## Testing
+## Open questions         (a table: Question | Status | Answer)
+## Decision log           (a table: Date | Decision | Whose call; "the user", never a name)
+## Out of scope
+## Links                  (milestones, ADRs, related tickets by key)
+```
+
+- **An open question's Status** is `[user]` (a decision only the user can make: it blocks the build, and the issue carries `needs-decision`), `[default]` (the Answer is the recorded default: the builder takes it and logs it; the user may veto) or `(consumed decision)` (owned by another ticket, named by key).
+- **Links to the repository** are full GitHub URLs on `stable` (`https://github.com/QuantumCompiler/Apogee/blob/stable/…`); links to other tickets are their keys. Line references into source code are fine; references into another ticket name its section.
+- **On real weights**, a criterion names the capability and the measure, not the models: it runs on [the model families](../assistant/cli/DEVELOPER.md#on-real-weights-the-model-families).
+- **Jira's limits.** A table cannot sit inside a list item: put it after the list. A description that would pass about 30,000 characters keeps every section but moves its Evidence into an attached markdown file, named in the Evidence section.
+- **A release epic's description** is prose: the release's themes, and for each one when it was opened and from what (a spike, a report, the user's call), the headline measurements, how it split, and which decisions are recorded where. A maintenance epic's says which product it serves.
+
+## What stays in the repository
+
+| Document | Holds |
+|---|---|
+| `assistant/<app>/SPEC.md` | What the product is, with dated revisions. |
+| `assistant/<app>/ROADMAP.md` | Each release's story and its items by key; ideas not yet specced. |
+| `assistant/<app>/MILESTONES.md` | What shipped, entry by entry. |
+| `adrs/<app>/` | Decisions that bind the code. |
+
+None of them carries a status, a gate or a build order.

@@ -1,6 +1,6 @@
 # Apogee — Project Spec
 
-The product spec: what Apogee is, what it is for, and the principles that shape it. The high-level plan and progress board are in [ROADMAP.md](ROADMAP.md); the work queue is [`backlog/`](../../backlog/cli/README.md) (one document per pending item); shipped work is recorded in [MILESTONES.md](MILESTONES.md); how to work in the repo is in [CLAUDE.md](CLAUDE.md).
+The product spec: what Apogee is, what it is for, and the principles that shape it. The high-level plan and progress board are in [ROADMAP.md](ROADMAP.md); the work queue is in Jira ([`backlog/`](../../backlog/README.md) says how it is reached); shipped work is recorded in [MILESTONES.md](MILESTONES.md); how to work in the repo is in [CLAUDE.md](CLAUDE.md).
 
 ---
 
@@ -42,7 +42,7 @@ Apogee presents the same harness through five front-ends, in rough order of inte
 The words are **people** and **access**, never "roles", which in Apogee means model roles.
 5. **`apogee acp`** *(added 2026-10-31, the user's call, from that day's Xcode research; track 56)* — the agent over the **Agent Client Protocol** (ACP) on stdio: a program that hosts agents — Xcode 26.6 and later, through its Settings › Intelligence › Agents › "Add an Agent" sheet — spawns `apogee acp` and speaks JSON-RPC over its stdin and stdout. Pipes only, as machine mode is: the same session core and agent loop as `execute`, every configured chat backend offered as a model, the subscription CLIs included, as the GUI offers them. `serve` stays server-only: Xcode's "Locally Hosted" chat provider, which would point Xcode at `apogee serve` on a localhost port, is not pursued, by the rule above.
 
-Around those sit capability and lifecycle commands (models, config, check, …) as the capability areas land — the full map is the [`backlog/`](../../backlog/cli/README.md).
+Around those sit capability and lifecycle commands (models, config, check, …) as the capability areas land — the full map is the work queue in Jira ([`backlog/`](../../backlog/README.md)).
 
 A **GUI ships as a sibling application** *(committed direction 2026-08-24; planned home `lib/src/darwin|linux|windows`, one app per platform — down the road)*, and it powers the CLI directly: the GUI runs the executable as a child process and speaks to it over **stdin/stdout** — a structured JSONL event mode ([machine-mode.md](../../reference/cli/machine-mode.md), shipped 2026-09-06), never a localhost port. Mutations go through the same CLI commands, which is why the CLI-is-the-contract principle carries the GUI for free. Since 2026-10-04 (the user's call, v0.1.6) an **in-binary full-screen TUI** stands beside that direction, not instead of it: bare `apogee` on a terminal opens the FTXUI shell (items 32b–32d); non-terminal invocations, every raw command, and the machine-mode contract are untouched — the TUI is strictly additive.
 

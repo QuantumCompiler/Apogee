@@ -1,69 +1,79 @@
 ---
 name: apogee-backlog-swap-version
-description: Slide Apogee's queued releases by one version — insert a new version target ahead of the queue (bumping later versions, their directories, track prefixes and every reference up), or remove a vacated version (sliding everything back down). Use when the user says "this goes as v0.1.X, bump the rest", "renumber the queue", or "collapse that version".
+description: Slide Apogee's queued releases by one version — insert a new version target ahead of the queue (bumping later versions' `fix-v…` labels on their Jira issues and every repo doc that names them up), or remove a vacated version (sliding everything back down). Use when the user says "this goes as v0.1.X, bump the rest", "renumber the queue", or "collapse that version".
 ---
 
 # Swap a version into (or out of) the Apogee backlog queue
 
-A home's backlog keeps one table per queued release, a directory per table, and a track prefix per release (the CLI's 27a, 27b… under v0.1.4; the GUI grows the same shape as its README defines it — a home still on one index swaps by reference only, said). Inserting a new release ahead of queued ones — or removing one — means **everything at and above the affected version slides by one**: version strings, directories, track prefixes, and every reference in every document. Numbers are identities and a renumber is a deliberate act, so **this skill runs only on the user's explicit instruction**, and the result records that it happened, dated, as the user's call.
+A queued release is, in Jira, an Epic titled by its version and a label: every item planned for it sits under that Epic and carries `fix-v<x.y.z>`. Inserting a new release ahead of queued ones — or removing one — means **every pending issue at and above the affected version is relabelled by one and each affected release's Epic is retitled to its new version**, and every repository document that names those versions follows. Keys do not change, no item changes Epic, nothing is renumbered beyond the version itself, and there are no directories or track prefixes to slide (the user's call, 2026-12-10). A version is still an identity people plan against, so **this skill runs only on the user's explicit instruction**, and the result records that it happened, dated, as the user's call.
+
+This skill slides the **queued** versions. The live version pointer the pipeline publishes from (`lib/release/VERSION`) and the in-development release's own documents are `/apogee-maintenance-update-release`'s job.
 
 ## 0. Which application?
 
-Apogee's documentation is split by kind, then by platform ([the router](../../../lib/documentation/CLAUDE.md)): `lib/documentation/{assistant,backlog,adrs,reference}/<app>/`, where `<app>` is **`cli`** (the harness), **`darwin`** (the Apple apps, macOS, iPadOS and iOS, with an item for one OS under `darwin/macos/`, `darwin/ipados/` or `darwin/ios/`, and what binds every GUI app under `gui/`), **`mod`** (the Claude plugin), or **`design`** (the design prototype at `lib/design/`, the reference every GUI app is built from). `unix/` and `windows/` hold the apps not yet built. Resolve which application this invocation means before touching anything, in order:
+**The queue is Jira** (the user's call, 2026-12-10): the space **APG**, reached with the Atlassian MCP server exactly as [Reaching the queue](../../../lib/documentation/backlog/README.md#reaching-the-queue) says, and shaped as [How the queue is shaped](../../../lib/documentation/backlog/README.md#how-the-queue-is-shaped) says (an item is an issue, an Epic is a release or a product's standing maintenance, a gate is a "Blocks" link, the build order is Rank, the release is the parent Epic and a `fix-v<x.y.z>` label). **If the server is missing or its calls fail, stop and tell the user** (it is re-authorized with `/mcp`). Never fall back on a document, a memory or git history to decide what is pending, ready or next.
 
-1. **The arguments.** An id or table names its queue — the CLI's version tables (`v0.1.<x>`, `v0.2.0`) with their numeric tracks (`52a`) and the standing `M<n>`/`A<n>` queues; the GUI's and the mod's indexes with their lettered tracks. A named document resolves by which backlog holds it. A bare version can mean any queue — they all carry work per release.
-2. **The conversation.** What the work touches: the harness's commands, backends and seams are the CLI's; screens and windows an app builds are the GUI's; the design prototype itself (`lib/design/`, drawing a screen before an app builds it) is the design's; the Claude plugin (panes, slash commands, `$`-API work, `lib/src/mod/`) is the mod's. Work that spans queues gets cross-queue siblings, gated both ways.
+The product still has to be resolved, because it decides two things: the issue's **`queue-*` label**, and **which contributor docs bind the work**. Apogee's documentation is split by kind, then by platform ([the router](../../../lib/documentation/CLAUDE.md)): `lib/documentation/{assistant,adrs,reference}/<app>/`, where `<app>` is **`cli`** (the harness, label `queue-cli`), **`darwin`** (the Apple apps, macOS, iPadOS and iOS, label `queue-darwin`, with what binds every GUI app under `gui/`), **`mod`** (the Claude plugin, label `queue-mod`), or **`design`** (the design prototype at `lib/design/`, the reference every GUI app is built from, label `queue-design`). The Linux and Windows apps are not built yet and have no label. Resolve which application this invocation means before touching anything, in order:
+
+1. **The arguments.** A Jira key (`APG-<n>`) names its issue: read it (`getJiraIssue`) and take the product from its `queue-*` label. An id from the old markdown backlog (`CLI-66h`, `APP-8a`) is found by its label (`project = APG AND labels = backlog-cli-66h`: `backlog-` and the old id lowercased; an old track's items by `epic-cli-track-66`). A release (`v0.2.6`, the Epic titled by that version) holds every product's work, so it does not name a product by itself: its items' `queue-*` labels say which. "Maintenance" is one Epic per product (`Maintenance: CLI`, `Maintenance: App`, `Maintenance: Mod`, `Maintenance: Design`), so it needs its product named.
+2. **The conversation.** What the work touches: the harness's commands, backends and seams are the CLI's; screens and windows an app builds are the GUI's; the design prototype itself (`lib/design/`, drawing a screen before an app builds it) is the design's; the Claude plugin (panes, slash commands, `$`-API work, `lib/src/mod/`) is the mod's. Work that spans products is either one issue carrying both `queue-*` labels or sibling issues, one per product, linked with "Blocks" in the direction the work must be built.
 3. **Still ambiguous? Ask.** One AskUserQuestion — which application's queue (the CLI, the GUI, the mod, or the design) — before anything is treated as decided. Never guess between them.
 
-Everything below reads from the chosen application's folders, written `<app>`: its backlog index (`lib/documentation/backlog/<app>/README.md`) is the authority on that queue's tables, numbering, document format and link depths, and its contributor docs (`lib/documentation/assistant/<app>/CLAUDE.md` first) carry the invariants. Where this skill says `<app>`, substitute the chosen application's folder name.
+Everything below reads the queue from Jira, narrowed by the chosen product's label (`AND labels = queue-<app>`), and reads the rules from the chosen application's contributor docs (`lib/documentation/assistant/<app>/CLAUDE.md` first), which carry the invariants. Where this skill says `<app>`, substitute the chosen application's folder name. [backlog/README.md](../../../lib/documentation/backlog/README.md) is the one statement of how the queue works; this skill points at its sections and does not restate them.
+
+A release usually holds several products' work under one version. Unless the user said the slide is one product's alone, it covers **every product's issues** on the affected versions and each product's docs; when they did say so, every search below gains `AND labels = queue-<app>`, and the other products' issues and docs are left exactly as they are, and said.
 
 ## 1. Ground in the live state first
 
 Parallel sessions build and ship while you work. Before touching anything:
 
-1. Re-read `lib/documentation/backlog/<app>/README.md` (`lib/documentation/backlog/<app>/README.md`) and check `git status` — know which items are 🚧, whether recent ships landed, and that the tree is committed enough for `git mv` (fall back to plain `mv` for untracked files; both move, only tracked ones carry history).
-2. **Survey every reference before replacing any.** `grep -rln "v0\.1\.[4-9]"` (the affected range) across `lib/documentation/` to list the files in scope; confirm **nothing has shipped** under any affected version — only forward-looking references may be blanket-bumped.
-3. **Find the bare track-number mentions by hand.** Lettered ids (`27a`) are regex-safe; bare ones (`**27, machine-mode integrations**`, "backlog item 27, for", "the number freed by …") are not — and **never blind-replace bare numbers**: `\b28\b` matches the 28 in `2026-09-28` (this has caused real damage). Grep for them, list them, and replace each as an exact longer string.
-4. **Removal direction only:** verify the numbers being slid *down onto* have nothing shipped under them — grep MILESTONES for the target prefixes. A number with shipped work recorded is never reused; if one is in the way, stop and tell the user.
+1. **List what is in scope, from Jira.** For each affected version, its pending issues, Epics included: `project = APG AND labels = "fix-v<x.y.z>" AND statusCategory != Done ORDER BY Rank ASC`. Write the map down (version → keys) before changing any label: once two versions' labels have been merged by a wrong-order relabel, Jira cannot tell them apart again, and this map is the only way back.
+2. **Confirm nothing has shipped** under any affected version: `project = APG AND labels = "fix-v<x.y.z>" AND statusCategory = Done` returns nothing but cancelled items, and MILESTONES records nothing under it. Only forward-looking references may be bumped. A version with shipped work is never slid or reused; if one is in the way, stop and tell the user. **Done issues are never relabelled**: their label is the record of what shipped where.
+3. **Know what is being built**: an affected issue that is `In Progress` belongs to its builder. Its label is still changed (the release moved under everyone), but the user is told first, since its branch and its commits name the old version.
+4. **Survey the repository before replacing anything.** `grep -rln "v0\.2\.[6-9]"` (the affected range) across `lib/documentation/` lists the files in scope: each product's ROADMAP, SPEC, CLAUDE and DEVELOPER, and MILESTONES for forward-looking lines only.
+5. **Survey Jira's prose too**: `project = APG AND statusCategory != Done AND text ~ "\"v0.2.7\""` for each affected version finds the descriptions, Epic stories and summaries that state a version in words. List them; each is a hand edit (§4).
+6. **Bare numbers are landmines.** Never blind-replace a bare number: `\b28\b` matches the 28 in `2026-09-28` (this has caused real damage). A version is always replaced as the full, word-bounded string `v0.2.7`.
 
-## 2. Move the directories — order prevents collisions
+## 2. Relabel the issues — order prevents collisions
 
-- **Insert** (releases slide up): rename **top-down** — `git mv v0.1.7 v0.1.8`, then 6→7, 5→6, 4→5 — then `mkdir` the vacated directory for the new table.
-- **Remove** (releases slide down): the vacated directory must already be empty (its items shipped, cancelled, or moved — that happened before this skill); delete it, then rename **bottom-up** — `git mv v0.1.5 v0.1.4`, then 6→5, 7→6, 8→7.
+One version at a time, and each version completely before the next, working from the map of §1:
 
-## 3. The scripted replace — ordered, word-bounded, case-sensitive
+- **Insert** (releases slide up): relabel **top-down** — the highest affected version first (`fix-v0.2.8` → `fix-v0.2.9`), then the next (`7 → 8`), down to the version being vacated for the new release. Going bottom-up would pour one release's issues into the next one's label before that one had moved.
+- **Remove** (releases slide down): the vacated version must already be empty of pending issues (its items shipped, were cancelled, or were moved with `/apogee-backlog-swap-item` — that happened before this skill); then relabel **bottom-up** — `fix-v0.2.8` → `fix-v0.2.7`, then `9 → 8`.
 
-One Python pass over the surveyed files (all backlog `*.md` plus `assistant/{ROADMAP,MILESTONES,SPEC,CLAUDE,DEVELOPER}.md` — the last two are usually no-ops but cheap to include). **The release overview (`lib/documentation/backlog/README.md`) stays out of this pass:** one of its rows can hold several products' tracks for the same release, so it is edited by hand (section 4). Apply replacements **in the order that prevents cascades**: descending when bumping up (`\b30([a-f])\b → 31\1` before `29→30` …; `v0\.1\.7\b → v0.1.8` before `6→7` …), ascending when bumping down (`28x→27x` before `29x→28x`). Three pattern classes:
+Per issue (`editJiraIssue`): read its current labels and write back the full list with the one `fix-` label replaced, every other label kept (`queue-*`, `needs-decision`, `split-first`, the migration's labels). Each affected release's Epic is retitled to its new version (its summary is the version alone; a `fix-` label it carries is replaced as its items' are); Subtasks follow their parents. Maintenance Epics are not touched. After each version, run its old label's search again: it must return no pending issue before the next version is started.
 
-1. **Lettered items:** `\b<N>([a-f])\b`, case-sensitive — the letter suffix is what keeps dates and model names (`Qwen3.8-27B`) safe.
-2. **Version strings:** `v0\.1\.<N>\b` — this also rewrites every link path (`v0.1.4/machine-handshake.md` → `v0.1.5/…`), matching the directory moves exactly.
-3. **The hand-surveyed bare mentions:** each as its own exact string (`**27, machine-mode integrations**` → `**28, …**`).
+**Parents, links and rank are not touched.** A slide renames releases, their Epics with them; it never reorders work, regates it or moves it between Epics.
 
-A track whose document is deliberately unwritten (a "its document is still to be written" row) renumbers **by reference only** — authoring it is never a side effect of a swap.
+## 3. The scripted replace in the repository — ordered, word-bounded, case-sensitive
+
+One Python pass over the surveyed files (each product's `assistant/<app>/{ROADMAP,SPEC,CLAUDE,DEVELOPER}.md` — the last two are usually no-ops but cheap to include; MILESTONES is hand-edited, §4). Apply replacements **in the order that prevents cascades**: descending when bumping up (`v0\.2\.8\b → v0.2.9` before `7 → 8` …), ascending when bumping down (`v0\.2\.8\b → v0.2.7` before `9 → 8`). One pattern class:
+
+- **Version strings:** `v0\.2\.<N>\b`, case-sensitive, the leading `v` and the word boundary keeping dates and model names (`Qwen3.8-27B`) safe. Every occurrence the pass would change is a planned, queued version: the survey of §1 confirmed nothing shipped under it, and a hit inside a dated history note or a shipped record is excluded by hand.
+
+`lib/documentation/backlog/README.md` stays out of the pass: its versions are examples in query text, not the queue.
 
 ## 4. What the script cannot do — the judgment edits
 
-- **Narratives that the renumber makes false.** Any "(the number freed by …)" or "asked for … for vX" story must be re-read after the pass and rewritten to stay true (e.g. "as track 30; renumbered 31 the same day when X took v0.1.4 — nothing has shipped under either number").
-- **Record the renumber itself**, dated, where the queue's story is told: the new (or removed) track's preamble paragraph states that the former tracks N–M and versions vA–vB became N+1–M+1 and vA+1–vB+1 (or the reverse), numbers bumped with their directories and references, the user's call.
-- **The index:** insert the new version's table at its release-order position (or remove the vacated one), with its preamble; every other table keeps its rows in order — a swap renumbers, it never reorders.
-- **The overview:** [the release overview](../../../lib/documentation/backlog/README.md#keeping-this-page-true) follows the renumber: its release sections and Later releases lines carry the new versions and track numbers, and **The build order** holds the items of whichever release is in progress after the slide. Only this product's cells move: another product's track on the same release stays in its row, and a row the slide leaves empty goes.
-- **ROADMAP:** insert the new release's section at the right spot under **Up next** (or remove it); the scripted pass already bumped the surviving section headers and links.
-- **MILESTONES is edited only where it references pending work** — forward-looking lines like "backlog item 27, for v0.1.4" or a shipped spike's description of its pending split. Shipped history is never rewritten beyond those references.
+- **Narratives that the renumber makes false.** Any "asked for … for vX" or "took the slot freed by …" story — in ROADMAP, SPEC, or an Epic's description — must be re-read after the pass and rewritten to stay true (e.g. "planned as v0.2.7; became v0.2.8 the same day when X took v0.2.7 — nothing has shipped under either").
+- **Jira's prose**, at the hits §1 listed: a release Epic's story that names a version (its summary was retitled in §2), an issue description that states its version as a fact (Background, Out of scope, Links). Each description is read, changed and written back whole. Each affected Epic's description also **records the renumber itself**, dated: that the releases vA–vB became vA+1–vB+1 (or the reverse), labels and documents together, the user's call.
+- **The new release (insert direction)** exists in Jira once something carries its label: this skill creates no issues. It gains its ROADMAP section at the right spot (below), and its items are `/apogee-backlog-create-item`'s or `/apogee-backlog-create-spike`'s job, or arrive by `/apogee-backlog-swap-item`.
+- **ROADMAP:** insert the new release's section at its release-order position (or remove the vacated one's), telling its story and naming its items by key when it has any; the scripted pass already bumped the surviving section headers. Story only — no status, gate or order.
+- **MILESTONES is edited only where it references pending work** — forward-looking lines like "planned for v0.2.7" or a shipped spike's description of its pending split. Shipped history is never rewritten beyond those references.
 - **SPEC** usually needs only what the script already did (targeted-version mentions in scope bullets). Read its diff and confirm it is exactly that.
 
 ## 5. Validate before reporting
 
-Run the standard routine (a throwaway script, not by eye):
+By reading back (a throwaway script for the repository, searches for Jira), never by eye or from memory:
 
-- Parse every index table: rows ↔ documents on disk, both directions; each File link's display name equals its basename; **each row's Version cell equals its directory**.
-- The release overview's sections and Later releases lines match the indexes after the slide, **The build order** holds the release in progress's items at their steps, and other products' cells are unchanged.
-- Sequences ascend: A*, M*, and the lettered items across the version tables.
-- Every 🔒 gate names a real pending id.
-- Full relative-link sweep over the backlog, README, ROADMAP, MILESTONES, CLAUDE, DEVELOPER (the two illustrative `](url)` / `](absolute URL)` lines in MILESTONES are known false positives).
-- Stray-reference greps for the old paths (`v0.1.4/machine-`, `v0.1.5/task-`, …): zero hits.
+- **Each version holds what the map says it should**: for every affected version, the pending issues under its new label are exactly the keys the map of §1 listed under its old one — same count, same keys. The vacated version's label (insert direction) returns no pending issue until the new release's items are created; the removed version's label returns none at all.
+- **Nothing else moved**: no `Done` issue changed labels; no issue lost a non-`fix-` label; parents, links and rank order within each release are as they were (the ordered search per release lists the same keys in the same order as the map).
+- **No issue carries two `fix-` labels** and none in scope lost its only one.
+- **Jira's prose is true**: the text search for each old version, among pending issues, returns only deliberate dated history.
+- **The repository**: the relative-link check passes over every edited doc; stray-reference greps for the old version strings return only shipped history and dated notes; each ROADMAP release section names items whose `fix-` label is that release.
 
-If an Edit fails because a parallel session touched the file, re-read the live region and re-anchor — never force the stale version over it.
+If an edit to a repository file fails because a parallel session touched it, re-read the live region and re-anchor — never force the stale version over it. In Jira, re-read an issue's labels immediately before writing them back.
 
 ## 6. Report
 
-Tell the user: the version mapping (old → new, per release), the prefix mapping (old track → new), how many files the scripted pass touched, every hand edit (especially rewritten narratives and the recorded renumber note), what changed in MILESTONES/SPEC and why it was only that, and the validation results. If the swap was the insert direction and the new table's documents don't exist yet, say so — authoring them is `/apogee-backlog-create-item`'s job, not this skill's.
+Tell the user: the version mapping (old → new, per release) with how many issues each relabel moved, by key; the Epics retitled and whose stories now record the renumber; how many files the scripted pass touched, and every hand edit (especially rewritten narratives, in the repository and in Jira); what changed in MILESTONES/SPEC and why it was only that; anything left alone on purpose (another product's share, `Done` issues, an `In Progress` item whose builder must be told); and the validation results. If the swap was the insert direction and the new release has no issues yet, say so — authoring them is `/apogee-backlog-create-item`'s job, not this skill's.

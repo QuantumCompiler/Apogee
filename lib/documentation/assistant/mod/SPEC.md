@@ -1,6 +1,6 @@
 # Apogee Mod — Project Spec
 
-The product spec for the Apogee mod. The board is [ROADMAP.md](ROADMAP.md); the queue is [`backlog/`](../../backlog/mod/README.md); shipped work lands in [MILESTONES.md](MILESTONES.md); how to work is [CLAUDE.md](CLAUDE.md). The harness is specced in [`assistant/cli/SPEC.md`](../cli/SPEC.md).
+The product spec for the Apogee mod. The board is [ROADMAP.md](ROADMAP.md); the queue is [Jira](../../backlog/README.md) (the issues labelled `queue-mod`); shipped work lands in [MILESTONES.md](MILESTONES.md); how to work is [CLAUDE.md](CLAUDE.md). The harness is specced in [`assistant/cli/SPEC.md`](../cli/SPEC.md).
 
 ---
 

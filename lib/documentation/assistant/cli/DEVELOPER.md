@@ -46,14 +46,14 @@ Apogee/
 │                              (copied), then the artifact upload
 ├── .claude/
 │   └── skills/          — One agnostic set serving every application: each skill resolves CLI, GUI, mod or design from the ask, asking when ambiguous (2026-10-20; the mod joined 2026-10-21, the design 2026-11-14)
-│       ├── apogee-backlog-create-item/ — Repo-local skill: spec a new item into the backlog + index + overview + roadmap
-│       ├── apogee-backlog-create-spike/ — Repo-local skill: turn a spike's findings (chat or attached write-up) into the whole split's documents
+│       ├── apogee-backlog-create-item/ — Repo-local skill: spec a new item into the Jira queue + roadmap
+│       ├── apogee-backlog-create-spike/ — Repo-local skill: turn a spike's findings (chat or attached write-up) into the whole split's Jira issues
 │       ├── apogee-backlog-execute-call-resolution/ — Repo-local skill: resolve a group's open questions one by one; answers recorded as dated Decision-log rows, consequences propagated
-│       ├── apogee-backlog-execute-group/ — Repo-local skill: run a whole index table unsupervised, serially; one commit per shipped item
+│       ├── apogee-backlog-execute-group/ — Repo-local skill: run a whole group of the Jira queue (a release, a product's maintenance) unsupervised, serially; one commit per shipped item
 │       ├── apogee-backlog-execute-item/ — Repo-local skill: take the next backlog item per the docs-first process
 │       ├── apogee-backlog-investigate-bug/ — Repo-local skill: reproduce a bug to root cause in a sandbox, then spec its fix as a Maintenance item
-│       ├── apogee-backlog-investigate-spike/ — Repo-local skill: evidence-gathering spike in a sandbox; reports findings + the documents to create, creates nothing
-│       ├── apogee-backlog-swap-item/   — Repo-local skill: move an item between index tables (re-id, close the gap, sweep refs)
+│       ├── apogee-backlog-investigate-spike/ — Repo-local skill: evidence-gathering spike in a sandbox; reports findings + the issues to create, creates nothing
+│       ├── apogee-backlog-swap-item/   — Repo-local skill: move an item between releases or maintenance in Jira (its parent epic, its `fix-` label)
 │       ├── apogee-backlog-swap-version/ — Repo-local skill: slide the queued releases by one version, either direction
 │       ├── apogee-maintenance-update-documents/ — Repo-local skill: pre-MR docs pass — reconcile every doc against the branch diff
 │       ├── apogee-maintenance-update-release/ — Repo-local skill: advance the live version pointer + reconcile its documents
@@ -80,10 +80,9 @@ Apogee/
     │   │                      carried model lists, the shell as a mode, one session opening, reachable doors)
     │   ├── assistant/       — Contributor docs; assistant/cli/ the CLI's (CLAUDE, SPEC, ROADMAP, MILESTONES,
     │   │                      this file), assistant/gui/SPEC.md what binds every GUI app
-    │   ├── backlog/         — The work queue: one folder per product (cli/, darwin/, mod/,
-    │   │                      design/), each an index README and one ticket per pending
-    │   │                      item; backlog/README.md is the overview of the release in
-    │   │                      progress across every product, kept in step with each index
+    │   ├── backlog/         — One page, README.md: the work queue lives in Jira (the space
+    │   │                      APG, since 2026-12-10), and this page says how it is reached,
+    │   │                      what is ready, the lifecycle and the ticket format
     │   └── reference/       — Integrator-facing contracts; reference/cli/ holds machine-mode.md,
     │                          http-api.md, acp.md, tools.md and training.md
     ├── release/             — The release itself, apart from any application's build (2026-09-25)
@@ -1426,7 +1425,7 @@ The unit suite never loads a model. An item whose Testing or acceptance criteria
 | **DeepSeek**, every model | The user's call, 2026-10-03: not part of the real local test suite. | -- |
 | **Qwen3.8-27B** | It thinks before every answer, so a corpus run took hours (the user's call, 2026-10-03). | Since 26i shipped (2026-10-03): used **only where nothing else works** -- a check no family model can run, such as speculative decoding's (26k), since it is the one installed model with an MTP head (the user's call). |
 
-- **The families replace the models an item names.** A backlog document written before this rule may name its acceptance models; the run covers the families instead, and says so.
+- **The families replace the models an item names.** A ticket written before this rule may name its acceptance models; the run covers the families instead, and says so.
 - **Record each family's result** in the item's MILESTONES entry -- a pass, a number, or a failure with what it did -- naming the model used. A family that cannot do what the item needs (no vision projector, no audio encoder) is recorded as not applicable.
 - **Never the user's own home.** Each run uses a scratch `APOGEE_HOME` holding a copy of `~/.apogee/config/config.json` (an older install's `config.yaml`); the model files are read where they are.
 - **One family at a time, its model loaded once** (the user's call, 2026-10-03). Every real-weights check for a family runs in one process, one after another, before the next family starts: never a load per check, and never the families side by side. A harness that drives the loop (`agentloop::run` over a `Harness` built from the scratch config) keeps the model loaded between checks; `apogee` itself loads it once per invocation, so checks that need the binary run in one `chat` (machine mode) or `serve` session where they can, rather than a `complete` per question.
@@ -1511,7 +1510,7 @@ The CLI pipeline is `ci.yml` — pull requests, the release after a merge, and t
 3. **Names other scripts read.** `release-from-pr.sh` finds the platforms a run built from its successful `build <target>` jobs and their `apogee-<target>` artifacts, and the macOS app by `darwin.yml`'s artifact `apogee-gui-darwin` (its zip and `.source`). Rename any of them, and change it there.
 4. **A required matrix job never gets a job-level `if:`.** A matrix job skipped whole reports once, under its unexpanded name, so its required check never arrives. Skip its steps instead, as the `changes` job explains.
 
-**What the CLI is built from changed** — a new directory or file its build reads, outside `lib/src/cli/` and `lib/scripts/`: add it to `cli` in `lib/scripts/changed.sh` (as `reference/cli/apps.md` and the ApogeeKit sample it quotes are, since 60d). Otherwise a change to it alone is treated as "CLI unchanged", and the release copies the old CLI instead of building the new one. Each other deliverable's entry follows the same rule: a file outside `lib/src/darwin/` that the app's build or suite reads belongs in `gui-darwin` (the logo since track 11; the CLI's `tui_parity.cpp` and the Apple apps' backlog index, which its parity tests read, since 2026-11-22; the root `Package.swift`, ApogeeKit's manifest, since 7d; the GUI's ADR folders and the darwin MILESTONES, which its layering suite reads, since 7e), and one outside `lib/src/mod/` that the mod's checks read belongs in `mod`.
+**What the CLI is built from changed** — a new directory or file its build reads, outside `lib/src/cli/` and `lib/scripts/`: add it to `cli` in `lib/scripts/changed.sh` (as `reference/cli/apps.md` and the ApogeeKit sample it quotes are, since 60d). Otherwise a change to it alone is treated as "CLI unchanged", and the release copies the old CLI instead of building the new one. Each other deliverable's entry follows the same rule: a file outside `lib/src/darwin/` that the app's build or suite reads belongs in `gui-darwin` (the logo since track 11; the CLI's `tui_parity.cpp`, which its parity tests read, since 2026-11-22 (the Apple apps' backlog index beside it until the queue moved to Jira, 2026-12-10); the root `Package.swift`, ApogeeKit's manifest, since 7d; the GUI's ADR folders and the darwin MILESTONES, which its layering suite reads, since 7e), and one outside `lib/src/mod/` that the mod's checks read belongs in `mod`.
 
 **`version bump` answers for every deliverable a release carries** (57m). It is the release's one check, in `ci.yml` alone: `what changed` asks `changed.sh` about each deliverable from the commit it already resolved -- `cli`, and `gui-darwin` for the macOS app -- and passes each answer to `lib/scripts/version-check.sh` (`--cli`, `--app`), which `pr-ci.sh` calls with the same arguments. A deliverable that changed needs `lib/release/VERSION` unreleased, or the merge publishes nothing and the change ships in no release; the CLI also needs its own version equal to it, while the app has no version of its own (its build stamps `lib/release/VERSION`). The release lookup fails the check on anything but a 404, so a GitHub that cannot answer never reads as "not released". A further deliverable adds its flag there and its answer here, and its own pipeline gains no release check.
 
@@ -1569,7 +1568,7 @@ In the Actions list that run is titled `v<VERSION> PR Release`, and the pull req
    ```sh
    git checkout stable && git pull && git checkout -b vX.Y.Z+1 && git push -u origin vX.Y.Z+1
    ```
-   Then the [backlog overview](../../backlog/README.md#keeping-this-page-true) moves on: the next release becomes "in progress", its opening line names the new branch and the release just published, and its items make up **The build order**.
+   Nothing in the repository's backlog moves with it: the next release's items are already in Jira under its `fix-` label ([What is ready for work](../../backlog/README.md#what-is-ready-for-work)).
 
 **Changes that leave the CLI alone** (2026-09-25, superseding the same day's documentation-only rule). A pull request that changes nothing the CLI is built from — documentation, skills, root Markdown, `lib/release/VERSION`, a future GUI application — builds no CLI, as above, and its merge publishes a release only if it bumped `lib/release/VERSION`. It is judged by its whole test merge, so a docs commit pushed onto a PR that also changes the CLI still runs everything. To push docs mid-review without a run, put `[skip ci]` in the commit message. The PR's last commit must still run, or its required checks never report and the merge has nothing to release.
 

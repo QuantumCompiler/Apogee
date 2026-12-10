@@ -1,6 +1,6 @@
 # Apogee GUI — Project Spec
 
-The product spec: what the Apogee GUI is, what it is for, and the principles that shape it. The high-level plan and progress board are in [ROADMAP.md](../darwin/ROADMAP.md); the work queue is [`backlog/`](../../backlog/darwin/README.md) (one document per pending item); shipped work is recorded in [MILESTONES.md](../darwin/MILESTONES.md); how to work in the repo is in [CLAUDE.md](../darwin/CLAUDE.md). The harness itself — the product the GUI fronts — is specced in [`assistant/cli/SPEC.md`](../cli/SPEC.md).
+The product spec: what the Apogee GUI is, what it is for, and the principles that shape it. The high-level plan and progress board are in [ROADMAP.md](../darwin/ROADMAP.md); the work queue is [Jira](../../backlog/README.md) (one issue per pending item, the Apple apps' labelled `queue-darwin`); shipped work is recorded in [MILESTONES.md](../darwin/MILESTONES.md); how to work in the repo is in [CLAUDE.md](../darwin/CLAUDE.md). The harness itself — the product the GUI fronts — is specced in [`assistant/cli/SPEC.md`](../cli/SPEC.md).
 
 ---
 
