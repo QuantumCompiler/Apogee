@@ -5272,6 +5272,45 @@ The lesson is the cheap one: **a plan written before anyone looked is a hypothes
 
 **What SafeTensors does and does not do.** A SafeTensors repository is now refused with the `convert_hf_to_gguf.py` invocation and a note that the script needs Python with torch and transformers. Apogee does **not** run it: a C++ harness cannot assume that environment exists and should not install it on someone's behalf. Dataset downloads remain unimplemented and are not refused with a special message — they simply are not GGUF, and land in the same branch.
 
+### 2026-12-10 — `image-chunks-fit-the-micro-batch` (APG-23): an image read whole fits its micro-batch, or is refused by name
+
+**Why.** Any image whose encoding needed more than 512 tokens aborted Apogee with SIGABRT -- `complete --image`, `chat`/`execute` (the macOS app too) and `--attach` of a folder holding one -- in llama.cpp's `GGML_ASSERT(... "non-causal attention requires n_ubatch >= n_tokens")` under `mtmd_helper_decode_image_chunk`. Reproduced on gemma-4-12B-it-Q4KM with an F16 mmproj: 1179×2556 (3.0 MP) and 1161×1267 (1.47 MP) aborted, 916×1000 and smaller worked. The cause (`backends/llama_real.cpp`, `create`): every generation context took llama.cpp's default micro-batch, `n_ubatch` 512, and Gemma 4's image tokens attend both ways inside the picture, so llama.cpp needs the whole image chunk in one micro-batch; the chunk follows the picture's area, up to 1120 tokens. An assertion is not an error return: the process died mid-turn.
+
+**What was built**
+
+- [x] **The sizes and the refusal, without llama.cpp** (`backends/media_batch.h/.cpp`, new): `vision_micro_batch` (a projector's largest whole-read chunk rounded up to a multiple of 64, never below llama.cpp's 512), `vision_logical_batch` (the logical batch, 2048 by default, never below the micro-batch it carries), `whole_chunk_refusal` (the words, naming the chunk's size and the context's limit; empty when it fits).
+- [x] **The projector measured at load** (`llama_real.cpp`, `largest_whole_image_chunk`): only where mtmd says the projector's images are read whole (`mtmd_decode_use_non_causal` -- Gemma 3, Gemma 4 12B and up, DeepSeek 4 at `b11151`), a blank picture past every such cap (about 4.2 MP; Gemma 4's is 2.6) is tokenized -- preprocessed, never encoded -- on three aspects (1:1, 1:2, 2:1), and the largest image chunk kept. mtmd keeps a projector's token cap to itself, so measuring it is the one public route; Gemma 4 measures 1089 on the square and caps at 1120, so its contexts get 1152.
+- [x] **Every context of that model made with it** (`make_context`, `create`): `n_ubatch` the projector-sized micro-batch, `n_batch` grown with it only past 2048. Where llama.cpp will not allocate a context that size, it is made at 512 instead -- then a big image is refused, never every turn -- ahead of the existing `q8_0`-to-`f16` give-way, which each size tries in turn.
+- [x] **The guard before llama.cpp** (`RealContext::decode_multimodal`): after `mtmd_tokenize` and before `mtmd_helper_eval_chunks`, every non-text chunk mtmd reads whole is checked against the context's own `llama_n_ubatch`; one past it fails the turn with `whole_chunk_refusal`'s words -- `an attached image needs N tokens read in one piece, and this model's context reads at most M at once -- attach a smaller copy of it (about 1000 pixels on its longest side)` -- so the assertion cannot be reached from Apogee.
+- [x] **The scripted context refuses alike** (`tests/support/fake_llama.h`): `media_micro_batch` on the fake runtime, model and context; past it, `decode_multimodal` refuses through `whole_chunk_refusal` and decodes nothing.
+- [x] **Tests** (`[media_batch]`, and `[llamacpp][media]`):
+  - `backends/media_batch_test` (new, 4 cases): 0, 256 and 512 keep 512; 1089 rounds to 1152 (past 1120), 513 to 576; the logical batch never under the micro-batch; a 1120-token chunk against 512 refused naming both numbers, one at or under the limit not.
+  - `backends/llamacpp_test`, "an image chunk larger than the context's micro-batch is refused, never decoded": through the provider, a chunk one past the micro-batch fails the turn with a `ProviderError` naming 16 and 15, nothing decoded; at the limit it is read.
+- [x] **Docs.** DEVELOPER.md's `llama_real.cpp` and `backends/llamacpp_test.cpp` rows, and new `media_batch.h/.cpp` and `backends/media_batch_test.cpp` rows; ROADMAP's Maintenance line. The module map is unchanged (a file in `backends`, no module); no verb, flag or value is new, so completion and the parity census are untouched; the refusal is an ordinary provider error on every surface, so no reference doc changes.
+
+**Decisions** (the user's call, recorded on the ticket, final): size `n_ubatch` for a context that has a projector so it holds the projector's largest image chunk (full fidelity, not downscaling); refuse any chunk still too large, by its token count, before llama.cpp is reached; derive the size from the projector rather than an arbitrary large number.
+
+**Decisions made while building** (2026-12-10, each recorded for veto):
+- **Measured by probe, rounded up by 64.** mtmd exposes no projector cap; three probe aspects can fall a few tokens short of the cap a picture of another aspect reaches (Gemma 4: 1089 vs 1120), which the rounding covers. A chunk past even that is refused, never decoded.
+- **Only projectors whose images are read whole are probed and resized.** A causal projector's chunks split across micro-batches like text, so its contexts keep 512 and pay nothing.
+- **Every context of such a model is resized, the text session's too** -- the decision says a context that has a projector, and a `RealContext` cannot tell a picture turn's context from the session's.
+- **A context that will not allocate at the projector's size falls back to 512** rather than failing the model, so a memory-tight host still answers text and small pictures, and refuses the big one by name.
+- **The refusal says "about 1000 pixels on its longest side", not `sips`**: the words are said on Linux and Windows too, where `sips` does not exist.
+
+**Workaround until this ships:** shrink the picture first -- on macOS, `sips -Z 1000 <image>` (916×1000 was measured to work on Gemma 4 12B).
+
+**What it costs.** llama.cpp's compute buffers grow roughly in proportion to the micro-batch: Gemma 4 at 1152 instead of 512 is about 2.25× the default's compute buffer, on every context of a model with such a projector, text turns included; the window fitter (`fit_default_window`) does not count it -- the fallback to 512 is what catches a host it no longer fits. The probe allocates three blank pictures of about 12.6 MB each and preprocesses them once per load, only for those projectors. Neither the buffer growth nor the probe's time was measured: this item ran no real weights.
+
+**Verified.**
+- **Red first.** With `whole_chunk_refusal` answering empty always, the new provider case and `media_batch_test`'s refusal case failed (2 of 11 cases in `[media_batch],[llamacpp][media]`); restored, all passed. `[llamacpp]`: 159 cases, 2,470 assertions, passed.
+- **The gate**, `lib/scripts/cicd.sh --app cli --test` on the final code, nothing else running: exit 0, **5,769 ctest cases**, 100% passed in 961 s. Four skipped, as before: the two `[powershell]` cases (no pwsh here), the `pdftotext` case and the extended-attribute write-guard case.
+- **Scans.** `clang-format` (Homebrew LLVM 22) applied to the six changed C++ files. `x86_64-w64-mingw32-g++ -fsyntax-only` with the windows-x64 compile database's flags over `llama_real.cpp`, `media_batch.cpp`, `media_batch_test.cpp` and `llamacpp_test.cpp`: no warning or error of ours (two `-Wshadow` warnings inside llama.cpp's own `ggml-backend.h` and `mtmd.h`, third-party).
+
+**Not verified, and costs.**
+- **Not run on real weights** (no model loads in this item): the probe's measured 1089 for Gemma 4, the 1152 micro-batch's allocation and memory, and the 1179×2556 screenshot answering on gemma-4-12B are reasoned from llama.cpp `b11151`'s sources, not observed. The real path (`llama_real.cpp`) is compiled and scanned, not exercised by a test; the suite holds its two decisions through `media_batch` and the scripted context.
+- **The macOS app** was not built or run: its turns reach this through the CLI it drives, unchanged in shape.
+- **CI has not run.**
+
 ---
 
 ## Milestone P — Model profiles
