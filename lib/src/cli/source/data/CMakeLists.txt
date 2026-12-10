@@ -252,6 +252,8 @@ apogee_add_module(backends
     backends/local_prompt.cpp
     backends/llama_bases.h
     backends/llama_bases.cpp
+    backends/media_batch.h
+    backends/media_batch.cpp
     backends/llamacpp.h
     backends/llamacpp.cpp
     backends/mlx_protocol.h

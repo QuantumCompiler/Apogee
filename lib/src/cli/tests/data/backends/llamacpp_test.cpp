@@ -2402,6 +2402,36 @@ TEST_CASE("a turn with media says what it encoded under --verbose", "[backends][
                             "context in ") != std::string::npos);
 }
 
+TEST_CASE("an image chunk larger than the context's micro-batch is refused, never decoded",
+          "[backends][llamacpp][media]") {
+    // APG-23: llama.cpp asserts -- aborting the whole process -- on an image
+    // chunk read whole that its micro-batch cannot hold. The context refuses
+    // it first, and the turn fails with the limit named.
+    MediaFixture fixture;
+    fixture.runtime->media_micro_batch = apogee::testing::FakeLlamaContext::kMediaPositions - 1;
+    ChatMessage asked = ChatMessage::user("");
+    asked.content = apogee::harness::MessageContent::from_parts(
+        {apogee::harness::ContentPart::from_image_url("data:image/png;base64,UE5H"),
+         apogee::harness::ContentPart::from_text("what is this?")});
+    try {
+        (void)fixture.provider->chat(turn({asked}), {});
+        FAIL("an image past the micro-batch was decoded");
+    } catch (const apogee::harness::ProviderError& e) {
+        const std::string what = e.what();
+        CHECK(what.find("needs 16 tokens") != std::string::npos);
+        CHECK(what.find("at most 15") != std::string::npos);
+    }
+    REQUIRE(fixture.runtime->model->contexts.size() == 1);
+    CHECK(fixture.runtime->model->contexts.back()->media_decodes.empty());
+
+    // A micro-batch that holds the chunk reads it.
+    MediaFixture roomy;
+    roomy.runtime->media_micro_batch = apogee::testing::FakeLlamaContext::kMediaPositions;
+    (void)roomy.provider->chat(turn({asked}), {});
+    REQUIRE(roomy.runtime->model->contexts.size() == 1);
+    CHECK(roomy.runtime->model->contexts.back()->media_decodes.size() == 1);
+}
+
 TEST_CASE("audio a projector cannot hear is refused, not ignored", "[backends][llamacpp][media]") {
     MediaFixture fixture{false};
     ChatMessage heard = ChatMessage::user("");

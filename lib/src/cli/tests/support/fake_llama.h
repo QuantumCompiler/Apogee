@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "backends/llama_runtime.h"
+#include "backends/media_batch.h"
 
 namespace apogee::testing {
 
@@ -290,12 +291,22 @@ public:
     std::vector<std::string> media_texts;
     /// Positions one item of media takes.
     static constexpr std::int64_t kMediaPositions = 16;
+    /// When positive, each item is a chunk read whole, refused as the real
+    /// context refuses one past its micro-batch (APG-23).
+    std::int64_t media_micro_batch = 0;
 
     [[nodiscard]] std::int64_t decode_multimodal(const std::vector<backends::MediaInput>& media,
                                                  std::string_view text, std::int64_t position,
                                                  std::string& error) override {
         if (!multimodal) {
             return LlamaContext::decode_multimodal(media, text, position, error);
+        }
+        // Every item's chunk is the same size, so one check speaks for all.
+        if (media_micro_batch > 0 && !media.empty()) {
+            error = backends::whole_chunk_refusal(kMediaPositions, media_micro_batch);
+            if (!error.empty()) {
+                return -1;
+            }
         }
         media_decodes.push_back(media);
         media_texts.emplace_back(text);
@@ -858,6 +869,8 @@ public:
     int sample_rate = 0;
     /// Whether contexts decode media rather than refusing it.
     bool decodes_media = false;
+    /// Each context's micro-batch for a chunk read whole; 0 for none.
+    std::int64_t media_micro_batch = 0;
 
     [[nodiscard]] bool supports_vision() const noexcept override {
         return vision;
@@ -942,6 +955,7 @@ public:
         state->refuse_load = refuse_load;
         state->refuse_save = refuse_save;
         state->multimodal = decodes_media;
+        state->media_micro_batch = media_micro_batch;
         state->overlap = overlap;
         contexts.push_back(state);
         // The provider owns its contexts and destroys a side request's the
@@ -1082,6 +1096,7 @@ public:
         loaded->audio = audio;
         loaded->sample_rate = sample_rate;
         loaded->decodes_media = decodes_media;
+        loaded->media_micro_batch = media_micro_batch;
         model = loaded.get();
         return loaded;
     }
@@ -1094,6 +1109,7 @@ public:
     bool audio = false;
     int sample_rate = 0;
     bool decodes_media = false;
+    std::int64_t media_micro_batch = 0;
 
     std::string last_path;
 

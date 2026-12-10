@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "backends/llama_runtime.h"
+#include "backends/media_batch.h"
 
 #if defined(APOGEE_ENABLE_LLAMA)
 
@@ -763,6 +764,26 @@ private:
             return -1;
         }
 
+        // A chunk read whole -- an image whose tokens attend both ways, as
+        // Gemma 4's do -- must fit one micro-batch, or llama.cpp ASSERTS,
+        // aborting the process rather than failing the decode (APG-23). The
+        // context was made to hold the projector's largest; one bigger still,
+        // or a context that fell back to llama.cpp's own size, is refused here
+        // with the limit named, before llama.cpp is reached.
+        const auto micro_batch = static_cast<std::int64_t>(llama_n_ubatch(context_.get()));
+        for (std::size_t index = 0; index < mtmd_input_chunks_size(chunks.get()); ++index) {
+            const mtmd_input_chunk* chunk = mtmd_input_chunks_get(chunks.get(), index);
+            if (mtmd_input_chunk_get_type(chunk) == MTMD_INPUT_CHUNK_TYPE_TEXT ||
+                !mtmd_decode_use_non_causal(vision_, chunk)) {
+                continue;
+            }
+            error = whole_chunk_refusal(
+                static_cast<std::int64_t>(mtmd_input_chunk_get_n_tokens(chunk)), micro_batch);
+            if (!error.empty()) {
+                return -1;
+            }
+        }
+
         llama_pos new_position = 0;
         llama_log().forget();
         const std::int32_t status = mtmd_helper_eval_chunks(
@@ -808,6 +829,9 @@ struct ContextSettings {
     bool cache_type_named = false;
     /// What free memory held at load, or 0; see `fitted_window`.
     std::int64_t fitted_window = 0;
+    /// The micro-batch a context is made with: llama.cpp's own unless the
+    /// projector's images are read whole and need more (APG-23).
+    std::int64_t micro_batch = kDefaultMicroBatch;
 };
 
 [[nodiscard]] ggml_type ggml_type_of(harness::KvCacheType type) noexcept {
@@ -1012,16 +1036,30 @@ public:
         const std::int64_t resolved =
             context_size > 0 ? context_size : llama_model_n_ctx_train(model_.get());
 
+        // A projector-sized micro-batch first (APG-23); where its compute
+        // buffers will not fit, llama.cpp's own, on which an image needing
+        // more is refused by name rather than every turn failing.
+        std::vector<std::int64_t> micro_batches{settings_.micro_batch};
+        if (settings_.micro_batch > kDefaultMicroBatch) {
+            micro_batches.push_back(kDefaultMicroBatch);
+        }
         harness::KvCacheType cache_type = settings_.cache_type;
-        std::unique_ptr<llama_context, ContextDeleter> context = create(resolved, cache_type);
-        if (context == nullptr && cache_type != harness::KvCacheType::F16 &&
-            !settings_.cache_type_named) {
-            // The default gives way rather than failing: a quantized cache
-            // needs every head width to divide into its blocks of 32, and
-            // flash attention for them. A cache_type the user named is theirs
-            // and is refused below instead.
-            cache_type = harness::KvCacheType::F16;
-            context = create(resolved, cache_type);
+        std::unique_ptr<llama_context, ContextDeleter> context;
+        for (const std::int64_t micro_batch : micro_batches) {
+            cache_type = settings_.cache_type;
+            context = create(resolved, cache_type, micro_batch);
+            if (context == nullptr && cache_type != harness::KvCacheType::F16 &&
+                !settings_.cache_type_named) {
+                // The default gives way rather than failing: a quantized cache
+                // needs every head width to divide into its blocks of 32, and
+                // flash attention for them. A cache_type the user named is
+                // theirs and is refused below instead.
+                cache_type = harness::KvCacheType::F16;
+                context = create(resolved, cache_type, micro_batch);
+            }
+            if (context != nullptr) {
+                break;
+            }
         }
         if (context == nullptr) {
             std::string message = "llama.cpp: could not create a context for this model";
@@ -1231,13 +1269,15 @@ public:
 
 private:
     /// A generation context of `window` positions whose keys and values are
-    /// kept as `cache_type`; null when llama.cpp will not make one.
+    /// kept as `cache_type`, decoding in micro-batches of `micro_batch`; null
+    /// when llama.cpp will not make one.
     [[nodiscard]] std::unique_ptr<llama_context, ContextDeleter> create(
-        std::int64_t window, harness::KvCacheType cache_type) const {
+        std::int64_t window, harness::KvCacheType cache_type, std::int64_t micro_batch) const {
         llama_context_params params = llama_context_default_params();
         params.n_ctx = static_cast<std::uint32_t>(window);
-        // n_batch is left at llama.cpp's own default, and the provider chunks
-        // its prompt to `max_batch_tokens()` instead.
+        // n_batch stays at llama.cpp's own default (2048, unless a micro-batch
+        // below passes it), and the provider chunks its prompt to
+        // `max_batch_tokens()` instead.
         //
         // Setting `n_batch = n_ctx` was tried first and is WRONG: llama.cpp
         // reserves batch-sized headroom inside the KV cache, so making the two
@@ -1245,6 +1285,14 @@ private:
         // `decode: failed to find a memory slot for batch of size 1` on turn
         // two -- a message that names neither the cause nor the setting. Real
         // hardware found this; the scripted runtime cannot model an allocator.
+        //
+        // The micro-batch is llama.cpp's own too, unless the projector's
+        // images are read whole (Gemma 4's attend both ways inside the
+        // picture) and its largest needs more: then it holds that chunk, and
+        // the logical batch grows with it only past llama.cpp's 2048 (APG-23).
+        // llama.cpp still caps both at the window.
+        params.n_ubatch = static_cast<std::uint32_t>(micro_batch);
+        params.n_batch = static_cast<std::uint32_t>(vision_logical_batch(micro_batch));
         params.type_k = ggml_type_of(cache_type);
         params.type_v = ggml_type_of(cache_type);
         // A sliding-window layer keeps its window and a batch, not the whole
@@ -1416,6 +1464,63 @@ constexpr std::uint32_t kMinimumFittedWindow = 4096;
     return std::max<std::int64_t>(fitted, 0);
 }
 
+/// The most tokens one image chunk from `vision` takes when it must be
+/// decoded whole (APG-23), or 0 when its images split across micro-batches
+/// like text -- every projector but Gemma 3's, Gemma 4's (12B and up) and
+/// DeepSeek 4's.
+///
+/// mtmd keeps a projector's token cap to itself, so it is measured: a blank
+/// picture past every such cap (about 4.2 megapixels; Gemma 4's is 2.6) is
+/// tokenized -- preprocessed, never encoded -- on three aspects, and the
+/// largest chunk kept. A picture of another aspect can land a little past
+/// them, which `vision_micro_batch`'s rounding covers; one past even that is
+/// refused at decode, never handed to llama.cpp.
+[[nodiscard]] std::int64_t largest_whole_image_chunk(mtmd_context* vision) {
+    if (!mtmd_support_vision(vision) || !mtmd_decode_use_non_causal(vision, nullptr)) {
+        return 0;
+    }
+
+    struct Probe {
+        std::uint32_t width = 0;
+        std::uint32_t height = 0;
+    };
+
+    constexpr std::array<Probe, 3> kProbes{{{.width = 2048, .height = 2048},
+                                            {.width = 1448, .height = 2896},
+                                            {.width = 2896, .height = 1448}}};
+    const std::string marker = mtmd_default_marker();
+    std::int64_t largest = 0;
+    for (const Probe& probe : kProbes) {
+        const std::vector<unsigned char> pixels(
+            static_cast<std::size_t>(probe.width) * probe.height * 3, 0);
+        const BitmapPtr bitmap{mtmd_bitmap_init(probe.width, probe.height, pixels.data())};
+        const ChunksPtr chunks{mtmd_input_chunks_init()};
+        if (bitmap == nullptr || chunks == nullptr) {
+            continue;
+        }
+        mtmd_input_text input{};
+        input.text = marker.c_str();
+        input.text_len = marker.size();
+        input.add_special = false;
+        input.parse_special = true;
+        const mtmd_bitmap* one = bitmap.get();
+        llama_log().forget();
+        if (mtmd_tokenize(vision, chunks.get(), &input, &one, 1) != 0) {
+            continue;
+        }
+        for (std::size_t index = 0; index < mtmd_input_chunks_size(chunks.get()); ++index) {
+            const mtmd_input_chunk* chunk = mtmd_input_chunks_get(chunks.get(), index);
+            if (mtmd_input_chunk_get_type(chunk) != MTMD_INPUT_CHUNK_TYPE_TEXT &&
+                mtmd_decode_use_non_causal(vision, chunk)) {
+                largest = std::max(largest,
+                                   static_cast<std::int64_t>(mtmd_input_chunk_get_n_tokens(chunk)));
+            }
+        }
+    }
+    llama_log().forget();
+    return largest;
+}
+
 class RealRuntime final : public LlamaRuntime {
 public:
     [[nodiscard]] std::unique_ptr<LlamaModel> load(const ModelLoad& request,
@@ -1463,6 +1568,7 @@ public:
                                       "' -- check that it is the mmproj file matching this model");
             return nullptr;
         }
+        settings.micro_batch = vision_micro_batch(largest_whole_image_chunk(vision.get()));
         return std::make_unique<RealModel>(std::move(model), std::move(vision), settings);
     }
 
