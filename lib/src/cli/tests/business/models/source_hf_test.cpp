@@ -572,3 +572,103 @@ TEST_CASE("Wan's original layout is read from the repository's config, and only 
     CHECK_FALSE(layout.ok);
     CHECK(layout.error.find("could not read config.json") != std::string::npos);
 }
+
+namespace {
+
+/// A listing of `files`, as the API returned it (APG-35).
+[[nodiscard]] apogee::models::HfListing listing_of(std::vector<std::string> files) {
+    apogee::models::HfListing listing;
+    listing.ok = true;
+    listing.gguf_files = std::move(files);
+    return listing;
+}
+
+}  // namespace
+
+TEST_CASE("a repository's projector is no model to choose, and comes with the one it has",
+          "[models][hf][projector][APG-35]") {
+    // One model and its mmproj: the bare repo pulls the model, never refusing
+    // over a "second GGUF" that is no model at all.
+    HfRef ref = *parse_hf_ref("owner/repo");
+    std::string error;
+    REQUIRE(apogee::models::choose_file(
+        listing_of({"mmproj-gemma-3-4b-it-f16.gguf", "gemma-3-4b-it-Q4_K_M.gguf"}), ref, error));
+    CHECK(ref.file == "gemma-3-4b-it-Q4_K_M.gguf");
+
+    // Several models: the refusal counts and names the models alone.
+    HfRef several = *parse_hf_ref("owner/repo");
+    CHECK_FALSE(apogee::models::choose_file(
+        listing_of({"m-Q4_K_M.gguf", "m-Q8_0.gguf", "mmproj-m-F16.gguf"}), several, error));
+    CHECK(error.find("contains 2 GGUF files") != std::string::npos);
+    CHECK(error.find("mmproj") == std::string::npos);
+
+    // Only a projector: no model to pull.
+    HfRef none = *parse_hf_ref("owner/repo");
+    CHECK_FALSE(apogee::models::choose_file(listing_of({"mmproj-m-F16.gguf"}), none, error));
+    CHECK(error.find("contains no .gguf file") != std::string::npos);
+}
+
+TEST_CASE("a projector is chosen by its model's name, then its precision",
+          "[models][hf][projector][APG-35]") {
+    using apogee::models::choose_projector;
+
+    SECTION("no projector in the repository is no pick and nothing to say") {
+        const auto pick =
+            choose_projector(listing_of({"m-Q4_K_M.gguf", "m-Q8_0.gguf"}), "m-Q4_K_M.gguf");
+        CHECK(pick.file.empty());
+        CHECK(pick.unmatched.empty());
+    }
+    SECTION("the weights' own precision first") {
+        const auto listing =
+            listing_of({"m-BF16.gguf", "m-F16.gguf", "m-Q8_0.gguf", "mmproj-m-F16.gguf",
+                        "mmproj-m-BF16.gguf", "mmproj-m-Q8_0.gguf"});
+        CHECK(choose_projector(listing, "m-BF16.gguf").file == "mmproj-m-BF16.gguf");
+        CHECK(choose_projector(listing, "m-Q8_0.gguf").file == "mmproj-m-Q8_0.gguf");
+        CHECK(choose_projector(listing, "m-F16.gguf").file == "mmproj-m-F16.gguf");
+        const auto pick = choose_projector(listing, "m-BF16.gguf");
+        CHECK(pick.why == "named for this model, the weights' own precision");
+    }
+    SECTION("else F16, else BF16, else the only one") {
+        CHECK(
+            choose_projector(listing_of({"mmproj-BF16.gguf", "mmproj-F16.gguf", "mmproj-F32.gguf"}),
+                             "m-Q4_K_M.gguf")
+                .file == "mmproj-F16.gguf");
+        CHECK(choose_projector(listing_of({"mmproj-F32.gguf", "mmproj-BF16.gguf"}), "m-Q4_K_M.gguf")
+                  .file == "mmproj-BF16.gguf");
+        const auto only = choose_projector(listing_of({"m-Q4_K_M.gguf", "mmproj-model-f32.gguf"}),
+                                           "m-Q4_K_M.gguf");
+        CHECK(only.file == "mmproj-model-f32.gguf");
+        CHECK(only.why == "the repository's only projector");
+        // fp16 is F16 spelled another way.
+        CHECK(
+            choose_projector(listing_of({"mmproj-q8_0.gguf", "mmproj-fp16.gguf"}), "m-Q4_K_M.gguf")
+                .file == "mmproj-fp16.gguf");
+    }
+    SECTION("several models in one repository: the one named for this model") {
+        const auto listing = listing_of(
+            {"google_gemma-3-4b-it-Q4_K_M.gguf", "google_gemma-3-12b-it-Q4_K_M.gguf",
+             "mmproj-google_gemma-3-12b-it-f16.gguf", "mmproj-google_gemma-3-4b-it-f16.gguf"});
+        const auto pick = choose_projector(listing, "google_gemma-3-4b-it-Q4_K_M.gguf");
+        CHECK(pick.file == "mmproj-google_gemma-3-4b-it-f16.gguf");
+        CHECK(pick.why == "named for this model");
+        // A name spelled another way still matches: letters and digits alone.
+        CHECK(choose_projector(listing_of({"Gemma-3-4B-it.Q8_0.gguf", "gemma3-4b-it-mmproj.gguf",
+                                           "gemma3-12b-it-mmproj.gguf"}),
+                               "Gemma-3-4B-it.Q8_0.gguf")
+                  .file == "gemma3-4b-it-mmproj.gguf");
+    }
+    SECTION("several models' projectors and none this model's: none is guessed") {
+        const auto pick = choose_projector(
+            listing_of({"mmproj-alpha-f16.gguf", "mmproj-beta-f16.gguf", "gamma-Q4_K_M.gguf"}),
+            "gamma-Q4_K_M.gguf");
+        CHECK(pick.file.empty());
+        CHECK(pick.unmatched ==
+              std::vector<std::string>{"mmproj-alpha-f16.gguf", "mmproj-beta-f16.gguf"});
+    }
+    SECTION("one other name throughout is the repository's one model, spelled its own way") {
+        const auto pick =
+            choose_projector(listing_of({"gemma-3-4b-it-q4_0.gguf", "mmproj-model-f16.gguf"}),
+                             "gemma-3-4b-it-q4_0.gguf");
+        CHECK(pick.file == "mmproj-model-f16.gguf");
+    }
+}

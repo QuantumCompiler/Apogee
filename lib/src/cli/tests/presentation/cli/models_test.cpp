@@ -1081,8 +1081,11 @@ TEST_CASE("info names a model's chain back to the upstream it was pulled as",
           "[commands][models][info][lineage]") {
     const LineageStore store;
     const std::string quant = store.info("m-q4");
+    INFO(quant);
     CHECK(quant.find("model_path:   " + store.quant.string() +
                      "\n"
+                     "projector:    none -- vision needs one; point mmproj_path at the model's "
+                     "mmproj GGUF ('apogee config set-backend m-q4 --mmproj-path <projector>')\n"
                      "lineage:      quantized to Q4_K_M from org--m/gguf/111111111111 (recorded)\n"
                      "              converted from org--m/safetensors/aaaaaaaaaaaa (recorded)\n"
                      "              pulled from org/m (Hugging Face)\n"

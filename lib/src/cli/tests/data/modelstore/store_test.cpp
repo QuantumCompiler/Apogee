@@ -342,6 +342,34 @@ TEST_CASE("a model file's projector sits beside it under its stem", "[models][st
           std::filesystem::path{"/s/m/gguf/x/Qwen-F16-mmproj.gguf"});
 }
 
+TEST_CASE("a projector is known by either name, and a hand-placed mmproj-*.gguf is found",
+          "[models][store][projector][APG-35]") {
+    using apogee::models::is_projector_name;
+    CHECK(is_projector_name("m-Q4_K_M-mmproj.gguf"));
+    CHECK(is_projector_name("mmproj-m-F16.gguf"));
+    CHECK(is_projector_name("MMPROJ-M-BF16.gguf"));
+    CHECK(is_projector_name("mmproj_m_f16.gguf"));
+    CHECK(is_projector_name("mmproj.gguf"));
+    CHECK_FALSE(is_projector_name("m-Q4_K_M.gguf"));
+    CHECK_FALSE(is_projector_name("mmprojector-m.gguf"));
+    CHECK_FALSE(is_projector_name("mmproj-m-F16.json"));
+
+    // A projector the user downloads by hand into the id directory, under the
+    // name its repository gave it: the set's projector, and never a model.
+    const Store store;
+    const std::filesystem::path id = store.roots.models / "org--repo" / "gguf" / "111111111111";
+    write_file(id / "repo-Q4_K_M.gguf");
+    write_file(id / "mmproj-repo-F16.gguf");
+    const auto ggufs = apogee::models::list_store_ggufs(store.roots);
+    REQUIRE(ggufs.size() == 1);
+    CHECK(ggufs.front().file.filename() == "repo-Q4_K_M.gguf");
+    CHECK(ggufs.front().projector.filename() == "mmproj-repo-F16.gguf");
+
+    // A directory holding a projector alone holds no model to list.
+    write_file(store.roots.models / "org--repo" / "gguf" / "222222222222" / "mmproj-repo-F16.gguf");
+    CHECK(apogee::models::list_store_ggufs(store.roots).size() == 1);
+}
+
 TEST_CASE("removing weights tidies emptied format and model directories only", "[models][store]") {
     const Store store;
     const std::filesystem::path model = store.roots.models / "m";

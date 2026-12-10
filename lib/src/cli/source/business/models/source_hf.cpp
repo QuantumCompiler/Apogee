@@ -3,13 +3,17 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
+#include <filesystem>
 #include <functional>
+#include <set>
 
 #include "contracts/behavior.h"
 #include "contracts/errors.h"
 #include "contracts/suggested_command.h"
 #include "modelstore/pipeline_info.h"
+#include "modelstore/store.h"
 
 namespace apogee::models {
 namespace {
@@ -371,6 +375,170 @@ HfListing list_gguf_files(backends::HttpClient& client, const HfRef& ref, std::s
     return listing;
 }
 
+std::vector<std::string> HfListing::model_ggufs() const {
+    std::vector<std::string> out;
+    for (const std::string& file : gguf_files) {
+        if (!is_projector_name(std::filesystem::path{file}.filename())) {
+            out.push_back(file);
+        }
+    }
+    return out;
+}
+
+std::vector<std::string> HfListing::projector_ggufs() const {
+    std::vector<std::string> out;
+    for (const std::string& file : gguf_files) {
+        if (is_projector_name(std::filesystem::path{file}.filename())) {
+            out.push_back(file);
+        }
+    }
+    return out;
+}
+
+namespace {
+
+/// `text` in lower case.
+[[nodiscard]] std::string lowered(std::string_view text) {
+    std::string out{text};
+    std::ranges::transform(out, out.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return out;
+}
+
+/// Whether `word` (lower case) names a precision a GGUF file is published
+/// at: `f16`, `bf16`, `f32`, `fp16`, `q8_0`, `q4_k_m`, `iq4_xs`, `mxfp4` ...
+[[nodiscard]] bool precision_word(std::string_view word) {
+    if (word.empty()) {
+        return false;
+    }
+    for (const std::string_view exact : {"f16", "bf16", "f32", "fp16", "fp32", "bf32", "mxfp4"}) {
+        if (word == exact) {
+            return true;
+        }
+    }
+    const std::size_t digit = word.starts_with("q") ? 1 : word.starts_with("iq") ? 2 : 0;
+    return digit != 0 && word.size() > digit && word.size() <= 10 &&
+           std::isdigit(static_cast<unsigned char>(word[digit])) != 0;
+}
+
+/// A file's name, split into what it names and the precision it is at: its
+/// stem's last `-` or `.` part when that is a precision word (`fp16` said
+/// `f16`), else none.
+struct NamedPrecision {
+    std::string name{};
+    std::string precision{};
+};
+
+[[nodiscard]] NamedPrecision split_precision(std::string_view path) {
+    const std::string stem = lowered(std::filesystem::path{std::string{path}}.stem().string());
+    NamedPrecision out{.name = stem, .precision = {}};
+    const std::size_t cut = stem.find_last_of("-.");
+    if (cut != std::string::npos && precision_word(stem.substr(cut + 1))) {
+        out.name = stem.substr(0, cut);
+        out.precision = stem.substr(cut + 1);
+    }
+    if (out.precision == "fp16") {
+        out.precision = "f16";
+    } else if (out.precision == "fp32") {
+        out.precision = "f32";
+    }
+    return out;
+}
+
+/// Letters and digits alone: what two spellings of one model's name share.
+[[nodiscard]] std::string name_key(std::string_view name) {
+    std::string out;
+    for (const char c : name) {
+        if (std::isalnum(static_cast<unsigned char>(c)) != 0) {
+            out += c;
+        }
+    }
+    return out;
+}
+
+/// The model a projector's file names: its name with `mmproj` and its
+/// precision taken off, as a `name_key`. Empty for one that names none.
+[[nodiscard]] std::string projector_subject(std::string_view path) {
+    std::string name = split_precision(path).name;
+    if (name.starts_with("mmproj")) {
+        name.erase(0, std::string_view{"mmproj"}.size());
+    } else if (name.ends_with("mmproj")) {
+        name.erase(name.size() - std::string_view{"mmproj"}.size());
+    }
+    return name_key(name);
+}
+
+}  // namespace
+
+ProjectorPick choose_projector(const HfListing& listing, std::string_view model_file) {
+    ProjectorPick pick;
+    const std::vector<std::string> projectors = listing.projector_ggufs();
+    if (projectors.empty()) {
+        return pick;
+    }
+    const NamedPrecision model = split_precision(model_file);
+    const std::string model_key = name_key(model.name);
+
+    // 1. Which model's.
+    std::vector<std::string> named;
+    std::vector<std::string> generic;
+    std::set<std::string> subjects;
+    for (const std::string& projector : projectors) {
+        const std::string subject = projector_subject(projector);
+        if (subject.empty()) {
+            generic.push_back(projector);
+        } else if (!model_key.empty() && subject == model_key) {
+            named.push_back(projector);
+        } else {
+            subjects.insert(subject);
+        }
+    }
+    std::vector<std::string> pool;
+    std::string whose;
+    if (!named.empty()) {
+        pool = named;
+        whose = "named for this model";
+    } else if (!generic.empty()) {
+        pool = generic;
+        whose = "the repository's";
+    } else if (subjects.size() == 1) {
+        pool = projectors;
+        whose = "the repository's";
+    } else {
+        pick.unmatched = projectors;
+        return pick;
+    }
+
+    // 2. Which precision.
+    const auto at = [&pool](std::string_view precision) -> const std::string* {
+        for (const std::string& projector : pool) {
+            if (split_precision(projector).precision == precision) {
+                return &projector;
+            }
+        }
+        return nullptr;
+    };
+    const std::string* taken = nullptr;
+    std::string precision_said;
+    if (!model.precision.empty() && (taken = at(model.precision)) != nullptr) {
+        precision_said = "the weights' own precision";
+    } else if ((taken = at("f16")) != nullptr) {
+        precision_said = "F16";
+    } else if ((taken = at("bf16")) != nullptr) {
+        precision_said = "BF16";
+    } else {
+        taken = &pool.front();
+        precision_said = pool.size() == 1 ? std::string{} : "the first listed";
+    }
+    pick.file = *taken;
+    if (pool.size() == 1) {
+        pick.why = whose == "named for this model" ? whose : whose + " only projector";
+    } else {
+        pick.why = whose + ", " + precision_said;
+    }
+    return pick;
+}
+
 bool HfListing::mlx() const {
     return has_safetensors &&
            (library_name == "mlx" || std::ranges::find(tags, "mlx") != tags.end());
@@ -394,7 +562,9 @@ bool choose_file(const HfListing& listing, HfRef& ref, std::string& error) {
         error = listing.error;
         return false;
     }
-    if (listing.gguf_files.empty()) {
+    // A projector is never a model to pull (APG-35): it comes with its model.
+    const std::vector<std::string> models = listing.model_ggufs();
+    if (models.empty()) {
         // Naming the conversion path matters: SPEC lists SafeTensors in scope,
         // so "no .gguf" alone reads as a limitation rather than as a step the
         // user can take. The pull never converts on its own -- the converter
@@ -423,20 +593,20 @@ bool choose_file(const HfListing& listing, HfRef& ref, std::string& error) {
         }
         return false;
     }
-    if (listing.gguf_files.size() > 1) {
+    if (models.size() > 1) {
         // Deliberately a refusal, not a guess. A quantised upload holds a dozen
         // precisions differing by gigabytes and by quality; choosing one for
         // the user spends their bandwidth on a file they did not pick.
-        error = "'" + ref.repo_id() + "' contains " + std::to_string(listing.gguf_files.size()) +
-                " GGUF files. Name one, e.g. " + ref.repo_id() + ":" + listing.gguf_files.front() +
+        error = "'" + ref.repo_id() + "' contains " + std::to_string(models.size()) +
+                " GGUF files. Name one, e.g. " + ref.repo_id() + ":" + models.front() +
                 "\n\nAvailable:";
-        for (const std::string& file : listing.gguf_files) {
+        for (const std::string& file : models) {
             error += "\n  " + file;
         }
         return false;
     }
 
-    ref.file = listing.gguf_files.front();
+    ref.file = models.front();
     return true;
 }
 
