@@ -104,6 +104,16 @@ inline constexpr const char* kSymphonyValue = "SYMPHONY";
 inline constexpr const char* kSymphonyNameValue = "SYMPHONY_NAME";
 /// A `symphonies:` config entry -- what `symphonies delete` removes.
 inline constexpr const char* kSymphonyEntryValue = "SYMPHONY_ENTRY";
+/// A stage of the symphony `symphonies create`'s line makes (APG-32), by
+/// name: its `--stage`/`--play` values' names before the cursor, else the
+/// stages of the symphony its `--from` names, else the skeleton's
+/// (`create_stage_names`) -- what `--stage-image` takes.
+inline constexpr const char* kSymphonyStageValue = "SYMPHONY_STAGE";
+/// The same stages, each offered with its `=`, for a per-stage setting
+/// written `NAME=VALUE`: a cap (`--stage-answer-tokens fix=4000`) and a
+/// schema (`--stage-schema`).
+inline constexpr const char* kSymphonyStageCapValue = "SYMPHONY_STAGE=N";
+inline constexpr const char* kSymphonyStageSchemaValue = "SYMPHONY_STAGE=SCHEMA";
 /// A task recipe (40c): a shipped one, or a file under `recipes/`.
 inline constexpr const char* kRecipeValue = "RECIPE";
 /// A review skill (48b): a shipped one, or a file under `review-skills/`.
@@ -247,7 +257,7 @@ inline constexpr const char* kProviderValue = "PROVIDER";
 
 /// Every name kind above, for the protocol to recognise and a test to hold
 /// each to a source.
-inline constexpr std::array<std::string_view, 70> kNameValues{kCollectionValue,
+inline constexpr std::array<std::string_view, 73> kNameValues{kCollectionValue,
                                                               kCollectionListValue,
                                                               kGraphValue,
                                                               kNamedGraphValue,
@@ -299,6 +309,9 @@ inline constexpr std::array<std::string_view, 70> kNameValues{kCollectionValue,
                                                               kSymphonyValue,
                                                               kSymphonyNameValue,
                                                               kSymphonyEntryValue,
+                                                              kSymphonyStageValue,
+                                                              kSymphonyStageCapValue,
+                                                              kSymphonyStageSchemaValue,
                                                               kRecipeValue,
                                                               kReviewSkillValue,
                                                               kReviewTargetValue,

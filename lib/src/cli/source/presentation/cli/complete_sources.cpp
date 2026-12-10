@@ -30,6 +30,7 @@
 #include "cli/provider_offer.h"
 #include "cli/providers_cmd.h"
 #include "cli/remote_parity.h"
+#include "cli/symphonies_cmd.h"
 #include "cli/task_cmd.h"
 #include "contracts/assets.h"
 #include "contracts/cancellation.h"
@@ -844,6 +845,17 @@ NameList list_names(std::string_view kind, const CompletionContext& context) {
         }
         // `edit` takes a name alone: a spec file is edited in place.
         list.paths = kind == kSymphonyValue;
+    } else if (kind == kSymphonyStageValue || kind == kSymphonyStageCapValue ||
+               kind == kSymphonyStageSchemaValue) {
+        // The stages the verb would make from the line, by its own reading
+        // (APG-32); a setting written NAME=VALUE offered up to its `=`.
+        const std::string suffix = kind == kSymphonyStageValue ? "" : "=";
+        for (const std::string& name :
+             create_stage_names(context.given, config, harness::symphonies_dir())) {
+            list.names.push_back(name + suffix);
+        }
+        list.as_listed = true;  // play order
+        list.none = "no stage yet -- give --stage or --play first";
     } else if (kind == kRecipeValue) {
         for (const tasks::RecipeEntry& entry : tasks::recipe_book(harness::recipes_dir()).recipes) {
             list.names.push_back(entry.recipe.name);

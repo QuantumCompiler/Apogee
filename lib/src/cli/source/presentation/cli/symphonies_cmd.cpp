@@ -3,6 +3,9 @@
 #include <CLI/CLI.hpp>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <charconv>
+#include <cstdint>
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
@@ -13,6 +16,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -248,39 +252,56 @@ void bind_show(CLI::App& parent, const RootContext& context) {
 // ---- create -------------------------------------------------------------------
 
 /// `--stage NAME:ROLE:PROMPT`: the prompt is everything after the second
-/// colon, colons and all.
-harness::SymphonyStage parse_stage_flag(const std::string& value) {
+/// colon, colons and all. Nothing when the value has no second colon.
+std::optional<harness::SymphonyStage> read_stage_flag(std::string_view value) {
     const std::size_t first = value.find(':');
     const std::size_t second = first == std::string::npos ? first : value.find(':', first + 1);
     if (second == std::string::npos) {
+        return std::nullopt;
+    }
+    harness::SymphonyStage stage;
+    stage.name = std::string{value.substr(0, first)};
+    stage.role = std::string{value.substr(first + 1, second - first - 1)};
+    stage.prompt = std::string{value.substr(second + 1)};
+    return stage;
+}
+
+harness::SymphonyStage parse_stage_flag(const std::string& value) {
+    std::optional<harness::SymphonyStage> stage = read_stage_flag(value);
+    if (!stage.has_value()) {
         fail_user("--stage '" + value +
                   "': expected NAME:ROLE:PROMPT -- e.g. "
                   "--stage 'summarize:utility:Summarize this: {{input}}'");
     }
-    harness::SymphonyStage stage;
-    stage.name = value.substr(0, first);
-    stage.role = value.substr(first + 1, second - first - 1);
-    stage.prompt = value.substr(second + 1);
-    return stage;
+    return std::move(*stage);
 }
 
 /// `--play NAME:SYMPHONY[:INPUT]` (27r): the input template is everything
 /// after the second colon, colons and all; without one the stage is given
-/// the previous stage's answer.
-harness::SymphonyStage parse_play_flag(const std::string& value) {
+/// the previous stage's answer. Nothing when the value has no colon.
+std::optional<harness::SymphonyStage> read_play_flag(std::string_view value) {
     const std::size_t first = value.find(':');
     if (first == std::string::npos) {
-        fail_user("--play '" + value +
-                  "': expected NAME:SYMPHONY[:INPUT] -- e.g. --play summary:summarize-verify");
+        return std::nullopt;
     }
     const std::size_t second = value.find(':', first + 1);
     harness::SymphonyStage stage;
-    stage.name = value.substr(0, first);
-    stage.play = value.substr(first + 1, second == std::string::npos ? second : second - first - 1);
+    stage.name = std::string{value.substr(0, first)};
+    stage.play = std::string{
+        value.substr(first + 1, second == std::string::npos ? second : second - first - 1)};
     if (second != std::string::npos) {
-        stage.input = value.substr(second + 1);
+        stage.input = std::string{value.substr(second + 1)};
     }
     return stage;
+}
+
+harness::SymphonyStage parse_play_flag(const std::string& value) {
+    std::optional<harness::SymphonyStage> stage = read_play_flag(value);
+    if (!stage.has_value()) {
+        fail_user("--play '" + value +
+                  "': expected NAME:SYMPHONY[:INPUT] -- e.g. --play summary:summarize-verify");
+    }
+    return std::move(*stage);
 }
 
 /// The stages `--stage` and `--play` give, in the order they were written:
@@ -304,6 +325,100 @@ std::vector<harness::SymphonyStage> stages_in_order(const CLI::App& command,
     return out;
 }
 
+/// The per-stage settings `create` takes beside `--stage` and `--play`
+/// (APG-32), each keyed by a stage's name: what a spec file's stage can say
+/// and `NAME:ROLE:PROMPT` / `NAME:SYMPHONY[:INPUT]` cannot. Separate flags,
+/// never more `:` segments -- a prompt is free text and may hold colons.
+struct StageSettings {
+    std::vector<std::string> images;
+    std::vector<std::string> brief_tokens;
+    std::vector<std::string> answer_tokens;
+    std::vector<std::string> schemas;
+};
+
+/// The stage of `spec` that `flag` names, or the refusal, said with the
+/// stages there are.
+harness::SymphonyStage& stage_named(harness::SymphonySpec& spec, std::string_view flag,
+                                    const std::string& name) {
+    std::string names;
+    for (harness::SymphonyStage& stage : spec.stages) {
+        if (stage.name == name) {
+            return stage;
+        }
+        names += (names.empty() ? "" : ", ") + stage.name;
+    }
+    fail_user(std::string{flag} + " '" + name + "': the symphony has no stage of that name (" +
+              (names.empty() ? std::string{"it has none"} : "its stages: " + names) + ")");
+}
+
+/// `NAME=VALUE`, split at the first `=` -- a stage's name never holds one.
+std::pair<std::string, std::string> keyed_setting(std::string_view flag, const std::string& value,
+                                                  std::string_view what, std::string_view example) {
+    const std::size_t equals = value.find('=');
+    if (equals == std::string::npos || equals == 0) {
+        fail_user(std::string{flag} + " '" + value + "': expected NAME=" + std::string{what} +
+                  ", the stage's name and its value -- e.g. " + std::string{flag} + " " +
+                  std::string{example});
+    }
+    return {value.substr(0, equals), value.substr(equals + 1)};
+}
+
+/// A whole number as written. Its range is the spec loader's to judge (at
+/// least 1), as it judges a spec file's.
+std::int64_t whole_number(std::string_view flag, const std::string& value,
+                          const std::string& text) {
+    std::int64_t number = 0;
+    const char* end = text.data() + text.size();
+    const auto [stop, error] = std::from_chars(text.data(), end, number);
+    if (text.empty() || error != std::errc{} || stop != end) {
+        fail_user(std::string{flag} + " '" + value + "': '" + text + "' is not a whole number");
+    }
+    return number;
+}
+
+/// Refuses a stage `flag` names twice: one setting per stage, never the
+/// last-written one silently.
+void once_each(std::vector<std::string>& seen, std::string_view flag, const std::string& name) {
+    if (std::ranges::find(seen, name) != seen.end()) {
+        fail_user(std::string{flag} + " names stage '" + name +
+                  "' twice -- give each stage one value");
+    }
+    seen.push_back(name);
+}
+
+/// Each setting set on the stage it names. What a value may be -- a cap of
+/// at least 1, a schema that is a JSON object, no cap or schema on a play
+/// stage, an image only where the input takes one -- is left to the spec
+/// loader, which `create_symphony` reads the definition back through.
+void apply_stage_settings(harness::SymphonySpec& spec, const StageSettings& settings) {
+    std::vector<std::string> seen;
+    for (const std::string& name : settings.images) {
+        once_each(seen, "--stage-image", name);
+        stage_named(spec, "--stage-image", name).image = true;
+    }
+    seen.clear();
+    for (const std::string& value : settings.brief_tokens) {
+        const auto [name, text] = keyed_setting("--stage-brief-tokens", value, "N", "audit=8000");
+        once_each(seen, "--stage-brief-tokens", name);
+        stage_named(spec, "--stage-brief-tokens", name).brief_tokens =
+            whole_number("--stage-brief-tokens", value, text);
+    }
+    seen.clear();
+    for (const std::string& value : settings.answer_tokens) {
+        const auto [name, text] = keyed_setting("--stage-answer-tokens", value, "N", "fix=4000");
+        once_each(seen, "--stage-answer-tokens", name);
+        stage_named(spec, "--stage-answer-tokens", name).answer_tokens =
+            whole_number("--stage-answer-tokens", value, text);
+    }
+    seen.clear();
+    for (const std::string& value : settings.schemas) {
+        const auto [name, schema] =
+            keyed_setting("--stage-schema", value, "SCHEMA", "'check={\"type\": \"object\"}'");
+        once_each(seen, "--stage-schema", name);
+        stage_named(spec, "--stage-schema", name).schema = schema;
+    }
+}
+
 void bind_create(CLI::App& parent, const RootContext& context) {
     struct Flags {
         std::string name;
@@ -312,6 +427,7 @@ void bind_create(CLI::App& parent, const RootContext& context) {
         bool input_image = false;
         std::vector<std::string> stages;
         std::vector<std::string> plays;
+        StageSettings settings;
         std::string from;
         bool force = false;
         CLI::Option* description_option = nullptr;
@@ -324,7 +440,8 @@ void bind_create(CLI::App& parent, const RootContext& context) {
     CLI::App* cmd = parent.add_subcommand(
         "create",
         "Write a symphony into the config: from --stage flags, from another (--from), or a "
-        "one-stage skeleton to edit");
+        "one-stage skeleton to edit -- each stage's image, caps and schema set by its name "
+        "(--stage-image, --stage-answer-tokens, --stage-brief-tokens, --stage-schema)");
     cmd->add_option("name", flags->name, "The symphony's name (letters, digits, _ and -)")
         ->required();
     flags->description_option =
@@ -342,7 +459,8 @@ void bind_create(CLI::App& parent, const RootContext& context) {
                         "A stage, in play order (repeatable): NAME:ROLE:PROMPT, the role one of " +
                             roles +
                             " -- never a backend; the prompt reads {{input}} and earlier "
-                            "stages' answers by name")
+                            "stages' answers by name; its other settings are the --stage-* "
+                            "flags, by its NAME")
             ->expected(1)
             ->allow_extra_args(false)
             ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
@@ -354,6 +472,37 @@ void bind_create(CLI::App& parent, const RootContext& context) {
             ->expected(1)
             ->allow_extra_args(false)
             ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
+    cmd->add_option("--stage-image", flags->settings.images,
+                    "The stage, by name, given the input's image (repeatable; needs "
+                    "--input-image) -- a spec file's 'image: true'")
+        ->type_name(kSymphonyStageValue)
+        ->expected(1)
+        ->allow_extra_args(false)
+        ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
+    cmd->add_option("--stage-answer-tokens", flags->settings.answer_tokens,
+                    "A stage's answer cap, NAME=N (repeatable; default " +
+                        std::to_string(symphony::kStageAnswerTokens) +
+                        ") -- a spec file's 'answer_tokens:'; a code-writing stage on a thinking "
+                        "model wants thousands")
+        ->type_name(kSymphonyStageCapValue)
+        ->expected(1)
+        ->allow_extra_args(false)
+        ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
+    cmd->add_option("--stage-brief-tokens", flags->settings.brief_tokens,
+                    "A stage's brief cap, NAME=N (repeatable; default " +
+                        std::to_string(symphony::kStageBriefTokens) +
+                        ") -- a spec file's 'brief_tokens:'")
+        ->type_name(kSymphonyStageCapValue)
+        ->expected(1)
+        ->allow_extra_args(false)
+        ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
+    cmd->add_option("--stage-schema", flags->settings.schemas,
+                    "The JSON Schema a stage's answer is held to, NAME=SCHEMA (repeatable) -- a "
+                    "spec file's 'schema:'")
+        ->type_name(kSymphonyStageSchemaValue)
+        ->expected(1)
+        ->allow_extra_args(false)
+        ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
     cmd->add_option("--from", flags->from,
                     "Start from another symphony -- a starter, a config entry or a spec file")
         ->type_name(kSymphonyValue);
@@ -375,6 +524,7 @@ void bind_create(CLI::App& parent, const RootContext& context) {
             spec = scaffold::starter_symphony(flags->name, {});
         }
         spec.name = flags->name;
+        apply_stage_settings(spec, flags->settings);
         if (flags->description_option->count() > 0) {
             spec.description = flags->description;
         }
@@ -390,13 +540,19 @@ void bind_create(CLI::App& parent, const RootContext& context) {
         } catch (const std::exception& e) {
             fail_user(e.what());
         }
+        // An image symphony's play line names the image too (APG-32), so
+        // the line pasted is not refused for the image it lacks.
+        std::vector<harness::CommandPart> play_parts{
+            harness::operand(result.name), harness::option_placeholder("--input", "\"…\"")};
+        if (spec.input.image) {
+            play_parts.push_back(harness::option_placeholder("--image", "screen.png"));
+        }
         std::cout << (result.replaced ? "replaced" : "created") << " symphony '" << result.name
                   << "' (" << symphony::role_chain(spec) << ")\n"
                   << "  config: " << result.config_path.string() << "\n\n"
                   << "Play it:  "
-                  << harness::render({.verbs = {"symphonies", "play"},
-                                      .parts = {harness::operand(result.name),
-                                                harness::option_placeholder("--input", "\"…\"")}})
+                  << harness::render(
+                         {.verbs = {"symphonies", "play"}, .parts = std::move(play_parts)})
                   << "\nEdit it:  "
                   << harness::render({.verbs = {"symphonies", "edit"},
                                       .parts = {harness::operand(result.name)}})
@@ -747,6 +903,44 @@ symphony::Catalog read_symphony_catalog(const RootContext& context) {
     const std::filesystem::path config_path = config_path_for(context);
     const harness::Config config = harness::load_config(config_path);
     return symphony::catalog(config, symphonies_dir_for(config_path));
+}
+
+std::vector<std::string> create_stage_names(
+    const std::vector<std::pair<std::string, std::string>>& given, const harness::Config& config,
+    const std::filesystem::path& symphonies_dir) {
+    std::vector<std::string> names;
+    std::string from;
+    for (const auto& [flag, value] : given) {
+        std::optional<harness::SymphonyStage> stage;
+        if (flag == "--stage") {
+            stage = read_stage_flag(value);
+        } else if (flag == "--play") {
+            stage = read_play_flag(value);
+        } else if (flag == "--from") {
+            from = value;
+        }
+        if (stage.has_value()) {
+            names.push_back(std::move(stage->name));
+        }
+    }
+    // The stages the verb makes, in its order: the flags', else --from's,
+    // else the skeleton's.
+    if (!names.empty()) {
+        return names;
+    }
+    std::vector<harness::SymphonyStage> stages;
+    if (!from.empty()) {
+        symphony::Found found = symphony::find_definition(config, symphonies_dir, from);
+        if (found.definition.has_value()) {
+            stages = std::move(found.definition->spec.stages);
+        }
+    } else {
+        stages = scaffold::starter_symphony("", {}).stages;
+    }
+    for (harness::SymphonyStage& stage : stages) {
+        names.push_back(std::move(stage.name));
+    }
+    return names;
 }
 
 std::string symphony_show_text(const RootContext& context, const std::string& name) {

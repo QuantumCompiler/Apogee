@@ -1,10 +1,13 @@
 #pragma once
 
+#include <filesystem>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "cli/command.h"
+#include "contracts/config.h"
 #include "symphony/definition.h"
 
 /// `apogee symphonies list|show|create|edit|delete|play` (27q) -- named,
@@ -38,6 +41,16 @@ namespace apogee::commands {
 /// view's card. Throws std::runtime_error in the command's words for a name
 /// that finds nothing or a config that will not load.
 [[nodiscard]] std::string symphony_show_text(const RootContext& context, const std::string& name);
+
+/// The stages `symphonies create` would make from a line's flags (APG-32),
+/// by name, in play order: each `--stage`/`--play` value's NAME as the verb
+/// reads it -- `given` is every flag and its value, in the order written --
+/// else the stages of the symphony `--from` names, else the skeleton's.
+/// What `--stage-image` and its siblings complete, so the offer is the set
+/// the verb takes.
+[[nodiscard]] std::vector<std::string> create_stage_names(
+    const std::vector<std::pair<std::string, std::string>>& given, const harness::Config& config,
+    const std::filesystem::path& symphonies_dir);
 
 class SymphoniesCommand final : public Command {
 public:

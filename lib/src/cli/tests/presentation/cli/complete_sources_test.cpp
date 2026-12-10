@@ -1514,6 +1514,68 @@ TEST_CASE("symphonies edit offers names, delete only config entries",
     }
 }
 
+TEST_CASE("create's --stage-* flags offer the stages the line makes, and create takes each",
+          "[commands][completion][sources][symphonies]") {
+    // APG-32: every `--stage`/`--play` before the cursor, by the verb's own
+    // reading, in play order -- else `--from`'s stages, else the
+    // skeleton's -- bare for `--stage-image`, with their `=` for a setting.
+    Home home;
+    const std::filesystem::path config_path = home.home / "config" / "config.yaml";
+    write_file(config_path, "backends:\n  a:\n    type: mock\n");
+    home.config = apogee::harness::load_config(config_path);
+    const c::CommandSpec tree = c::specs_from_app(c::RootCommand{c::default_registry()}.app());
+    const auto offer = [&](std::vector<std::string> words, const std::string& current = "") {
+        words.insert(words.begin(), {"symphonies", "create", "shot"});
+        return c::complete_words({.words = words, .current = current}, home.config, tree,
+                                 c::default_completion_sources())
+            .candidates;
+    };
+    const std::vector<std::string> line{
+        "--input-image",        "--stage", "audit:vision:See {{input}}", "--play",
+        "sum:summarize-verify", "--stage", "fix:chat:a: b {{audit}}"};
+    std::vector<std::string> with = line;
+    with.emplace_back("--stage-image");
+    CHECK(offer(with) == std::vector<std::string>{"audit", "sum", "fix"});
+    CHECK(offer(with, "f") == std::vector<std::string>{"fix"});
+    with.back() = "--stage-answer-tokens";
+    CHECK(offer(with) == std::vector<std::string>{"audit=", "sum=", "fix="});
+    with.back() = "--stage-brief-tokens";
+    CHECK(offer(with, "a") == std::vector<std::string>{"audit="});
+    with.back() = "--stage-schema";
+    CHECK(offer(with) == std::vector<std::string>{"audit=", "sum=", "fix="});
+    CHECK(offer({"--from", "summarize-verify", "--stage-image"}) ==
+          std::vector<std::string>{"summarize", "verify"});
+    CHECK(offer({"--stage-image"}) == std::vector<std::string>{"answer"});
+    // A value the verb would refuse names no stage.
+    CHECK(offer({"--stage", "nocolons", "--stage-image"}) == std::vector<std::string>{"answer"});
+    const std::vector<std::string> flags = offer({}, "--stage-");
+    for (const std::string_view flag :
+         {"--stage-image", "--stage-answer-tokens", "--stage-brief-tokens", "--stage-schema"}) {
+        INFO(flag);
+        CHECK(std::ranges::find(flags, flag) != flags.end());
+    }
+
+    // The offer is a contract: create takes each name it offered.
+    std::vector<std::string> args{"--config", config_path.string(), "symphonies", "create", "shot"};
+    args.insert(args.end(), line.begin(), line.end());
+    args.insert(args.end(), {"--stage-image", "audit", "--stage-answer-tokens", "fix=4000",
+                             "--stage-brief-tokens", "audit=2000", "--stage-schema",
+                             R"(fix={"type": "object"})"});
+    std::string said;
+    const int status = run_apogee(args, &said);
+    INFO(said);
+    REQUIRE(status == 0);
+    const apogee::harness::Config written = apogee::harness::load_config(config_path);
+    const apogee::harness::SymphonySpec* shot = written.find_symphony("shot");
+    REQUIRE(shot != nullptr);
+    REQUIRE(shot->stages.size() == 3);
+    CHECK(shot->stages[0].image);
+    CHECK(shot->stages[0].brief_tokens == 2000);
+    CHECK(shot->stages[1].play == "summarize-verify");
+    CHECK(shot->stages[2].answer_tokens == 4000);
+    CHECK(shot->stages[2].schema == R"({"type": "object"})");
+}
+
 TEST_CASE("convert --type offers the precisions of the engine the line names",
           "[commands][completion][sources][models]") {
     // The parser takes both engines' precisions; the command, one engine's

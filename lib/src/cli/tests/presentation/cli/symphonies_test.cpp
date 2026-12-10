@@ -320,6 +320,146 @@ symphonies:
     CHECK_THAT(err, Catch::Matchers::ContainsSubstring("expected NAME:SYMPHONY[:INPUT]"));
 }
 
+TEST_CASE(
+    "create sets each stage's image, caps and schema by its name, and the image plays "
+    "(APG-32)",
+    "[commands][symphonies]") {
+    // Suite `eyes`: a vision member, and a chat member whose answer is the
+    // answer cap its request carried.
+    const Home home{
+        "  eyes:\n    members:\n      vision: helper\n      chat: capped\n"
+        "      utility: helper\n"};
+    const std::filesystem::path scripts = home.home.home() / "scripts";
+    std::ofstream{scripts / "capped.json"} << R"({"turns": [{"text": "CAPPED<{{max_tokens}}>"}]})";
+    std::string text = home.home.config_text();
+    text.replace(text.find("\nmodels:\n"), 1,
+                 "\n  capped:\n    type: mock\n    model_path: " +
+                     (scripts / "capped.json").generic_string() + "\n");
+    std::ofstream{home.home.config_path(), std::ios::binary | std::ios::trunc} << text;
+    const std::string before = home.home.config_text();
+    const std::vector<std::string> screen{
+        "symphonies",        "create",
+        "screen-to-swiftui", "--input-image",
+        "--stage",           "audit:vision:Audit this screen: {{input}}",
+        "--stage",           "fix:chat:Fix it: {{audit}}"};
+    std::string out;
+    std::string err;
+
+    // The ticket's report: an image input, and no way to give a stage it.
+    CHECK(home.run(screen, &out, &err) == 1);
+    CHECK_THAT(err, Catch::Matchers::ContainsSubstring(
+                        "the input takes an image and no stage is given it"));
+    CHECK(home.home.config_text() == before);
+
+    // Each setting by its stage's name: the entry a spec file would hold.
+    std::vector<std::string> marked = screen;
+    marked.insert(marked.end(), {"--stage-image", "audit", "--stage-answer-tokens", "fix=4000",
+                                 "--stage-brief-tokens", "audit=2000"});
+    REQUIRE(home.run(marked, &out, &err) == 0);
+    CHECK_THAT(
+        out, Catch::Matchers::StartsWith("created symphony 'screen-to-swiftui' (vision → chat)\n"));
+    // The play line names the image an image symphony takes.
+    CHECK_THAT(out, Catch::Matchers::ContainsSubstring(
+                        "Play it:  apogee symphonies play screen-to-swiftui --input \"…\" "
+                        "--image screen.png\n"));
+    CHECK(home.home.config_text() == before + R"YAML(
+symphonies:
+  screen-to-swiftui:
+    input:
+      image: true
+    stages:
+      - name: audit
+        role: vision
+        image: true
+        brief_tokens: 2000
+        prompt: "Audit this screen: {{input}}"
+      - name: fix
+        role: chat
+        answer_tokens: 4000
+        prompt: "Fix it: {{audit}}"
+)YAML");
+    REQUIRE(home.run({"symphonies", "show", "screen-to-swiftui"}, &out, &err) == 0);
+    CHECK_THAT(out, Catch::Matchers::ContainsSubstring(
+                        "stage 1/2  audit  ·  role vision  ·  given the image  ·  brief up to "
+                        "2000 tokens"));
+    CHECK_THAT(out, Catch::Matchers::ContainsSubstring("answer up to 4000 tokens"));
+
+    // Played with --image on scripted members: the cap reaches the request.
+    const std::filesystem::path picture = home.home.home() / "screen.png";
+    std::ofstream{picture, std::ios::binary} << "PNGBYTES";
+    CHECK(home.run({"symphonies", "play", "screen-to-swiftui", "--input", "Login", "--suite",
+                    "eyes", "-q"},
+                   &out, &err) == 1);
+    CHECK_THAT(err, Catch::Matchers::ContainsSubstring("takes an image with its input"));
+    REQUIRE(home.run({"symphonies", "play", "screen-to-swiftui", "--input", "Login", "--image",
+                      picture.string(), "--suite", "eyes", "--output-format", "json"},
+                     &out, &err) == 0);
+    const nlohmann::json played = nlohmann::json::parse(out);
+    REQUIRE(played["stages"].size() == 2);
+    CHECK(played["stages"][0]["backend"] == "helper");
+    CHECK(played["stages"][0]["answer"] == "HELPER<Audit this screen: Login>");
+    CHECK(played["output"] == "CAPPED<4000>");
+    const std::string created = home.home.config_text();
+
+    SECTION("a schema, and settings on a copied symphony's stages") {
+        REQUIRE(home.run(
+                    {"symphonies", "create", "held", "--from", "summarize-verify", "--stage-schema",
+                     R"(verify={"type": "object"})", "--stage-answer-tokens", "summarize=600"},
+                    &out, &err) == 0);
+        const apogee::harness::Config config =
+            apogee::harness::load_config(home.home.config_path());
+        const apogee::harness::SymphonySpec* held = config.find_symphony("held");
+        REQUIRE(held != nullptr);
+        CHECK(held->stages[0].answer_tokens == 600);
+        CHECK(held->stages[1].schema == R"({"type": "object"})");
+    }
+    SECTION("a setting naming no stage, or written wrong, is refused by the flag") {
+        std::vector<std::string> wrong = screen;
+        wrong.insert(wrong.end(), {"--stage-image", "nope"});
+        CHECK(home.run(wrong, &out, &err) == 1);
+        CHECK_THAT(err, Catch::Matchers::ContainsSubstring(
+                            "--stage-image 'nope': the symphony has no stage of that name (its "
+                            "stages: audit, fix)"));
+        wrong = screen;
+        wrong.insert(wrong.end(), {"--stage-image", "audit", "--stage-answer-tokens", "fix"});
+        CHECK(home.run(wrong, &out, &err) == 1);
+        CHECK_THAT(err, Catch::Matchers::ContainsSubstring(
+                            "--stage-answer-tokens 'fix': expected NAME=N"));
+        wrong = screen;
+        wrong.insert(wrong.end(), {"--stage-image", "audit", "--stage-answer-tokens", "fix=lots"});
+        CHECK(home.run(wrong, &out, &err) == 1);
+        CHECK_THAT(err, Catch::Matchers::ContainsSubstring("'lots' is not a whole number"));
+        wrong = screen;
+        wrong.insert(wrong.end(), {"--stage-image", "audit", "--stage-brief-tokens", "audit=1",
+                                   "--stage-brief-tokens", "audit=2"});
+        CHECK(home.run(wrong, &out, &err) == 1);
+        CHECK_THAT(err, Catch::Matchers::ContainsSubstring(
+                            "--stage-brief-tokens names stage 'audit' twice"));
+        CHECK(home.home.config_text() == created);
+    }
+    SECTION("what a value may be is the spec loader's rule, in its words") {
+        std::vector<std::string> wrong = screen;
+        wrong.insert(wrong.end(), {"--stage-image", "audit", "--stage-answer-tokens", "fix=0"});
+        CHECK(home.run(wrong, &out, &err) == 1);
+        CHECK_THAT(err, Catch::Matchers::ContainsSubstring("answer_tokens: must be at least 1"));
+        CHECK(home.run({"symphonies", "create", "x", "--stage", "a:chat:{{input}}", "--stage-image",
+                        "a"},
+                       &out, &err) == 1);
+        CHECK_THAT(err, Catch::Matchers::ContainsSubstring(
+                            "the stage takes the input's image, and the input takes none"));
+        CHECK(home.run({"symphonies", "create", "x", "--play", "a:summarize-verify",
+                        "--stage-answer-tokens", "a=100"},
+                       &out, &err) == 1);
+        CHECK_THAT(err,
+                   Catch::Matchers::ContainsSubstring("a play stage makes no call of its own"));
+        CHECK(home.run({"symphonies", "create", "x", "--stage", "a:chat:{{input}}",
+                        "--stage-schema", "a=[1]"},
+                       &out, &err) == 1);
+        CHECK_THAT(err, Catch::Matchers::ContainsSubstring("schema: not a JSON object"));
+        CHECK(home.home.config_text() == created);
+    }
+}
+
 TEST_CASE("a chain's budget is the config's symphony_caps, stopping it named (27r)",
           "[commands][symphonies]") {
     const Home home{

@@ -571,6 +571,7 @@ Completion complete_words(const CompletionRequest& request, const harness::Confi
     for (const std::string& word : request.words) {
         if (pending != nullptr) {
             context.flags[pending_flag] = word;  // this word was that flag's value
+            context.given.emplace_back(pending_flag, word);
             pending = nullptr;
             continue;
         }
@@ -588,6 +589,7 @@ Completion complete_words(const CompletionRequest& request, const harness::Confi
             // `--model=x` carries its own value; `--model x` takes the next word.
             if (const std::size_t equals = word.find('='); equals != std::string::npos) {
                 context.flags[word.substr(0, equals)] = word.substr(equals + 1);
+                context.given.emplace_back(word.substr(0, equals), word.substr(equals + 1));
             } else if (const auto value = node->values.find(word); value != node->values.end()) {
                 pending = &value->second;
                 pending_flag = word;
@@ -601,6 +603,7 @@ Completion complete_words(const CompletionRequest& request, const harness::Confi
             context.command.push_back(child->name);
             context.positionals.clear();
             context.flags.clear();
+            context.given.clear();
             continue;
         }
         context.positionals.push_back(word);
