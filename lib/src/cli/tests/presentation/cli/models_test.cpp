@@ -642,6 +642,41 @@ TEST_CASE("a model still in the flat layout is listed with the migration named",
     CHECK(match->note.find("apogee models migrate") != std::string::npos);
 }
 
+TEST_CASE("what an interrupted pull left is listed with its size and the way to free it",
+          "[commands][models][listing][staging][APG-27]") {
+    // 29 GB of partial shards sat in two `<id>.staging` trees, and `models
+    // list` did not show them (2026-12-09). Nothing resumes a partial, so the
+    // row names the command that removes it.
+    const apogee::testing::TempDir models{"models-leftover-" +
+                                          std::to_string(std::random_device{}())};
+    const std::filesystem::path formats = models.path() / "google--big" / "safetensors";
+    std::filesystem::create_directories(formats / "742682a1a41d.staging");
+    std::ofstream{formats / "742682a1a41d.staging" / "model-00001-of-00002.safetensors.partial",
+                  std::ios::binary}
+        << std::string(3 * 1024 * 1024, 'p');
+    std::ofstream{formats / "742682a1a41d.owner"} << 999999999 << "\n";
+    std::ofstream{formats / ".incoming-22a907d2309b.owner"} << 999999999 << "\n";
+
+    const std::vector<ModelRow> rows = build_model_rows(Config{}, models.path());
+    const auto row = [&rows](std::string_view name) {
+        const auto match =
+            std::ranges::find_if(rows, [name](const ModelRow& each) { return each.model == name; });
+        REQUIRE(match != rows.end());
+        return *match;
+    };
+    const ModelRow tree = row("google--big/safetensors/742682a1a41d.staging");
+    CHECK(tree.state == "interrupted");
+    CHECK(tree.attention);
+    CHECK(tree.bytes == 3U * 1024U * 1024U);
+    CHECK(tree.note.find(", 3 MiB") != std::string::npos);
+    CHECK(tree.note.find("nothing resumes it") != std::string::npos);
+    CHECK(tree.note.find("run 'apogee check --fix' to remove it") != std::string::npos);
+    const ModelRow marker = row("google--big/safetensors/.incoming-22a907d2309b.owner");
+    CHECK(marker.state == "interrupted");
+    CHECK(marker.note.find("an owner marker") != std::string::npos);
+    CHECK(marker.note.find("apogee check --fix") != std::string::npos);
+}
+
 TEST_CASE("a row says whether it is configured and whether it needs attention",
           "[commands][models][listing][color]") {
     const RealModel stored{"llama"};

@@ -27,6 +27,11 @@
 #include "support/voice_model.h"
 #include "support/wan_original.h"
 
+#if !defined(_WIN32)
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
 using apogee::models::StoreRoots;
 using apogee::models::StoreTarget;
 
@@ -47,6 +52,24 @@ struct Store {
     apogee::testing::TempDir root{"store-" + std::to_string(std::random_device{}())};
     StoreRoots roots = StoreRoots::at(root.path() / "models");
 };
+
+/// The id of a process that ran and has exited, reaped (APG-27): a dead
+/// owner as one really is, not an id no process could have. Windows has no
+/// `fork`; there an id past any it hands out stands in.
+[[nodiscard]] long exited_pid() {
+#if defined(_WIN32)
+    return 999999999;
+#else
+    const pid_t pid = ::fork();
+    if (pid == 0) {
+        ::_exit(0);
+    }
+    int status = 0;
+    REQUIRE(pid > 0);
+    REQUIRE(::waitpid(pid, &status, 0) == pid);
+    return static_cast<long>(pid);
+#endif
+}
 
 const std::string kDigestA(64, 'a');
 const std::string kDigestB = std::string(12, 'b') + std::string(52, '0');
@@ -539,6 +562,98 @@ TEST_CASE("abandoned staging is what no running process owns", "[models][store][
     }
     std::ranges::sort(found);
     CHECK(found == std::vector<std::filesystem::path>{dead, stale});
+}
+
+TEST_CASE("a download's <id>.staging tree is a leftover once its claim's owner is gone",
+          "[models][store][staging][APG-27]") {
+    // Two pulls stopped at 20:59:11 left 25.5 and 3.3 GB of partial shards in
+    // `<id>.staging` trees (2026-12-09), which nothing listed.
+    const Store store;
+    const std::filesystem::path formats = store.roots.models / "org--big" / "safetensors";
+    const auto tree = [&formats](std::string_view id, long owner) {
+        const std::filesystem::path name = formats / std::string{id};
+        std::filesystem::path staging = name;
+        staging += ".staging";
+        write_file(staging / "model-00001-of-00002.safetensors.partial", std::string(500, 'p'));
+        if (owner != 0) {
+            std::ofstream{apogee::models::staging_owner_path(name)} << owner << "\n";
+        }
+        return staging;
+    };
+    const long dead = exited_pid();
+    REQUIRE_FALSE(apogee::platform::process_running(dead));
+    const std::filesystem::path abandoned = tree("742682a1a41d", dead);
+    const std::filesystem::path live = tree("1ddbe1f08cc0", apogee::platform::current_process_id());
+    // Left by a pull from before the claim, untouched since yesterday; and
+    // one as fresh, which an hour has not yet passed over.
+    const std::filesystem::path unclaimed = tree("aaaaaaaaaaaa", 0);
+    const auto yesterday = std::filesystem::file_time_type::clock::now() - std::chrono::hours{24};
+    for (const std::filesystem::path& path :
+         {unclaimed / "model-00001-of-00002.safetensors.partial", unclaimed}) {
+        apogee::testing::set_modified_time(path, yesterday);
+    }
+    (void)tree("bbbbbbbbbbbb", 0);
+
+    std::vector<std::filesystem::path> found;
+    for (const apogee::models::AbandonedStaging& leftover :
+         apogee::models::find_abandoned_staging(store.roots)) {
+        found.push_back(leftover.dir);
+        CHECK(leftover.bytes == 500);
+        CHECK_FALSE(leftover.marker);
+    }
+    std::ranges::sort(found);
+    CHECK(found == std::vector<std::filesystem::path>{abandoned, unclaimed});
+
+    // Removing it takes the claim on its name; the live one keeps both.
+    REQUIRE(apogee::models::remove_weights(abandoned).empty());
+    CHECK_FALSE(std::filesystem::exists(abandoned));
+    CHECK_FALSE(std::filesystem::exists(formats / "742682a1a41d.owner"));
+    CHECK(std::filesystem::exists(live));
+    CHECK(std::filesystem::exists(formats / "1ddbe1f08cc0.owner"));
+}
+
+TEST_CASE("an owner marker whose folder is gone is a leftover once its owner is gone",
+          "[models][store][staging][APG-27]") {
+    // `.incoming-*.owner` files naming PIDs no longer running, their folders
+    // gone, after two embeddinggemma pulls (2026-12-09).
+    const Store store;
+    const std::filesystem::path formats = store.roots.models / "google--gemma" / "safetensors";
+    const auto marker = [&formats](std::string_view name, long owner) {
+        const std::filesystem::path path =
+            apogee::models::staging_owner_path(formats / std::string{name});
+        write_file(path, std::to_string(owner) + "\n");
+        return path;
+    };
+    const long dead = exited_pid();
+    REQUIRE_FALSE(apogee::platform::process_running(dead));
+    const std::filesystem::path orphan = marker(".incoming-22a907d2309b", dead);
+    // A live pull names its staging before it makes it: never a leftover.
+    (void)marker(".incoming-8624cece4116", apogee::platform::current_process_id());
+    // A claim on a known id, its tree committed under it, its process dead:
+    // the marker is the leftover, never the weights.
+    place_snapshot(formats / "cccccccccccc");
+    const std::filesystem::path committed = marker("cccccccccccc", dead);
+    // A dead owner's marker beside its live staging folder is that folder's
+    // to answer for, and is not listed twice.
+    write_file(formats / ".incoming-dddddddddddd" / "x");
+    (void)marker(".incoming-dddddddddddd", dead);
+
+    std::vector<std::filesystem::path> markers;
+    std::vector<std::filesystem::path> folders;
+    for (const apogee::models::AbandonedStaging& leftover :
+         apogee::models::find_abandoned_staging(store.roots)) {
+        (leftover.marker ? markers : folders).push_back(leftover.dir);
+    }
+    std::ranges::sort(markers);
+    CHECK(markers == std::vector<std::filesystem::path>{orphan, committed});
+    CHECK(folders == std::vector<std::filesystem::path>{formats / ".incoming-dddddddddddd"});
+
+    for (const std::filesystem::path& path : markers) {
+        REQUIRE(apogee::models::remove_weights(path).empty());
+        CHECK_FALSE(std::filesystem::exists(path));
+    }
+    CHECK(std::filesystem::exists(formats / "cccccccccccc" / "model.safetensors"));
+    CHECK(std::filesystem::exists(formats / ".incoming-8624cece4116.owner"));
 }
 
 TEST_CASE("a commit whose hash is stopped leaves its staging to the caller",

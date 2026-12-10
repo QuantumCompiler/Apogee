@@ -160,6 +160,46 @@ void tell_job(const std::string& message) {
     say_cancelled("nothing was written");
 }
 
+/// A pull's claim on a name in the store, given back on every way out
+/// (APG-27). A download into a known id claims `<id>` -- its tree fills
+/// `<id>.staging` -- and only the claim is its to remove: the tree is the
+/// ladder's, and once it is renamed into place it is the store's. A download
+/// into `.incoming-<random>` owns that directory too, until `release` says it
+/// was committed. A failed pull removed its staging and left its owner
+/// marker behind (2026-12-09); a throw past this guard cannot.
+class StagingClaim {
+public:
+    StagingClaim(std::filesystem::path staging, bool owns_directory)
+        : staging_{std::move(staging)}, owns_directory_{owns_directory} {
+        if (!owns_directory_) {
+            models::claim_staging(staging_);
+        }
+    }
+
+    ~StagingClaim() {
+        if (owns_directory_) {
+            (void)models::remove_weights(staging_);
+        } else {
+            models::release_staging_claim(staging_);
+        }
+    }
+
+    StagingClaim(const StagingClaim&) = delete;
+    StagingClaim& operator=(const StagingClaim&) = delete;
+    StagingClaim(StagingClaim&&) = delete;
+    StagingClaim& operator=(StagingClaim&&) = delete;
+
+    /// The directory was committed (its marker went with the commit): the
+    /// guard leaves it alone.
+    void release() noexcept {
+        owns_directory_ = false;
+    }
+
+private:
+    std::filesystem::path staging_;
+    bool owns_directory_ = false;
+};
+
 /// A set of weights the pull stored, for the stream's documents (52b).
 void note_stored(const std::string& model, std::string_view format, const std::string& id) {
     if (JobStream* job = JobStream::current(); job != nullptr) {
@@ -782,9 +822,12 @@ PulledSnapshot pull_snapshot(const std::string& ref, const models::StoreRoots& r
         }
     }
     // Without a published digest on every shard the id waits for the bytes.
+    // Either name is claimed by this process from the moment it is named: a
+    // pull that dies leaves a tree `check` lists and `check --fix` removes.
     const std::filesystem::path destination =
         known_id.empty() ? models::incoming_path(roots, models::kSafetensorsFormat, model)
                          : models::weights_dir(roots, models::kSafetensorsFormat, model, known_id);
+    StagingClaim claim{destination, known_id.empty()};
     if (wan.layout()) {
         std::cout << "Wan's original layout (" << wan.class_name
                   << "): its root checkpoints come too -- " << checkpoints << "\n";
@@ -800,8 +843,10 @@ PulledSnapshot pull_snapshot(const std::string& ref, const models::StoreRoots& r
                     std::int64_t size) { progress.file(index, count, relative, written, size); });
     progress.finish();
     if (cancellation.stop_requested()) {
-        // The ladder removed its staging tree; the claim on the name goes too.
-        cancelled_nothing_written(destination);
+        // The ladder removed its staging tree; the claim on the name goes
+        // too, as the guard leaves. A known id is never removed here: it may
+        // be another pull's, committed meanwhile.
+        cancelled_nothing_written(known_id.empty() ? destination : std::filesystem::path{});
     }
     if (!result.ok) {
         fail(result.error);
@@ -828,6 +873,7 @@ PulledSnapshot pull_snapshot(const std::string& ref, const models::StoreRoots& r
         if (!commit.error.empty()) {
             fail(commit.error);
         }
+        claim.release();
         if (commit.existed) {
             std::cout << "\nalready here -- these exact weights are at\n  " << commit.dir.string()
                       << "\n";

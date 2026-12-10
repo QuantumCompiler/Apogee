@@ -275,10 +275,7 @@ std::filesystem::path incoming_path(const StoreRoots& roots, std::string_view fo
     // Claimed now, so the one check that asks -- is its owner still running? --
     // never reads a live staging directory as abandoned. Best effort: without
     // a marker, an hour of no change is what marks it abandoned.
-    std::error_code code;
-    std::filesystem::create_directories(dir.parent_path(), code);
-    std::ofstream{staging_owner_path(dir), std::ios::binary} << platform::current_process_id()
-                                                             << "\n";
+    claim_staging(dir);
     return dir;
 }
 
@@ -286,6 +283,13 @@ std::filesystem::path staging_owner_path(const std::filesystem::path& staging) {
     std::filesystem::path owner = staging;
     owner += ".owner";
     return owner;
+}
+
+void claim_staging(const std::filesystem::path& staging) {
+    std::error_code code;
+    std::filesystem::create_directories(staging.parent_path(), code);
+    std::ofstream{staging_owner_path(staging), std::ios::binary} << platform::current_process_id()
+                                                                 << "\n";
 }
 
 std::filesystem::path make_incoming_dir(const StoreRoots& roots, std::string_view format,
@@ -827,17 +831,71 @@ namespace {
     return staging_owner_path(staging);
 }
 
-/// Whether nothing owns `staging` any more: its marker names a process that
-/// is gone, or it has none and an hour has passed without a change -- well
-/// past any live writer, which grows a partial file or a download as it goes.
-[[nodiscard]] bool abandoned(const std::filesystem::path& staging) {
-    std::ifstream owner{claiming_marker(staging)};
+/// Whether `marker` names a process, and it is not running.
+[[nodiscard]] std::optional<bool> owner_gone(const std::filesystem::path& marker) {
+    std::ifstream owner{marker};
     long pid = 0;
     if (owner >> pid) {
         return !platform::process_running(pid);
     }
-    return std::filesystem::file_time_type::clock::now() - newest_change(staging) >
+    return std::nullopt;
+}
+
+/// Whether an hour has passed since anything under `path` changed -- well
+/// past any live writer, which grows a partial file or a download as it goes.
+[[nodiscard]] bool still_an_hour(const std::filesystem::path& path) {
+    return std::filesystem::file_time_type::clock::now() - newest_change(path) >
            std::chrono::hours{1};
+}
+
+/// Whether nothing owns `staging` any more: its marker names a process that
+/// is gone, or it has none and an hour has passed without a change.
+[[nodiscard]] bool abandoned(const std::filesystem::path& staging) {
+    if (const std::optional<bool> gone = owner_gone(claiming_marker(staging)); gone.has_value()) {
+        return *gone;
+    }
+    return still_an_hour(staging);
+}
+
+/// A staging directory's name: `.incoming-<random>`, or the `<name>.staging`
+/// a download fills (`acquire_tree`), whatever `<name>` is.
+[[nodiscard]] bool staging_name(std::string_view name) {
+    return name.starts_with(kIncomingPrefix) || name.ends_with(".staging");
+}
+
+/// Whether `marker`, an owner file, is all that is left of its claim: no
+/// staging directory of its name stands beside it (that directory is listed,
+/// or not, by its own rule, and removing it takes the marker), and its
+/// process is gone -- or it names none and has sat an hour.
+[[nodiscard]] bool orphaned_marker(const std::filesystem::path& marker) {
+    const std::filesystem::path claimed = marker.parent_path() / marker.stem();
+    std::filesystem::path tree = claimed;
+    tree += ".staging";
+    std::error_code code;
+    if (std::filesystem::is_directory(tree, code) ||
+        (staging_name(claimed.filename().string()) &&
+         std::filesystem::is_directory(claimed, code))) {
+        return false;
+    }
+    if (const std::optional<bool> gone = owner_gone(marker); gone.has_value()) {
+        return *gone;
+    }
+    return still_an_hour(marker);
+}
+
+/// Tidies upward from `weights_dir`, gone: an emptied format directory,
+/// then an emptied model one.
+void tidy_upward(const std::filesystem::path& weights_dir) {
+    std::error_code code;
+    const std::filesystem::path format_dir = weights_dir.parent_path();
+    if (is_format(format_dir.filename().string()) && std::filesystem::is_empty(format_dir, code) &&
+        !code) {
+        std::filesystem::remove(format_dir, code);
+        const std::filesystem::path model = format_dir.parent_path();
+        if (std::filesystem::is_empty(model, code) && !code) {
+            std::filesystem::remove(model, code);
+        }
+    }
 }
 
 }  // namespace
@@ -851,10 +909,14 @@ std::vector<AbandonedStaging> find_abandoned_staging(const StoreRoots& roots) {
                 std::error_code code;
                 for (const auto& entry :
                      std::filesystem::directory_iterator(model_path / std::string{format}, code)) {
-                    if (entry.is_directory(code) &&
-                        entry.path().filename().string().starts_with(kIncomingPrefix) &&
+                    const std::string name = entry.path().filename().string();
+                    if (entry.is_directory(code) && staging_name(name) &&
                         seen.insert(entry.path()).second && abandoned(entry.path())) {
                         out.push_back({.dir = entry.path(), .bytes = bytes_under(entry.path())});
+                    } else if (entry.is_regular_file(code) && name.ends_with(".owner") &&
+                               seen.insert(entry.path()).second && orphaned_marker(entry.path())) {
+                        out.push_back(
+                            {.dir = entry.path(), .bytes = entry.file_size(code), .marker = true});
                     }
                 }
             }
@@ -1013,21 +1075,18 @@ std::string remove_weights(const std::filesystem::path& weights_dir) {
     if (code) {
         return "could not remove " + weights_dir.string() + ": " + code.message();
     }
-    if (weights_dir.filename().string().starts_with(kIncomingPrefix)) {
+    if (staging_name(weights_dir.filename().string())) {
         std::filesystem::remove(claiming_marker(weights_dir), code);
         std::filesystem::remove(staging_owner_path(weights_dir), code);
     }
-    // Tidy upward: an emptied format directory, then an emptied model one.
-    const std::filesystem::path format_dir = weights_dir.parent_path();
-    if (is_format(format_dir.filename().string()) && std::filesystem::is_empty(format_dir, code) &&
-        !code) {
-        std::filesystem::remove(format_dir, code);
-        const std::filesystem::path model = format_dir.parent_path();
-        if (std::filesystem::is_empty(model, code) && !code) {
-            std::filesystem::remove(model, code);
-        }
-    }
+    tidy_upward(weights_dir);
     return {};
+}
+
+void release_staging_claim(const std::filesystem::path& staging) {
+    std::error_code code;
+    std::filesystem::remove(staging_owner_path(staging), code);
+    tidy_upward(staging);
 }
 
 LegacyLayout find_legacy(const StoreRoots& roots) {
