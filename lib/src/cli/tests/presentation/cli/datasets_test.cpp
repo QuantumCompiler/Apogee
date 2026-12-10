@@ -1217,7 +1217,14 @@ TEST_CASE("datasets export stages step records and the no's pair, scrubbed; revi
         CHECK(staged.find(fixture.home.path().string()) == std::string::npos);
     }
     CHECK(steps.find("[secret]") != std::string::npos);
-    CHECK(steps.find("~/work/x.txt") != std::string::npos);
+    // The call's path as its JSON holds it: `~/work/x.txt`, or on Windows
+    // `~\\work\\x.txt`, the home's spelling with each `\` doubled.
+#ifdef _WIN32
+    const std::string sep{R"(\\)"};
+#else
+    const std::string sep{"/"};
+#endif
+    CHECK(steps.find("~" + sep + "work" + sep + "x.txt") != std::string::npos);
     REQUIRE(fixture.run({"datasets", "review", "mine"}, &out, &err) == 0);
     CHECK(out.find("0 key-shaped value(s)") == std::string::npos);
     CHECK(out.find("0 path(s)") == std::string::npos);

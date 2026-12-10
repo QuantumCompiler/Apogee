@@ -215,7 +215,7 @@ void secret_assignments(std::string_view text, std::vector<Replacement>& out) {
             ++start;
             std::size_t end = start;
             while (end < text.size() && text[end] != quote && text[end] != '\n') {
-                end += text[end] == '\\' && end + 1 < text.size() ? 2 : 1;
+                end += text[end] == '\\' && end + 1 < text.size() ? std::size_t{2} : std::size_t{1};
             }
             end = std::min(end, text.size());
             if (end > start && text.substr(start, end - start) != kSecretMark) {
@@ -271,6 +271,25 @@ bool path_end(char after) noexcept {
     return after == '\0' || after == '/' || after == '\\' || !word_byte(after);
 }
 
+/// How a folder can stand in text: as written, and -- for one spelled with
+/// `\` -- with every `\` doubled, as JSON text holds it (a tool call's
+/// arguments), and with `/`, as Windows also takes it. The longest first.
+std::vector<std::string> spellings(const std::string& folder) {
+    if (folder.find('\\') == std::string::npos) {
+        return {folder};
+    }
+    std::string escaped;
+    for (const char c : folder) {
+        escaped += c;
+        if (c == '\\') {
+            escaped += '\\';
+        }
+    }
+    std::string forward = folder;
+    std::ranges::replace(forward, '\\', '/');
+    return {escaped, folder, forward};
+}
+
 std::string rewrite_paths(std::string_view text, const ScrubPaths& paths, int& count) {
     std::string current{text};
     const auto pass = [&current, &count](auto&& collect) {
@@ -282,15 +301,20 @@ std::string rewrite_paths(std::string_view text, const ScrubPaths& paths, int& c
     };
     // The folder an ACP chat ran in, then the home: the longer, more
     // particular path first, so a folder inside the home reads `.`.
+    // Each in every spelling the text can hold it in (`spellings`).
     if (paths.cwd.size() > 1) {
-        pass([&paths](std::string_view in, std::vector<Replacement>& out) {
-            occurrences(in, paths.cwd, ".", [](char, char after) { return path_end(after); }, out);
-        });
+        for (const std::string& cwd : spellings(paths.cwd)) {
+            pass([&cwd](std::string_view in, std::vector<Replacement>& out) {
+                occurrences(in, cwd, ".", [](char, char after) { return path_end(after); }, out);
+            });
+        }
     }
     if (paths.home.size() > 1) {
-        pass([&paths](std::string_view in, std::vector<Replacement>& out) {
-            occurrences(in, paths.home, "~", [](char, char after) { return path_end(after); }, out);
-        });
+        for (const std::string& home : spellings(paths.home)) {
+            pass([&home](std::string_view in, std::vector<Replacement>& out) {
+                occurrences(in, home, "~", [](char, char after) { return path_end(after); }, out);
+            });
+        }
     }
     if (paths.user.size() >= 2 && paths.user != "unknown") {
         pass([&paths](std::string_view in, std::vector<Replacement>& out) {
