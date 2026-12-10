@@ -415,22 +415,11 @@ The user's call: it was v0.2.6, after the Apple platforms, until 2026-12-09, whe
 
 ## In progress
 
-### v0.2.6 — One executable (track 66; the release's epic is [APG-2](https://quantumcompiler.atlassian.net/browse/APG-2))
+### v0.2.6 (the release's epic is [APG-2](https://quantumcompiler.atlassian.net/browse/APG-2))
 
-From the 2026-12-05 spike (the user's request): every dependency bundled into the one executable. The core already ships alone, and the user's calls took every feature in. **Rewritten 2026-12-09 from the no-external-dependencies spike** (the user's calls, reversing the relicensing): Apogee stays MIT and depends on nothing outside itself, a hard rule; no GPL code is linked; what git, `pdftotext` and ffmpeg did is done by Apogee's own code written from public specifications; the small libraries are replaced by Apogee's own code; the build fetches nothing from the network; and the programs that cannot be bundled or owned (the vendor CLIs, the person's own forge logins, the operating system's tools, the shell, the editor, the person's MCP servers) are a named exceptions list. What is ready, what waits on what and the order are Jira's ([What is ready for work](../../backlog/README.md#what-is-ready-for-work), label `fix-v0.2.6`).
+*The one-executable track that was planned here moved out on 2026-12-10 (the user's call): it is spread over v0.2.7, v0.2.8 and v0.2.9 under [Up next](#up-next), to be done before v0.3.0. v0.2.6 holds no feature item of its own now; the [Maintenance](#maintenance) fixes built since v0.2.5 ship with it.*
 
-- [ ] **The rule: no external dependencies, MIT kept** *(66h, [APG-8](https://quantumcompiler.atlassian.net/browse/APG-8))* — the ADR and licence allowlist, the notices built in and printed by `apogee licenses`, three checks.
-- [ ] **Every dependency's source lives in the repository** *(66i, [APG-19](https://quantumcompiler.atlassian.net/browse/APG-19))* — a clean checkout builds offline.
-- [ ] **Linux ships alone too** *(66b, [APG-9](https://quantumcompiler.atlassian.net/browse/APG-9))* — curl over the built-in mbedTLS, the C++ runtime static.
-- [ ] **Media in-process, no ffmpeg** *(66c, [APG-11](https://quantumcompiler.atlassian.net/browse/APG-11))* — the operating system's frameworks on macOS and Windows, Apogee's own code on Linux, no Homebrew step.
-- [ ] **PDFs read in-process** *(66d, [APG-20](https://quantumcompiler.atlassian.net/browse/APG-20))* — Apogee's own text extractor from the PDF standard.
-- [ ] **git read in-process** *(66e, [APG-15](https://quantumcompiler.atlassian.net/browse/APG-15))* — Apogee's own reader, every hardening kept.
-- [ ] **The Python runtime comes with Apogee** *(66f, [APG-17](https://quantumcompiler.atlassian.net/browse/APG-17))* — no system python3.
-- [ ] **The Python packages come with Apogee** *(66g, [APG-5](https://quantumcompiler.atlassian.net/browse/APG-5))* — never pip from the internet.
-- [ ] **The exceptions list** *(66j, [APG-13](https://quantumcompiler.atlassian.net/browse/APG-13))* — the only outside programs Apogee may start.
-- [ ] **The small libraries become Apogee's own** *(66k, [APG-21](https://quantumcompiler.atlassian.net/browse/APG-21))* — argument parsing, line editing, YAML, JSON, JSON Schema, HTTP, QR codes, the terminal UI.
-
-*Cancelled 2026-12-09 (the user's call): Apogee relicensed to GPLv3 (66a; it has no Jira issue, and its record is [SPEC.md](SPEC.md)'s dated revision); its notices and `apogee licenses` moved to 66h.*
+*Cancelled 2026-12-09 (the user's call): Apogee relicensed to GPLv3 (66a; it has no Jira issue, and its record is [SPEC.md](SPEC.md)'s dated revision); its notices and `apogee licenses` moved to 66h ([APG-8](https://quantumcompiler.atlassian.net/browse/APG-8)).*
 
 ---
 
@@ -519,10 +508,35 @@ The standing upkeep queue *(created 2026-10-03, the user's call)* — release-ag
 - [x] **`--graph code` reads Swift, and names the code it skips** — maintenance item [APG-30](https://quantumcompiler.atlassian.net/browse/APG-30), shipped 2026-12-10 *([Milestone AE](MILESTONES.md#2026-12-10--swift-code-graph-apg-30---graph-code-reads-swift-and-names-the-code-it-skips))* — an iOS project attached with `--graph code` got a graph of its helper scripts, its 98 Swift files counted among the skipped documents; tree-sitter-swift 0.7.3 now joins the fetched grammars (types, extensions, functions and calls as nodes and edges), and the default attach line names any code language still skipped -- `Objective-C isn't supported yet: 40 .m files indexed as text only`.
 - [x] **A base model is said, marked, and never the chat default** — maintenance item [APG-28](https://quantumcompiler.atlassian.net/browse/APG-28), shipped 2026-12-10 *([Milestone N](MILESTONES.md#2026-12-10--base-models-said-marked-never-the-default-apg-28-a-base-model-is-said-marked-and-never-the-chat-default))* — `google/gemma-4-12B`, a base model, was pulled and registered as a chat backend with an aside only at the end, became the chat default, and failed four MLX turns with words naming neither cause nor fix; now one predicate read from the files decides it, one sentence (`base_model_words`, there for APG-42) says it in the pull's note -- before it registers, naming `google/gemma-4-12B-it` when the hub serves it -- in `config scan --register`, `models info`, llama.cpp's warning and the MLX refusal, `models list` marks it `(base)` and `base_model: true`, and no registering path makes one `models.default`.
 - [x] **`symphonies create` says what a spec file says** — maintenance item [APG-32](https://quantumcompiler.atlassian.net/browse/APG-32), shipped 2026-12-10 *([Milestone AC](MILESTONES.md#2026-12-10--symphony-stage-settings-from-create-apg-32-symphonies-create-says-what-a-spec-file-says))* — `create --input-image` refused its own flag, since `--stage NAME:ROLE:PROMPT` could not mark the stage that reads the image, nor set a stage's caps; now `--stage-image NAME`, `--stage-answer-tokens NAME=N`, `--stage-brief-tokens NAME=N` and `--stage-schema NAME=SCHEMA` set each by the stage's name, validated by the spec loader itself, tab-completing the stages the line makes -- every key a spec file's stage takes.
+- [x] **`models info` on a model name shows its sets** — maintenance item [APG-33](https://quantumcompiler.atlassian.net/browse/APG-33), shipped 2026-12-10 *([Milestone N](MILESTONES.md#2026-12-10--models-info-shows-a-models-sets-apg-33-models-info-on-a-model-name-shows-its-sets))* — `models info google--embeddinggemma-2` refused, naming the model's one set and making the person copy its hash; now a model with one set prints that set's info and document exactly, one with several prints a summary of each (format, kind, architecture, size, its base-model template line) and `data.sets` with each set's own document, and Tab offers model names; every other verb keeps its refusal or choice.
 
 ## Up next
 
-*(Nothing is queued after v0.2.6 yet; the Apple apps' v0.3.0 is on [their roadmap](../darwin/ROADMAP.md).)*
+**One executable, in three releases** *(track 66; placed 2026-12-10, the user's call: done before v0.3.0)*. From the 2026-12-05 spike (the user's request): every dependency bundled into the one executable. The core already ships alone, and the user's calls took every feature in. **Rewritten 2026-12-09 from the no-external-dependencies spike** (the user's calls, reversing the relicensing): Apogee stays MIT and depends on nothing outside itself, a hard rule; no GPL code is linked; what git, `pdftotext` and ffmpeg did is done by Apogee's own code written from public specifications; the small libraries are replaced by Apogee's own code; the build fetches nothing from the network; and the programs that cannot be bundled or owned (the vendor CLIs, the person's own forge logins, the operating system's tools, the shell, the editor, the person's MCP servers) are a named exceptions list. On 2026-12-10 the five items too big for one session were groomed into Subtasks (28 in all) and the whole track was laid over three releases, each leaving the tree working: an outside program's child stays as a back end until the Subtask that retires it. What is ready, what waits on what and the order are Jira's ([What is ready for work](../../backlog/README.md#what-is-ready-for-work), labels `fix-v0.2.7`, `fix-v0.2.8`, `fix-v0.2.9`).
+
+### v0.2.7 — One executable: the rule, the build and PDFs (the release's epic is [APG-43](https://quantumcompiler.atlassian.net/browse/APG-43))
+
+- [ ] **The rule: no external dependencies, MIT kept** *(66h, [APG-8](https://quantumcompiler.atlassian.net/browse/APG-8))* — the ADR and licence allowlist, the notices built in and printed by `apogee licenses`, three checks.
+- [ ] **Every dependency's source lives in the repository** *(66i, [APG-19](https://quantumcompiler.atlassian.net/browse/APG-19))* — a clean checkout builds offline.
+- [ ] **Linux ships alone too** *(66b, [APG-9](https://quantumcompiler.atlassian.net/browse/APG-9))* — curl over the built-in mbedTLS, the C++ runtime static.
+- [ ] **The exceptions list** *(66j, [APG-13](https://quantumcompiler.atlassian.net/browse/APG-13))* — the only outside programs Apogee may start.
+- [ ] **The Python runtime comes with Apogee** *(66f, [APG-17](https://quantumcompiler.atlassian.net/browse/APG-17))* — no system python3.
+- [ ] **PDFs read in-process** *(66d, [APG-20](https://quantumcompiler.atlassian.net/browse/APG-20), four Subtasks)* — Apogee's own text extractor from the PDF standard: the file's structure and filters, text from a page, encrypted and hostile files, then the switch that retires `pdftotext`.
+- [ ] **The first three small libraries** *(Subtasks of [APG-21](https://quantumcompiler.atlassian.net/browse/APG-21))* — QR codes, JSON Schema and YAML by Apogee's own code.
+
+### v0.2.8 — One executable: git, the Python packages and media read (the release's epic is [APG-44](https://quantumcompiler.atlassian.net/browse/APG-44))
+
+- [ ] **git read in-process** *(66e, [APG-15](https://quantumcompiler.atlassian.net/browse/APG-15), five Subtasks)* — Apogee's own reader, every hardening kept: the plumbing, the index and status, history and diff, the review fetch, then the child retired.
+- [ ] **The Python packages come with Apogee** *(66g, [APG-5](https://quantumcompiler.atlassian.net/browse/APG-5), four Subtasks)* — never pip from the internet: the mechanism, then the MLX, torch media and NVIDIA families. Waits on the user's answer on how the packages ship.
+- [ ] **Media read in-process** *(the first four Subtasks of [APG-11](https://quantumcompiler.atlassian.net/browse/APG-11))* — the seam and macOS, Windows, Linux, and joining and mixing as Apogee's own sample and frame code.
+- [ ] **The terminal libraries** *(Subtasks of [APG-21](https://quantumcompiler.atlassian.net/browse/APG-21))* — the chat line editor and the full-screen compositor by Apogee's own code.
+
+### v0.2.9 — One executable: media written and the last libraries (the release's epic is [APG-45](https://quantumcompiler.atlassian.net/browse/APG-45))
+
+- [ ] **Media in-process, no ffmpeg** *(66c, [APG-11](https://quantumcompiler.atlassian.net/browse/APG-11), its last three Subtasks)* — encoding and writing per platform, captions drawn by Apogee, then the child, the Homebrew step and the checks retired.
+- [ ] **The small libraries become Apogee's own** *(66k, [APG-21](https://quantumcompiler.atlassian.net/browse/APG-21), its last three Subtasks)* — the HTTP server under `serve`, argument parsing, then JSON.
+
+*After v0.2.9 the Apple apps' v0.3.0 is on [their roadmap](../darwin/ROADMAP.md). The big engines (llama.cpp, SQLite, tree-sitter, mbedTLS and curl, the Python stack) stay bundled permissive code and are not part of these three releases: see Unspecced ideas.*
 
 ## Unspecced ideas
 

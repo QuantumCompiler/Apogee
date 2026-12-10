@@ -598,6 +598,22 @@ Decisions taken (2026-11-21), each for veto:
 - **No live pass of the app** (never launched in this item): the flag is seen in its view-models' tests and the views' code, not on screen.
 - **CI has not run.**
 
+### 2026-12-10 — `models-info-several-sets-tolerated` (APG-33): a model's several-sets document is read without a set's facts made up
+
+**Why.** The CLI's APG-33 ([its MILESTONES](../cli/MILESTONES.md#2026-12-10--models-info-shows-a-models-sets-apg-33-models-info-on-a-model-name-shows-its-sets)) makes `models info <model>` a read: one set prints that set's document, several print a summary record with `data: {"model", "sets": [<each set's document>]}`. The app reads `models info` (`ModelInfo`) only by a backend's name, a weights path or a set's handle -- never a bare model name -- so nothing it asks changes shape; the guidance asked that it tolerate the new one all the same.
+
+- [x] **Checked, unchanged code**: `ModelInfo(document:)` reads `name`, `fields` and every `data` fact as optional, so the several-sets document decodes with its fields and no set's facts (`format`, `handle`, `bytes` nil, `lineage` empty, `memory` nil) -- nothing is read as a set. No public symbol added; the interface baseline unchanged.
+- [x] **Test**: `ModelsTests` "models info on a whole model with several sets (the CLI's APG-33) is tolerated: its fields read, no set's facts made up", over the shape the CLI branch's built binary printed (two SafeTensors sets, each set's document trimmed).
+
+**Decisions made while building** (2026-12-10, each recorded for veto):
+- **No typed `sets` in ApogeeKit**: no screen asks a model name, so a reader would be unused public surface; the day one does, it reads `data.sets` as `ModelInfo`s.
+
+**Verified.**
+- **ApogeeKit's own scheme** (`xcodebuild -scheme ApogeeKit-Package … test -skip-testing:BusinessSessionTests/RealBinaryTests`): **420 of 420** by the result bundle's `totalTestCount` (1 new), passed.
+
+**Not verified.**
+- **The shared scheme `Apogee` was not run** (no project file changed; the kit's scheme holds the one changed test). **No live pass of the app.** **CI has not run.**
+
 ## Milestone B — The design's screens
 
 **Goal.** The whole of the design (`lib/design/spec`: the 29-screen prototype, its layout and contract boards) built around the shipped session window (track 1's design-completion split, grown 2026-10-20 from that day's spike, the user's call): every place the sidebar names, its states, and the overlays, each drawn from the commands and events the CLI already offers -- and where a CLI growth was missing when the item was specced, on the contract board's stated fallback, upgraded once the growth shipped (track 52, the CLI's Milestone AO). Hermetic tests throughout: scripted reads and streams, no binary, no window.

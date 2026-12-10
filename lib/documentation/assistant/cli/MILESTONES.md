@@ -5339,6 +5339,39 @@ The user's four Assistant snapshots (12B, 26B, E2B, E4B) are all draft heads, ea
 - **A hub that serves the sibling under another name** (neither `-it` nor `-Instruct`) is not found; the note then names the two candidates.
 - **CI has not run.**
 
+### 2026-12-10 — `models-info-shows-a-models-sets` (APG-33): `models info` on a model name shows its sets
+
+**Why.** `apogee models info google--embeddinggemma-2` refused -- `'google--embeddinggemma-2' is a model -- name one set of its weights:` -- naming the model's only set, so the person had to copy a hash the CLI already knew; `models convert <model> --mlx` already takes a bare model name. Root cause, from the code: `models info`'s callback (`cli/models.cpp`, the `info->callback` block, before this change lines 2689-2726) treated an empty body from `render_model_info` on a name `resolve_store_target` read as a whole model (no id) as one thing it could not show, and failed listing the handles; `complete_sources.cpp`'s `BACKEND_OR_WEIGHTS` dropped every bare model name to match.
+
+**What was built**
+
+- [x] **A read shows what the model holds** (`cli/models.cpp`): `read_info` renders the name as before and, where nothing answers and the name is a whole stored model (`<model>`, or `<model>/<format>` for one format's sets), renders each of its sets through the same `render_model_info` (`model_set_handles`: GGUF, SafeTensors, MLX, pipeline, voice -- the old refusal's order). One set: its body and its document exactly as naming the handle prints them (the document's `name` the handle). Several: `render_model_sets` -- `model:`, `sets: N -- 'apogee models info <set>' shows one in full`, then per set its `weights:` handle and the lines of its own body that say what it is: `format` (`GGUF` said for a GGUF, whose body states it by its header), `kind`, `architecture`, `size`, `template` -- the base-model mark APG-28 put there -- and `repair` where it needs one, each set after a blank line. `read_model_info` (and so the shell's Models view) and `model_info_document` share it; the refusal is gone, `no backend or stored weights named '<name>'` stays for a name that is neither.
+- [x] **The document** (`model_info_document`): one set, the set's own document; several, `{"name": <as given>, "fields": <the summary's record>, "data": {"model": <model>, "sets": [<each set's own document>]}}` -- the per-set object kept whole and wrapped, documented in [machine-mode.md](../../reference/cli/machine-mode.md). `info_document` is the one place a document is made from a body, so the set's element and `models info <handle>`'s print can never differ.
+- [x] **Completion** (ADR 0007, `complete_sources.cpp`): `BACKEND_OR_WEIGHTS` offers every stored model's name beside its handles.
+- [x] **Help**: `models info`'s summary and its `name` argument name a model as a third form.
+- [x] **Tests** (`read_documents_test.cpp`, 2 new; 2 changed): "models info on a model with one set shows that set, as naming it does" -- a SafeTensors set alone: text and JSON equal to the handle's, `<model>/safetensors` too; "models info on a model with several sets summarizes each, a document per set" -- a GGUF, a SafeTensors set and an MLX model under one model: each handle in the store's order with its format, architecture, kind and template lines as its own body says them, no whole-body line (`lineage:`), the JSON's `fields` the text's record and each `data.sets[i]` equal to `models info <handle> --output-format json`, `<model>/mlx` narrowing to the one set; and `models delete <model>` left alone -- still only a plan without `--yes`, every set kept. `models_convert_test`'s lineage case now expects the summary (both sets named, exit 0) in place of the refusal; `complete_sources_test`'s store case offers `org--both` and `org--gguf`.
+- [x] **Docs.** machine-mode.md's `models info` paragraph; DEVELOPER.md's `command.h`, `complete_sources` and `cli/models` rows; ROADMAP's Maintenance line; the app's half in [the darwin MILESTONES](../darwin/MILESTONES.md#2026-12-10--models-info-several-sets-tolerated-apg-33-a-models-several-sets-document-is-read-without-a-sets-facts-made-up).
+
+**Verbs checked and left alone** (the ticket's guidance: only `models info`, a read, changes): `models delete <model>` removes the model whole behind its plan and `--yes` (unchanged, pinned above); `models convert <model>` takes its newest SafeTensors set (unchanged); `voice say` and `video generate` still refuse a model holding two voice or video models, `name one` (`voice_say_test`, `video_generate_test`, unchanged); `models pull --from` still asks for an id. Only `models info` printed `is a model -- name one set`; no other verb shared its resolver's refusal.
+
+**Decisions made while building** (2026-12-10, each recorded for veto):
+- **One set prints exactly the set's info and document** -- no `model:` header -- so a script that named the handle and one that names the model read the same bytes; the `name` is the handle, as naming it gives.
+- **The several-sets summary's lines are picked from each set's own body**, never worded again: the summary cannot drift from `models info <handle>`. A SafeTensors set has no `size:` line, so none is shown for it.
+- **`data` on the several-sets document holds `model` and `sets`**, not one set's facts: an older client reading `data.format` finds nothing, which the app already tolerates (its test below).
+- **A consumed SafeTensors set is still listed**, as the refusal listed it; `models list` folds it, `info` on its model is a read of everything it holds.
+
+**Verified.**
+- **Red first:** before the change the one-set case printed the refusal and exited 1 (the old `models_convert_test` assertion held exactly that); after, the two new cases pass.
+- **Recorded from the built binary** in a scratch home (`env -i`, the build tree's `apogee`): `models info google--embeddinggemma-2` over one SafeTensors set (`959c330bf62d`) printed that set's info, exit 0; a model with two sets printed the summary, and its JSON `data.sets` held both documents; `__complete models info ''` offered both model names and their handles; an unknown name still `no backend or stored weights named`.
+- Targeted suites from an empty scratch cwd: `[reads][json][models]` 5 cases, `[completion][sources]` 39, `[convert]` 104, `[models]` 496 -- all passed.
+- **The gate**, `lib/scripts/cicd.sh --app cli --test` (through the gate lock) on the final code: exit 0, **5,806 ctest cases**, 100% passed in 1,002 s; the same four skipped by platform (the two `[powershell]` cases, the `pdftotext` case and the extended-attribute write-guard case).
+- **Scans.** `clang-format` (Homebrew LLVM 22) on every changed C++ file; `x86_64-w64-mingw32-g++ -fsyntax-only` with the windows-x64 compile database's flags over `models.cpp`, `complete_sources.cpp` and the three changed tests: no warning or error.
+
+**Not verified, and costs.**
+- **No real weights**: the store is hand-made directories and built GGUF headers; the user's `google--embeddinggemma-2` was not read.
+- **Each set is read once per `info`** -- a model with many large GGUFs reads every header, as `models list` does; not timed on a full store.
+- **CI has not run.**
+
 ## Milestone O — Local multimodal
 
 **Goal.** Make `VisionCapable` tell the truth on the local backend: wire llama.cpp's `mtmd`, add `mmproj_path`, and close the cross-surface guard gap that let one surface accept a picture the other refused.

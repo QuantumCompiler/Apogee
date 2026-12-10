@@ -4,10 +4,12 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <filesystem>
 #include <iostream>
 #include <map>
 #include <optional>
+#include <set>
 #include <sstream>
 
 #include "ansi/inert.h"
@@ -2165,16 +2167,6 @@ std::vector<ModelRow> read_model_rows(const harness::Config& config,
                             ProviderLens{view.get(), &cache});
 }
 
-std::string read_model_info(const harness::Config& config, std::string_view name,
-                            const std::filesystem::path& config_path,
-                            const BusyProgress& progress) {
-    const std::unique_ptr<backends::ExistenceView> view = backends::host_existence_view();
-    const backends::ProviderCache cache = backends::load_provider_cache();
-    const secrets::CredentialStore store{secrets::credentials_path(config_path)};
-    return render_model_info(config, name, progress, harness::models_dir(),
-                             ProviderLens{view.get(), &cache, &store});
-}
-
 namespace {
 
 /// The bytes of every regular file under `dir`.
@@ -2392,24 +2384,172 @@ namespace {
     return data;
 }
 
-}  // namespace
-
-nlohmann::json model_info_document(const harness::Config& config, std::string_view name,
-                                   const std::filesystem::path& config_path,
-                                   const BusyProgress& progress) {
-    const std::string body = read_model_info(config, name, config_path, progress);
-    if (body.empty()) {
-        return nullptr;
-    }
+/// `models info`'s document for `name` whose body is `body`: its record,
+/// named, and a stored set's facts as data (52e) beside the prose fields.
+[[nodiscard]] nlohmann::json info_document(const harness::Config& config, std::string_view name,
+                                           const std::string& body) {
     nlohmann::json document = render_record_document(body);
     document["name"] = std::string{name};
-    // A stored set's facts as data (52e), beside the prose fields unchanged.
     if (config.backends.find(std::string{name}) == config.backends.end()) {
         if (nlohmann::json data = stored_set_data(config, name, harness::models_dir());
             !data.is_null()) {
             document["data"] = std::move(data);
         }
     }
+    return document;
+}
+
+/// The handles of every set of weights `name` holds where it names a whole
+/// stored model -- `<model>`, or `<model>/<format>` for one format's -- in
+/// the order the refusal before APG-33 listed them: GGUF, SafeTensors, MLX,
+/// pipeline, voice. Empty where `name` names no whole stored model.
+[[nodiscard]] std::vector<std::string> model_set_handles(const models::StoreRoots& roots,
+                                                         const models::StoreTarget& target) {
+    std::vector<std::string> out;
+    if (!target.error.empty() || target.outside || !target.id.empty() || target.model.empty()) {
+        return out;
+    }
+    const auto add = [&out, &target](std::string_view format, const std::string& model,
+                                     const std::string& id) {
+        if (target.format.empty() || target.format == format) {
+            out.push_back(models::weights_handle(model, format, id));
+        }
+    };
+    for (const models::StoredGguf& stored : models::list_store_ggufs(roots, target.model)) {
+        add(models::kGgufFormat, stored.model, stored.id);
+    }
+    for (const models::StoredSnapshot& stored : models::list_store_snapshots(roots, target.model)) {
+        add(models::kSafetensorsFormat, stored.model, stored.id);
+    }
+    for (const models::StoredMlx& stored : models::list_store_mlx(roots, target.model)) {
+        add(models::kMlxFormat, stored.model, stored.id);
+    }
+    for (const models::StoredPipeline& stored : models::list_store_pipelines(roots, target.model)) {
+        add(models::kPipelineFormat, stored.model, stored.id);
+    }
+    for (const models::StoredVoice& stored : models::list_store_voices(roots, target.model)) {
+        add(models::kVoiceFormat, stored.model, stored.id);
+    }
+    return out;
+}
+
+/// One set of a whole model, and its `info` body.
+struct SetBody {
+    std::string handle{};
+    std::string body{};
+};
+
+/// What `models info <name>` reads: the body for one thing to show, or --
+/// where `name` is a whole stored model (APG-33) -- each of its sets' bodies.
+struct InfoRead {
+    std::string body{};
+    std::string model{};
+    std::vector<SetBody> sets{};
+};
+
+[[nodiscard]] InfoRead read_info(const harness::Config& config, std::string_view name,
+                                 const std::filesystem::path& config_path,
+                                 const BusyProgress& progress) {
+    const std::unique_ptr<backends::ExistenceView> view = backends::host_existence_view();
+    const backends::ProviderCache cache = backends::load_provider_cache();
+    const secrets::CredentialStore store{secrets::credentials_path(config_path)};
+    const ProviderLens lens{view.get(), &cache, &store};
+    InfoRead read;
+    read.body = render_model_info(config, name, progress, harness::models_dir(), lens);
+    if (!read.body.empty()) {
+        return read;
+    }
+    // A whole model: a read, so every set it holds is shown -- the one, or a
+    // summary of each -- never a refusal to pick (APG-33).
+    const models::StoreRoots roots = store_roots_for(config, harness::models_dir());
+    const models::StoreTarget target = models::resolve_store_target(roots, name);
+    read.model = target.model;
+    for (const std::string& handle : model_set_handles(roots, target)) {
+        std::string body = render_model_info(config, handle, progress, harness::models_dir(), lens);
+        if (!body.empty()) {
+            read.sets.push_back({handle, std::move(body)});
+        }
+    }
+    return read;
+}
+
+/// `models info` on a model holding several sets (APG-33): the model, how
+/// many, and a short summary of each -- its handle, then the lines of its own
+/// body that say what it is: format, kind, architecture, size, the template
+/// line that marks a base model (APG-28), and a repair where it needs one.
+[[nodiscard]] std::string render_model_sets(std::string_view model,
+                                            const std::vector<SetBody>& sets) {
+    static constexpr std::array<std::string_view, 6> kSummary{"format", "kind",     "architecture",
+                                                              "size",   "template", "repair"};
+    std::ostringstream out;
+    out << "model:        " << model << "\n";
+    out << "sets:         " << sets.size() << " -- '" << harness::printed_program()
+        << " models info <set>' shows one in full\n";
+    for (const SetBody& set : sets) {
+        out << "\nweights:      " << set.handle << "\n";
+        if (set.handle.find("/" + std::string{models::kGgufFormat} + "/") != std::string::npos) {
+            out << "format:       GGUF\n";  // its body says it by its header
+        }
+        std::set<std::string_view> taken;
+        bool keeping = false;
+        std::istringstream lines{set.body};
+        for (std::string line; std::getline(lines, line);) {
+            if (!line.empty() && line.front() == ' ') {
+                if (keeping) {
+                    out << line << "\n";  // a value's continuation
+                }
+                continue;
+            }
+            keeping = false;
+            const std::string_view label = std::string_view{line}.substr(0, line.find(':'));
+            for (const std::string_view wanted : kSummary) {
+                if (label == wanted && taken.insert(wanted).second) {
+                    out << line << "\n";
+                    keeping = true;
+                }
+            }
+        }
+    }
+    return out.str();
+}
+
+}  // namespace
+
+std::string read_model_info(const harness::Config& config, std::string_view name,
+                            const std::filesystem::path& config_path,
+                            const BusyProgress& progress) {
+    const InfoRead read = read_info(config, name, config_path, progress);
+    if (!read.body.empty() || read.sets.empty()) {
+        return read.body;
+    }
+    if (read.sets.size() == 1) {
+        return read.sets.front().body;
+    }
+    return render_model_sets(read.model, read.sets);
+}
+
+nlohmann::json model_info_document(const harness::Config& config, std::string_view name,
+                                   const std::filesystem::path& config_path,
+                                   const BusyProgress& progress) {
+    const InfoRead read = read_info(config, name, config_path, progress);
+    if (!read.body.empty()) {
+        return info_document(config, name, read.body);
+    }
+    if (read.sets.empty()) {
+        return nullptr;
+    }
+    if (read.sets.size() == 1) {
+        // The model's one set: the very document naming it prints (APG-33).
+        return info_document(config, read.sets.front().handle, read.sets.front().body);
+    }
+    // Several: the summary's record, and each set's own document whole.
+    nlohmann::json document = render_record_document(render_model_sets(read.model, read.sets));
+    document["name"] = std::string{name};
+    nlohmann::json sets = nlohmann::json::array();
+    for (const SetBody& set : read.sets) {
+        sets.push_back(info_document(config, set.handle, set.body));
+    }
+    document["data"] = {{"model", read.model}, {"sets", std::move(sets)}};
     return document;
 }
 
@@ -2658,10 +2798,10 @@ void ModelsCommand::bind(CLI::App& root, const RootContext& context) {
     auto info_name = std::make_shared<std::string>();
     auto info_quiet = std::make_shared<bool>(false);
     CLI::App* info = cmd->add_subcommand(
-        "info", "Show one backend's model, or one set of stored weights, in detail");
+        "info", "Show one backend's model, or stored weights -- a set, or a model's sets");
     info->add_option("name", *info_name,
-                     "A backend key from the config, or stored weights: <model>/<format>/<id> "
-                     "or an id")
+                     "A backend key from the config, or stored weights: <model>/<format>/<id>, "
+                     "an id, or a model (its one set in full, or a summary of each)")
         ->type_name(kBackendOrWeightsValue)
         ->required();
     info->add_flag("-q,--quiet", *info_quiet, "No progress line while the model is read");
@@ -2683,48 +2823,6 @@ void ModelsCommand::bind(CLI::App& root, const RootContext& context) {
             }
         }
         if (body.empty() && document.is_null()) {
-            // A whole model is not one thing to show: name what it holds.
-            const models::StoreRoots roots = store_roots_for(config, harness::models_dir());
-            const models::StoreTarget target = models::resolve_store_target(roots, *info_name);
-            if (target.error.empty() && !target.outside && target.id.empty()) {
-                std::string sets;
-                for (const models::StoredGguf& stored :
-                     models::list_store_ggufs(roots, target.model)) {
-                    if (target.format.empty() || target.format == models::kGgufFormat) {
-                        sets += "\n  " + models::weights_handle(stored.model, models::kGgufFormat,
-                                                                stored.id);
-                    }
-                }
-                for (const models::StoredSnapshot& stored :
-                     models::list_store_snapshots(roots, target.model)) {
-                    if (target.format.empty() || target.format == models::kSafetensorsFormat) {
-                        sets += "\n  " + models::weights_handle(
-                                             stored.model, models::kSafetensorsFormat, stored.id);
-                    }
-                }
-                for (const models::StoredMlx& stored :
-                     models::list_store_mlx(roots, target.model)) {
-                    if (target.format.empty() || target.format == models::kMlxFormat) {
-                        sets += "\n  " +
-                                models::weights_handle(stored.model, models::kMlxFormat, stored.id);
-                    }
-                }
-                for (const models::StoredPipeline& stored :
-                     models::list_store_pipelines(roots, target.model)) {
-                    if (target.format.empty() || target.format == models::kPipelineFormat) {
-                        sets += "\n  " + models::weights_handle(stored.model,
-                                                                models::kPipelineFormat, stored.id);
-                    }
-                }
-                for (const models::StoredVoice& stored :
-                     models::list_store_voices(roots, target.model)) {
-                    if (target.format.empty() || target.format == models::kVoiceFormat) {
-                        sets += "\n  " + models::weights_handle(stored.model, models::kVoiceFormat,
-                                                                stored.id);
-                    }
-                }
-                fail("'" + *info_name + "' is a model -- name one set of its weights:" + sets);
-            }
             fail("no backend or stored weights named '" + *info_name + "'");
         }
         if (*info_format == ReadFormat::Json) {

@@ -183,14 +183,17 @@ struct ProviderLens {
 
 /// `models info`'s body for `name`, read as the command reads it -- the
 /// provider lens and the credential store beside `config_path` -- for the
-/// command and the shell's Models view alike. Empty when `name` is a whole
-/// stored model rather than one thing to show.
+/// command and the shell's Models view alike. A whole stored model is its one
+/// set's body, or a summary of each of its sets (APG-33); empty when `name`
+/// names nothing to show.
 [[nodiscard]] std::string read_model_info(const harness::Config& config, std::string_view name,
                                           const std::filesystem::path& config_path,
                                           const BusyProgress& progress = {});
 
 /// `models info <name> --output-format json`'s document -- the body above
-/// as records, named -- or null when there is no one thing to show. What a
+/// as records, named -- or null when there is nothing to show. A model with
+/// one set is that set's document; one with several adds `data.model` and
+/// `data.sets`, each set's own document (APG-33). What a
 /// pull's stream ends with for each set it stored (52b), so the two can
 /// never disagree.
 [[nodiscard]] nlohmann::json model_info_document(const harness::Config& config,
