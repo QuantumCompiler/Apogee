@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "cli/command.h"
@@ -154,6 +155,10 @@ struct CompletionContext {
     /// when a flag repeats. A flag that takes no value is here with an empty
     /// one, so a list can ask whether it was given (`--mlx`).
     std::map<std::string, std::string> flags;
+    /// Every flag given a value, with it, in the order the line gives them
+    /// -- a repeated flag each time, where `flags` keeps the last (APG-32:
+    /// `symphonies create`'s stages, one `--stage` each).
+    std::vector<std::pair<std::string, std::string>> given{};
     /// Whether this build can start other programs (57k), for a kind that
     /// offers only what a session registers (`OFFERED_TOOL`). The platform's
     /// answer by default; a test sets it to see either side on any host.

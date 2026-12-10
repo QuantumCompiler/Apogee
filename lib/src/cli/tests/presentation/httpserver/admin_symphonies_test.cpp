@@ -158,6 +158,35 @@ TEST_CASE("an HTTP-written symphony is byte-identical to a CLI-written one",
     CHECK(Fixture::bytes(fixture.cli_config) == Fixture::bytes(fixture.http_config));
 }
 
+TEST_CASE(
+    "each stage's image, caps and schema: the CLI's --stage-* flags and the body's stage "
+    "fields write one entry (APG-32)",
+    "[httpserver][admin][symphonies][parity]") {
+    const Fixture fixture;
+    (void)Fixture::cli(
+        fixture.cli_config,
+        {"symphonies", "create", "screen", "--input-image", "--stage",
+         "audit:vision:Audit {{input}}", "--stage", "fix:chat:Fix {{audit}}", "--stage-image",
+         "audit", "--stage-brief-tokens", "audit=2000", "--stage-answer-tokens", "fix=4000",
+         "--stage-schema", R"(fix={"type": "object"})"});
+    const nlohmann::json body = {{"name", "screen"},
+                                 {"input", {{"image", true}}},
+                                 {"stages",
+                                  {{{"name", "audit"},
+                                    {"role", "vision"},
+                                    {"prompt", "Audit {{input}}"},
+                                    {"image", true},
+                                    {"brief_tokens", 2000}},
+                                   {{"name", "fix"},
+                                    {"role", "chat"},
+                                    {"prompt", "Fix {{audit}}"},
+                                    {"answer_tokens", 4000},
+                                    {"schema", R"({"type": "object"})"}}}}};
+    REQUIRE(admin_create_symphony(fixture.context(), with_body("POST", body)).status == 201);
+    CHECK(Fixture::bytes(fixture.cli_config) == Fixture::bytes(fixture.http_config));
+    CHECK(Fixture::bytes(fixture.cli_config).find("answer_tokens: 4000") != std::string::npos);
+}
+
 TEST_CASE("the reads serve the CLI's JSON documents byte for byte",
           "[httpserver][admin][symphonies][parity]") {
     const Fixture fixture;
