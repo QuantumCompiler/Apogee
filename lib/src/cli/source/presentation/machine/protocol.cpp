@@ -477,9 +477,15 @@ constexpr std::array<FieldSpec, 1> kAnswerLine{{
     {"text", "string", true, "The answer to the oldest unanswered question.", {}, {}},
 }};
 
-constexpr std::array<FieldSpec, 2> kAttachLine{{
+constexpr std::array<FieldSpec, 3> kAttachLine{{
     {"path", "string", true, "A file, folder or glob to attach.", {}, {}},
     {"graph", "string", false, "A folder of code: code or off, over the config's.", {}, {}},
+    {"images",
+     "boolean",
+     false,
+     "A folder's images read by a model too; by default they are listed, not read.",
+     {},
+     {}},
 }};
 
 constexpr std::array<FieldSpec, 2> kClient{{

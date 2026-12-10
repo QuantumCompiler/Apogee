@@ -21,6 +21,7 @@
 #include "backends/mlx_local.h"
 #include "backends/mock.h"
 #include "contracts/config.h"
+#include "contracts/errors.h"
 #include "contracts/layout.h"
 #include "embedstore/store.h"
 #include "graph/code_languages.h"
@@ -919,7 +920,9 @@ TEST_CASE("many descriptions by a model billed per call are asked about first",
     {
         ChatAttachments attached{*fixture.harness, fixture.session,
                                  ChatAttachments::index_for("chat-media"), fixture.hooks()};
-        CHECK_FALSE(attached.attach("shots", fixture.work));
+        // A folder's images are read only when asked (APG-29).
+        CHECK_FALSE(attached.attach("shots", fixture.work, attached.graph_method(),
+                                    apogee::commands::FolderImages{.read = true}));
         CHECK(
             fixture.heard("shots not attached: it needs about 13 image and frame descriptions "
                           "by chat, which is billed per call"));
@@ -932,7 +935,8 @@ TEST_CASE("many descriptions by a model billed per call are asked about first",
     };
     ChatAttachments attached{*fixture.harness, fixture.session,
                              ChatAttachments::index_for("chat-media"), fixture.hooks()};
-    CHECK(attached.attach("shots", fixture.work));
+    CHECK(attached.attach("shots", fixture.work, attached.graph_method(),
+                          apogee::commands::FolderImages{.read = true}));
     attached.settle();
     CHECK(asked.find("about 13 image and frame descriptions by chat") != std::string::npos);
     CHECK(fixture.chat->requests().size() == 13);
@@ -945,7 +949,8 @@ TEST_CASE("many descriptions by a model billed per call are asked about first",
     }
     ChatAttachments unasked{*fixture.harness, fixture.session,
                             ChatAttachments::index_for("chat-media"), fixture.hooks()};
-    CHECK(unasked.attach("few", fixture.work));
+    CHECK(unasked.attach("few", fixture.work, unasked.graph_method(),
+                         apogee::commands::FolderImages{.read = true}));
 }
 
 TEST_CASE("media the budget could not send as it is is said, and its text stands in",
@@ -965,6 +970,138 @@ TEST_CASE("media the budget could not send as it is is said, and its text stands
     // The description is untouched: still inlined.
     REQUIRE(fixture.session.attachments.size() == 1);
     CHECK(fixture.session.attachments.front().inline_at.has_value());
+}
+
+TEST_CASE("a folder's images are listed, not read: no vision call, and said how to read them",
+          "[commands][attachments][media][APG-29]") {
+    MediaChat fixture;
+    fixture.chat->sees = true;
+    std::filesystem::create_directories(fixture.work / "app" / "assets");
+    fixture.write("app/main.py", "def main():\n    print('hello')\n");
+    fixture.write("app/README.md", "# App\nIt says hello.\n");
+    fixture.write("app/assets/icon.png");
+    fixture.write("app/assets/splash.jpg", "JPEGBYTES");
+    {
+        ChatAttachments attached{*fixture.harness, fixture.session,
+                                 ChatAttachments::index_for("chat-media"), fixture.hooks()};
+        REQUIRE(attached.attach("app", fixture.work, attached.graph_method()));
+        attached.settle();
+        // Not one call to a model that sees: the text alone is indexed.
+        CHECK(fixture.chat->requests().empty());
+        CHECK(fixture.eyes->requests().empty());
+        CHECK(fixture.heard("attaching app (2 files, "));
+        CHECK(fixture.heard("; 2 images not read (add --attach-images to read them)"));
+        REQUIRE(fixture.session.attachments.size() == 1);
+        const apogee::logger::Attachment& recorded = fixture.session.attachments.front();
+        CHECK(recorded.files.size() == 2);
+        std::vector<std::string> unread = recorded.unread_images;
+        std::ranges::sort(unread);
+        CHECK(unread == std::vector<std::string>{"app/assets/icon.png", "app/assets/splash.jpg"});
+        // /attachments says them too.
+        REQUIRE(attached.describe().size() == 1);
+        CHECK(attached.describe().front().find("; 2 images not read") != std::string::npos);
+        // The turn sends no picture; the folder's map names them, unread.
+        const ChatAttachments::Turn turn =
+            attached.for_turn(0, "what does it say?", fixture.budget(), 4, {});
+        bool mapped = false;
+        for (const apogee::agentloop::InlineAttachment& part : turn.inlined) {
+            CHECK(part.name.find("(as it is)") == std::string::npos);
+            const std::string& text = part.text;
+            if (text.find("--- map of attachment: app ---") != std::string::npos) {
+                mapped = text.find("Images not read (their names only): ") != std::string::npos &&
+                         text.find("app/assets/icon.png") != std::string::npos;
+            }
+        }
+        CHECK(mapped);
+        CHECK(fixture.chat->requests().empty());
+    }
+
+    // Asked for, they are read as before: one description each.
+    fixture.said.clear();
+    fixture.session.attachments.clear();
+    ChatAttachments asked{*fixture.harness, fixture.session,
+                          ChatAttachments::index_for("chat-media-2"), fixture.hooks()};
+    REQUIRE(asked.attach("app", fixture.work, asked.graph_method(),
+                         apogee::commands::FolderImages{.read = true}));
+    asked.settle();
+    CHECK(fixture.heard("attaching app (4 files, "));
+    CHECK_FALSE(fixture.heard("not read"));
+    CHECK(fixture.chat->requests().size() == 2);
+    REQUIRE(fixture.session.attachments.size() == 1);
+    CHECK(fixture.session.attachments.front().unread_images.empty());
+}
+
+TEST_CASE("an image attached on its own is read; a folder of images alone attaches nothing",
+          "[commands][attachments][media][APG-29]") {
+    MediaChat fixture;
+    fixture.chat->sees = true;
+    std::filesystem::create_directories(fixture.work / "shots");
+    fixture.write("shots/a.png");
+    fixture.write("shots/b.png", "OTHERBYTES");
+    ChatAttachments attached{*fixture.harness, fixture.session,
+                             ChatAttachments::index_for("chat-media"), fixture.hooks()};
+    // A folder of images and nothing else: said, with the way to read them.
+    CHECK_FALSE(attached.attach("shots", fixture.work, attached.graph_method(),
+                                apogee::commands::FolderImages{.ask = "add --images to /attach"}));
+    CHECK(fixture.heard(
+        "shots: 2 images not read (add --images to /attach to read them) -- nothing else to "
+        "attach"));
+    CHECK(fixture.chat->requests().empty());
+    // One image by its name, and a glob, are what they say: read.
+    REQUIRE(attached.attach("shots/a.png", fixture.work));
+    REQUIRE(attached.attach("shots/*.png", fixture.work));
+    attached.settle();
+    CHECK(fixture.chat->requests().size() == 2);
+    CHECK_FALSE(fixture.heard("1 image not read"));
+}
+
+TEST_CASE("an image that fails to read is skipped and named; the other attachments go on",
+          "[commands][attachments][media][APG-29]") {
+    MediaChat fixture;
+    fixture.chat->sees = true;
+    // A refusal as APG-23's guard words it, for the picture too large to
+    // read whole; every other picture described.
+    const std::string refusal =
+        "an attached image needs 1120 tokens read in one piece, and this model's context reads "
+        "at most 512 at once";
+    fixture.chat->reply = [&refusal](const apogee::harness::ChatRequest& request) {
+        for (const apogee::harness::ContentPart& part : request.messages.front().content.parts()) {
+            if (part.kind == apogee::harness::ContentPart::Kind::ImageUrl &&
+                part.image_url.find(apogee::agentloop::base64_encode("HUGE")) !=
+                    std::string::npos) {
+                throw apogee::harness::ProviderError("chat", refusal);
+            }
+        }
+        return std::string{"A small picture."};
+    };
+    std::filesystem::create_directories(fixture.work / "shots");
+    fixture.write("big.png", "HUGE");
+    fixture.write("notes.md", "Remember the milk.\n");
+    fixture.write("shots/big.png", "HUGE");
+    fixture.write("shots/small.png", "SMALL");
+    fixture.write("shots/caption.txt", "Two shots.\n");
+    ChatAttachments attached{*fixture.harness, fixture.session,
+                             ChatAttachments::index_for("chat-media"), fixture.hooks()};
+    REQUIRE(attached.attach("big.png", fixture.work));
+    REQUIRE(attached.attach("notes.md", fixture.work));
+    REQUIRE(attached.attach("shots", fixture.work, attached.graph_method(),
+                            apogee::commands::FolderImages{.read = true}));
+    REQUIRE_NOTHROW(attached.settle());
+    // The one image alone: its error, named, and nothing of it attached.
+    CHECK(fixture.heard("big.png: describing it failed (chat: " + refusal + ")"));
+    CHECK(fixture.heard("nothing attached from big.png"));
+    // The rest stand: the note, and the folder without its failed picture.
+    REQUIRE(fixture.session.attachments.size() == 2);
+    CHECK(fixture.session.attachments[0].name == "notes.md");
+    CHECK(fixture.session.attachments[1].name == "shots");
+    CHECK(fixture.session.attachments[1].files.size() == 2);
+    CHECK(fixture.heard("shots/big.png: describing it failed ("));
+    // And the turn goes on, sending no picture that failed.
+    const ChatAttachments::Turn turn =
+        attached.for_turn(0, "what is in them?", fixture.budget(), 4, {});
+    for (const apogee::agentloop::InlineAttachment& part : turn.inlined) {
+        CHECK(part.name.find("big.png") == std::string::npos);
+    }
 }
 
 TEST_CASE("a recording over a minute is read through its text, not as it is",
@@ -2085,6 +2222,34 @@ TEST_CASE("/attach reads its path first, then its flags, and refuses the rest by
         const AttachArgument read = parse_attach_argument(row.argument);
         CHECK(read.spec == row.spec);
         CHECK(read.graph == row.graph);
+        CHECK(read.error == row.error);
+        CHECK_FALSE(read.images);
+    }
+
+    // `--images` (APG-29): a switch, in any order among the flags; given a
+    // value or twice, refused naming the shape.
+    struct ImagesRow {
+        std::string_view argument;
+        std::string spec;
+        bool images = false;
+        std::string error;
+    };
+
+    const std::vector<ImagesRow> images{
+        {"src --images", "src", true, ""},
+        {"src --images --graph=off", "src", true, ""},
+        {"src --graph off --images", "src", true, ""},
+        {"\"my notes\" --images", "my notes", true, ""},
+        {"src --images=yes", "", false, "--images takes no value -- " + shape},
+        {"src --images --images", "", false, "--images is given twice -- " + shape},
+        {"src --images extra", "", false, "'extra' after the path is not a flag -- " + shape},
+        {"--images src", "", false, "the path comes first -- " + shape},
+    };
+    for (const ImagesRow& row : images) {
+        INFO("/attach " << row.argument);
+        const AttachArgument read = parse_attach_argument(row.argument);
+        CHECK(read.spec == row.spec);
+        CHECK(read.images == row.images);
         CHECK(read.error == row.error);
     }
 }

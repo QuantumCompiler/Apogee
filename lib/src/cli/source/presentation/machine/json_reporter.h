@@ -468,6 +468,10 @@ struct DriverMessage {
     /// attach's method over the config's; empty when the line has none. A
     /// value that is not a string arrives as its JSON, to be refused by name.
     std::string graph;
+    /// An `attach` line's `images` (APG-29): `true` or `false` as written,
+    /// whether a folder's images are read too; empty when the line has none.
+    /// Any other value arrives as its JSON, to be refused by name.
+    std::string images;
     /// A `hello` line's client (28d): `client.name` and `client.version` as
     /// sent, and `wants` as its JSON -- each empty when absent.
     std::string client_name;
@@ -513,6 +517,7 @@ struct DriverMessage {
 /// {"type":"answer","text":"yes"}
 /// {"type":"attach","path":"report.pdf"}
 /// {"type":"attach","path":"src","graph":"off"}
+/// {"type":"attach","path":"src","images":true}
 /// {"type":"hello","client":{"name":"my-host","version":"1.2"},"wants":["tools"]}
 /// ```
 [[nodiscard]] DriverMessage parse_driver_line(std::string_view line);

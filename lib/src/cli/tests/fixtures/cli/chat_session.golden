@@ -54,7 +54,7 @@ HELPER<again>
   /branch [ref]                    Show or set the branch under review: head, base..head, or off
   /capture [status|link]           Save this conversation as a knowledge record
   /check                           Have the suite's verifier check the last answer, once
-  /attach <path>                   Attach a file, folder or glob: inlined when it fits, retrieved when not (then --graph=code|off)
+  /attach <path>                   Attach a file, folder or glob: inlined when it fits, retrieved when not (then --graph=code|off, --images)
   /attachments                     List what is attached
   /todo                            Show the plan the model keeps for this session
   /detach <name>                   Detach an attachment
@@ -87,7 +87,7 @@ root
 [apogee] review: off -- /branch <head>, <base>..<head>, or off
 [apogee] nothing attached -- /attach <path>
 [error] nothing attached as 'nothing' -- /attachments lists them
-[error] /attach takes a file, a folder or a glob -- /attach <path> [--graph=code|off]
+[error] /attach takes a file, a folder or a glob -- /attach <path> [--graph=code|off] [--images]
 [error] check: no suite is active -- a check is one member of a suite checking another's work
 [apogee] renamed
 [apogee] system prompt updated
@@ -299,6 +299,7 @@ Options:
   --image PATH ...            An image to attach, as /attach does: seen as it is with the first message by a model that can, described for one that cannot (repeatable)
   --attach PATH ...           A file, folder or glob to attach to the chat: indexed, inlined when it fits, retrieved each turn when not (repeatable)
   --graph TEXT:{code,off}     For the --attach given here: code builds a folder's code graph, off indexes its chunks alone (default: the config's attachments.graph, else code)
+  --attach-images             For the --attach given here: read a folder's images with a vision model too (by default they are listed, not read; an image attached alone is read)
   -t,--temperature FLOAT      Sampling temperature
   -n,--max-tokens INT         Maximum tokens per reply
   --think TEXT:{on,off,auto}  Whether a reasoning model thinks first: on, off, or auto (per question)
@@ -343,6 +344,7 @@ Options:
 --allow-bypass
 --allow-host
 --attach
+--attach-images
 --base
 --branch
 --continue

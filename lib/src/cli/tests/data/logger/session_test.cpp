@@ -508,7 +508,8 @@ TEST_CASE("attachments round-trip by reference, and an older file has none",
                                                                  .bytes = 42}},
                                                       .inline_at = 3,
                                                       .map_at = 3,
-                                                      .graph = {}},
+                                                      .graph = {},
+                                                      .unread_images = {"src/icon.png"}},
                            apogee::logger::Attachment{.name = "report.pdf",
                                                       .files = {{.name = "report.pdf",
                                                                  .path = "/work/report.pdf",
@@ -528,6 +529,9 @@ TEST_CASE("attachments round-trip by reference, and an older file has none",
     CHECK_FALSE(back.attachments[1].inline_at.has_value());
     // A folder's map card rides by reference too (26q); one file has none.
     CHECK(back.attachments[0].map_at == std::optional<std::size_t>{3});
+    // A folder's images listed and not read keep their names (APG-29).
+    CHECK(back.attachments[0].unread_images == std::vector<std::string>{"src/icon.png"});
+    CHECK(back.attachments[1].unread_images.empty());
     CHECK_FALSE(back.attachments[1].map_at.has_value());
     // By reference: an attachment is these fields, and never its text.
     const nlohmann::json written = nlohmann::json::parse(apogee::logger::serialize(session));
@@ -535,7 +539,8 @@ TEST_CASE("attachments round-trip by reference, and an older file has none",
     for (const auto& [key, value] : written["attachments"][0].items()) {
         keys.push_back(key);
     }
-    CHECK(keys == std::vector<std::string>{"files", "inline_at", "map_at", "name"});
+    CHECK(keys ==
+          std::vector<std::string>{"files", "inline_at", "map_at", "name", "unread_images"});
     keys.clear();
     for (const auto& [key, value] : written["attachments"][0]["files"][0].items()) {
         keys.push_back(key);

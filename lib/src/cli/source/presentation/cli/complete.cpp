@@ -60,6 +60,9 @@ struct CompleteFlags {
     /// it to the config's `attachments.graph`, else the one-shot's built-in,
     /// no graph (27n).
     std::string graph;
+    /// Whether those attaches read a folder's images too (APG-29); by
+    /// default a folder's images are listed, not read.
+    bool attach_images = false;
     double temperature = 0.0;
     std::int64_t max_tokens = 0;
     /// Whether the model thinks first, and for how long (26i).
@@ -241,8 +244,11 @@ ChatAttachments::Turn attach_for_prompt(OneShotAttachments& attachments, const C
     // and the one-shot's built-in (27p).
     const GraphMethod method = attachments.attached().graph_method(
         harness::attachment_graph_method_from_string(flags.graph));
+    // A folder's images are listed, not read, unless --attach-images
+    // (APG-29); an `--image` is read as ever.
     for (const std::string& spec : flags.attach) {
-        (void)attachments.attached().attach(spec, working_directory, method);
+        (void)attachments.attached().attach(spec, working_directory, method,
+                                            FolderImages{.read = flags.attach_images});
     }
     attachments.attached().settle();
     return attachments.attached().for_turn(user_message, prompt, budget, flags.rag_limit, {});
@@ -815,6 +821,9 @@ void CompleteCommand::bind(CLI::App& root, const RootContext& context) {
                        ? std::string{}
                        : harness::attachment_graph_values_message("", value);
         });
+    cmd->add_flag("--attach-images", flags->attach_images,
+                  "For this run's --attach: read a folder's images with a vision model too (by "
+                  "default they are listed, not read; an image attached alone is read)");
     flags->temperature_option =
         cmd->add_option("-t,--temperature", flags->temperature, "Sampling temperature");
     flags->max_tokens_option =
@@ -968,6 +977,12 @@ void CompleteCommand::bind(CLI::App& root, const RootContext& context) {
             fail_user(
                 "--graph applies to --attach: it says whether an attached folder's code "
                 "graph is built");
+        }
+        // So is `--attach-images` (APG-29): alone, it would read nothing.
+        if (flags->attach_images && flags->attach.empty()) {
+            fail_user(
+                "--attach-images applies to --attach: it says whether an attached folder's "
+                "images are read -- an image on its own is attached with --image");
         }
         const std::string prompt = resolve_prompt(*flags);
         check_images(*flags);

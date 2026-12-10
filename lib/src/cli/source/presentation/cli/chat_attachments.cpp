@@ -13,6 +13,7 @@
 #include "agentloop/retriever.h"
 #include "cli/helpers.h"
 #include "cli/interrupt.h"
+#include "contracts/errors.h"
 #include "contracts/layout.h"
 #include "contracts/suggested_command.h"
 #include "embedstore/store.h"
@@ -50,6 +51,9 @@ constexpr std::string_view kSentenceEnds = ".,;:!?)]}'\"";
 
 /// What a trim names an attachment's map card by (26q).
 constexpr std::string_view kMapCard = " (map)";
+
+/// The most unread images a folder's map names (APG-29); the rest counted.
+constexpr std::size_t kUnreadImagesNamed = 10;
 
 /// How the files of one attachment were read, when a model read them:
 /// "described by X", "transcribed by X", "a timeline". Empty for text.
@@ -271,7 +275,7 @@ bool ChatAttachments::attach(std::string_view spec,
 }
 
 bool ChatAttachments::attach(std::string_view spec, const std::filesystem::path& working_directory,
-                             const GraphMethod& method) {
+                             const GraphMethod& method, const FolderImages& images) {
     agentloop::FoundFiles found = agentloop::find_attachment_files(spec, working_directory);
     if (!found.error.empty()) {
         hooks_.say(found.error, true);
@@ -284,6 +288,34 @@ bool ChatAttachments::attach(std::string_view spec, const std::filesystem::path&
     // build is handed the same list a `graph build --source` of the folder
     // would walk (27n), and counts what it cannot parse.
     const std::vector<agentloop::FoundFile> walked = found.files;
+    std::filesystem::path root{std::string{spec}};
+    if (root.is_relative()) {
+        root = working_directory / root;
+    }
+    root = root.lexically_normal();
+    std::error_code directory_code;
+    const bool is_folder = std::filesystem::is_directory(root, directory_code);
+    // A folder's images are listed, not read (APG-29): a project's icons and
+    // assets are almost never what the question is about, and each one read
+    // is a vision call -- one too large for the model refused, or worse.
+    // Named on the attach line and in the map; read only when asked.
+    std::vector<std::string> unread_images;
+    if (is_folder && !images.read) {
+        std::erase_if(found.files, [&unread_images](const agentloop::FoundFile& file) {
+            if (agentloop::medium_of(file.path) != harness::Medium::Image) {
+                return false;
+            }
+            unread_images.push_back(file.name);
+            return true;
+        });
+        if (found.files.empty()) {
+            hooks_.say(std::string{spec} + ": " +
+                           unread_images_clause(unread_images.size(), images.ask) +
+                           " -- nothing else to attach",
+                       true);
+            return false;
+        }
+    }
     const std::string chat = session_.backend;
     if (!readable(spec, found.files, chat)) {
         return false;
@@ -307,19 +339,10 @@ bool ChatAttachments::attach(std::string_view spec, const std::filesystem::path&
     // A folder -- never one file, never a glob (no folder is named by one) --
     // is the only attach a graph method changes anything for (27n).
     std::optional<SourceFolder> folder;
-    {
-        std::filesystem::path root{std::string{spec}};
-        if (root.is_relative()) {
-            root = working_directory / root;
-        }
-        root = root.lexically_normal();
-        std::error_code code;
-        if (std::filesystem::is_directory(root, code)) {
-            std::vector<std::string> files = source_files_under(walked, root);
-            const bool offers = offers_code(files);
-            folder =
-                SourceFolder{.root = std::move(root), .files = std::move(files), .code = offers};
-        }
+    if (is_folder) {
+        std::vector<std::string> files = source_files_under(walked, root);
+        const bool offers = offers_code(files);
+        folder = SourceFolder{.root = std::move(root), .files = std::move(files), .code = offers};
     }
     std::string summary = "attaching " + std::string{spec} + " (" + files_of(found.files.size()) +
                           ", " + size_of(found.bytes) + ")";
@@ -329,13 +352,19 @@ bool ChatAttachments::attach(std::string_view spec, const std::filesystem::path&
         !note.empty() && folder.has_value() && folder->code) {
         summary += " -- " + note;
     }
+    // The images left unread, in the same line and style as the graph's
+    // skipped code (APG-30): how many, and how to ask for them.
+    if (!unread_images.empty()) {
+        summary += "; " + unread_images_clause(unread_images.size(), images.ask);
+    }
     std::optional<AttachmentGraphJob> graph = graph_job(spec, std::move(folder), method.method);
     {
         const std::scoped_lock lock{mutex_};
         queue_.push_back(Queued{.name = std::string{spec},
                                 .files = std::move(found.files),
                                 .chat = chat,
-                                .graph = std::move(graph)});
+                                .graph = std::move(graph),
+                                .unread_images = std::move(unread_images)});
     }
     hooks_.say(summary, false);
     start_worker();
@@ -459,7 +488,11 @@ void ChatAttachments::start_worker() {
                               const harness::CancellationToken& cancellation) {
                     return read_media(file, medium, chat, cancellation);
                 }};
-            Indexed indexed{.name = item.name, .added = {}, .native = {}, .graph = {}};
+            Indexed indexed{.name = item.name,
+                            .added = {},
+                            .native = {},
+                            .graph = {},
+                            .unread_images = std::move(item.unread_images)};
             for (std::size_t at = 0; at < item.files.size(); ++at) {
                 const agentloop::FoundFile& file = item.files[at];
                 if (token.stop_requested()) {
@@ -490,8 +523,20 @@ void ChatAttachments::start_worker() {
                 agentloop::AttachmentIndex::Added& added = indexed.added.back();
                 if (added.file.has_value() && !token.stop_requested()) {
                     std::vector<std::string> notes;
-                    std::vector<harness::ContentPart> parts =
-                        native_media(file, chat, token, notes);
+                    std::vector<harness::ContentPart> parts;
+                    // One file's trouble is that file's, never the run's
+                    // (APG-29): its text stands, and the failure is named.
+                    try {
+                        parts = native_media(file, chat, token, notes);
+                    } catch (const harness::CancelledError&) {
+                        parts.clear();
+                    } catch (const std::exception& e) {
+                        parts.clear();
+                        notes.push_back(file.name +
+                                        ": the chat model reads its text only -- it could not be "
+                                        "prepared to read as it is (" +
+                                        e.what() + ")");
+                    }
                     std::ranges::move(parts, std::back_inserter(indexed.native));
                     for (const std::string& note : notes) {
                         added.note += (added.note.empty() ? "" : "\n") + note;
@@ -647,11 +692,13 @@ void ChatAttachments::record(Indexed indexed, const agentloop::TurnBudget& budge
     map_texts_.erase(indexed.name);
     map_costs_.erase(indexed.name);
 
-    session_.attachments.push_back(logger::Attachment{.name = indexed.name,
-                                                      .files = std::move(files),
-                                                      .inline_at = {},
-                                                      .map_at = {},
-                                                      .graph = std::move(graph.record)});
+    session_.attachments.push_back(
+        logger::Attachment{.name = indexed.name,
+                           .files = std::move(files),
+                           .inline_at = {},
+                           .map_at = {},
+                           .graph = std::move(graph.record),
+                           .unread_images = std::move(indexed.unread_images)});
     const logger::Attachment& attachment = session_.attachments.back();
     std::int64_t in_use = inline_tokens_in_use(budget);
     // A folder's or a glob's map first (26q): a few lines, and what keeps a
@@ -739,6 +786,21 @@ std::string ChatAttachments::map_text(const logger::Attachment& attachment) {
     const agentloop::AttachmentIndex index{store_path_, {}, std::nullopt};
     std::string card =
         agentloop::render_map_card(attachment.name, names, index.chunks_of(contents));
+    // The folder's images, listed and not read (APG-29): named, so a model
+    // knows they are there and that it has not seen them.
+    if (const std::vector<std::string>& unread = attachment.unread_images; !unread.empty()) {
+        std::string line = "Images not read (their names only): ";
+        const std::size_t named = std::min(unread.size(), kUnreadImagesNamed);
+        for (std::size_t at = 0; at < named; ++at) {
+            line += (at == 0 ? "" : ", ") + unread[at];
+        }
+        if (unread.size() > named) {
+            line += ", and " + std::to_string(unread.size() - named) + " more";
+        }
+        const std::string end = "--- end of map: ";
+        const std::size_t at = card.rfind(end);
+        card.insert(at == std::string::npos ? card.size() : at, line + "\n");
+    }
     map_texts_[attachment.name] = card;
     return card;
 }
@@ -848,9 +910,15 @@ std::vector<std::string> ChatAttachments::describe() const {
             part.has_value()) {
             graph = graph_suffix(*part, store);
         }
+        // A folder's images listed and not read are said here too (APG-29).
+        const std::string unread =
+            attachment.unread_images.empty()
+                ? std::string{}
+                : "; " + std::to_string(attachment.unread_images.size()) +
+                      (attachment.unread_images.size() == 1 ? " image" : " images") + " not read";
         lines.push_back(attachment.name + " -- " + files_of(attachment.files.size()) + ", " +
                         size_of(bytes) + (reading.empty() ? "" : ", " + reading) + ", " + state +
-                        graph);
+                        graph + unread);
     }
     return lines;
 }
@@ -1122,6 +1190,11 @@ GraphMethod resolve_graph_method(std::optional<harness::AttachmentGraphMethod> f
     return GraphMethod{.method = built_in, .from = GraphMethodSource::BuiltIn};
 }
 
+std::string unread_images_clause(std::size_t count, std::string_view ask) {
+    return std::to_string(count) + (count == 1 ? " image" : " images") + " not read (" +
+           std::string{ask} + " to read " + (count == 1 ? "it" : "them") + ")";
+}
+
 std::string graph_method_note(const GraphMethod& method) {
     const std::string word{harness::to_string(method.method)};
     const std::string what = method.method == harness::AttachmentGraphMethod::Code
@@ -1227,6 +1300,7 @@ AttachArgument parse_attach_argument(std::string_view argument) {
         out.error = std::move(why);
         out.spec.clear();
         out.graph.reset();
+        out.images = false;
         return out;
     };
     PathAndFlags split = split_path(argument);
@@ -1244,6 +1318,17 @@ AttachArgument parse_attach_argument(std::string_view argument) {
         const std::size_t equals = word.find('=');
         const std::string name =
             word.substr(2, equals == std::string::npos ? std::string::npos : equals - 2);
+        if (name == "images") {
+            // A switch (APG-29): a folder's images read too.
+            if (equals != std::string::npos) {
+                return refuse("--images takes no value -- " + std::string{kAttachShape});
+            }
+            if (out.images) {
+                return refuse("--images is given twice -- " + std::string{kAttachShape});
+            }
+            out.images = true;
+            continue;
+        }
         if (name != "graph") {
             return refuse("unknown flag '--" + name + "' -- " + std::string{kAttachShape});
         }
