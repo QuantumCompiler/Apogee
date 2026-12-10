@@ -38,7 +38,7 @@ Read [backlog/README.md](../../../lib/documentation/backlog/README.md) — how t
 
 ## 3. Read the item's ticket — it IS the working spec
 
-Read the whole issue (`getJiraIssue`): its type, labels, parent Epic and links, then the description — Summary, Description (User story; Steps to reproduce for a bug; Background; Evidence, with any attached evidence file it names), Acceptance criteria, Constraints, Technical approach with its **Reference.**, Testing, Open questions, Decision log, Out of scope, Links. Read its comments too (`listJiraIssueComments`): a session that stopped early left what remained there. The release Epic's description tells its theme's story when the item leans on it.
+Read the whole issue (`getJiraIssue`): its type, labels, parent Epic and links, then the description by panel, as the [ticket format](../../../lib/documentation/backlog/README.md#ticket-format) lays it out (a read returns markdown, each panel showing only as its heading) — the blue panel (Description: what the item delivers; the User story, or Steps to reproduce for a bug; Background), the green panel (Acceptance criteria), the yellow panel (Constraints, anything that blocks the build, and the flag of a `[user]` question), the plain sections (Evidence, with any attached evidence file it names; Technical approach with its **Reference.**; Testing; Open questions; Decision log), and the purple panel (Notes: Out of scope, Links, where the ticket came from). Read its comments too (`listJiraIssueComments`): a session that stopped early left what remained there. The release Epic's description tells its theme's story when the item leans on it.
 
 - **Split-first rule:** if the item carries `split-first`, do NOT build from it. The work is to groom it into Subtasks under it (confirm the split with the user; each Subtask written in the ticket format, with the parent's `queue-*` and `fix-` labels, and "Blocks" links where one piece must precede another), take the label off the parent once they exist, move the parent back to `To Do`, and stop. The parent is Done when its Subtasks all are.
 - **Reference:** read the in-house precedents and external prior art Technical approach's **Reference.** paragraph names before designing — the tickets cite them because they carry proven behavior and recorded lessons.
@@ -47,11 +47,11 @@ Read the whole issue (`getJiraIssue`): its type, labels, parent Epic and links, 
 
 Each row of the Open questions table carries one Status tag:
 
-- `[user]` — a user-owned decision that **blocks the build** (the ready rule should have kept such an item out; a named item can still carry one). Ask the user (AskUserQuestion) and wait. Do not start implementation until every `[user]` row on the item is answered; each answer leaves the table as a dated Decision-log row, and `needs-decision` comes off the issue with the last one.
+- `[user]` — a user-owned decision that **blocks the build**, flagged at the top of the yellow panel as well as by the `needs-decision` label (the ready rule should have kept such an item out; a named item can still carry one). Ask the user (AskUserQuestion) and wait. Do not start implementation until every `[user]` row on the item is answered; each answer leaves the table as a dated Decision-log row, and with the last one `needs-decision` comes off the issue and the yellow panel loses its opening "needs a decision" line.
 - `[default]` — take the default its Answer states, and record it as a new dated row in the ticket's **Decision log** (Whose call: `default`), removing it from the table. The user may veto later.
 - `(consumed decision)` — already decided in another ticket; do not reopen it.
 
-These are changes to the issue's description, made in the same pass: read the current description, change it, and write the whole of it back (`editJiraIssue`) — never a fragment.
+These are changes to the issue's description, made in the same pass: read the current description (the connector returns markdown, its panels flattened to their headings), make the change in that text, then rebuild the **whole** description as HTML in the panel layout and send it (`editJiraIssue` with `contentFormat: "html"`) — never a fragment, and never the markdown sent back, which would erase the panels. Check the panels took with `getJiraIssue` with `expand: "renderedFields"`, as the [ticket format](../../../lib/documentation/backlog/README.md#ticket-format) says.
 
 ## 5. Build
 

@@ -32,6 +32,7 @@ If the server is missing or its calls fail for authorization, **stop and tell th
 | **Rank** | The build order. Higher on the backlog builds first. |
 | **Key** | `APG-<n>` is an item's identity, everywhere: in commits, ROADMAP, MILESTONES and other tickets. |
 | **Summary** | The plain title, nothing in front of it: no id, no track number, no product prefix (the user's call, 2026-12-10). The product is the `queue-` label. |
+| **Assignee** | The user, on every issue and epic (the user's call, 2026-12-10). A new issue is assigned to them when it is created; the assignee says who owns the work, not which session is building it (that is `In Progress`). |
 
 Labels carry what the space's fields do not:
 
@@ -83,34 +84,36 @@ Changes made while building go on the ticket, in the same pass: an answered ques
 
 ## Ticket format
 
-The description of every Story, Task and Bug, in this order. Jira's own fields carry the type, status, parent, release and gates, so the description does not restate them.
+Every description is laid out in Jira's **coloured panels** (the user's preference, 2026-12-10), so a reader finds the same thing in the same colour on every ticket:
 
-```markdown
-## Summary
-Two or three sentences: what is wrong or missing today, and what this item delivers.
+| Panel | Jira's name | Holds |
+|---|---|---|
+| **Blue** | info | **Description**: what is wrong or missing and what this item delivers, then the user story (a Bug: steps to reproduce, actual result, expected result), then the background. |
+| **Green** | success | **Acceptance criteria**: observable outcomes, **Given** … **when** … **then** …. |
+| **Yellow** | warning | **Warnings and very important context**: the constraints (the repo invariants it touches, and its own), and anything that blocks the build. A ticket with a `[user]` question opens this panel by saying so. |
+| **Purple** | note | **Notes**: out of scope, links (milestones, ADRs, related tickets), and where the ticket came from. |
 
-## Description
-### User story            (a Story or Task)
-**As** …, **I want** …, **so that** ….
-### Steps to reproduce / Actual result / Expected result      (a Bug; only what was actually seen)
-### Background
-### Evidence              (measurements with their numbers, `file:line`, probe output; dated)
+Between the yellow and the purple panel sit the plain sections, with no panel, because they hold tables and a Jira panel cannot contain one: **Evidence** (measurements with their numbers, `file:line`, probe output; dated), **Technical approach** (a table of files and changes; a **Reference.** paragraph for precedents), **Testing**, **Open questions** (a table: Question | Status | Answer) and **Decision log** (a table: Date | Decision | Whose call; "the user", never a name). Jira's own fields carry the type, status, parent, release and gates, so the description does not restate them.
 
-## Acceptance criteria    (observable: **Given** … **when** … **then** …)
-## Constraints            (the repo invariants it touches, and its own)
-## Technical approach     (a table of files and changes; a **Reference.** paragraph for precedents)
-## Testing
-## Open questions         (a table: Question | Status | Answer)
-## Decision log           (a table: Date | Decision | Whose call; "the user", never a name)
-## Out of scope
-## Links                  (milestones, ADRs, related tickets by key)
+A description is written as **HTML** (`editJiraIssue` / `createJiraIssue` with `contentFormat: "html"`), because markdown cannot express a panel:
+
+```html
+<div data-type="panel-info"><h2>Description</h2><p>…</p><h3>User story</h3><p><strong>As</strong> …</p><h3>Background</h3><p>…</p></div>
+<div data-type="panel-success"><h2>Acceptance criteria</h2><ul><li><strong>Given</strong> … <strong>when</strong> … <strong>then</strong> …</li></ul></div>
+<div data-type="panel-warning"><h2>Constraints</h2><ul><li>…</li></ul></div>
+<h2>Evidence</h2> … <h2>Technical approach</h2><table>…</table> <h2>Testing</h2> … <h2>Open questions</h2><table>…</table> <h2>Decision log</h2><table>…</table>
+<div data-type="panel-note"><h2>Notes</h2><h3>Out of scope</h3><ul><li>…</li></ul><h3>Links</h3><ul><li>…</li></ul></div>
 ```
 
+- **What a panel may hold**: paragraphs, headings, lists, code blocks (`<pre><code class="language-…">`). Never a table, a quote or another panel: close the panel, place the table, open the panel again.
+- **Reading a ticket back** through the connector returns markdown with the panels flattened: each panel shows only as its heading (`## Description`, `## Acceptance criteria`, …), even though Jira still holds the colours. So a description is never patched in place. To change one, read it, make the change in that text, rebuild the **whole** description as HTML in the panel layout above, and send it with `contentFormat: "html"`; sending the markdown back would erase the panels. To check the panels took, read the issue with `expand: "renderedFields"`: the rendered description has one `<div class="panel"` per panel (blue `#deebff`, green `#e3fcef`, yellow `#fffae6`, purple `#eae6ff`).
+- **Plain HTML only.** Jira refuses attributes it does not know (`<ol type="1">`, `id`, `style`, a `class` other than a code block's `language-…`): write bare tags.
 - **An open question's Status** is `[user]` (a decision only the user can make: it blocks the build, and the issue carries `needs-decision`), `[default]` (the Answer is the recorded default: the builder takes it and logs it; the user may veto) or `(consumed decision)` (owned by another ticket, named by key).
-- **Links to the repository** are full GitHub URLs on `stable` (`https://github.com/QuantumCompiler/Apogee/blob/stable/…`); links to other tickets are their keys. Line references into source code are fine; references into another ticket name its section.
+- **Links to the repository** are full GitHub URLs on `stable` (`https://github.com/QuantumCompiler/Apogee/blob/stable/…`). A link to another ticket is a smart link, which shows its key, title and status live: `<a href="https://quantumcompiler.atlassian.net/browse/APG-8" data-card-appearance="inline"></a>`.
 - **On real weights**, a criterion names the capability and the measure, not the models: it runs on [the model families](../assistant/cli/DEVELOPER.md#on-real-weights-the-model-families).
-- **Jira's limits.** A table cannot sit inside a list item: put it after the list. A description that would pass about 30,000 characters keeps every section but moves its Evidence into an attached markdown file, named in the Evidence section.
-- **A release epic's description** is prose: the release's themes, and for each one when it was opened and from what (a spike, a report, the user's call), the headline measurements, how it split, and which decisions are recorded where. A maintenance epic's says which product it serves.
+- **Long tickets.** A description that would pass about 30,000 characters keeps every panel and section but moves its Evidence into an attached markdown file, named in the Evidence section.
+- **An Epic's description** uses the same colours. Blue: what the release is, its themes, and for each one when it was opened and from what (a spike, a report, the user's call), the headline measurements and how it split; a maintenance epic's says which product it serves. Green, a release only: done when every item under it is Done and the release is published. Yellow: what a reader must not miss (a cancelled or reversed decision, a decision waiting on the user; for a maintenance epic, that it never moves to Done). Purple: history and the list of items.
+- **A comment** is plain text; panels are for descriptions.
 
 ## What stays in the repository
 
