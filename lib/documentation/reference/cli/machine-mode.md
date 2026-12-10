@@ -817,6 +817,7 @@ One JSON object per line on stdin.
 {"type":"answer","text":"Yes"}
 {"type":"attach","path":"report.pdf"}
 {"type":"attach","path":"src","graph":"off"}
+{"type":"attach","path":"assets","images":true}
 {"type":"detach","path":"report.pdf"}
 {"type":"set","model":"claude","think":"off","temperature":0.2}
 {"type":"compact"}
@@ -982,6 +983,21 @@ unknown value 'tree' (accepted: code, off)`. A child started with `chat --attach
 `@path` mention is a bare path -- anything after it is the message's -- so it takes
 the default.
 
+**A folder's images are listed, not read** (APG-29). Attaching a folder indexes its
+text; the images in it -- a project's icon, its asset catalog -- are counted at the
+end of the attach's first `notice`, `attaching src (250 files, 2.6 MB); 12 images
+not read (add "images": true to the attach line to read them)`, named in the
+folder's map (`Images not read (their names only): …`) and in its `/attachments`
+line (`; 12 images not read`), and never sent to a model: no description, no
+picture with the next `user` message. An `attach` line asks for them with
+`"images":true`, as `/attach <path> --images` does at a terminal; a child started
+with `chat --attach <path> --attach-images` or `complete --attach <path>
+--attach-images` reads its launch attaches' images (each flag is refused without an
+`--attach`). Any value but `true` or `false` attaches nothing, and a `notice` says
+why: `src not attached: images takes true or false, not "yes"`. A folder holding
+nothing but images attaches nothing, and says so. An image attached on its own --
+its path, a glob, or `--image` -- is read as ever.
+
 While a folder's graph is attached, each turn's retrieval walks it from the
 excerpts it found: the turn's attachments `notice` then ends with the count,
 `3 excerpts from the attachments, strong match (0.912 [lexical], 2 of 2 question
@@ -1001,7 +1017,11 @@ no helper is set and it can. Audio and video need `ffmpeg` on the child's `PATH`
 Something nothing configured can read is refused in a `notice` that names the
 role to set. More than twelve descriptions by a model billed per call are refused
 too, since there is no terminal to ask on. A `notice` also reports what could not
-be read, such as a video's sound with no model to hear it.
+be read, such as a video's sound with no model to hear it. A file that fails to
+read -- a picture too large for the model to read whole, refused by name, a decode
+error, or any other failure on the media path -- is skipped in a `notice` naming
+it, `big.png: describing it failed (…)`, and never ends the session: the other
+files and attachments stand, and the turn is answered without it (APG-29).
 
 Closing stdin ends the session: the child drains its queued output, persists the
 conversation, and exits cleanly -- a new chat with no answered turn writes

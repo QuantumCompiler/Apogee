@@ -819,6 +819,9 @@ void bind_session_flags(CLI::App& command, const std::shared_ptr<SessionFlags>& 
                        ? std::string{}
                        : harness::attachment_graph_values_message("", value);
         });
+    cmd->add_flag("--attach-images", flags->attach_images,
+                  "For the --attach given here: read a folder's images with a vision model too "
+                  "(by default they are listed, not read; an image attached alone is read)");
     flags->temperature_option =
         cmd->add_option("-t,--temperature", flags->temperature, "Sampling temperature");
     flags->max_tokens_option =
@@ -1010,6 +1013,12 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
         fail_user(mode,
                   "--graph applies to the --attach given with it -- for every attach, set "
                   "attachments.graph in the config; for one, /attach <path> --graph=code|off");
+    }
+    // So is `--attach-images` (APG-29): alone, it would read nothing.
+    if (flags->attach_images && flags->attach.empty()) {
+        fail_user(mode,
+                  "--attach-images applies to the --attach given with it -- for one attach "
+                  "later, /attach <path> --images; an image on its own is attached with --image");
     }
     const std::optional<harness::AttachmentGraphMethod> launch_graph =
         harness::attachment_graph_method_from_string(flags->graph);
@@ -2005,7 +2014,8 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
             machine_reporter.on_notice("project context: " + project.unreadable);
         }
         for (const std::string& spec : launch_attaches) {
-            (void)attached.attach(spec, working_directory, attached.graph_method(launch_graph));
+            (void)attached.attach(spec, working_directory, attached.graph_method(launch_graph),
+                                  FolderImages{.read = flags->attach_images});
         }
         bool first_line = true;
         while (const std::optional<DriverLine> got = driver.next_line()) {
@@ -2043,8 +2053,19 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
                 // helper -- so a title in flight settles first, as before
                 // the REPL's `/attach` (55a).
                 title.settle(session);
-                (void)attached.attach(message.text, working_directory,
-                                      attached.graph_method(graph));
+                // The line's own `images` (APG-29), as `/attach`'s
+                // `--images`: true or false, anything else refused by name.
+                if (!message.images.empty() && message.images != "true" &&
+                    message.images != "false") {
+                    machine_reporter.on_notice(message.text +
+                                               " not attached: images takes true or false, not " +
+                                               message.images);
+                    continue;
+                }
+                (void)attached.attach(
+                    message.text, working_directory, attached.graph_method(graph),
+                    FolderImages{.read = message.images == "true",
+                                 .ask = "add \"images\": true to the attach line"});
                 say_deleted();
                 continue;
             }
@@ -2332,7 +2353,8 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
         out.print_line(style.tag(ansi::Role::Warning) + " project context: " + project.unreadable);
     }
     for (const std::string& spec : launch_attaches) {
-        (void)attached.attach(spec, working_directory, attached.graph_method(launch_graph));
+        (void)attached.attach(spec, working_directory, attached.graph_method(launch_graph),
+                              FolderImages{.read = flags->attach_images});
     }
     // The todo's board (41d): this conversation's list, each change drawn
     // where this front end draws it; a resumed list shown as it was left.
@@ -3085,8 +3107,9 @@ void run_session(const RootContext& context, const SessionFlags& session_flags,
                                        std::string{kAttachShape});
                         break;
                     }
-                    (void)attached.attach(asked.spec, working_directory,
-                                          attached.graph_method(asked.graph));
+                    (void)attached.attach(
+                        asked.spec, working_directory, attached.graph_method(asked.graph),
+                        FolderImages{.read = asked.images, .ask = "add --images to /attach"});
                     break;
                 }
                 case ChatVerb::Attachments: {

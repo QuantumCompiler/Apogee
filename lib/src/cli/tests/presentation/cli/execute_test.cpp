@@ -942,7 +942,7 @@ TEST_CASE("execute's /help, golden", "[execute][completer]") {
             "  /check                           Have the suite's verifier check the last answer, "
             "once",
             "  /attach <path>                   Attach a file, folder or glob: inlined when it "
-            "fits, retrieved when not (then --graph=code|off)",
+            "fits, retrieved when not (then --graph=code|off, --images)",
             "  /attachments                     List what is attached",
             "  /todo                            Show the plan the model keeps for this session",
             "  /detach <name>                   Detach an attachment",

@@ -83,6 +83,9 @@ struct SessionFlags {
     /// The method those attaches take (27p): `code` or `off`; empty leaves
     /// it to the config's `attachments.graph`, else the built-in.
     std::string graph;
+    /// Whether those attaches read a folder's images too (APG-29); by
+    /// default a folder's images are listed, not read.
+    bool attach_images = false;
     std::string rag;
     int rag_limit = 4;
     /// Kept so an explicit `--rag ""` can be told from no flag at all.

@@ -2360,6 +2360,85 @@ TEST_CASE("complete --attach --graph=code builds the graph in the one-shot store
     }
 }
 
+namespace {
+
+/// The python app with a picture among its files (APG-29).
+std::filesystem::path python_app_with_icon(const HelperChat& chat) {
+    const std::filesystem::path app = python_app(chat);
+    std::filesystem::create_directories(app / "assets");
+    std::ofstream{app / "assets" / "icon.png", std::ios::binary} << "PNGBYTES";
+    return app;
+}
+
+}  // namespace
+
+TEST_CASE("an attached folder's images are listed, not read, unless --attach-images asks",
+          "[chat][cli][attachments][options][APG-29]") {
+    {
+        // complete: the image counted and the way to read it said; the
+        // question answered all the same.
+        HelperChat chat{texts({"a", "b", "c"}), {}, "    context_size: 8000\n"};
+        const std::string app = python_app_with_icon(chat).string();
+        REQUIRE(chat.run({"complete", "--attach", app, "where is main?"}) == 0);
+        INFO(chat.err);
+        CHECK(chat.err.find("; 1 image not read (add --attach-images to read it)") !=
+              std::string::npos);
+        CHECK(chat.err.find("described by") == std::string::npos);
+        // Asked for: the picture is read -- the scripted model describes it --
+        // and the rest attached all the same.
+        REQUIRE(chat.run({"complete", "--attach", app, "--attach-images", "where is main?"}) == 0);
+        CHECK(chat.err.find("image not read") == std::string::npos);
+        CHECK(chat.err.find("described by chatty") != std::string::npos);
+        // Alone, it is refused.
+        CHECK(chat.run({"complete", "--attach-images", "q"}) != 0);
+        CHECK(chat.err.find("--attach-images applies to --attach") != std::string::npos);
+    }
+    {
+        // chat: the launch's flag, and /attach's switch; /attachments says it.
+        HelperChat chat{texts({"one", "two", "three"}), {"Images"}, "    context_size: 8000\n"};
+        const std::string app = python_app_with_icon(chat).generic_string();
+        REQUIRE(chat.run({"chat", "--attach", app},
+                         "first?\n/attachments\n/attach " + app + " --images\nsecond?\n") == 0);
+        INFO(chat.err);
+        INFO(chat.out);
+        const std::string both = chat.out + chat.err;
+        CHECK(both.find("; 1 image not read (add --attach-images to read it)") !=
+              std::string::npos);
+        CHECK(both.find("; 1 image not read\n") != std::string::npos);
+        CHECK(both.find("described by chatty") != std::string::npos);
+        CHECK(chat.run({"chat", "--attach-images"}, "first?\n") != 0);
+        CHECK(chat.err.find("--attach-images applies to the --attach given with it") !=
+              std::string::npos);
+    }
+    {
+        // /attach without the switch names it as the way to read them.
+        HelperChat chat{texts({"one"}), {"Slash"}, "    context_size: 8000\n"};
+        const std::string app = python_app_with_icon(chat).generic_string();
+        REQUIRE(chat.run({"chat"}, "/attach " + app + "\nfirst?\n") == 0);
+        INFO(chat.err);
+        CHECK(
+            (chat.out + chat.err).find("; 1 image not read (add --images to /attach to read it)") !=
+            std::string::npos);
+    }
+}
+
+TEST_CASE("a driver's attach line reads a folder's images only with images: true",
+          "[chat][cli][attachments][options][machine][APG-29]") {
+    HelperChat chat{texts({"driven", "again"}), {"Driven"}, "    context_size: 8000\n"};
+    const std::string app = python_app_with_icon(chat).generic_string();
+    const std::string input = R"({"type":"attach","path":")" + app + R"(","images":"yes"})" + "\n" +
+                              R"({"type":"attach","path":")" + app + R"("})" + "\n" +
+                              R"({"type":"attach","path":")" + app + R"(","images":true})" + "\n" +
+                              R"({"type":"user","text":"what is it?"})" + "\n";
+    REQUIRE(chat.run({"chat", "--input-format", "stream-json", "--output-format", "stream-json"},
+                     input) == 0);
+    INFO(chat.out);
+    CHECK(chat.out.find(" not attached: images takes true or false, not ") != std::string::npos);
+    CHECK(chat.out.find("1 image not read (add \\\"images\\\": true to the attach line to read "
+                        "it)") != std::string::npos);
+    CHECK(chat.out.find("described by chatty") != std::string::npos);
+}
+
 // ---------------------------------------------------------------------------
 // The session's own doors (52d): detach, set, compact; and a private chat
 // ---------------------------------------------------------------------------

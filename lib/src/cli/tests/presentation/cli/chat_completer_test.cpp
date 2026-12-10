@@ -497,11 +497,17 @@ TEST_CASE("/attach completes its flag and the flag's values after the path, from
     // 27p: Tab after `/attach <path> ` offers `--graph=`, then its values.
     const Suggestions after_path = suggest_chat_input("/attach src ", project());
     CHECK(after_path.from == 12);
-    CHECK(texts(after_path) == std::vector<std::string>{"--graph="});
-    REQUIRE(after_path.candidates.size() == 1);
+    // APG-29: and `--images`, a switch, beside it.
+    CHECK(texts(after_path) == std::vector<std::string>{"--graph=", "--images"});
+    REQUIRE(after_path.candidates.size() == 2);
     CHECK_FALSE(after_path.candidates[0].description.empty());
+    CHECK_FALSE(after_path.candidates[1].description.empty());
     // A word starting `-` narrows to it; one that does not offers none.
     CHECK(texts(suggest_chat_input("/attach src -", project())) ==
+          std::vector<std::string>{"--graph=", "--images"});
+    CHECK(texts(suggest_chat_input("/attach src --i", project())) ==
+          std::vector<std::string>{"--images"});
+    CHECK(texts(suggest_chat_input("/attach src --images ", project())) ==
           std::vector<std::string>{"--graph="});
     CHECK(texts(suggest_chat_input("/attach src --g", project())) ==
           std::vector<std::string>{"--graph="});
@@ -522,14 +528,17 @@ TEST_CASE("/attach completes its flag and the flag's values after the path, from
     CHECK(texts(suggest_chat_input("/attach src --graph c", project())) ==
           std::vector<std::string>{"code"});
     // Given once, it is not offered again.
-    CHECK(suggest_chat_input("/attach src --graph=off ", project()).candidates.empty());
-    CHECK(suggest_chat_input("/attach src --graph off ", project()).candidates.empty());
+    CHECK(texts(suggest_chat_input("/attach src --graph=off ", project())) ==
+          std::vector<std::string>{"--images"});
+    CHECK(texts(suggest_chat_input("/attach src --graph off ", project())) ==
+          std::vector<std::string>{"--images"});
+    CHECK(suggest_chat_input("/attach src --graph off --images ", project()).candidates.empty());
 
     // A quoted path ends at its quote; an open one keeps going until a `-`.
     CHECK(texts(suggest_chat_input("/attach \"my folder\" ", project())) ==
-          std::vector<std::string>{"--graph="});
+          std::vector<std::string>{"--graph=", "--images"});
     CHECK(texts(suggest_chat_input("/attach \"my folder/ -", project())) ==
-          std::vector<std::string>{"--graph="});
+          std::vector<std::string>{"--graph=", "--images"});
     CHECK(texts(suggest_chat_input("/attach \"my folder/", project())) ==
           std::vector<std::string>{"\"my folder/inside.txt\""});
     // In an open quote a space is the name's; right after a closing quote,
@@ -544,11 +553,19 @@ TEST_CASE("/attach completes its flag and the flag's values after the path, from
     CHECK(texts(suggest_chat_input("/attach my f", project())) ==
           std::vector<std::string>{"\"my file.pdf\"", "\"my folder/"});
 
-    // The flag the table offers is the flag /attach reads, and no other.
+    // The flags the table offers are the flags /attach reads, and no other:
+    // `--graph`'s values, and `--images` a switch (APG-29).
     const ChatCommandSpec* attach = find_chat_command("attach");
     REQUIRE(attach != nullptr);
-    REQUIRE(attach->flags.size() == 1);
+    REQUIRE(attach->flags.size() == 2);
     for (const apogee::commands::ChatFlagSpec& flag : attach->flags) {
+        if (flag.values == apogee::commands::ArgumentValues::None) {
+            const auto read =
+                apogee::commands::parse_attach_argument("src --" + std::string{flag.name});
+            CHECK(read.error.empty());
+            CHECK(read.images);
+            continue;
+        }
         for (const std::string_view value : apogee::harness::attachment_graph_method_names()) {
             const auto read = apogee::commands::parse_attach_argument(
                 "src --" + std::string{flag.name} + "=" + std::string{value});

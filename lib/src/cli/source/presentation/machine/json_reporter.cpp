@@ -848,6 +848,10 @@ DriverMessage parse_driver_line(std::string_view line) {
         if (const auto graph = root.find("graph"); graph != root.end() && !graph->is_null()) {
             message.graph = graph->is_string() ? graph->get<std::string>() : graph->dump();
         }
+        // Whether a folder's images are read too (APG-29).
+        if (const auto images = root.find("images"); images != root.end() && !images->is_null()) {
+            message.images = images->dump();
+        }
         return message;
     } else {
         return message;

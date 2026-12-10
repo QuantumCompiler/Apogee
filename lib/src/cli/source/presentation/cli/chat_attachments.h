@@ -61,6 +61,14 @@
 /// beats the surface's built-in (a chat's `code`, `complete`'s `off`). The
 /// attach line names the method when the built-in did not choose it. An `@`
 /// mention is a bare path, so it takes the default.
+///
+/// **A folder's images are listed, not read** (APG-29): attaching a folder
+/// indexes its text; the images in it are counted on the attach line, named
+/// in its map, and never sent to a model -- unless the attach asks
+/// (`--attach-images`, `/attach <path> --images`, an attach line's
+/// `"images": true`). An image attached on its own is read as ever. A file
+/// that fails to read -- a model's refusal, an exception from the media
+/// path -- is skipped and named, never the end of the run.
 namespace apogee::commands {
 
 /// What chose an attach's method (27p).
@@ -92,19 +100,34 @@ struct GraphMethod {
 /// (attachments.graph: off in the config)` -- and nothing for the built-in's.
 [[nodiscard]] std::string graph_method_note(const GraphMethod& method);
 
+/// Whether an attach of a folder reads the images in it (APG-29), and how
+/// the person asks for that where the attach came from -- said when they are
+/// left unread: `; 12 images not read (add --attach-images to read them)`.
+struct FolderImages {
+    bool read = false;
+    /// What to do, as the clause says it: `add --attach-images`.
+    std::string ask = "add --attach-images";
+};
+
+/// The clause an attach line ends with for a folder's images left unread
+/// (APG-29): `12 images not read (add --attach-images to read them)`.
+[[nodiscard]] std::string unread_images_clause(std::size_t count, std::string_view ask);
+
 /// `/attach`'s argument, read (27p): the path first -- quoted when it holds a
 /// space, or everything before the first `--` word -- then its flags.
 struct AttachArgument {
     std::string spec;
     /// `--graph=<method>` or `--graph <method>`; nullopt when not given.
     std::optional<harness::AttachmentGraphMethod> graph;
+    /// `--images` (APG-29): a folder's images read too.
+    bool images = false;
     /// Why the line is refused, naming the shape or the valid set; empty
     /// when it reads.
     std::string error;
 };
 
 /// `/attach`'s shape, as a refusal names it.
-inline constexpr std::string_view kAttachShape = "/attach <path> [--graph=code|off]";
+inline constexpr std::string_view kAttachShape = "/attach <path> [--graph=code|off] [--images]";
 
 /// Reads `/attach`'s argument (after `parse_slash`'s trim). A flag before the
 /// path, an unknown flag, a flag given twice, a missing or unknown value and
@@ -170,10 +193,12 @@ public:
     /// Queues what `spec` names -- a file, a folder, a glob -- for indexing
     /// and returns at once, a folder of code graphed or not as `method` says
     /// -- and when something other than the built-in chose it, the attach
-    /// line says which method and what chose it. False, having said why,
-    /// when it names nothing or the size guard refuses it.
+    /// line says which method and what chose it. A folder's images are left
+    /// unread unless `images` reads them (APG-29), the line saying how many
+    /// and how to ask. False, having said why, when it names nothing, nothing
+    /// but unread images, or the size guard refuses it.
     bool attach(std::string_view spec, const std::filesystem::path& working_directory,
-                const GraphMethod& method);
+                const GraphMethod& method, const FolderImages& images = {});
     /// The same, with nothing on the line: `graph_method()`'s -- what an `@`
     /// mention and a launch's `--image` take.
     bool attach(std::string_view spec, const std::filesystem::path& working_directory);
@@ -256,6 +281,8 @@ private:
         /// Its code graph's pass (27n): built for a folder of code, or an
         /// earlier one forgotten; none for anything else.
         std::optional<AttachmentGraphJob> graph;
+        /// A folder's images listed and not read (APG-29).
+        std::vector<std::string> unread_images{};
     };
 
     struct Indexed {
@@ -267,6 +294,8 @@ private:
         /// What its graph pass did; none when it ran none -- no job, or
         /// nothing of the attach was indexed, so the earlier one stands.
         std::optional<AttachmentGraphOutcome> graph;
+        /// A folder's images listed and not read (APG-29).
+        std::vector<std::string> unread_images{};
     };
 
     void start_worker();

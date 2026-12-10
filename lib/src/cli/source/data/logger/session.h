@@ -132,6 +132,11 @@ struct Attachment {
     /// a supported language; nullopt for a file, a glob, or a folder with no
     /// code.
     std::optional<AttachmentGraph> graph;
+    /// The images a folder attach listed and did not read (APG-29): a
+    /// folder's images are read by a model only when the attach asks, so
+    /// their names are kept -- for its map and its `/attachments` line --
+    /// and nothing of them is indexed. Empty for anything else.
+    std::vector<std::string> unread_images{};
 };
 
 /// One call a recorded step made (61a): which rung of the gate decided it --

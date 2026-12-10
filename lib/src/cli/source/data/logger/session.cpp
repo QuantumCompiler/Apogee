@@ -504,6 +504,9 @@ std::string serialize(const Session& session) {
                 }
                 entry["graph"] = std::move(graph);
             }
+            if (!attachment.unread_images.empty()) {
+                entry["unread_images"] = attachment.unread_images;  // APG-29
+            }
             attachments.push_back(std::move(entry));
         }
         out["attachments"] = std::move(attachments);
@@ -681,6 +684,14 @@ LoadedSession deserialize(std::string_view text, const KnownDependencies& known)
                 if (const auto at = entry.find("map_at");
                     at != entry.end() && at->is_number_unsigned()) {
                     attachment.map_at = at->get<std::size_t>();
+                }
+                if (const auto unread = entry.find("unread_images");
+                    unread != entry.end() && unread->is_array()) {
+                    for (const auto& name : *unread) {
+                        if (name.is_string()) {
+                            attachment.unread_images.push_back(name.get<std::string>());
+                        }
+                    }
                 }
                 if (const auto graph = entry.find("graph");
                     graph != entry.end() && graph->is_object()) {

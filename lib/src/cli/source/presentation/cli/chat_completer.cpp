@@ -26,6 +26,7 @@ namespace {
 constexpr std::array kAttachFlags{
     ChatFlagSpec{"graph", "Whether a folder's code graph is built: code or off",
                  ArgumentValues::GraphMethods},
+    ChatFlagSpec{"images", "Read a folder's images with a vision model too"},
 };
 
 /// What follows `/suite`'s name (27e): the switches `parse_suite_argument`
@@ -100,7 +101,7 @@ constexpr std::array kCommands{
                     "Have the suite's verifier check the last answer, once"},
     ChatCommandSpec{"attach", ChatVerb::Attach, "<path>",
                     "Attach a file, folder or glob: inlined when it fits, retrieved when not "
-                    "(then --graph=code|off)",
+                    "(then --graph=code|off, --images)",
                     ArgumentValues::Paths, kAttachFlags},
     ChatCommandSpec{"attachments", ChatVerb::Attachments, "", "List what is attached"},
     ChatCommandSpec{"todo", ChatVerb::Todo, "", "Show the plan the model keeps for this session"},
