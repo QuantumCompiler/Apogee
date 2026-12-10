@@ -154,7 +154,7 @@ grep -q "graph entities" "$WORK_DIR/turn.err" || fail "the status line did not c
 (cd "$SRC_ROOT" && printf '{"type":"attach","path":"src"}\n{"type":"user","text":"hello"}\n' |
     "$APOGEE_BIN" chat -m plain --output-format stream-json) >"$WORK_DIR/attach.jsonl" 2>"$WORK_DIR/attach.err" || fail "attach: $(cat "$WORK_DIR/attach.err")"
 grep -q '"text":"attached src: ' "$WORK_DIR/attach.jsonl" || fail "no attach line: $(cat "$WORK_DIR/attach.jsonl")"
-grep -q '"text":"graph: [0-9]* nodes, [0-9]* edges (supported: python 4; skipped: .lua 1, third_party/ 1)"' "$WORK_DIR/attach.jsonl" || fail "no graph line: $(cat "$WORK_DIR/attach.jsonl")"
+grep -q '"text":"graph: [0-9]* nodes, [0-9]* edges (supported: python 4; skipped: .lua 1, third_party/ 1); Lua isn'"'"'t supported yet: 1 .lua file indexed as text only"' "$WORK_DIR/attach.jsonl" || fail "no graph line: $(cat "$WORK_DIR/attach.jsonl")"
 set -- "$APOGEE_HOME"/attachments/*.db
 [ "$#" -eq 1 ] && [ -f "$1" ] || fail "not one chat index: $*"
 INDEX=$1
@@ -200,7 +200,8 @@ fi
 # with "graph":"off" indexes the folder's chunks alone and says nothing of one.
 (cd "$SRC_ROOT" && "$APOGEE_BIN" complete -m plain "hello" --attach ./src --graph=code </dev/null) >"$WORK_DIR/options.out" 2>"$WORK_DIR/options.err" || fail "complete --graph=code: $(cat "$WORK_DIR/options.err")"
 grep -q "attaching ./src (.*) -- with its code graph (--graph=code)" "$WORK_DIR/options.err" || fail "complete did not name the method: $(cat "$WORK_DIR/options.err")"
-grep -q "graph: [0-9]* nodes, [0-9]* edges (supported: python 4; skipped: .lua 1, third_party/ 1)" "$WORK_DIR/options.err" || fail "complete --graph=code built no graph: $(cat "$WORK_DIR/options.err")"
+# Without -v, the line names the code the graph skipped by its language (APG-30).
+grep -q "graph: [0-9]* nodes, [0-9]* edges (supported: python 4; skipped: .lua 1, third_party/ 1); Lua isn't supported yet: 1 .lua file indexed as text only" "$WORK_DIR/options.err" || fail "complete --graph=code built no graph: $(cat "$WORK_DIR/options.err")"
 (cd "$SRC_ROOT" && printf '{"type":"attach","path":"src","graph":"off"}\n{"type":"user","text":"hello"}\n' |
     "$APOGEE_BIN" chat -m plain --output-format stream-json) >"$WORK_DIR/options.jsonl" 2>"$WORK_DIR/options.err" || fail "attach graph off: $(cat "$WORK_DIR/options.err")"
 grep -q 'without its code graph (--graph=off)' "$WORK_DIR/options.jsonl" || fail "the attach line did not name the method: $(cat "$WORK_DIR/options.jsonl")"

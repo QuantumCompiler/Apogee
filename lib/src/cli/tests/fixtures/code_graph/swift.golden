@@ -1,0 +1,248 @@
+node class Canvas
+  description final class Canvas
+  metadata {"end_line":17,"file":"Sources/Shapes/Canvas.swift","kind":"code","lang":"swift","line":3,"member":"swift"}
+  mentions 1
+  at swift:Sources/Shapes/Canvas.swift:3-17 definition
+node class Circle
+  description struct Circle: Shape
+  metadata {"end_line":13,"file":"Sources/Shapes/Circle.swift","kind":"code","lang":"swift","line":1,"member":"swift"}
+  mentions 1
+  at swift:Sources/Shapes/Circle.swift:1-13 definition
+node class Ledger
+  description actor Ledger
+  metadata {"end_line":29,"file":"Sources/Shapes/Canvas.swift","kind":"code","lang":"swift","line":19,"member":"swift"}
+  mentions 1
+  at swift:Sources/Shapes/Canvas.swift:19-29 definition
+node class Shape
+  description protocol Shape
+  metadata {"end_line":4,"file":"Sources/Shapes/Shape.swift","kind":"code","lang":"swift","line":1,"member":"swift"}
+  mentions 1
+  at swift:Sources/Shapes/Shape.swift:1-4 definition
+node class Unit
+  description enum Unit
+  metadata {"end_line":15,"file":"Sources/Shapes/Shape.swift","kind":"code","lang":"swift","line":12,"member":"swift"}
+  mentions 1
+  at swift:Sources/Shapes/Shape.swift:12-15 definition
+node file Sources/Shapes/Canvas.swift
+  description Swift file
+  metadata {"end_line":29,"file":"Sources/Shapes/Canvas.swift","kind":"code","lang":"swift","line":1,"member":"swift"}
+  mentions 1
+  at swift:Sources/Shapes/Canvas.swift:1-29 definition
+node file Sources/Shapes/Circle.swift
+  description Swift file
+  metadata {"end_line":13,"file":"Sources/Shapes/Circle.swift","kind":"code","lang":"swift","line":1,"member":"swift"}
+  mentions 1
+  at swift:Sources/Shapes/Circle.swift:1-13 definition
+node file Sources/Shapes/Shape.swift
+  description Swift file
+  metadata {"end_line":15,"file":"Sources/Shapes/Shape.swift","kind":"code","lang":"swift","line":1,"member":"swift"}
+  mentions 1
+  at swift:Sources/Shapes/Shape.swift:1-15 definition
+node file Sources/Shapes/main.swift
+  description Swift file
+  metadata {"end_line":8,"file":"Sources/Shapes/main.swift","kind":"code","lang":"swift","line":1,"member":"swift"}
+  mentions 1
+  at swift:Sources/Shapes/main.swift:1-8 definition
+node function Canvas.add
+  description func add(_ shape: Shape)
+  metadata {"end_line":8,"file":"Sources/Shapes/Canvas.swift","kind":"code","lang":"swift","line":6,"member":"swift"}
+  mentions 1
+  at swift:Sources/Shapes/Canvas.swift:6-8 definition
+node function Canvas.total
+  description func total() -> Double
+  metadata {"end_line":16,"file":"Sources/Shapes/Canvas.swift","kind":"code","lang":"swift","line":10,"member":"swift"}
+  mentions 1
+  at swift:Sources/Shapes/Canvas.swift:10-16 definition
+node function Circle.area
+  description func area() -> Double
+  metadata {"end_line":12,"file":"Sources/Shapes/Circle.swift","kind":"code","lang":"swift","line":10,"member":"swift"}
+  mentions 1
+  at swift:Sources/Shapes/Circle.swift:10-12 definition
+node function Circle.init
+  description init(radius: Double)
+  metadata {"end_line":6,"file":"Sources/Shapes/Circle.swift","kind":"code","lang":"swift","line":4,"member":"swift"}
+  mentions 1
+  at swift:Sources/Shapes/Circle.swift:4-6 definition
+node function Ledger.init
+  description init(canvas: Canvas)
+  metadata {"end_line":24,"file":"Sources/Shapes/Canvas.swift","kind":"code","lang":"swift","line":22,"member":"swift"}
+  mentions 1
+  at swift:Sources/Shapes/Canvas.swift:22-24 definition
+node function Ledger.record
+  description func record() -> Double
+  metadata {"end_line":28,"file":"Sources/Shapes/Canvas.swift","kind":"code","lang":"swift","line":26,"member":"swift"}
+  mentions 1
+  at swift:Sources/Shapes/Canvas.swift:26-28 definition
+node function Shape.area
+  description func area() -> Double
+  metadata {"end_line":3,"file":"Sources/Shapes/Shape.swift","kind":"code","lang":"swift","line":3,"member":"swift"}
+  mentions 1
+  at swift:Sources/Shapes/Shape.swift:3-3 declaration
+node function Shape.describe
+  description func describe() -> String
+  metadata {"end_line":9,"file":"Sources/Shapes/Shape.swift","kind":"code","lang":"swift","line":7,"member":"swift"}
+  mentions 1
+  at swift:Sources/Shapes/Shape.swift:7-9 definition
+node function report
+  description func report(on canvas: Canvas) -> String
+  metadata {"end_line":8,"file":"Sources/Shapes/main.swift","kind":"code","lang":"swift","line":3,"member":"swift"}
+  mentions 1
+  at swift:Sources/Shapes/main.swift:3-8 definition
+node name .append
+  description 
+  metadata {"kind":"code","unresolved":true}
+  mentions 1
+  at swift:Sources/Shapes/Canvas.swift:7-7 reference
+node name .area
+  description 
+  metadata {"kind":"code","unresolved":true}
+  mentions 1
+  at swift:Sources/Shapes/Canvas.swift:13-13 reference
+node name Foundation
+  description 
+  metadata {"kind":"code","unresolved":true}
+  mentions 2
+  at swift:Sources/Shapes/Canvas.swift:1-1 reference
+  at swift:Sources/Shapes/main.swift:1-1 reference
+node name String
+  description 
+  metadata {"kind":"code","unresolved":true}
+  mentions 1
+  at swift:Sources/Shapes/main.swift:7-7 reference
+node name print
+  description 
+  metadata {"kind":"code","unresolved":true}
+  mentions 1
+  at swift:Sources/Shapes/main.swift:6-6 reference
+edge class Canvas -[defined_in]-> file Sources/Shapes/Canvas.swift
+  description 
+  weight 1 origin extracted confidence 1.000000
+  site swift:Sources/Shapes/Canvas.swift:3
+edge class Canvas -[references]-> class Shape
+  description 
+  weight 1 origin extracted confidence 1.000000
+  site swift:Sources/Shapes/Canvas.swift:4
+edge class Circle -[defined_in]-> file Sources/Shapes/Circle.swift
+  description 
+  weight 1 origin extracted confidence 1.000000
+  site swift:Sources/Shapes/Circle.swift:1
+edge class Circle -[inherits]-> class Shape
+  description 
+  weight 1 origin extracted confidence 1.000000
+  site swift:Sources/Shapes/Circle.swift:1
+edge class Ledger -[defined_in]-> file Sources/Shapes/Canvas.swift
+  description 
+  weight 1 origin extracted confidence 1.000000
+  site swift:Sources/Shapes/Canvas.swift:19
+edge class Ledger -[references]-> class Canvas
+  description 
+  weight 1 origin extracted confidence 1.000000
+  site swift:Sources/Shapes/Canvas.swift:20
+edge class Shape -[defined_in]-> file Sources/Shapes/Shape.swift
+  description 
+  weight 1 origin extracted confidence 1.000000
+  site swift:Sources/Shapes/Shape.swift:1
+edge class Unit -[defined_in]-> file Sources/Shapes/Shape.swift
+  description 
+  weight 1 origin extracted confidence 1.000000
+  site swift:Sources/Shapes/Shape.swift:12
+edge file Sources/Shapes/Canvas.swift -[imports]-> name Foundation
+  description 
+  weight 1 origin extracted confidence 1.000000
+  site swift:Sources/Shapes/Canvas.swift:1
+edge file Sources/Shapes/main.swift -[imports]-> name Foundation
+  description 
+  weight 1 origin extracted confidence 1.000000
+  site swift:Sources/Shapes/main.swift:1
+edge function Canvas.add -[calls]-> name .append
+  description 
+  weight 1 origin extracted confidence 1.000000
+  site swift:Sources/Shapes/Canvas.swift:7
+edge function Canvas.add -[defined_in]-> class Canvas
+  description 
+  weight 1 origin extracted confidence 1.000000
+  site swift:Sources/Shapes/Canvas.swift:6
+edge function Canvas.add -[references]-> class Shape
+  description 
+  weight 1 origin extracted confidence 1.000000
+  site swift:Sources/Shapes/Canvas.swift:6
+edge function Canvas.total -[calls]-> name .area
+  description 
+  weight 1 origin extracted confidence 1.000000
+  site swift:Sources/Shapes/Canvas.swift:13
+edge function Canvas.total -[defined_in]-> class Canvas
+  description 
+  weight 1 origin extracted confidence 1.000000
+  site swift:Sources/Shapes/Canvas.swift:10
+edge function Circle.area -[defined_in]-> class Circle
+  description 
+  weight 1 origin extracted confidence 1.000000
+  site swift:Sources/Shapes/Circle.swift:10
+edge function Circle.init -[defined_in]-> class Circle
+  description 
+  weight 1 origin extracted confidence 1.000000
+  site swift:Sources/Shapes/Circle.swift:4
+edge function Ledger.init -[defined_in]-> class Ledger
+  description 
+  weight 1 origin extracted confidence 1.000000
+  site swift:Sources/Shapes/Canvas.swift:22
+edge function Ledger.init -[references]-> class Canvas
+  description 
+  weight 1 origin extracted confidence 1.000000
+  site swift:Sources/Shapes/Canvas.swift:22
+edge function Ledger.record -[calls]-> function Canvas.total
+  description 
+  weight 1 origin extracted confidence 1.000000
+  site swift:Sources/Shapes/Canvas.swift:27
+edge function Ledger.record -[defined_in]-> class Ledger
+  description 
+  weight 1 origin extracted confidence 1.000000
+  site swift:Sources/Shapes/Canvas.swift:26
+edge function Shape.area -[defined_in]-> class Shape
+  description 
+  weight 1 origin extracted confidence 1.000000
+  site swift:Sources/Shapes/Shape.swift:3
+edge function Shape.describe -[calls]-> function Shape.area
+  description 
+  weight 1 origin extracted confidence 1.000000
+  site swift:Sources/Shapes/Shape.swift:8
+edge function Shape.describe -[defined_in]-> class Shape
+  description 
+  weight 1 origin extracted confidence 1.000000
+  site swift:Sources/Shapes/Shape.swift:7
+edge function Shape.describe -[defined_in]-> file Sources/Shapes/Shape.swift
+  description 
+  weight 1 origin extracted confidence 1.000000
+  site swift:Sources/Shapes/Shape.swift:7
+edge function report -[calls]-> class Circle
+  description 
+  weight 1 origin extracted confidence 1.000000
+  site swift:Sources/Shapes/main.swift:4
+edge function report -[calls]-> function Canvas.add
+  description 
+  weight 1 origin extracted confidence 1.000000
+  site swift:Sources/Shapes/main.swift:5
+edge function report -[calls]-> function Canvas.total
+  description 
+  weight 1 origin extracted confidence 1.000000
+  site swift:Sources/Shapes/main.swift:7
+edge function report -[calls]-> function Shape.describe
+  description 
+  weight 1 origin extracted confidence 1.000000
+  site swift:Sources/Shapes/main.swift:6
+edge function report -[calls]-> name String
+  description 
+  weight 1 origin extracted confidence 1.000000
+  site swift:Sources/Shapes/main.swift:7
+edge function report -[calls]-> name print
+  description 
+  weight 1 origin extracted confidence 1.000000
+  site swift:Sources/Shapes/main.swift:6
+edge function report -[defined_in]-> file Sources/Shapes/main.swift
+  description 
+  weight 1 origin extracted confidence 1.000000
+  site swift:Sources/Shapes/main.swift:3
+edge function report -[references]-> class Canvas
+  description 
+  weight 1 origin extracted confidence 1.000000
+  site swift:Sources/Shapes/main.swift:3

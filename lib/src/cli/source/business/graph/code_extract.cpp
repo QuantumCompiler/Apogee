@@ -98,7 +98,7 @@ namespace {
 [[nodiscard]] bool generic_args(CodeLanguageId id) {
     return id == CodeLanguageId::Cpp || id == CodeLanguageId::Java ||
            id == CodeLanguageId::CSharp || id == CodeLanguageId::TypeScript ||
-           id == CodeLanguageId::Tsx || id == CodeLanguageId::Rust;
+           id == CodeLanguageId::Tsx || id == CodeLanguageId::Rust || id == CodeLanguageId::Swift;
 }
 
 /// A written name or callee, cleaned: whitespace gone, generic arguments

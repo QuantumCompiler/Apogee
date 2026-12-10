@@ -639,7 +639,7 @@ constexpr std::string_view kConfigTemplate = R"APOGEE(// Apogee configuration.
   // <name>` adds one (and the entry, when it is new); `apogee graph update
   // <name>` re-parses only the files that changed. `languages` limits which
   // grammars are used (c, cpp, python, javascript, typescript, tsx, go, rust,
-  // java, csharp, ruby, bash); empty means all.
+  // java, csharp, ruby, bash, swift); empty means all.
   //
   // "graphs": {
   //   "work": {

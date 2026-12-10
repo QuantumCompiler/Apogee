@@ -954,11 +954,15 @@ attach a narrower folder or a glob. A `user` message that mentions `@path` attac
 that path the same way, and is answered as typed.
 
 A folder whose files include code a bundled grammar parses (C, C++, Python,
-JavaScript, TypeScript, Go, Rust, Java, C#, Ruby, Bash) is also parsed into the
+JavaScript, TypeScript, Go, Rust, Java, C#, Ruby, Bash, Swift) is also parsed into the
 chat's code graph, after its chunks and with no model: one more `notice` follows
 the attach line, `graph: 412 nodes, 1820 edges (supported: cpp 30, python 2;
 skipped: .md 3)` -- the folder's part of the graph, the files used by language and
-what was left out. Attached again, only the files that changed are parsed again.
+what was left out. Code left out because no bundled grammar reads its language is
+named after the parentheses, one clause per language (APG-30): `...; skipped: .m 40,
+.md 3); Objective-C isn't supported yet: 40 .m files indexed as text only` -- such
+files are still attached and searched as text; only the graph lacks them.
+Documents, data and images are only counted. Attached again, only the files that changed are parsed again.
 Should the attach be interrupted, the notice says `graph: not built -- cancelled;
 attach it again to build it`. A single file, a glob, or a folder with no such code
 gets no graph and no such notice.

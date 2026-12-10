@@ -98,7 +98,7 @@ public:
     }
 
 private:
-    std::array<std::unique_ptr<CodeParser>, 12> parsers_;
+    std::array<std::unique_ptr<CodeParser>, kCodeLanguageCount> parsers_;
 };
 
 [[nodiscard]] std::string hash_of(std::string_view content) {

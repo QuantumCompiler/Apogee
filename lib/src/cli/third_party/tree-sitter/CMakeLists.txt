@@ -154,6 +154,15 @@ apogee_fetch_tree_sitter(tree_sitter_bash
     879e8951ea2cc82455407e3eda0293319657ec53e83191e0fb5a67430d10d804)
 apogee_tree_sitter_grammar(bash "${tree_sitter_bash_SOURCE_DIR}/src")
 
+# Swift -- 0.7.3, MIT (APG-30). Upstream commits its generated parser only on
+# the `with-generated-files` branch (its release tags carry grammar.js alone),
+# so the pin is that branch's "Updating grammar files for version 0.7.3"
+# commit; its parser.c is ABI 14. The repository is alex-pinkus's.
+apogee_fetch_tree_sitter(tree_sitter_swift
+    https://github.com/alex-pinkus/tree-sitter-swift/archive/31d17fe7e818a2048c808b5c6fdc2dc792f4f5b5.tar.gz
+    6be61819aca68710dce8a83dae147474d6c2cba37c48a84daa9f442de96f0be8)
+apogee_tree_sitter_grammar(swift "${tree_sitter_swift_SOURCE_DIR}/src")
+
 # Third-party code: its warnings are not ours to fix (the SQLite precedent).
 foreach(_apogee_ts_target apogee_tree_sitter ${APOGEE_TREE_SITTER_GRAMMARS})
     if(MSVC)
