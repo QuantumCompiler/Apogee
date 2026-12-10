@@ -36,7 +36,7 @@ From the 2026-12-05 spike (the user's request): the pane's UI is poor, so the mo
 
 ## In progress
 
-*(Nothing for the mod in v0.2.5.)*
+*(Nothing for the mod in v0.2.6.)*
 
 ---
 

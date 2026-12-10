@@ -122,7 +122,7 @@ Opened 2026-11-14 from the admin-mode and people spike (the CLI's tracks 62 and 
 
 ## In progress
 
-*(Nothing for the Apple apps in v0.2.5: the CLI's Apogee-tuned training is the release; the apps' next is v0.3.0.)*
+*(Nothing for the Apple apps in v0.2.6: the CLI's one executable is the release; the apps' next is v0.3.0.)*
 
 ---
 

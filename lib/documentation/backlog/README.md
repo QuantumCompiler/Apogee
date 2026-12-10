@@ -2,42 +2,52 @@
 
 The work queue, seen one release at a time. This page is the **overview**: what is being built right now, and what each release plans across every product, with every item linked to its document. Each product's own index (its `README.md`, linked below) stays the **authority** on its rows, ids, gates and format. This page mirrors it and is updated in the same pass. The [documentation router](../CLAUDE.md) says which product a change belongs to.
 
-## v0.2.5, the release in progress
+## v0.2.6, the release in progress
 
-The branch is `v0.2.5`; the last published release is [v0.2.4](https://github.com/QuantumCompiler/Apogee/releases/tag/v0.2.4), released 2026-12-09.
+The branch is `v0.2.6`; the last published release is [v0.2.5](https://github.com/QuantumCompiler/Apogee/releases/tag/v0.2.5), released 2026-12-10.
 
-**Being built now:** nothing.
+**Being built now:** nothing. No item in any queue is marked in progress (🚧).
 
-**Still to build: nothing.** Every v0.2.5 item has shipped, and its pre-merge docs pass retired the CLI's v0.2.5 table on 2026-12-09; the release waits on its pull request.
-- **The CLI:** none left. Track 61, Apogee-tuned training, shipped whole: 61a and 61b shipped 2026-12-09 ([Milestone Z](../assistant/cli/MILESTONES.md#2026-12-09--sessions-as-training-data-backlog-item-61a-apogees-own-sessions-as-training-data), [Milestone Z](../assistant/cli/MILESTONES.md#2026-12-09--apogee-tuning-regime-backlog-item-61b-an-apogee-tuning-regime-and-its-eval)). Its next is v0.2.6.
+**Still to build: 10 items.**
+- **The CLI:** 10. Track 66, one executable (66b–66k; 66a cancelled).
 - **The Apple apps:** none in this release; their next is v0.3.0.
 - **The mod:** none in this release; nothing is queued after v0.2.4 yet.
 - **The design:** none planned yet.
 
 Outside the release, no maintenance item is waiting in any queue.
 
-**No decision of yours blocks an item in this release.** Two `[user]` calls are open in later releases: [CLI 66g](cli/v0.2.6/bundled-python-packages.md)'s (the Python packages inside one large executable, or as Apogee's own runtime packs), in v0.2.6, and [Apple apps 8c](darwin/v0.3.0/iphone-and-ipad-distribution.md)'s (join or use the Apple Developer Program, or install by personal sideloading), in v0.3.0.
+**One decision of yours is open in this release:** [CLI 66g](cli/v0.2.6/bundled-python-packages.md)'s, whether the Python packages ship inside one large executable or as Apogee's own runtime packs. It blocks 66g alone. Five items are split first, groomed into their sub-items before anyone builds them: [CLI 66c](cli/v0.2.6/media-in-process.md), [66d](cli/v0.2.6/pdfs-in-process.md), [66e](cli/v0.2.6/git-in-process.md), [66g](cli/v0.2.6/bundled-python-packages.md) and [66k](cli/v0.2.6/small-libraries-first-party.md). The other open `[user]` call, [Apple apps 8c](darwin/v0.3.0/iphone-and-ipad-distribution.md)'s (join or use the Apple Developer Program, or install by personal sideloading), belongs to v0.3.0.
 
-**Can start today** (nothing gates it): nothing in v0.2.5, which has no item left to build; no maintenance item is waiting. The next queued work is the CLI's v0.2.6 (track 66) and the Apple apps' v0.3.0.
+**Can start today** (nothing gates it): the CLI's 66f, a Python runtime carried in Apogee; 66h, the rule: no external dependencies, MIT kept; and 66i, every dependency's source in the repo.
 
 ### The build order
 
-Every item planned for this release, across every product, in the order the work has to happen. **Every one has shipped**: the table stays empty until the release roll makes v0.2.6 the release in progress and fills it with v0.2.6's items. **Step** 1 waits on nothing still pending, so it can start now; an item in step 2 waits on something in step 1, and so on. Items in the same step can be built side by side. Within a step the rows run CLI, Apple apps, mod, design (the apps are the CLI's clients), each in its own index's build order.
+Every item planned for this release, across every product, in the order the work has to happen. **Step** 1 waits on nothing still pending, so it can start now; an item in step 2 waits on something in step 1, and so on. Items in the same step can be built side by side. Within a step the rows run CLI, Apple apps, mod, design (the apps are the CLI's clients), each in its own index's build order.
 
 | Step | Product | # | Item | Status | Waits on |
 |---|---|---|---|---|---|
+| 1 | CLI | 66f | [A Python runtime carried in Apogee](cli/v0.2.6/bundled-python-runtime.md) | 🟢 | — |
+| 1 | CLI | 66h | [The rule: no external dependencies, MIT kept](cli/v0.2.6/the-no-external-dependencies-rule.md) | 🟢 | — |
+| 1 | CLI | 66i | [Every dependency's source lives in the repo](cli/v0.2.6/dependency-sources-in-the-repo.md) | 🟢 | — |
+| 2 | CLI | 66b | [Linux ships alone too](cli/v0.2.6/linux-ships-alone.md) | 🔒 | CLI 66i |
+| 2 | CLI | 66c | [Media in-process, no ffmpeg](cli/v0.2.6/media-in-process.md) (split first) | 🔒 | CLI 66h |
+| 2 | CLI | 66d | [PDFs read in-process by Apogee's own text extractor](cli/v0.2.6/pdfs-in-process.md) (split first) | 🔒 | CLI 66h |
+| 2 | CLI | 66e | [git read in-process by Apogee's own reader](cli/v0.2.6/git-in-process.md) (split first) | 🔒 | CLI 66h |
+| 2 | CLI | 66g | [The requirement sets come from Apogee](cli/v0.2.6/bundled-python-packages.md) (split first) | 🔒 | CLI 66f |
+| 2 | CLI | 66j | [The exceptions list: the only outside programs](cli/v0.2.6/the-exceptions-list.md) | 🔒 | CLI 66h |
+| 2 | CLI | 66k | [The small libraries become Apogee's own](cli/v0.2.6/small-libraries-first-party.md) (split first) | 🔒 | CLI 66h |
 
 Maintenance items are outside this order: they belong to no release (see [Any time: maintenance](#any-time-maintenance)).
 
-### The CLI ([queue](cli/README.md#index))
+### The CLI ([queue](cli/README.md#v026))
 
-**Track 61, Apogee-tuned training, complete:** a tuning regime with a step-level protocol eval, scored on the parsed call against held-out sessions, its promotion held by that gate (61b, shipped 2026-12-09, [Milestone Z](../assistant/cli/MILESTONES.md#2026-12-09--apogee-tuning-regime-backlog-item-61b-an-apogee-tuning-regime-and-its-eval)). Its dataset shipped first: Apogee's own sessions, named or as a collection, exported opt-in as step records and preference pairs with private chats never included and secrets scrubbed, staged and reviewed before any trainer sees them (61a, shipped 2026-12-09, [Milestone Z](../assistant/cli/MILESTONES.md#2026-12-09--sessions-as-training-data-backlog-item-61a-apogees-own-sessions-as-training-data)). **Nothing is left to build here**: the record is [Milestone Z](../assistant/cli/MILESTONES.md#milestone-z--the-training-track) (61).
+**Track 66, one executable** (rewritten 2026-12-09 from the no-external-dependencies spike, the user's calls): Apogee stays MIT and depends on nothing outside itself. The rule, its licence allowlist and the notices `apogee licenses` prints (66h); every dependency's source in the repository, so a clean checkout builds offline (66i), and Linux shipping alone on it (66b); media, PDFs and git read in-process by Apogee's own code (66c–66e); the Python runtime and packages carried by Apogee, never fetched from the internet (66f, 66g); the exceptions list, the only outside programs Apogee may start (66j); and the small libraries made Apogee's own (66k). 66a, the GPLv3 relicensing, was cancelled.
 
-**The merge gates hold.** The "Stable: CI must pass" ruleset is in force: `lib/scripts/required-checks.py --verify` exited 0 on 2026-12-09 at the roll to v0.2.5 (the 17 checks v0.2.4's #15 passed, no bypass, the branch up to date).
+**The merge gates hold.** The "Stable: CI must pass" ruleset is in force: `lib/scripts/required-checks.py --verify` exited 0 on 2026-12-10 at the roll to v0.2.6 (the 17 checks v0.2.5's #16 passed, no bypass, the branch up to date).
 
 ### Ties to later releases
 
-No item of a later release waits on this one, and nothing here waits on a later one: the CLI's v0.2.6 (track 66) and the Apple apps' v0.3.0 (tracks 8 and 9) wait on nothing in v0.2.5, and track 61 shipped without waiting for the Apple platforms (their v0.3.0 apps' sessions join the training record once they ship).
+No item of a later release waits on this one, and nothing here waits on a later one: the Apple apps' v0.3.0 (tracks 8 and 9) waits on nothing in v0.2.6.
 
 ## Any time: maintenance
 
@@ -52,7 +62,6 @@ One row per release, with each track linked. Follow a link to see the items and 
 
 | Release | CLI | Apple apps | Mod |
 |---|---|---|---|
-| v0.2.6 | [Track 66, one executable](cli/README.md#v026) (66b–66k; 66a cancelled), rewritten 2026-12-09: no external dependencies, MIT kept | — | — |
 | v0.3.0 | — | [Track 8, iPad, and track 9, iPhone, the foldable and the three platforms whole](darwin/README.md#v030) (8a–8c, 9a–9c) | — |
 
 On 2026-11-18 (the user's call), v0.2.4 took in v0.2.6 and v0.2.7, v0.2.5 took in v0.3.0, and v0.3.1 became v0.2.6. The items kept their ids. On 2026-12-09 (the user's call), the Apple apps' v0.2.5 became v0.3.0, the CLI's v0.2.6 (track 61) became v0.2.5, and its v0.2.7 (track 66) became v0.2.6; the items kept their ids and gates, and nothing had shipped under any of them. On 2026-12-09 (the user's call, from the no-external-dependencies spike), track 66 was rewritten: Apogee stays MIT, 66a (the GPLv3 relicensing) was cancelled, 66c–66e became Apogee's own code, and 66h–66k were added.

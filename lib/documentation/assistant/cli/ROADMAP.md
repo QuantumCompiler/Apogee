@@ -2,7 +2,7 @@
 
 How we work: features get discussed in chat, written up here (and in [SPEC.md](SPEC.md)), given their own document in [`backlog/`](../../backlog/cli/README.md) when they're specced, written as a ticket, then an agent takes the backlog item and builds it straight from that document (there is no separate TODO file — the backlog is the queue). When work ships it's recorded in detail in [MILESTONES.md](MILESTONES.md); this file stays high-level — the running board of themes per release, plus what's next.
 
-**Version scheme:** feature releases are `v0.x.0`, patch releases are `v0.x.y`; development happens on a branch named for the release being built (currently `v0.2.5`) and merges into `stable` — **and that merge is the release** (decided 2026-09-22): the pipeline publishes the version `lib/release/VERSION` names, if it hasn't shipped already (since 2026-09-25; the CLI's own version in `lib/src/cli/CMakeLists.txt` moves only when the CLI changes, and then to the same number). Checked boxes are shipped; the detailed write-up of each is in MILESTONES.md.
+**Version scheme:** feature releases are `v0.x.0`, patch releases are `v0.x.y`; development happens on a branch named for the release being built (currently `v0.2.6`) and merges into `stable` — **and that merge is the release** (decided 2026-09-22): the pipeline publishes the version `lib/release/VERSION` names, if it hasn't shipped already (since 2026-09-25; the CLI's own version in `lib/src/cli/CMakeLists.txt` moves only when the CLI changes, and then to the same number). Checked boxes are shipped; the detailed write-up of each is in MILESTONES.md.
 
 ---
 
@@ -402,18 +402,35 @@ From the mod's browser-UI spike, 2026-12-05: four gaps in the documents the mod'
 - [x] **A pipeline writes its events beside its manifest** *(65c, shipped 2026-12-05 — [Milestone AV](MILESTONES.md#2026-12-05--pipeline-events-file-backlog-item-65c-a-pipeline-writes-its-events-beside-its-manifest))* — every pipeline run keeps its stream in `training/pipelines/<id>/events.jsonl`, and `train pipeline attach` (and `GET /v1/admin/training/pipelines/{id}/events`) replays it from a cursor and follows a live run, so a run started elsewhere can be watched.
 - [x] **Promote and rollback answer in JSON** *(65d, shipped 2026-12-05 — [Milestone AV](MILESTONES.md#2026-12-05--promote-and-rollback-answer-in-json-backlog-item-65d-promote-and-rollback-answer-in-json))* — `train promote` and `train rollback` take `--output-format json` and answer one document: the backend, the version now active, the one before it, what the backend runs, and the new version's ledger row as `train versions` prints it; the progress stays on stderr and the text is unchanged.
 
----
+### v0.2.5 — Apogee-tuned training (track 61) *(released 2026-12-10 · [release notes](https://github.com/QuantumCompiler/Apogee/releases/tag/v0.2.5))*
 
-## In progress
-
-### v0.2.5 — Apogee-tuned training (track 61)
-
-The release in progress (the user's call; it was v0.2.6, after the Apple platforms, until 2026-12-09, when it moved ahead of them: their v0.2.5 became v0.3.0, and one executable's v0.2.7 became v0.2.6): Apogee's own sessions, opt-in, train a local model to work better inside Apogee.
+The user's call: it was v0.2.6, after the Apple platforms, until 2026-12-09, when it moved ahead of them: their v0.2.5 became v0.3.0, and one executable's v0.2.7 became v0.2.6): Apogee's own sessions, opt-in, train a local model to work better inside Apogee.
 
 - [x] **Apogee's own sessions as training data** *(61a, shipped 2026-12-09 — [Milestone Z](MILESTONES.md#2026-12-09--sessions-as-training-data-backlog-item-61a-apogees-own-sessions-as-training-data))* — each turn keeps a record (the tool definitions offered, each call's permission outcome and error), and `datasets export` turns named sessions or a collection into scrubbed step records and preference pairs, staged until `datasets review --accept`; the shared miner stops taking `/private` chats, so `datasets create --from sessions` and the cycle stop too.
 - [x] **An Apogee-tuning regime and its eval** *(61b, shipped 2026-12-09 — [Milestone Z](MILESTONES.md#2026-12-09--apogee-tuning-regime-backlog-item-61b-an-apogee-tuning-regime-and-its-eval))* — a local model tuned on the person's own sessions to work inside Apogee, measured by a deterministic protocol eval: calls the provider actually parsed, checked against the offered definitions, with denials respected and ask_user used. Only a candidate that beats its untuned base, without regressing the guard suites or the served version, is promoted.
 
 *v0.2.6, one executable, follows; the Apple apps' iPad, iPhone and three platforms whole are v0.3.0.*
+
+---
+
+## In progress
+
+### v0.2.6 — One executable (track 66)
+
+From the 2026-12-05 spike (the user's request): every dependency bundled into the one executable. The core already ships alone, and the user's calls took every feature in. **Rewritten 2026-12-09 from the no-external-dependencies spike** (the user's calls, reversing the relicensing): Apogee stays MIT and depends on nothing outside itself, a hard rule; no GPL code is linked; what git, `pdftotext` and ffmpeg did is done by Apogee's own code written from public specifications; the small libraries are replaced by Apogee's own code; the build fetches nothing from the network; and the programs that cannot be bundled or owned (the vendor CLIs, the person's own forge logins, the operating system's tools, the shell, the editor, the person's MCP servers) are a named exceptions list.
+
+- [ ] **The rule: no external dependencies, MIT kept** *(66h — [backlog](../../backlog/cli/v0.2.6/the-no-external-dependencies-rule.md))* — the ADR and licence allowlist, the notices built in and printed by `apogee licenses`, three checks.
+- [ ] **Every dependency's source lives in the repository** *(66i — [backlog](../../backlog/cli/v0.2.6/dependency-sources-in-the-repo.md))* — a clean checkout builds offline.
+- [ ] **Linux ships alone too** *(66b — [backlog](../../backlog/cli/v0.2.6/linux-ships-alone.md), gated on 66i)* — curl over the built-in mbedTLS, the C++ runtime static.
+- [ ] **Media in-process, no ffmpeg** *(66c — [backlog](../../backlog/cli/v0.2.6/media-in-process.md), gated on 66h, split first)* — the operating system's frameworks on macOS and Windows, Apogee's own code on Linux, no Homebrew step.
+- [ ] **PDFs read in-process** *(66d — [backlog](../../backlog/cli/v0.2.6/pdfs-in-process.md), gated on 66h, split first)* — Apogee's own text extractor from the PDF standard.
+- [ ] **git read in-process** *(66e — [backlog](../../backlog/cli/v0.2.6/git-in-process.md), gated on 66h, split first)* — Apogee's own reader, every hardening kept.
+- [ ] **The Python runtime comes with Apogee** *(66f — [backlog](../../backlog/cli/v0.2.6/bundled-python-runtime.md))* — no system python3.
+- [ ] **The Python packages come with Apogee** *(66g — [backlog](../../backlog/cli/v0.2.6/bundled-python-packages.md), gated on 66f, split first)* — never pip from the internet; one open question for the user: how they ship.
+- [ ] **The exceptions list** *(66j — [backlog](../../backlog/cli/v0.2.6/the-exceptions-list.md), gated on 66h)* — the only outside programs Apogee may start.
+- [ ] **The small libraries become Apogee's own** *(66k — [backlog](../../backlog/cli/v0.2.6/small-libraries-first-party.md), gated on 66h, split first)* — argument parsing, line editing, YAML, JSON, JSON Schema, HTTP, QR codes, the terminal UI.
+
+*Cancelled 2026-12-09 (the user's call): Apogee relicensed to GPLv3 (66a — [backlog](../../backlog/cli/v0.2.6/relicense-to-gplv3.md)); its notices and `apogee licenses` moved to 66h.*
 
 ---
 
@@ -498,22 +515,7 @@ The standing upkeep queue *(created 2026-10-03, the user's call)* — release-ag
 
 ## Up next
 
-### v0.2.6 — One executable (track 66)
-
-From the 2026-12-05 spike (the user's request): every dependency bundled into the one executable. The core already ships alone, and the user's calls took every feature in. **Rewritten 2026-12-09 from the no-external-dependencies spike** (the user's calls, reversing the relicensing): Apogee stays MIT and depends on nothing outside itself, a hard rule; no GPL code is linked; what git, `pdftotext` and ffmpeg did is done by Apogee's own code written from public specifications; the small libraries are replaced by Apogee's own code; the build fetches nothing from the network; and the programs that cannot be bundled or owned (the vendor CLIs, the person's own forge logins, the operating system's tools, the shell, the editor, the person's MCP servers) are a named exceptions list.
-
-- [ ] **The rule: no external dependencies, MIT kept** *(66h — [backlog](../../backlog/cli/v0.2.6/the-no-external-dependencies-rule.md))* — the ADR and licence allowlist, the notices built in and printed by `apogee licenses`, three checks.
-- [ ] **Every dependency's source lives in the repository** *(66i — [backlog](../../backlog/cli/v0.2.6/dependency-sources-in-the-repo.md))* — a clean checkout builds offline.
-- [ ] **Linux ships alone too** *(66b — [backlog](../../backlog/cli/v0.2.6/linux-ships-alone.md), gated on 66i)* — curl over the built-in mbedTLS, the C++ runtime static.
-- [ ] **Media in-process, no ffmpeg** *(66c — [backlog](../../backlog/cli/v0.2.6/media-in-process.md), gated on 66h, split first)* — the operating system's frameworks on macOS and Windows, Apogee's own code on Linux, no Homebrew step.
-- [ ] **PDFs read in-process** *(66d — [backlog](../../backlog/cli/v0.2.6/pdfs-in-process.md), gated on 66h, split first)* — Apogee's own text extractor from the PDF standard.
-- [ ] **git read in-process** *(66e — [backlog](../../backlog/cli/v0.2.6/git-in-process.md), gated on 66h, split first)* — Apogee's own reader, every hardening kept.
-- [ ] **The Python runtime comes with Apogee** *(66f — [backlog](../../backlog/cli/v0.2.6/bundled-python-runtime.md))* — no system python3.
-- [ ] **The Python packages come with Apogee** *(66g — [backlog](../../backlog/cli/v0.2.6/bundled-python-packages.md), gated on 66f, split first)* — never pip from the internet; one open question for the user: how they ship.
-- [ ] **The exceptions list** *(66j — [backlog](../../backlog/cli/v0.2.6/the-exceptions-list.md), gated on 66h)* — the only outside programs Apogee may start.
-- [ ] **The small libraries become Apogee's own** *(66k — [backlog](../../backlog/cli/v0.2.6/small-libraries-first-party.md), gated on 66h, split first)* — argument parsing, line editing, YAML, JSON, JSON Schema, HTTP, QR codes, the terminal UI.
-
-*Cancelled 2026-12-09 (the user's call): Apogee relicensed to GPLv3 (66a — [backlog](../../backlog/cli/v0.2.6/relicense-to-gplv3.md)); its notices and `apogee licenses` moved to 66h.*
+*(Nothing is queued after v0.2.6 yet; the Apple apps' v0.3.0 is on [their roadmap](../darwin/ROADMAP.md).)*
 
 ## Unspecced ideas
 
