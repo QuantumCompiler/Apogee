@@ -1467,3 +1467,102 @@ TEST_CASE("a session file whose person disagrees with its folder is refused and 
     CHECK(apogee::logger::list_sessions().empty());
     CHECK_THROWS(apogee::logger::load(bare.chat_id, {}));
 }
+
+TEST_CASE("the tool turns' record round-trips, and an older file reads with none",
+          "[chat][session][61a]") {
+    // The record is additive (61a): new optional fields, read back whole,
+    // and a file written before it reads as it did.
+    Session session = sample();
+    apogee::logger::RecordedStep step;
+    step.message = 1;
+    step.offered = {"h1", "h2"};
+    step.permission_mode = "accept-edits";
+    step.ask_offered = true;
+    step.calls["call_1"] = apogee::logger::RecordedCall{"no", true};
+    step.calls["call_2"] = apogee::logger::RecordedCall{"ungated", false};
+    session.record.definitions["h1"] = R"({"name":"write_file","runs":"harness"})";
+    session.record.definitions["h2"] = R"({"name":"ask_user"})";
+    session.record.steps.push_back(step);
+
+    const std::string text = apogee::logger::serialize(session);
+    const nlohmann::json parsed = nlohmann::json::parse(text);
+    REQUIRE(parsed.contains("record"));
+    CHECK(parsed["record"]["definitions"]["h1"]["name"] == "write_file");
+    CHECK(parsed["record"]["steps"][0]["calls"]["call_1"]["permission"] == "no");
+
+    const Session back = deserialize(text, KnownDependencies{}).session;
+    REQUIRE(back.record.steps.size() == 1);
+    CHECK(back.record.steps[0].message == 1);
+    CHECK(back.record.steps[0].offered == std::vector<std::string>{"h1", "h2"});
+    CHECK(back.record.steps[0].permission_mode == "accept-edits");
+    CHECK(back.record.steps[0].ask_offered);
+    CHECK(back.record.steps[0].calls.at("call_1").permission == "no");
+    CHECK(back.record.steps[0].calls.at("call_1").error);
+    CHECK_FALSE(back.record.steps[0].calls.at("call_2").error);
+    CHECK(nlohmann::json::parse(back.record.definitions.at("h1"))["runs"] == "harness");
+    CHECK(apogee::logger::serialize(back) == text);
+
+    // An older file: no record, no warning.
+    nlohmann::json older = parsed;
+    older.erase("record");
+    const apogee::logger::LoadedSession loaded = deserialize(older.dump(), KnownDependencies{});
+    CHECK(loaded.session.record.empty());
+    CHECK(loaded.warnings.empty());
+
+    // A malformed record is dropped with a warning, never fatal.
+    nlohmann::json broken = parsed;
+    broken["record"] = "nonsense";
+    const apogee::logger::LoadedSession dropped = deserialize(broken.dump(), KnownDependencies{});
+    CHECK(dropped.session.record.empty());
+    CHECK(std::ranges::any_of(dropped.warnings, [](const apogee::logger::ResumeWarning& warning) {
+        return warning.subject == "record";
+    }));
+}
+
+TEST_CASE("a chat with no tool turns saves byte for byte as before the record",
+          "[chat][session][61a]") {
+    const Session session = sample();
+    REQUIRE(session.record.empty());
+    const std::string text = apogee::logger::serialize(session);
+    CHECK(text.find("\"record\"") == std::string::npos);
+    // The same bytes as a session that never had the field at all.
+    CHECK(apogee::logger::serialize(deserialize(text, KnownDependencies{}).session) == text);
+}
+
+TEST_CASE("a turn's record merges into the session's, each definition kept once",
+          "[chat][session][61a]") {
+    apogee::logger::SessionRecord whole;
+    apogee::logger::SessionRecord first;
+    first.definitions["h1"] = "{}";
+    first.steps.emplace_back().message = 1;
+    apogee::logger::SessionRecord second;
+    second.definitions["h1"] = "{}";
+    second.definitions["h2"] = "{}";
+    second.steps.emplace_back().message = 3;
+    whole.merge(first);
+    whole.merge(second);
+    CHECK(whole.definitions.size() == 2);
+    REQUIRE(whole.steps.size() == 2);
+    CHECK(whole.steps[1].message == 3);
+}
+
+TEST_CASE("a record's steps follow their messages when the transcript moves",
+          "[chat][session][61a]") {
+    apogee::logger::SessionRecord record;
+    record.definitions["h1"] = "{}";
+    record.steps.emplace_back().message = 0;
+    record.steps.emplace_back().message = 3;
+    // A system prompt added at the head moves every message after it by one.
+    record.move_steps(0, 1);
+    CHECK(record.steps[0].message == 1);
+    CHECK(record.steps[1].message == 4);
+    // Taken out again, the steps after it move back.
+    record.move_steps(1, -1);
+    CHECK(record.steps[0].message == 0);
+    CHECK(record.steps[1].message == 3);
+    // A compaction folds the messages the steps named: they are forgotten,
+    // the definitions kept for the steps still to come.
+    record.forget_steps();
+    CHECK(record.steps.empty());
+    CHECK(record.definitions.size() == 1);
+}

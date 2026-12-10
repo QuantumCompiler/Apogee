@@ -5,6 +5,7 @@
 #include <string>
 #include <string_view>
 
+#include "training/protocol_eval.h"
 #include "training/trainer.h"
 
 /// An in-process trainer with no Python behind it, shipped in the binary as
@@ -64,6 +65,15 @@ public:
     /// (or a fused base) carrying a scripted `answer` replies with that.
     [[nodiscard]] std::unique_ptr<CandidateRunner> candidate_runner(
         const std::filesystem::path& base, const std::filesystem::path& adapter) override;
+
+    /// The protocol eval's runner (61b), scripted as the candidate is: a
+    /// trained candidate replays each step's reference -- the session's own
+    /// next move, which passes every check its reference passes; one whose
+    /// adapter (or fused base) carries a scripted `answer` answers that text
+    /// at every step, with no call; and the untuned base (an empty adapter)
+    /// answers `base: ` and the person's last words, with no call.
+    [[nodiscard]] std::unique_ptr<ProtocolRunner> protocol_runner(
+        const std::filesystem::path& base, const std::filesystem::path& adapter) const;
 
 private:
     MockTrainerOptions options_;

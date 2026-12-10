@@ -173,6 +173,10 @@ TEST_CASE("the route table is the documented one", "[httpserver][mux]") {
     CHECK(has("GET", "/v1/admin/training/runs/{id}"));
     CHECK(has("GET", "/v1/admin/training/versions"));
     CHECK_FALSE(has("POST", "/v1/admin/training/runs"));
+    // The protocol eval and the held-out split add no route (61b): the
+    // manifest's protocol block rides the run read above.
+    CHECK_FALSE(has("POST", "/v1/admin/datasets/holdout"));
+    CHECK_FALSE(has("POST", "/v1/admin/training/eval"));
     CHECK(has("GET", "/v1/admin/datasets"));
     CHECK(has("POST", "/v1/admin/datasets"));
     CHECK(has("POST", "/v1/admin/datasets/synth"));

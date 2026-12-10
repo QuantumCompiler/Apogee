@@ -143,15 +143,20 @@ void always_into_grants(const agent::GateRequest& request, const ConsentHome& ho
 /// persistence.
 bool apply_answer(Answer answer, const agent::GateRequest& request, const ConsentHome& home,
                   const std::shared_ptr<SessionApprovals>& approvals, std::string& note) {
+    // Which answer it was (61a), for the session's record: the gate reads it
+    // back once this confirm returns. The model's words are unchanged.
     switch (answer) {
         case Answer::Deny:
             return false;
         case Answer::Once:
+            agent::say_confirm_answer(agent::kPermissionYes);
             return true;
         case Answer::Session:
+            agent::say_confirm_answer(agent::kPermissionSession);
             remember(request, approvals);
             return true;
         case Answer::Always:
+            agent::say_confirm_answer(agent::kPermissionAlways);
             remember(request, approvals);
             switch (home.place) {
                 case ConsentPlace::Config:

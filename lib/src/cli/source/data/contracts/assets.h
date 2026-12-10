@@ -139,6 +139,26 @@ struct BundledRegime {
 /// `training/regimes/<name>.yaml`, relative to the data directory.
 [[nodiscard]] std::string bundled_regime_relative_path(std::string_view name);
 
+/// A bundled protocol suite (61b): `apogee-protocol`, the steps the protocol
+/// eval scores any model on with no personal data -- product text only,
+/// written against the product's own definitions and denial text --
+/// compiled in byte-identical to `assets/training/suites/<name>.jsonl` and
+/// seeded skip-if-present under `training/suites/`, the compiled-in text
+/// standing in while no file is there, as a kit's.
+struct BundledSuite {
+    std::string_view name;
+    std::string_view text;
+};
+
+/// The bundled protocol suites, by name.
+[[nodiscard]] std::span<const BundledSuite> bundled_protocol_suites();
+
+/// The suite `name` (exactly), or nullptr.
+[[nodiscard]] const BundledSuite* find_bundled_protocol_suite(std::string_view name) noexcept;
+
+/// `training/suites/<name>.jsonl`, relative to the data directory.
+[[nodiscard]] std::string bundled_suite_relative_path(std::string_view name);
+
 /// A bundled Python driver -- `prepare_dataset.py`, `train_mlx.py`,
 /// `train_peft.py` -- compiled in, byte-identical to `assets/training/<name>`,
 /// and seeded skip-if-present under `training/scripts/` so a user's edit

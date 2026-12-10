@@ -7,6 +7,7 @@
 #include <map>
 #include <random>
 #include <string>
+#include <vector>
 
 #include "contracts/config.h"
 #include "secrets/store.h"
@@ -155,4 +156,52 @@ TEST_CASE("the no-key message names the entry's own variable, auth add, and the 
     CHECK(message.find("api_key") != std::string::npos);
     CHECK(apogee::secrets::no_key_message("gem", BackendType::Google).find("GEMINI_API_KEY") !=
           std::string::npos);
+}
+
+namespace {
+/// Anything that would hand a held secret back (61a): the finder has none.
+template <typename T>
+concept hands_out_secrets = requires(const T& f) { f.secrets(); } || requires(const T& f) {
+    f.key(0);
+} || requires(const T& f) { f.keys(); };
+}  // namespace
+
+TEST_CASE("the secret finder finds a planted key from every rung, by position alone",
+          "[secrets][resolve][61a]") {
+    // 61a: the scrub's known secrets come from the one resolver's rungs and
+    // the admin token, held as digests -- positions out, never a key.
+    const apogee::testing::TempDir home{"secrets-finder-" + std::to_string(std::random_device{}())};
+    CredentialStore store{home.path() / "credentials.json"};
+    store.put("anthropic", "stored-key-PLANTED-0002");
+    apogee::harness::Config config;
+    BackendConfig entry;
+    entry.type = BackendType::OpenAI;
+    entry.api_key = "config-key-PLANTED-0001";
+    config.backends["paid"] = entry;
+    const EnvSnapshot env = env_with({{"GEMINI_API_KEY", "env-key-PLANTED-0003"}});
+    const std::vector<std::string> also{"admin-token-PLANTED-0004", "short"};
+
+    const apogee::secrets::SecretFinder finder =
+        apogee::secrets::known_secrets(config, &store, env, also);
+    CHECK(finder.size() == 4);  // `short` is under the floor, left to the patterns
+
+    const std::string text =
+        "a config-key-PLANTED-0001 b stored-key-PLANTED-0002 é"
+        "env-key-PLANTED-0003é admin-token-PLANTED-0004";
+    const std::vector<apogee::secrets::SecretSpan> spans = finder.find(text);
+    REQUIRE(spans.size() == 4);
+    CHECK(text.substr(spans[0].at, spans[0].length) == "config-key-PLANTED-0001");
+    CHECK(text.substr(spans[1].at, spans[1].length) == "stored-key-PLANTED-0002");
+    CHECK(text.substr(spans[2].at, spans[2].length) == "env-key-PLANTED-0003");
+    CHECK(text.substr(spans[3].at, spans[3].length) == "admin-token-PLANTED-0004");
+
+    // A near miss is no match, and an empty or short text finds nothing.
+    CHECK(finder.find("config-key-PLANTED-0009").empty());
+    CHECK(finder.find("").empty());
+    CHECK(finder.find("abc").empty());
+    // Adjacent copies are one span each, overlapping ones merged.
+    CHECK(finder.find("env-key-PLANTED-0003env-key-PLANTED-0003").size() == 1);
+
+    // The type has nothing that returns a secret.
+    static_assert(!hands_out_secrets<apogee::secrets::SecretFinder>);
 }

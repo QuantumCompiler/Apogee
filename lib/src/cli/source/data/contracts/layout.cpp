@@ -531,6 +531,10 @@ std::filesystem::path training_raw_datasets_dir() {
     return training_datasets_dir() / "raw";
 }
 
+std::filesystem::path training_staged_dir() {
+    return training_dir() / "staged";
+}
+
 std::filesystem::path training_kits_dir() {
     return training_dir() / "kits";
 }

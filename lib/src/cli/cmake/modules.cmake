@@ -73,7 +73,7 @@ set(APOGEE_LINKS_tools agent agentloop contracts embedstore graph harness platfo
 set(APOGEE_LINKS_mcp agent contracts events platform transport)
 set(APOGEE_LINKS_models contracts modelstore platform transport)
 set(APOGEE_LINKS_releases contracts models platform transport)
-set(APOGEE_LINKS_training contracts platform transport)
+set(APOGEE_LINKS_training agent agentloop contracts platform transport)
 set(APOGEE_LINKS_tasks agent agentloop contracts logger platform)
 # An app's scope (59f): the one narrowing, over the registry row's plain data
 # (`secrets`), the task ceiling (`tasks`) and the tool registry (`agent`).

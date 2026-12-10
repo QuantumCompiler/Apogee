@@ -712,13 +712,17 @@ struct QueueServer {
         return load_from(root_of(person), id);
     }
 
-    /// The order the dispatcher and the device started tasks in, by id.
-    [[nodiscard]] std::vector<std::string> started_order() {
+    /// The order the queue started waiting tasks in, by id. A device's own
+    /// start is logged too, queued or not, and an id is unique only within
+    /// its person's folder (two people's first tasks in one second share
+    /// one), so only the queue's lines say who got a free slot first.
+    [[nodiscard]] std::vector<std::string> queue_started_order() {
         const std::lock_guard lock{mutex};
+        constexpr std::string_view kQueueStarted{"device queue started task "};
         std::vector<std::string> order;
         for (const std::string& line : log) {
-            if (const std::size_t at = line.find(" started task "); at != std::string::npos) {
-                order.push_back(line.substr(at + 14));
+            if (line.starts_with(kQueueStarted)) {
+                order.push_back(line.substr(kQueueStarted.size()));
             }
         }
         return order;
@@ -819,14 +823,15 @@ TEST_CASE("a member's task waits for the member slot, said in its log, then runs
     CHECK(QueueServer::task(kQBob, bobs.task_id).policy.started_by == kQBob);
     CHECK(QueueServer::task("", owners.task_id).policy.started_by.empty());
     std::string error;
-    const std::unique_ptr<apogee::httpserver::ScopeFile> file = apogee::httpserver::ScopeFile::write(
-        server.grants.at(std::string{kQBob}), server.base.home.home(), error);
+    const std::unique_ptr<apogee::httpserver::ScopeFile> file =
+        apogee::httpserver::ScopeFile::write(server.grants.at(std::string{kQBob}),
+                                             server.base.home.home(), error);
     REQUIRE(file != nullptr);
     std::string out;
     std::string err;
-    REQUIRE(server.base.home.run({"--scope-file", file->path().string(), "task", "status",
-                                  bobs.task_id},
-                                 &out, &err) == 0);
+    REQUIRE(server.base.home.run(
+                {"--scope-file", file->path().string(), "task", "status", bobs.task_id}, &out,
+                &err) == 0);
     CHECK(out.find("person:        Bob\n") != std::string::npos);
     out.clear();
     REQUIRE(server.base.home.run({"task", "status", owners.task_id}, &out, &err) == 0);
@@ -880,7 +885,9 @@ TEST_CASE("a free member slot goes to the member who started least recently",
     }
     if (all_waited) {
         // Bob's, behind none of Alice's waiting ones, starts before them.
-        const std::vector<std::string> order = server.started_order();
+        const std::vector<std::string> order = server.queue_started_order();
+        INFO(order.size() << " started by the queue");
+        REQUIRE(order.size() == 3);
         const auto at = [&](const std::string& id) {
             return std::ranges::find(order, id) - order.begin();
         };

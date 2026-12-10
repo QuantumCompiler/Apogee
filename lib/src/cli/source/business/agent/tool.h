@@ -88,7 +88,43 @@ struct ToolCallReport {
     /// The device the call ran on (60b): a connected device's tool's
     /// `origin.server`, or empty for a tool that runs here.
     std::string_view device{};
+    /// Which rung of the gate decided the call (61a), set on every report
+    /// after `Pending`: one of the `kPermission*` words. Empty while pending.
+    std::string_view permission{};
 };
+
+/// The gate's words for who decided a call (61a), what a session's record
+/// keeps of it. `ungated`: a tool that never asks here. `allowed`: by the
+/// config, the mode, `--allow` or a session's earlier answer. `yes`,
+/// `session`, `always`: the person was asked and said so. `no`: the person
+/// was asked and refused. `denied`: by the config, the mode or `--deny`.
+/// `unasked`: nobody could be asked -- a pipe, a surface with no confirm.
+inline constexpr std::string_view kPermissionUngated = "ungated";
+inline constexpr std::string_view kPermissionAllowed = "allowed";
+inline constexpr std::string_view kPermissionYes = "yes";
+inline constexpr std::string_view kPermissionSession = "session";
+inline constexpr std::string_view kPermissionAlways = "always";
+inline constexpr std::string_view kPermissionNo = "no";
+inline constexpr std::string_view kPermissionDenied = "denied";
+inline constexpr std::string_view kPermissionUnasked = "unasked";
+
+/// Says which allowing answer the person just gave (61a): `kPermissionYes`,
+/// `kPermissionSession` or `kPermissionAlways`, from the one answer path
+/// every confirm function runs (`cli/permissions`' `answer_permission`), on
+/// the thread that asked. The gate reads it back once the confirm function
+/// returns, so a confirm that says nothing is read as a plain yes or no; the
+/// text the model reads is never changed by it.
+void say_confirm_answer(std::string_view word) noexcept;
+
+/// The words a model reads when the person -- or a gate that answers for
+/// them -- refused its call to `tool` (61b names it so the bundled
+/// `apogee-protocol` suite is held to it): one sentence for every refusing
+/// rung, ending in `kRefusalTail`.
+[[nodiscard]] std::string denial_text(std::string_view tool);
+
+/// How every refusal a model reads ends: "Do not retry it; ...".
+inline constexpr std::string_view kRefusalTail =
+    "Do not retry it; continue without it or ask what to do instead.";
 
 /// Consulted before a gated tool runs -- one that `writes`, or is `outbound`.
 ///

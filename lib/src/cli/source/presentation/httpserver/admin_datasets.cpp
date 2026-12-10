@@ -10,6 +10,7 @@
 
 #include "contracts/config.h"
 #include "contracts/layout.h"
+#include "httpserver/admin_auth.h"
 #include "httpserver/caller.h"
 #include "httpserver/handler.h"
 #include "httpserver/served.h"
@@ -172,6 +173,16 @@ HttpResponse admin_create_dataset(const AdminConfigContext& context, const HttpR
     }
     commands::DatasetCreateResult result;
     try {
+        if (create.source == training::CreateSource::Sessions && create.lines.empty()) {
+            // Scrubbed before a byte is written (61a), this server's own
+            // admin token among the known secrets.
+            std::vector<std::string> also;
+            if (std::optional<std::string> token = read_admin_token(context.config_path);
+                token.has_value()) {
+                also.push_back(std::move(*token));
+            }
+            create.scrub = commands::session_scrub(context.config_path, also);
+        }
         result = commands::create_dataset(store(), create);
     } catch (const std::runtime_error& e) {
         const std::string message = e.what();

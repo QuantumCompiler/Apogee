@@ -255,9 +255,22 @@ TEST_CASE(
     REQUIRE(store.write("flat", {R"({"prompt":"p","completion":"c"})"}, false).empty());
     REQUIRE(store.write("suite", {R"({"prompt":"p","expected":"e"})"}, false).empty());
     REQUIRE(store.write("none", {}, false).empty());
+    REQUIRE(store
+                .write("pairs",
+                       {R"({"prompt":[{"role":"user","content":"q"}],"chosen":[],"rejected":[]})"},
+                       false)
+                .empty());
     std::ofstream{root.path() / "datasets" / "notes.txt"} << "ignored";
+    // An accepted export's provenance (61a) is no dataset, and goes with one.
+    std::ofstream{root.path() / "datasets" / "pairs.from-sessions.json"} << "{}";
 
-    const std::vector<DatasetInfo> listed = store.list();
+    std::vector<DatasetInfo> listed = store.list();
+    REQUIRE(listed.size() == 5);
+    CHECK(listed[3].name == "pairs");
+    CHECK(listed[3].shape == "preference");
+    REQUIRE(store.remove("pairs").empty());
+    CHECK_FALSE(std::filesystem::exists(root.path() / "datasets" / "pairs.from-sessions.json"));
+    listed = store.list();
     REQUIRE(listed.size() == 4);
     CHECK(listed[0].name == "a");
     CHECK(listed[0].shape == "chat");
@@ -335,6 +348,27 @@ TEST_CASE("sessions are mined one completed exchange at a time", "[training][dat
     CHECK(validate_session_filter(SessionFilter{.until = "yesterday"}).find("--until") !=
           std::string::npos);
     CHECK(validate_session_filter(SessionFilter{.since = "2026-09-01"}).empty());
+}
+
+TEST_CASE("a /private chat is never mined, and every mined line is scrubbed",
+          "[training][datasets][sessions][61a]") {
+    const std::vector<ChatMessage> open{ChatMessage::user("my home is /home/ana/x"),
+                                        ChatMessage::assistant("key sk-ant-api03-PLANTED")};
+    const std::vector<ChatMessage> hidden{ChatMessage::user("tell no one"),
+                                          ChatMessage::assistant("my secret thing")};
+    SessionView secret{"mock", "2026-09-19T10:00:00Z", &hidden};
+    secret.private_chat = true;
+    const std::vector<SessionView> sessions{{"mock", "2026-09-19T10:00:00Z", &open}, secret};
+    apogee::training::ScrubCounts counts;
+    const MinedSessions mined = mine_sessions(
+        sessions, {}, {},
+        apogee::training::ScrubPaths{.home = "/home/ana", .user = "ana", .host = {}, .cwd = {}},
+        &counts);
+    REQUIRE(mined.lines.size() == 1);
+    CHECK(mined.lines[0] == chat_line("my home is ~/x", "key [secret]"));
+    CHECK(mined.sessions == 1);
+    CHECK(counts.pattern == 1);
+    CHECK(counts.path == 1);
 }
 
 TEST_CASE("create sources are named", "[training][datasets]") {

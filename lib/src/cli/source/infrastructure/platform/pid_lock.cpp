@@ -1,8 +1,10 @@
 #include "platform/pid_lock.h"
 
+#include <chrono>
 #include <fstream>
 #include <sstream>
 #include <system_error>
+#include <thread>
 #include <utility>
 
 #include "platform/platform.h"
@@ -131,8 +133,19 @@ void PidLock::release() noexcept {
     if (path_.empty()) {
         return;
     }
-    std::error_code code;
-    std::filesystem::remove(path_, code);
+    // Windows refuses to delete a file another handle has open -- a reader
+    // asking who holds the lock (`holder`, which a follow asks every few
+    // milliseconds) -- where POSIX deletes it anyway. Tried again for up to
+    // a second, or a released lock stays behind naming a process that may
+    // still be alive, and whoever waits on it waits on (PR #16's
+    // windows-arm64 run, 2026-12-09).
+    for (int attempt = 0; attempt < 100; ++attempt) {
+        std::error_code code;
+        if (std::filesystem::remove(path_, code) || !code) {
+            break;  // removed, or already gone
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds{10});
+    }
     path_.clear();
 }
 

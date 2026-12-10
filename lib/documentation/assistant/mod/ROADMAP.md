@@ -22,11 +22,7 @@ Opened 2026-11-07 from that day's spike (the CLI's track 58 carries the walls an
 - [x] **Apogee as a Claude Code plugin** *(2a, shipped 2026-11-28 — [Milestone B](MILESTONES.md#2026-11-28--claude-code-plugin-backlog-item-2a-apogee-as-a-claude-code-plugin-from-this-repositorys-marketplace), [DEVELOPER.md](DEVELOPER.md#the-claude-code-plugin-2a); its CLI gates satisfied when 58a [shipped](../cli/MILESTONES.md#2026-11-28--mcp-serve-introduces-itself-backlog-item-58a-the-server-introduces-itself) and then 58c [shipped](../cli/MILESTONES.md#2026-11-28--mcp-serve-coding-host-profile-backlog-item-58c-a-lighter-tool-set-for-coding-hosts))* — the server registered with the coding-host profile and a skill saying when to use Apogee, installed from this repository's marketplace. Shipped: `lib/src/mod/claude-code/`, static files: the manifest (`apogee`, at `lib/release/VERSION`'s version), `.mcp.json` registering `apogee mcp serve --profile knowledge` on the `apogee` on `PATH`, and the skill naming situations and tools only, with `complete` and the refreshes under "only where offered"; a dev variant naming `apogee-dev` with its own marketplace; the repository's marketplace at `.claude-plugin/marketplace.json` (`/plugin marketplace add QuantumCompiler/Apogee`, then `/plugin install apogee@apogee`); a check holding the registration to a recording of the binary and every tool the skill names to its listing. Your first live install, on `apogee-dev`, is still to come.
 - [x] **The desktop mod shows graphs and knowledge records** *(2b, shipped 2026-11-28 — [Milestone B](MILESTONES.md#2026-11-28--mod-graphs-and-knowledge-backlog-item-2b-the-desktop-mod-shows-graphs-and-knowledge-records), [DEVELOPER.md](DEVELOPER.md#graphs-and-knowledge-records-2b); its 1c gate satisfied 2026-11-21 and its CLI 58b gate 2026-11-28, when 58b [shipped](../cli/MILESTONES.md#2026-11-28--mcp-serve-graphs-and-knowledge-backlog-item-58b-the-server-serves-graphs-and-knowledge-records))* — `/apogee graphs`, `/apogee knowledge` and the pane's Knowledge section. Shipped: `/apogee graphs` runs `graph list --output-format json` and shows every graph with its kind and size (or not built, or why its store could not be read) and its last build; `/apogee knowledge <question>` runs `knowledge query --top-k 5 --rerank off --output-format json -- <question>` and shows the top five records with their branch, discipline, capture time and score, the why and the decision under each; the pane's Knowledge section, after the version ledger, shows the graphs and the five newest records `knowledge list` lists, read with the pane's other documents and never polled, with no button of its own (refreshing is the CLI's). On a binary without the CLI's 58b, each says the binary is too old and names its channel's install to update it, and the rest of the mod works. Claude's six served reads came through 1b's registration unchanged, pinned to a recording of the branch build. Your live look in the desktop app is still to come.
 
----
-
-## In progress
-
-### v0.2.4 — Track 3, Apogee in the browser
+### v0.2.4 — Track 3, Apogee in the browser *(released 2026-12-09 · [release notes](https://github.com/QuantumCompiler/Apogee/releases/tag/v0.2.4))*
 
 From the 2026-12-05 spike (the user's request): the pane's UI is poor, so the mod launches a browser UI, its own small stdlib Python web server on `127.0.0.1`, token-gated, driving the binary over pipes. The SPEC's no-ports rule was revised narrowly the same day (the user's call). The screens are drawn first in the design app (design 2a), and the CLI's track 65 closes four document gaps the UI works around until then.
 
@@ -35,6 +31,12 @@ From the 2026-12-05 spike (the user's request): the pane's UI is poor, so the mo
 - [x] **Actions and live training** *(3c — shipped 2026-12-08, [MILESTONES](MILESTONES.md#2026-12-08--web-actions-and-live-training-backlog-item-3c-promote-roll-back-and-live-training-in-the-browser))* — promote and rollback behind a shown-command confirmation; live training over SSE.
 - [x] **The mod launches it** *(3d — shipped 2026-12-08, [MILESTONES](MILESTONES.md#2026-12-08--web-launched-from-the-mod-backlog-item-3d-the-mod-launches-its-browser-ui))* — `/apogee web`, the pane a glance with Open and Copy link, the old pane behind a setting.
 - [x] **The richer views** *(3e — shipped 2026-12-08, [MILESTONES](MILESTONES.md#2026-12-08--web-richer-views-backlog-item-3e-the-loss-chart-the-ledger-timeline-the-embedded-graph-and-knowledge-search))* — a loss chart, a ledger timeline, the embedded graph, knowledge search.
+
+---
+
+## In progress
+
+*(Nothing for the mod in v0.2.5.)*
 
 ---
 

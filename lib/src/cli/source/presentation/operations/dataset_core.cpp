@@ -20,13 +20,38 @@
 #include "contracts/suggested_command.h"
 #include "logger/session.h"
 #include "operations/backend_names.h"
+#include "operations/session_export_core.h"
 #include "platform/platform.h"
 
 namespace apogee::commands {
 
 struct LoadedSessions::Owned {
     std::vector<logger::Session> sessions;
+    /// Each session's record as the training core reads it (61a), one per
+    /// session, in order.
+    std::vector<training::SessionRecordView> records;
 };
+
+namespace {
+
+training::SessionRecordView record_view(const logger::SessionRecord& record) {
+    training::SessionRecordView view;
+    view.definitions = record.definitions;
+    view.steps.reserve(record.steps.size());
+    for (const logger::RecordedStep& step : record.steps) {
+        training::RecordedStepView& out = view.steps.emplace_back();
+        out.message = step.message;
+        out.offered = step.offered;
+        out.permission_mode = step.permission_mode;
+        out.ask_offered = step.ask_offered;
+        for (const auto& [id, call] : step.calls) {
+            out.calls.emplace(id, training::RecordedCallView{call.permission, call.error});
+        }
+    }
+    return view;
+}
+
+}  // namespace
 
 bool datasets_consented(std::string_view person) {
     if (person.empty()) {
@@ -95,10 +120,20 @@ LoadedSessions load_session_views(std::string_view person, std::string_view name
     loaded.keep->sessions =
         person.empty() ? logger::list_sessions() : logger::list_sessions_of(person);
     loaded.views.reserve(loaded.keep->sessions.size());
+    loaded.keep->records.reserve(loaded.keep->sessions.size());
     for (const logger::Session& session : loaded.keep->sessions) {
+        const training::SessionRecordView& record =
+            loaded.keep->records.emplace_back(record_view(session.record));
         loaded.views.push_back(training::SessionView{.backend = session.backend,
                                                      .started_at = session.started_at,
-                                                     .messages = &session.messages});
+                                                     .messages = &session.messages,
+                                                     .chat_id = session.chat_id,
+                                                     .name = session.custom_name,
+                                                     .private_chat = session.private_chat,
+                                                     .cwd = session.cwd,
+                                                     .system_prompt = session.params.system_prompt,
+                                                     .task = session.task,
+                                                     .record = &record});
     }
     return loaded;
 }
@@ -130,8 +165,13 @@ DatasetCreateResult create_dataset(const training::DatasetStore& store,
                 }
                 const LoadedSessions loaded =
                     load_session_views(request.filter.person, request.person_name);
-                const training::MinedSessions mined =
-                    training::mine_sessions(loaded.views, request.filter);
+                // Scrubbed (61a): the request's scrub, or, when a caller
+                // brought none, the one for the default config.
+                const SessionScrub scrub = request.scrub.finder != nullptr
+                                               ? request.scrub
+                                               : session_scrub(harness::resolve_config_path({}));
+                const training::MinedSessions mined = training::mine_sessions(
+                    loaded.views, request.filter, scrub.find(), scrub.paths);
                 lines = mined.lines;
                 result.sessions = mined.sessions;
                 result.skipped = mined.skipped;

@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -9,6 +10,7 @@
 #include <vector>
 
 #include "contracts/types.h"
+#include "training/scrub.h"
 #include "training/synth.h"
 
 /// The dataset store: `<APOGEE_HOME>/training/datasets/<name>.jsonl`, one
@@ -29,8 +31,9 @@ struct DatasetInfo {
     std::filesystem::path path;
     std::int64_t bytes = 0;
     int lines = 0;
-    /// `chat`, `flat`, `eval`, `mixed`, `empty` or `unknown` -- what the
-    /// lines look like, from their keys.
+    /// `chat`, `flat`, `eval`, `preference` (61a: `prompt`, `chosen` and
+    /// `rejected`), `mixed`, `empty` or `unknown` -- what the lines look
+    /// like, from their keys.
     std::string shape;
 };
 
@@ -79,6 +82,12 @@ struct DatasetInfo {
 /// The shape of a JSONL file's lines, and their count.
 [[nodiscard]] std::string dataset_shape(const std::filesystem::path& path, int& lines);
 
+/// What an accepted session export (61a) writes beside its dataset, as
+/// `<name>.from-sessions.json`: where its lines came from and what the scrub
+/// did. Not a dataset -- `list` reads `.jsonl` alone -- and `remove` takes it
+/// with the dataset.
+inline constexpr std::string_view kFromSessionsSuffix = ".from-sessions.json";
+
 class DatasetStore {
 public:
     explicit DatasetStore(std::filesystem::path dir);
@@ -107,7 +116,8 @@ public:
     [[nodiscard]] std::string write(std::string_view name, const std::vector<std::string>& lines,
                                     bool force, std::filesystem::path* out = nullptr) const;
 
-    /// Removes the dataset. The error text -- the read rule's words for a
+    /// Removes the dataset, and the provenance an accepted export wrote
+    /// beside it (61a). The error text -- the read rule's words for a
     /// name it refuses -- or empty.
     [[nodiscard]] std::string remove(std::string_view name) const;
 
@@ -144,6 +154,31 @@ enum class CreateSource : std::uint8_t {
 /// Synthesised examples as chat lines.
 [[nodiscard]] std::vector<std::string> example_lines(const std::vector<SynthExample>& examples);
 
+/// One call a session's record keeps (61a), as plain data: the gate's
+/// permission word and whether its result was an error.
+struct RecordedCallView {
+    std::string permission;
+    bool error = false;
+};
+
+/// One recorded step (61a): the assistant message's index, the definitions
+/// offered at it (by hash), the mode and whether `ask_user` was offered, and
+/// its calls by id.
+struct RecordedStepView {
+    std::size_t message = 0;
+    std::vector<std::string> offered{};
+    std::string permission_mode{};
+    bool ask_offered = false;
+    std::map<std::string, RecordedCallView> calls{};
+};
+
+/// What a session's record holds (61a): each definition's JSON text by hash,
+/// and the steps. Empty for a session written before the record existed.
+struct SessionRecordView {
+    std::map<std::string, std::string> definitions{};
+    std::vector<RecordedStepView> steps{};
+};
+
 /// A session as the miner sees it: plain data, so this package never reads
 /// the session store itself -- the surfaces load sessions and hand them
 /// over, and both mine them the same way.
@@ -152,6 +187,20 @@ struct SessionView {
     /// RFC3339; the date is its first ten characters.
     std::string started_at;
     const std::vector<harness::ChatMessage>* messages = nullptr;
+    /// The chat's id and the name it is listed by (61a).
+    std::string chat_id{};
+    std::string name{};
+    /// Marked `/private` (26l): skipped by every path that mines sessions,
+    /// and refused when named (61a).
+    bool private_chat = false;
+    /// The folder an ACP host began it in (56c), which the scrub writes `.`.
+    std::string cwd{};
+    /// The session's own system prompt, when it has one.
+    std::string system_prompt{};
+    /// The task that drove it (27h), or empty.
+    std::string task{};
+    /// What its tool turns did (61a); null or empty for none.
+    const SessionRecordView* record = nullptr;
 };
 
 struct SessionFilter {
@@ -182,8 +231,14 @@ struct MinedSessions {
 /// non-empty. Thinking and injected context are never in a session by
 /// construction, so they cannot leak into a dataset; tool messages are
 /// skipped, and an assistant turn that only called tools waits for the
-/// answer that follows.
+/// answer that follows. A `/private` chat is skipped (61a), and both sides
+/// of every line go through the scrub first (`finder` and `paths`, the
+/// session's own `cwd` laid over them), its counts added to `scrubbed`
+/// when given.
 [[nodiscard]] MinedSessions mine_sessions(const std::vector<SessionView>& sessions,
-                                          const SessionFilter& filter);
+                                          const SessionFilter& filter,
+                                          const FindSecrets& finder = {},
+                                          const ScrubPaths& paths = {},
+                                          ScrubCounts* scrubbed = nullptr);
 
 }  // namespace apogee::training

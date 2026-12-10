@@ -245,6 +245,14 @@ apogee_add_module(training
     training/synth.cpp
     training/datasets.h
     training/datasets.cpp
+    training/scrub.h
+    training/scrub.cpp
+    training/session_export.h
+    training/session_export.cpp
+    training/protocol_suite.h
+    training/protocol_suite.cpp
+    training/protocol_eval.h
+    training/protocol_eval.cpp
     training/trainer.h
     training/trainer.cpp
     training/script_trainer.h

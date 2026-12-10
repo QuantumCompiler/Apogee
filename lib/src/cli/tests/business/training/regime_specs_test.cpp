@@ -129,7 +129,8 @@ TEST_CASE(
     Fixture fixture;
     RegimeBook book = fixture.book();
     CHECK(book.problems.empty());
-    CHECK(book.names() == "foundation, harness-helpers, knowledge");  // the shipped, by name
+    CHECK(book.names() ==
+          "apogee, foundation, harness-helpers, knowledge");  // the shipped, by name
     const RegimeEntry* entry = book.find("foundation");
     REQUIRE(entry != nullptr);
     CHECK(entry->source == RegimeSource::Shipped);
@@ -158,7 +159,7 @@ TEST_CASE(
     REQUIRE(entry != nullptr);
     CHECK(entry->source == RegimeSource::User);
     CHECK(entry->spec.student == "my-student");
-    CHECK(book.regimes.size() == 3);
+    CHECK(book.regimes.size() == 4);
 }
 
 TEST_CASE(
@@ -179,7 +180,7 @@ TEST_CASE(
     CHECK(entry->path.empty());
     CHECK(entry->spec.name == "foundation");
     CHECK(entry->spec.kits == std::vector<std::string>{"reasoning"});
-    CHECK(book.regimes.size() == 3);  // the file it stands over is not listed twice
+    CHECK(book.regimes.size() == 4);  // the file it stands over is not listed twice
 
     // A config-only entry, and files of the user's own -- .yaml and .yml --
     // in that order after the shipped one; a config entry hides its file.
@@ -191,7 +192,8 @@ TEST_CASE(
     write(fixture.dir / "notes.txt", "not a spec");
     book = fixture.book();
     CHECK(book.problems.empty());
-    CHECK(book.names() == "foundation, harness-helpers, knowledge, alpha, zeta, aardvark, beta");
+    CHECK(book.names() ==
+          "apogee, foundation, harness-helpers, knowledge, alpha, zeta, aardvark, beta");
     REQUIRE(book.find("zeta") != nullptr);
     CHECK(book.find("zeta")->config);
     CHECK(book.find("zeta")->spec.kits == std::vector<std::string>{"reasoning"});
@@ -209,7 +211,7 @@ TEST_CASE("a spec file that does not parse, or names itself otherwise, is left o
     write(fixture.dir / "renamed.yaml", "name: other\nkits: [reasoning]\n");
     write(fixture.dir / "fine.yaml", "kits: [reasoning]\n");
     RegimeBook book = fixture.book();
-    CHECK(book.names() == "foundation, harness-helpers, knowledge, fine");
+    CHECK(book.names() == "apogee, foundation, harness-helpers, knowledge, fine");
     REQUIRE(book.problems.size() == 2);
     CHECK(book.problems[0].find("broken.yaml") != std::string::npos);
     CHECK(book.problems[1].find("names itself 'other'") != std::string::npos);
@@ -260,10 +262,11 @@ TEST_CASE("the documents: training.regime for one, the list idiom for the book",
 
     const nlohmann::json list = apogee::training::to_json(book);
     CHECK(list["object"] == "list");
-    REQUIRE(list["data"].size() == 4);
-    CHECK(list["data"][0]["name"] == "foundation");
+    REQUIRE(list["data"].size() == 5);
+    CHECK(list["data"][0]["name"] == "apogee");
+    CHECK(list["data"][1]["name"] == "foundation");
     CHECK_FALSE(list["data"][0].contains("object"));
-    CHECK(list["data"][3]["name"] == "mine");
+    CHECK(list["data"][4]["name"] == "mine");
     REQUIRE(list["problems"].size() == 1);
     CHECK(list["problems"][0].get<std::string>().find("broken.yaml") != std::string::npos);
 }

@@ -451,6 +451,8 @@ void move_attachment_anchors(logger::Session& session, std::size_t from, std::pt
         move(attachment.inline_at);
         move(attachment.map_at);
     }
+    // The record's steps name their messages by position too (61a).
+    session.record.move_steps(from, by);
 }
 
 /// The prompt is the transcript's first message, put there as the chat

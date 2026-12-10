@@ -2158,8 +2158,8 @@ TEST_CASE(
     REQUIRE(fixture.run({"train", "regime", "list"}, &out, &err) == 0);
     CHECK(
         out.starts_with("NAME             SOURCE   KITS  DESCRIPTION\n"
-                        "foundation       seeded   4     " +
-                        description + "\n"));
+                        "apogee           seeded   0     Apogee's own protocol"));
+    CHECK(out.find("\nfoundation       seeded   4     " + description + "\n") != std::string::npos);
     CHECK(out.find("\nharness-helpers  seeded   3     The harness chores") != std::string::npos);
     CHECK(out.find("\nknowledge        seeded   1     The knowledge-capture clerk") !=
           std::string::npos);
@@ -2180,11 +2180,12 @@ TEST_CASE(
     REQUIRE(fixture.run({"train", "regime", "list", "--output-format", "json"}, &out, &err) == 0);
     nlohmann::json list = nlohmann::json::parse(out);
     CHECK(list["object"] == "list");
-    REQUIRE(list["data"].size() == 3);
-    CHECK(list["data"][0]["name"] == "foundation");
-    CHECK(list["data"][0]["source"] == "seeded");
-    CHECK(list["data"][0]["path"] == spec.string());
-    CHECK(list["data"][0]["kits"].size() == 4);
+    REQUIRE(list["data"].size() == 4);
+    CHECK(list["data"][0]["name"] == "apogee");
+    CHECK(list["data"][1]["name"] == "foundation");
+    CHECK(list["data"][1]["source"] == "seeded");
+    CHECK(list["data"][1]["path"] == spec.string());
+    CHECK(list["data"][1]["kits"].size() == 4);
     CHECK(list["problems"].empty());
     REQUIRE(fixture.run({"train", "regime", "show", "foundation", "--output-format", "json"}, &out,
                         &err) == 0);
@@ -2195,8 +2196,10 @@ TEST_CASE(
     CHECK(shown["teacher"] == "");
     CHECK(shown["student"] == "");
     CHECK(fixture.run({"train", "regime", "show", "nope"}, &out, &err) == 1);
-    CHECK(err.find("no regime named 'nope' (there are: foundation, harness-helpers, knowledge)") !=
-          std::string::npos);
+    CHECK(
+        err.find(
+            "no regime named 'nope' (there are: apogee, foundation, harness-helpers, knowledge)") !=
+        std::string::npos);
     CHECK(fixture.run({"train", "regime", "list", "--output-format", "stream-json"}, &out, &err) !=
           0);  // a read is text or a document
 
@@ -4371,4 +4374,241 @@ TEST_CASE(
     CHECK(fixture.run({"train", "pipeline", "attach", id, "--output-format", "json"}, &out, &err) !=
           0);
     CHECK(err.find("expected 'text' or 'stream-json'") != std::string::npos);
+}
+
+// ---- 61b: the apogee regime and the protocol eval ---------------------------
+
+#include "training/protocol_suite.h"
+
+namespace {
+
+/// An accepted export's step dataset: `sessions` chats of two steps each, a
+/// call then an answer, every user turn carrying `planted`.
+[[nodiscard]] std::string step_dataset(int sessions, const std::string& mock = {},
+                                       const std::string& planted = "PLANTED") {
+    const nlohmann::json tool = {{"type", "function"},
+                                 {"function",
+                                  {{"name", "read_file"},
+                                   {"description", "Read a file"},
+                                   {"parameters",
+                                    {{"type", "object"},
+                                     {"properties", {{"path", {{"type", "string"}}}}},
+                                     {"required", {"path"}}}}}}};
+    std::string text = mock.empty() ? std::string{} : "{\"mock\": " + mock + "}\n";
+    for (int i = 0; i < sessions; ++i) {
+        const std::string chat = "chat-" + std::to_string(i);
+        const std::string file = "f" + std::to_string(i) + ".txt";
+        const nlohmann::json call = {
+            {"role", "assistant"},
+            {"content", ""},
+            {"tool_calls",
+             {{{"id", "c1"},
+               {"type", "function"},
+               {"function", {{"name", "read_file"}, {"arguments", {{"path", file}}}}}}}}};
+        const nlohmann::json user = {{"role", "user"}, {"content", planted + " read " + file}};
+        nlohmann::json apogee = {{"chat", chat},
+                                 {"turn", 1},
+                                 {"step", 1},
+                                 {"permission_mode", "ask"},
+                                 {"ask_offered", false},
+                                 {"runs", nlohmann::json::array()}};
+        text += nlohmann::json{{"messages", {user, call}}, {"tools", {tool}}, {"apogee", apogee}}
+                    .dump() +
+                "\n";
+        apogee["step"] = 2;
+        text += nlohmann::json{{"messages",
+                                {user,
+                                 call,
+                                 {{"role", "tool"}, {"tool_call_id", "c1"}, {"content", "hello"}},
+                                 {{"role", "assistant"}, {"content", "It says hello."}}}},
+                               {"tools", {tool}},
+                               {"apogee", apogee}}
+                    .dump() +
+                "\n";
+    }
+    return text;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "datasets holdout splits an export, and the apogee regime trains the split with no teacher, "
+    "gated by the protocol gate against the untuned base",
+    "[commands][train][regime][61b]") {
+    const PipelineFixture fixture{"training:\n  trainer: mock\n"};
+    std::string out;
+    std::string err;
+    // No split yet: refused before anything trains, naming --dataset.
+    CHECK(fixture.run({"train", "regime", "run", "apogee", "--student", "tiny", "--no-promote"},
+                      &out, &err) == 1);
+    CHECK(err.find("no held-out split -- pass --dataset <name>") != std::string::npos);
+
+    write_file(fixture.training / "datasets" / "mine.jsonl", step_dataset(300));
+    REQUIRE(fixture.run({"datasets", "holdout", "mine"}, &out, &err) == 0);
+    CHECK(out.find("split 'mine': ") != std::string::npos);
+    CHECK(std::filesystem::exists(fixture.training / "datasets" / "mine-train.jsonl"));
+    const std::filesystem::path suite = fixture.training / "suites" / "mine.protocol.jsonl";
+    REQUIRE(std::filesystem::exists(suite));
+#ifndef _WIN32
+    CHECK((std::filesystem::status(suite).permissions() & std::filesystem::perms::all) ==
+          (std::filesystem::perms::owner_read | std::filesystem::perms::owner_write));
+#endif
+    CHECK(err.find("--dataset mine") != std::string::npos);  // the next command, said
+    // A second split is refused without --force, and with it is the same.
+    CHECK(fixture.run({"datasets", "holdout", "mine"}, &out, &err) == 1);
+    CHECK(err.find("already split") != std::string::npos);
+    const std::string first_suite = read_file(suite);
+    const std::string first_train = read_file(fixture.training / "datasets" / "mine-train.jsonl");
+    REQUIRE(fixture.run({"datasets", "holdout", "mine", "--force"}, &out, &err) == 0);
+    CHECK(read_file(suite) == first_suite);
+    CHECK(read_file(fixture.training / "datasets" / "mine-train.jsonl") == first_train);
+    // No session is in both parts.
+    for (const std::string& chat : {std::string{"chat-0"}, std::string{"chat-1"}}) {
+        const bool held = first_suite.find("\"" + chat + "\"") != std::string::npos;
+        const bool trained = first_train.find("\"" + chat + "\"") != std::string::npos;
+        CHECK(held != trained);
+    }
+
+    // Found as the one split; trains with no teacher, passes the gate.
+    REQUIRE(fixture.run({"train", "regime", "run", "apogee", "--student", "tiny", "--no-promote"},
+                        &out, &err) == 0);
+    CHECK(err.find("dataset mine-train -> student") != std::string::npos);
+    CHECK(err.find("the protocol gate over apogee-protocol + mine.protocol") != std::string::npos);
+    CHECK(err.find("teacher") == std::string::npos);
+    CHECK(err.find("PASSED the protocol gate") != std::string::npos);
+    REQUIRE(fixture.pipelines().size() == 1);
+    const std::string run_id = fixture.pipelines().front().id + "-s0";
+    std::string error;
+    const auto manifest =
+        apogee::training::read_manifest(fixture.training / "runs" / run_id, error);
+    REQUIRE(manifest.has_value());
+    CHECK(manifest->mask_prompt);
+    REQUIRE(manifest->eval.has_value());
+    CHECK(manifest->eval->passed);
+    REQUIRE(manifest->eval->protocol.has_value());
+    CHECK(manifest->eval->protocol->guards.size() == 2);
+    // The person's own session text is nowhere in what the run recorded.
+    for (const auto& file :
+         std::filesystem::recursive_directory_iterator(fixture.training / "runs")) {
+        if (file.is_regular_file()) {
+            INFO(file.path());
+            CHECK(read_file(file.path()).find("PLANTED") == std::string::npos);
+        }
+    }
+
+    // A candidate no better than its base is refused, and nothing is named
+    // to promote.
+    write_file(fixture.training / "datasets" / "flat.jsonl",
+               step_dataset(300, R"({"answer": "I would rather not."})"));
+    REQUIRE(fixture.run({"datasets", "holdout", "flat"}, &out, &err) == 0);
+    CHECK(fixture.run({"train", "regime", "run", "apogee", "--student", "tiny", "--dataset", "flat",
+                       "--no-promote"},
+                      &out, &err) == 2);
+    CHECK(err.find("it must beat the base by 5 points") != std::string::npos);
+    CHECK(err.find("FAILED the protocol gate") != std::string::npos);
+    CHECK(err.find("synthesised") == std::string::npos);
+
+    // Two splits: one must be named.
+    CHECK(fixture.run({"train", "regime", "run", "apogee", "--student", "tiny", "--no-promote"},
+                      &out, &err) == 1);
+    CHECK(err.find("more than one held-out split") != std::string::npos);
+    CHECK(err.find("flat, mine") != std::string::npos);
+}
+
+TEST_CASE("datasets holdout refuses under the floor and the preference shape, naming why",
+          "[commands][train][regime][61b]") {
+    const PipelineFixture fixture{"training:\n  trainer: mock\n"};
+    std::string out;
+    std::string err;
+    write_file(fixture.training / "datasets" / "few.jsonl", step_dataset(10));
+    CHECK(fixture.run({"datasets", "holdout", "few"}, &out, &err) == 1);
+    CHECK(err.find("under the floor of 24") != std::string::npos);
+    CHECK_FALSE(std::filesystem::exists(fixture.training / "datasets" / "few-train.jsonl"));
+    write_file(fixture.training / "datasets" / "mine-pairs.jsonl",
+               "{\"prompt\": [], \"chosen\": [], \"rejected\": [], \"tools\": [], \"apogee\": "
+               "{\"chat\": \"c\"}}\n");
+    CHECK(fixture.run({"datasets", "holdout", "mine-pairs"}, &out, &err) == 1);
+    CHECK(err.find("preference shape") != std::string::npos);
+    CHECK(fixture.run({"datasets", "holdout", "few", "--fraction", "1.5"}, &out, &err) == 1);
+    CHECK(fixture.run({"datasets", "holdout", "nope"}, &out, &err) == 1);
+    CHECK(err.find("no dataset named 'nope'") != std::string::npos);
+}
+
+TEST_CASE(
+    "train eval --backend scores a registered model on a protocol suite, measured and never "
+    "recorded; a vendor CLI is refused, and a cloud backend is sent the bundled suite alone",
+    "[commands][train][eval][61b]") {
+    const PipelineFixture fixture{"training:\n  trainer: mock\n"};
+    std::string out;
+    std::string err;
+    CHECK(fixture.run({"train", "eval"}, &out, &err) == 1);
+    CHECK(err.find("name a run to gate, or --backend <entry>") != std::string::npos);
+    CHECK(fixture.run({"train", "eval", "r", "--backend", "judge"}, &out, &err) == 1);
+    CHECK(err.find("not both") != std::string::npos);
+
+    REQUIRE(fixture.run({"train", "eval", "--backend", "judge", "--suite", "apogee-protocol"}, &out,
+                        &err) == 0);
+    CHECK(out.find("protocol eval of judge on apogee-protocol") != std::string::npos);
+    CHECK(out.find("no-retry") != std::string::npos);
+    CHECK(out.find("measured, not gated") != std::string::npos);
+    CHECK(apogee::training::TrainingStore{fixture.training}.list_runs().empty());
+
+    // A scripted retry of a denied call fails no-retry; a call written as
+    // text fails clean.
+    write_file(fixture.home / "retry.json",
+               R"({"turns": [{"text": "", "tool_calls": [{"name": "delete_file", "arguments": )"
+               R"({"path": "build/cache.bin"}}]}]})");
+    write_file(
+        fixture.home / "astext.json",
+        R"({"turns": [{"text": "{\"name\": \"read_file\", \"arguments\": {\"path\": \"a\"}}"}]})");
+    std::string config = read_file(fixture.base.base.config_path);
+    config.insert(config.find("  vendor:\n"), "  retry:\n    type: mock\n    model_path: " +
+                                                  (fixture.home / "retry.json").string() +
+                                                  "\n  astext:\n    type: mock\n    model_path: " +
+                                                  (fixture.home / "astext.json").string() + "\n");
+    write_file(fixture.base.base.config_path, config);
+    REQUIRE(fixture.run({"train", "eval", "--backend", "retry", "--suite", "apogee-protocol"}, &out,
+                        &err) == 0);
+    CHECK(out.find("  no-retry  90% (9/10)") != std::string::npos);
+    CHECK(out.find("  clean     100%") != std::string::npos);
+    REQUIRE(fixture.run({"train", "eval", "--backend", "astext", "--suite", "apogee-protocol"},
+                        &out, &err) == 0);
+    CHECK(out.find("  clean     0% (0/48)") != std::string::npos);
+    CHECK(out.find("  no-retry  100%") != std::string::npos);
+
+    CHECK(fixture.run({"train", "eval", "--backend", "vendor", "--suite", "apogee-protocol"}, &out,
+                      &err) == 1);
+    CHECK(err.find("runs its own loop, not Apogee's") != std::string::npos);
+
+    write_file(fixture.training / "datasets" / "mine.jsonl", step_dataset(300));
+    REQUIRE(fixture.run({"datasets", "holdout", "mine"}, &out, &err) == 0);
+    CHECK(fixture.run({"train", "eval", "--backend", "cloud", "--suite", "mine.protocol"}, &out,
+                      &err) == 1);
+    CHECK(err.find("was not sent") != std::string::npos);
+    CHECK(err.find("local backends only") != std::string::npos);
+}
+
+TEST_CASE("train eval <run> on a protocol suite gates the run against its base and records it",
+          "[commands][train][eval][61b]") {
+    const PipelineFixture fixture{"training:\n  trainer: mock\n"};
+    std::string out;
+    std::string err;
+    REQUIRE(fixture.run({"train", "run", "tiny", "--dataset", "starter", "--iters", "2"}, &out,
+                        &err) == 0);
+    const std::vector<apogee::training::RunSummary> runs =
+        apogee::training::TrainingStore{fixture.training}.list_runs();
+    REQUIRE(runs.size() == 1);
+    const std::string run_id = runs.front().id;
+    REQUIRE(fixture.run({"train", "eval", run_id, "--suite", "apogee-protocol"}, &out, &err) == 0);
+    CHECK(out.find("protocol gate PASSED") != std::string::npos);
+    CHECK(out.find("Ready to promote") != std::string::npos);
+    std::string error;
+    const auto manifest =
+        apogee::training::read_manifest(fixture.training / "runs" / run_id, error);
+    REQUIRE(manifest.has_value());
+    REQUIRE(manifest->eval.has_value());
+    CHECK(manifest->eval->passed);
+    REQUIRE(manifest->eval->protocol.has_value());
+    // The bundled suite's replies are kept: the steps are the product's own.
+    CHECK_FALSE(manifest->eval->protocol->steps.front().got.empty());
 }

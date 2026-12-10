@@ -4,12 +4,12 @@
 |---|---|
 | **Type** | 🛠️ Task |
 | **Project** | CLI |
-| **Status** | 🟢 Ready |
-| **Fix version** | v0.2.7 |
+| **Status** | 🔒 Blocked |
+| **Fix version** | v0.2.6 |
 | **Component** | The Linux build: curl and zlib fetched and linked statically, the C++ runtime static, the HTTP transport's certificate bundle, and a packaging check on the Linux archives |
 | **Labels** | `one-executable` `linux` `tls` `release-packaging` |
 | **Epic** | Track 66 · one executable |
-| **Blocked by** | — |
+| **Blocked by** | [66i](dependency-sources-in-the-repo.md) |
 | **Blocks** | — |
 | **Reporter** | the one-executable spike, 2026-12-05 (the user's request) |
 | **Created** | 2026-12-05 |
@@ -64,7 +64,7 @@ Measured, not guessed (2026-12-05, sandboxed probe): the macOS build `apogee 0.2
 - [ ] **Given** a server presenting a certificate not in the bundle (a self-signed fixture), **when** the transport requests it, **then** the request fails as a TLS failure, as it does today.
 - [ ] **Given** the build, **when** `cli.no_listen_symbols` runs, **then** it passes with curl's and zlib's archives scanned and no allow-list entry added.
 - [ ] **Given** macOS and Windows builds, **when** they are built, **then** nothing changes: the system curl on macOS, static Schannel curl on Windows, and the same configure output for both.
-- [ ] `apogee licenses` (66a's) on Linux lists curl and zlib. The full suite is green on all five targets.
+- [ ] `apogee licenses` (66h's) on Linux lists curl and zlib. The full suite is green on all five targets.
 
 ## Constraints
 
@@ -132,18 +132,20 @@ No **[user]** call blocks this item.
 |---|---|---|
 | 2026-12-05 | Every feature ships inside Apogee; the spike's W1 (Linux's system curl, zlib and C++ runtime) is in scope. | the user |
 | 2026-12-05 | Linux TLS: Linux only, curl links statically over the mbedTLS already in the binary and reads the system's certificate bundle; revises CLAUDE.md `:30`'s 2026-08-25 "platform's own TLS stack" decision for Linux; macOS keeps the system curl, Windows its static Schannel curl. Recorded in SPEC.md → Background (revised 2026-12-05). | the user |
-| 2026-12-05 | Placement: v0.2.7, CLI track 66, item 66b, gated on nothing (curl, zlib and mbedTLS are not GPL). | the user |
+| 2026-12-05 | Placement: v0.2.6, CLI track 66, item 66b, gated on nothing (curl, zlib and mbedTLS are not GPL). | the user |
 | 2026-12-05 | glibc and its loader stay dynamic: static glibc breaks NSS name resolution, and every Linux has them. | the spike |
+| 2026-12-09 | **Re-targeted from v0.2.7 to v0.2.6** (the user's call), when track 61 moved from v0.2.6 to v0.2.5 and the Apple platforms from v0.2.5 to v0.3.0. The id and the gates are unchanged. | the user |
+| 2026-12-09 | **Kept, and gated on [66i](dependency-sources-in-the-repo.md)** (the no-external-dependencies spike). Apogee stays MIT; curl (an MIT-style licence), zlib and mbedTLS (Apache-2.0) all fit the rule's licence allowlist. The build fetches nothing from the network from now on, so curl's and zlib's sources are pinned in the repository the way 66i sets out, never fetched; wherever this document says "fetched", read "in the repository". Their notices are [66h](the-no-external-dependencies-rule.md)'s. Replacing curl and mbedTLS with Apogee's own code is a future track, not this item. | the user |
 
 ## Out of scope
 
 - The glibc version floor (the binary needs a glibc at least as new as the CI runner's). It is unchanged by this item.
 - A musl or fully static Linux build.
 - macOS's and Windows' curl.
-- ffmpeg, poppler, git and Python on Linux (66c–66g).
+- Media, PDFs, git and Python on Linux (66c–66g).
 
 ## Links
 
-- **Blocked by:** — · **Blocks:** —
-- **Sibling:** [66a](relicense-to-gplv3.md) (its notices list curl and zlib on Linux), [66c](ffmpeg-in-process.md), [66d](pdfs-in-process.md), [66e](git-in-process.md), [66f](bundled-python-runtime.md), [66g](bundled-python-packages.md).
+- **Blocked by:** [66i](dependency-sources-in-the-repo.md) · **Blocks:** —
+- **Sibling:** [66h](the-no-external-dependencies-rule.md) (its notices list curl and zlib on Linux), [66c](media-in-process.md), [66d](pdfs-in-process.md), [66e](git-in-process.md), [66f](bundled-python-runtime.md), [66g](bundled-python-packages.md), [66j](the-exceptions-list.md), [66k](small-libraries-first-party.md). Cancelled: [66a](relicense-to-gplv3.md).
 - **Revises:** [CLAUDE.md](../../../assistant/cli/CLAUDE.md) → Stack & environment, libcurl "found on the system, never fetched" (2026-08-25), for Linux.

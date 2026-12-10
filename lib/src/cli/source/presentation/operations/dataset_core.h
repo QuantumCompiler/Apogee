@@ -11,6 +11,7 @@
 
 #include "contracts/config.h"
 #include "harness/harness.h"
+#include "operations/session_export_core.h"
 #include "training/datasets.h"
 #include "training/kit.h"
 #include "training/synth.h"
@@ -31,6 +32,9 @@ struct DatasetCreateRequest {
     bool force = false;
     /// Explicit lines override the source (the HTTP body's `lines`).
     std::vector<std::string> lines;
+    /// The scrub a `sessions` source's lines go through (61a); unset, the
+    /// default config's.
+    SessionScrub scrub{};
 };
 
 struct DatasetCreateResult {

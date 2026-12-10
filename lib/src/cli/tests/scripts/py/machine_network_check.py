@@ -100,6 +100,19 @@ def kinds(events):
     return [e.get("type") for e in events]
 
 
+def shape(events):
+    """The kinds with each run of answer_delta as one: the mock streams in
+    fixed-size chunks, so an answer naming its own workspace's path takes a
+    chunk more or less with the path's length (`workspace` over the network,
+    `stdio` here), wherever the build tree sits. The text itself is compared
+    through `results`, the folder put aside."""
+    out = []
+    for kind in kinds(events):
+        if not (kind == "answer_delta" and out and out[-1] == kind):
+            out.append(kind)
+    return out
+
+
 def drive_stdio(apogee, env, cwd, model, prompts, answers=()):
     """The same session over stdio, for the comparison: the events, in order."""
     child = subprocess.Popen(
@@ -358,7 +371,7 @@ def run(apogee, work):
             return [t.replace(folder, "<folder>") for t in texts]
         if here(results(relayed), space) != here(results(stdio), stdio_space):
             failures.append(f"the tool results differ: {results(relayed)} vs {results(stdio)}")
-        if kinds(relayed) != [k for k in kinds(stdio) if k != "session"]:
+        if shape(relayed) != [k for k in shape(stdio) if k != "session"]:
             failures.append(f"the card's events differ: {kinds(relayed)} vs {kinds(stdio)}")
         phone.send({"type": "net_end"})
         try:

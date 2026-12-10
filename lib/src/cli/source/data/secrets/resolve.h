@@ -7,6 +7,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "contracts/config.h"
 #include "secrets/store.h"
@@ -125,5 +126,56 @@ private:
 /// The message for an entry that resolved nothing: names the entry's own
 /// variable, `apogee auth add`, and the config field -- and never a key.
 [[nodiscard]] std::string no_key_message(std::string_view backend_name, harness::BackendType type);
+
+/// Where a known secret sits in a text (61a): a position and a length in
+/// bytes -- never the bytes themselves.
+struct SecretSpan {
+    std::size_t at = 0;
+    std::size_t length = 0;
+};
+
+/// Finds the secrets this install holds in a text, by digest (61a): built by
+/// `known_secrets`, it keeps each secret's length, a rolling fingerprint and
+/// its SHA-256, and gives back positions alone. It has no field, accessor or
+/// serializer that returns a secret, so the scrub that asks it can never
+/// write one -- `key_for` stays the one function that returns a key.
+class SecretFinder {
+public:
+    /// Every span of `text` that is exactly one of the secrets, in order,
+    /// overlapping spans merged. A span starts and ends on a character
+    /// boundary, so a replacement never splits one.
+    [[nodiscard]] std::vector<SecretSpan> find(std::string_view text) const;
+
+    /// How many distinct secrets it holds.
+    [[nodiscard]] std::size_t size() const noexcept;
+
+private:
+    friend SecretFinder known_secrets(const harness::Config& config, const CredentialStore* store,
+                                      const EnvSnapshot& env, std::span<const std::string> also);
+
+    void hold(std::string_view secret);
+
+    struct Digest {
+        std::uint64_t fingerprint = 0;
+        std::string sha256;
+    };
+
+    /// By length; each length's digests.
+    std::map<std::size_t, std::vector<Digest>> by_length_;
+};
+
+/// The shortest secret the finder holds (61a): a shorter value -- a test
+/// stub's `x` -- would match ordinary text everywhere, so it is left to the
+/// scrub's patterns.
+inline constexpr std::size_t kShortestKnownSecret = 8;
+
+/// The finder over every key the one resolver could hand out (61a): each
+/// configured entry's own `api_key`, every stored slot (`store` may be
+/// null), every conventional variable in `env` -- whichever entry would
+/// read it -- and `also`, the other secrets the caller holds (the admin
+/// token). Read once, now; nothing is kept but digests.
+[[nodiscard]] SecretFinder known_secrets(const harness::Config& config,
+                                         const CredentialStore* store, const EnvSnapshot& env,
+                                         std::span<const std::string> also = {});
 
 }  // namespace apogee::secrets

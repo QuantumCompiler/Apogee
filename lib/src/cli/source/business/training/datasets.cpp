@@ -124,6 +124,7 @@ std::string dataset_shape(const std::filesystem::path& path, int& lines) {
     bool chat = false;
     bool flat = false;
     bool eval = false;
+    bool preference = false;
     bool other = false;
     std::string line;
     while (std::getline(in, line)) {
@@ -134,6 +135,9 @@ std::string dataset_shape(const std::filesystem::path& path, int& lines) {
         const nlohmann::json parsed = nlohmann::json::parse(line, nullptr, false);
         if (parsed.is_discarded() || !parsed.is_object()) {
             other = true;
+        } else if (parsed.contains("prompt") && parsed.contains("chosen") &&
+                   parsed.contains("rejected")) {
+            preference = true;
         } else if (parsed.contains("messages")) {
             chat = true;
         } else if (parsed.contains("expected")) {
@@ -147,7 +151,8 @@ std::string dataset_shape(const std::filesystem::path& path, int& lines) {
     if (lines == 0) {
         return "empty";
     }
-    const int kinds = static_cast<int>(chat) + static_cast<int>(flat) + static_cast<int>(eval);
+    const int kinds = static_cast<int>(chat) + static_cast<int>(flat) + static_cast<int>(eval) +
+                      static_cast<int>(preference);
     if (other || kinds > 1) {
         return kinds > 0 ? "mixed" : "unknown";
     }
@@ -156,6 +161,9 @@ std::string dataset_shape(const std::filesystem::path& path, int& lines) {
     }
     if (flat) {
         return "flat";
+    }
+    if (preference) {
+        return "preference";
     }
     return "eval";
 }
@@ -269,6 +277,10 @@ std::string DatasetStore::remove(std::string_view name) const {
     if (code) {
         return "could not remove " + path.string() + ": " + code.message();
     }
+    // The provenance an accepted export wrote beside it (61a) goes with it.
+    std::filesystem::path sidecar = path;
+    sidecar.replace_extension(kFromSessionsSuffix);
+    std::filesystem::remove(sidecar, code);
     return {};
 }
 
@@ -333,12 +345,24 @@ std::string validate_session_filter(const SessionFilter& filter) {
     return {};
 }
 
-MinedSessions mine_sessions(const std::vector<SessionView>& sessions, const SessionFilter& filter) {
+MinedSessions mine_sessions(const std::vector<SessionView>& sessions, const SessionFilter& filter,
+                            const FindSecrets& finder, const ScrubPaths& paths,
+                            ScrubCounts* scrubbed) {
     MinedSessions mined;
     for (const SessionView& session : sessions) {
-        if (session.messages == nullptr) {
+        // A `/private` chat is never mined (61a), by any path.
+        if (session.messages == nullptr || session.private_chat) {
             continue;
         }
+        ScrubPaths own = paths;
+        own.cwd = session.cwd;
+        const auto clean = [&finder, &own, scrubbed](std::string_view text) {
+            Scrubbed result = scrub(text, finder, own);
+            if (scrubbed != nullptr) {
+                scrubbed->add(result.counts);
+            }
+            return std::move(result.text);
+        };
         if (!filter.backend.empty() && session.backend != filter.backend) {
             continue;
         }
@@ -375,7 +399,7 @@ MinedSessions mine_sessions(const std::vector<SessionView>& sessions, const Sess
             if (blank(*pending_user)) {
                 ++mined.skipped;
             } else {
-                mined.lines.push_back(chat_line(*pending_user, answer));
+                mined.lines.push_back(chat_line(clean(*pending_user), clean(answer)));
                 ++contributed;
             }
             pending_user.reset();

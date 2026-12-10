@@ -304,6 +304,11 @@ private:
 [[nodiscard]] std::filesystem::path training_datasets_dir();
 /// `training/datasets/raw` -- downloaded dataset files, for `prepare`.
 [[nodiscard]] std::filesystem::path training_raw_datasets_dir();
+/// `training/staged` -- exports of the person's own sessions awaiting their
+/// review (61a), one folder each, owner-only: no trainer, pipeline, regime or
+/// cycle lists it, and only `datasets review --accept` moves one into
+/// `training/datasets`.
+[[nodiscard]] std::filesystem::path training_staged_dir();
 /// `training/kits` -- the seeded training kits, plus the user's own.
 [[nodiscard]] std::filesystem::path training_kits_dir();
 /// `training/regimes` -- regime spec files (42a): the shipped ones seeded
@@ -322,7 +327,8 @@ private:
 /// Created by the first promote.
 [[nodiscard]] std::filesystem::path training_versions_dir();
 /// `training/suites` -- hand-written eval suites; `train eval --suite <name>`
-/// looks here. Created by first use, never seeded.
+/// looks here. Seeded since 61b with the bundled `apogee-protocol` suite;
+/// `datasets holdout` writes a split's `<name>.protocol.jsonl` here.
 [[nodiscard]] std::filesystem::path training_suites_dir();
 /// `training/pipelines` -- one directory per pipeline run holding its
 /// manifest; the stage runs themselves live under `training/runs`. Created

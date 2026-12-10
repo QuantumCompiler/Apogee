@@ -26,8 +26,12 @@ class _Tokenizer:
         ids = [len(word) for word in text.split()]
         return {"input_ids": ids}
 
-    def apply_chat_template(self, messages, add_generation_prompt=False, tokenize=False):
+    def apply_chat_template(self, messages, add_generation_prompt=False, tokenize=False,
+                            tools=None):
         text = " ".join(f"<{m['role']}> {m['content']}" for m in messages)
+        if tools:
+            _record("template", "tools=" + ",".join(t["function"]["name"] for t in tools))
+            text = "<tools> " + " ".join(t["function"]["name"] for t in tools) + " " + text
         return text + (" <assistant>" if add_generation_prompt else "")
 
     def decode(self, ids, skip_special_tokens=True):

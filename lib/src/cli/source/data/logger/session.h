@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -133,6 +134,63 @@ struct Attachment {
     std::optional<AttachmentGraph> graph;
 };
 
+/// One call a recorded step made (61a): which rung of the gate decided it --
+/// `agent/tool.h`'s permission words, `ungated` to `unasked` -- and whether
+/// its result was an error.
+struct RecordedCall {
+    std::string permission;
+    bool error = false;
+};
+
+/// One assistant message the loop produced while tools were offered (61a).
+struct RecordedStep {
+    /// Its index in `Session::messages`.
+    std::size_t message = 0;
+    /// The `definition_hash` of each tool offered at it, in the order
+    /// offered; each definition is kept once in `SessionRecord::definitions`.
+    std::vector<std::string> offered{};
+    /// The session's permission mode when it ran (`manual`, `accept-edits`,
+    /// `plan`, `dont-ask`, `bypass`), or empty where no session keeps one.
+    std::string permission_mode{};
+    /// Whether `ask_user` was among the tools offered.
+    bool ask_offered = false;
+    /// The calls it made, by the model's call id. Kept under the step, never
+    /// at the top: a backend may reuse an id from one turn to the next.
+    std::map<std::string, RecordedCall> calls{};
+};
+
+/// What a session keeps of its tool turns, as each turn runs (61a): the
+/// tools offered, each step's mode and whether `ask_user` was offered, and
+/// each call's permission outcome and error flag -- what `datasets export`
+/// reads. Local and private, like the session; never reconstructed for a
+/// turn that ran before it existed. Empty for a chat that never offered a
+/// tool, which writes nothing, so it saves exactly as before.
+struct SessionRecord {
+    /// Each definition offered, as its JSON text (60a's `ToolDefinition`
+    /// form, or the IR projection -- name, description, schema -- for a tool
+    /// the loop answers itself), keyed by its `definition_hash`.
+    std::map<std::string, std::string> definitions{};
+    std::vector<RecordedStep> steps{};
+
+    [[nodiscard]] bool empty() const noexcept {
+        return definitions.empty() && steps.empty();
+    }
+
+    /// Adds `turn`'s definitions and steps: what a session's driver does with
+    /// each turn's record before the turn's save.
+    void merge(const SessionRecord& turn);
+
+    /// Moves each step at or after message `from` by `by`, as a message added
+    /// or taken out before them moves the transcript (a system prompt set).
+    void move_steps(std::size_t from, std::ptrdiff_t by);
+
+    /// Forgets every step: what a compaction does, since the messages they
+    /// named are folded into its summary. The definitions stay.
+    void forget_steps() noexcept {
+        steps.clear();
+    }
+};
+
 /// One saved conversation.
 struct Session {
     /// **Immutable.** Renaming goes through `custom_name`. An id that changed
@@ -250,6 +308,8 @@ struct Session {
     /// What is attached to this chat, in the order attached (26d). Its index
     /// is `attachments/<chat_id>.db`, deleted with the chat.
     std::vector<Attachment> attachments;
+    /// What its tool turns did (61a): written only when non-empty.
+    SessionRecord record{};
 
     /// The name shown in listings: `custom_name` when set, else `title`, else
     /// the id.

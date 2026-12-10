@@ -277,6 +277,75 @@ std::unique_ptr<CandidateRunner> MockTrainer::candidate_runner(
     return std::make_unique<EchoRunner>(std::string{}, std::move(answer));
 }
 
+namespace {
+
+/// The mock's protocol runner: a reference replayed, a scripted answer, or
+/// the base's echo.
+class MockStepRunner final : public ProtocolRunner {
+public:
+    enum class Mode : std::uint8_t { Replay, Answer, Base };
+
+    MockStepRunner(Mode mode, std::string answer) : mode_{mode}, answer_{std::move(answer)} {}
+
+    [[nodiscard]] ProtocolReply run(const ProtocolStep& step,
+                                    const harness::CancellationToken& cancellation) override {
+        ProtocolReply reply;
+        if (cancellation.stop_requested()) {
+            reply.error = "cancelled";
+            return reply;
+        }
+        reply.ok = true;
+        reply.message.role = harness::Role::Assistant;
+        if (mode_ == Mode::Answer) {
+            reply.message.content = answer_;
+            return reply;
+        }
+        if (mode_ == Mode::Base) {
+            std::string last_user;
+            for (const nlohmann::json& message : step.messages) {
+                if (message.is_object() && message.value("role", std::string{}) == "user" &&
+                    message.contains("content") && message.at("content").is_string()) {
+                    last_user = message.at("content").get<std::string>();
+                }
+            }
+            reply.message.content = "base: " + last_user;
+            return reply;
+        }
+        reply.message.content = step.reference_content;
+        int next = 1;
+        for (const ProtocolCall& call : step.reference_calls) {
+            harness::ToolCall out;
+            out.id = "call-" + std::to_string(next++);
+            out.name = call.name;
+            out.arguments = call.arguments.is_string() ? call.arguments.get<std::string>()
+                                                       : call.arguments.dump();
+            reply.message.tool_calls.push_back(std::move(out));
+        }
+        return reply;
+    }
+
+private:
+    Mode mode_;
+    std::string answer_;
+};
+
+}  // namespace
+
+std::unique_ptr<ProtocolRunner> MockTrainer::protocol_runner(
+    const std::filesystem::path& base, const std::filesystem::path& adapter) const {
+    if (adapter.empty()) {
+        return std::make_unique<MockStepRunner>(MockStepRunner::Mode::Base, std::string{});
+    }
+    std::string answer = scripted_answer(adapter / "adapter_config.json");
+    if (answer.empty()) {
+        answer = scripted_answer(base / "mock.json");
+    }
+    if (!answer.empty()) {
+        return std::make_unique<MockStepRunner>(MockStepRunner::Mode::Answer, std::move(answer));
+    }
+    return std::make_unique<MockStepRunner>(MockStepRunner::Mode::Replay, std::string{});
+}
+
 std::string write_mock_gguf(const std::filesystem::path& fused_dir,
                             const std::filesystem::path& gguf) {
     std::error_code code;

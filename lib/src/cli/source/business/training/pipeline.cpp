@@ -214,25 +214,31 @@ public:
             if (const std::string failure = save(); !failure.empty()) {
                 return finish(kPipelineFailed, failure);
             }
-            const std::vector<EvalItem> items = merge_suites(request_.stages, i);
-            say(index, stage.name, kStageEvaluating,
-                "[eval] cumulative suite: " + std::to_string(i + 1) + " suite(s), " +
-                    std::to_string(items.size()) + " item(s)" +
-                    (request_.judge_backend.empty()
-                         ? std::string{"; no judge: unmatched items skip"}
-                         : ", judge " + request_.judge_backend));
-            const std::unique_ptr<CandidateRunner> candidate =
-                request_.trainer->candidate_runner(current_base, trained.adapter_dir);
-            std::unique_ptr<CandidateRunner> baseline;
-            EvalOptions options;
-            options.cancellation = request_.cancellation;
-            if (request_.judge) {
-                baseline = request_.trainer->candidate_runner(current_base, {});
-                options.baseline = baseline.get();
-                options.judge = request_.judge;
-                options.judge_backend = request_.judge_backend;
+            EvalRun eval;
+            if (request_.stage_gate) {
+                eval = request_.stage_gate(i, current_base, trained.adapter_dir,
+                                           request_.cancellation);
+            } else {
+                const std::vector<EvalItem> items = merge_suites(request_.stages, i);
+                say(index, stage.name, kStageEvaluating,
+                    "[eval] cumulative suite: " + std::to_string(i + 1) + " suite(s), " +
+                        std::to_string(items.size()) + " item(s)" +
+                        (request_.judge_backend.empty()
+                             ? std::string{"; no judge: unmatched items skip"}
+                             : ", judge " + request_.judge_backend));
+                const std::unique_ptr<CandidateRunner> candidate =
+                    request_.trainer->candidate_runner(current_base, trained.adapter_dir);
+                std::unique_ptr<CandidateRunner> baseline;
+                EvalOptions options;
+                options.cancellation = request_.cancellation;
+                if (request_.judge) {
+                    baseline = request_.trainer->candidate_runner(current_base, {});
+                    options.baseline = baseline.get();
+                    options.judge = request_.judge;
+                    options.judge_backend = request_.judge_backend;
+                }
+                eval = run_eval(items, *candidate, options);
             }
-            EvalRun eval = run_eval(items, *candidate, options);
             if (eval.cancelled) {
                 return finish(kPipelineAborted, "cancelled", true);
             }
@@ -241,11 +247,13 @@ public:
                 return finish(kPipelineFailed,
                               "stage '" + stage.name + "' eval failed: " + eval.error);
             }
-            std::string label;
-            for (std::size_t j = 0; j <= i; ++j) {
-                label += (label.empty() ? "" : " + ") + request_.stages[j].suite_label;
+            if (!request_.stage_gate) {
+                std::string label;
+                for (std::size_t j = 0; j <= i; ++j) {
+                    label += (label.empty() ? "" : " + ") + request_.stages[j].suite_label;
+                }
+                eval.results.suite = label;
             }
-            eval.results.suite = label;
             run.eval = eval.results;
             (void)write_manifest(stage_dir, run);
             record.eval = eval.results;
@@ -253,25 +261,30 @@ public:
             record.cumulative_passed = eval.results.passed;
 
             const bool gate_passed = eval.results.passed;
+            const std::string gate_name =
+                request_.stage_gate ? "the protocol gate" : "the cumulative eval";
             const std::string tally = percent_of(eval.results.score) + " (" +
                                       std::to_string(eval.results.num_passed) + "/" +
                                       std::to_string(eval.results.total) + ")";
             if (gate_passed) {
                 say(index, stage.name, kStageEvaluating,
-                    "[gate] stage '" + stage.name + "' PASSED the cumulative eval -- " + tally);
+                    "[gate] stage '" + stage.name + "' PASSED " + gate_name + " -- " + tally);
                 record.status = std::string{kStagePassed};
             } else {
                 say(index, stage.name, kStageEvaluating,
-                    "[gate] stage '" + stage.name + "' FAILED the cumulative eval -- " + tally);
+                    "[gate] stage '" + stage.name + "' FAILED " + gate_name + " -- " + tally);
                 record.status = std::string{kStageFailed};
                 if (request_.gate_mode == GateMode::Hard && !request_.continue_on_fail) {
                     // Why the stage stopped, and nothing more (57h): the
                     // verb that ran it adds its own door, so the cycle, which
                     // reuses this runner, never relays one.
                     gate_failed_ = true;
-                    return finish(kPipelineAborted, "pipeline aborted -- stage '" + stage.name +
-                                                        "' failed the cumulative eval gate (" +
-                                                        tally + ")");
+                    return finish(
+                        kPipelineAborted,
+                        "pipeline aborted -- stage '" + stage.name + "' failed " +
+                            (request_.stage_gate ? std::string{"the protocol gate"}
+                                                 : std::string{"the cumulative eval gate"}) +
+                            " (" + tally + ")");
                 }
                 say(index, stage.name, kStageEvaluating,
                     request_.continue_on_fail

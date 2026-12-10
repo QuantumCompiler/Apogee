@@ -211,7 +211,11 @@ StructuredResult run_bound(const harness::Harness& harness,
     Options attempt_options = bound;
     attempt_options.turn_start = bound.turn_start.value_or(current_turn_start(history));
     const auto attempt = [&]() {
+        // Both attempts' steps are the turn's record (61a).
+        logger::SessionRecord earlier = std::move(result.run.record);
         result.run = run(harness, history, attempt_options, reporter);
+        earlier.merge(result.run.record);
+        result.run.record = std::move(earlier);
         result.answer = result.run.answer;
         result.attempts += 1;
         if (!result.run.pending_calls.empty()) {

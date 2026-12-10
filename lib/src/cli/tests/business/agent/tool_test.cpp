@@ -599,3 +599,93 @@ TEST_CASE("what a model is shown is the name, description and schema alone", "[t
     CHECK(registry.definition_hashes().at("read_file") ==
           "321113ee6e5f214a037e7ad923ea822905d5b1c9144f399a3ec6aa9793bcdc09");
 }
+
+TEST_CASE("every rung of the gate says its permission word, and the denial text is unchanged",
+          "[agent][tool][permission][61a]") {
+    // The record keeps which rung decided each call (61a): `unasked` is
+    // distinct from `no`, and what the model reads is the same either way.
+    ToolRegistry registry;
+    registry.add(simple_tool("reader"));
+    registry.add(simple_tool("writer", /*writes=*/true));
+    const ToolCall read_call{"r1", "reader", "{}"};
+    const ToolCall write_call{"w1", "writer", "{}"};
+
+    struct Seen {
+        std::string permission;
+        apogee::agent::ToolCallState state = apogee::agent::ToolCallState::Pending;
+    };
+
+    const auto run = [&registry](const ToolCall& call, DispatchContext context) {
+        std::vector<Seen> seen;
+        context.on_call = [&seen](const apogee::agent::ToolCallReport& report) {
+            seen.push_back(Seen{std::string{report.permission}, report.state});
+        };
+        const ToolOutcome outcome = dispatch(registry, call, context);
+        REQUIRE(seen.size() >= 2);
+        CHECK(seen.front().permission.empty());  // nothing decided while pending
+        return std::pair{seen.back().permission, outcome};
+    };
+    const auto ask = [](const GateRequest&) { return Permission::Ask; };
+
+    SECTION("a read never asks: ungated") {
+        CHECK(run(read_call, DispatchContext{}).first == "ungated");
+    }
+    SECTION("the config's allow: allowed") {
+        DispatchContext context;
+        context.permission = [](const GateRequest&) { return Permission::Allow; };
+        CHECK(run(write_call, context).first == "allowed");
+    }
+    SECTION("the config's deny: denied, with the denial text") {
+        DispatchContext context;
+        context.permission = [](const GateRequest&) { return Permission::Deny; };
+        const auto [word, outcome] = run(write_call, context);
+        CHECK(word == "denied");
+        CHECK(outcome.is_error);
+        CHECK(outcome.content.starts_with("Error: the user denied permission to run 'writer'."));
+    }
+    SECTION("nobody to ask: unasked, distinct from no, with the same text") {
+        DispatchContext unasked;
+        unasked.permission = ask;
+        const auto [word, outcome] = run(write_call, unasked);
+        CHECK(word == "unasked");
+
+        DispatchContext refused;
+        refused.permission = ask;
+        refused.confirm = [](const GateRequest&) { return false; };
+        const auto [no_word, no_outcome] = run(write_call, refused);
+        CHECK(no_word == "no");
+        CHECK(outcome.content == no_outcome.content);
+    }
+    SECTION("asked and allowed: the answer the confirm said, else yes") {
+        DispatchContext plain;
+        plain.permission = ask;
+        plain.confirm = [](const GateRequest&) { return true; };
+        CHECK(run(write_call, plain).first == "yes");
+
+        for (const std::string_view said :
+             {apogee::agent::kPermissionSession, apogee::agent::kPermissionAlways,
+              apogee::agent::kPermissionYes}) {
+            DispatchContext context;
+            context.permission = ask;
+            context.confirm = [said](const GateRequest&) {
+                apogee::agent::say_confirm_answer(said);
+                return true;
+            };
+            CHECK(run(write_call, context).first == said);
+        }
+    }
+    SECTION("a refusal said after an allowing word is still no") {
+        DispatchContext context;
+        context.permission = ask;
+        context.confirm = [](const GateRequest&) {
+            apogee::agent::say_confirm_answer(apogee::agent::kPermissionAlways);
+            return false;
+        };
+        CHECK(run(write_call, context).first == "no");
+        // Nothing lingers for the next call: a plain yes reads as yes.
+        DispatchContext next;
+        next.permission = ask;
+        next.confirm = [](const GateRequest&) { return true; };
+        CHECK(run(write_call, next).first == "yes");
+    }
+}

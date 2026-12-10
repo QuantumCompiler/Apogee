@@ -2,12 +2,15 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <optional>
 #include <random>
 #include <sstream>
 #include <string>
+#include <thread>
 
 #include "platform/platform.h"
 #include "support/env_guard.h"
@@ -68,6 +71,27 @@ TEST_CASE("a PID lock is exclusive, names its holder and is released by its dest
         CHECK(refusal.holder->label == "task-1");
         CHECK(refusal.holder->running);
     }
+    CHECK_FALSE(std::filesystem::exists(fixture.lock));
+    CHECK_FALSE(PidLock::holder(fixture.lock).has_value());
+}
+
+TEST_CASE("a lock released while a reader holds its file open is still gone once it lets go",
+          "[platform][pid_lock]") {
+    // Windows will not delete a file another handle has open, and a follow
+    // asks who holds a lock every few milliseconds: a release that gave up
+    // at the first refusal left the lock naming this live process, and the
+    // follow waited on (PR #16's windows-arm64 run, 2026-12-09). POSIX
+    // deletes it at once.
+    const Fixture fixture;
+    PidLock::Refusal refusal;
+    std::optional<PidLock> lock = PidLock::acquire(fixture.lock, "pipe", false, refusal);
+    REQUIRE(lock.has_value());
+    auto reader = std::make_unique<std::ifstream>(fixture.lock, std::ios::binary);
+    REQUIRE(reader->is_open());
+    std::thread release{[&lock] { lock.reset(); }};
+    std::this_thread::sleep_for(std::chrono::milliseconds{100});
+    reader.reset();
+    release.join();
     CHECK_FALSE(std::filesystem::exists(fixture.lock));
     CHECK_FALSE(PidLock::holder(fixture.lock).has_value());
 }

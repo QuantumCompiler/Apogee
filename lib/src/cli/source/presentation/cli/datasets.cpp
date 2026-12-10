@@ -4,12 +4,17 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <optional>
+#include <random>
+#include <span>
 #include <sstream>
 #include <system_error>
+#include <utility>
 
 #include "agentloop/loop.h"
 #include "agentloop/reporter.h"
@@ -18,6 +23,7 @@
 #include "cli/helpers.h"
 #include "cli/interrupt.h"
 #include "cli/job_stream.h"
+#include "cli/notes.h"
 #include "cli/people_cmd.h"
 #include "cli/train.h"
 #include "contracts/assets.h"
@@ -25,17 +31,21 @@
 #include "contracts/layout.h"
 #include "contracts/paths.h"
 #include "contracts/suggested_command.h"
+#include "httpserver/admin_auth.h"
 #include "logger/session.h"
 #include "machine/json_reporter.h"
 #include "models/acquire.h"
 #include "models/source_hf.h"
 #include "operations/dataset_core.h"
+#include "operations/session_export_core.h"
 #include "platform/platform.h"
 #include "secrets/people.h"
 #include "training/datasets.h"
+#include "training/protocol_suite.h"
 #include "training/python_env.h"
 #include "training/script_runner.h"
 #include "transport/http_client.h"
+#include "version/version.h"
 #include "views/download_progress.h"
 
 namespace apogee::commands {
@@ -205,7 +215,165 @@ std::string pad(std::string value, std::size_t width) {
     return value;
 }
 
+/// `text` on one line, at most `most` bytes, never splitting a character.
+std::string one_line(std::string text, std::size_t most) {
+    std::ranges::replace(text, '\n', ' ');
+    std::ranges::replace(text, '\r', ' ');
+    std::ranges::replace(text, '\t', ' ');
+    if (text.size() <= most) {
+        return text;
+    }
+    std::size_t cut = most;
+    while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0U) == 0x80U) {
+        --cut;
+    }
+    return text.substr(0, cut) + "...";
+}
+
+/// What a chat message says, in a line: its words, else the tools it calls.
+std::string said_by(const nlohmann::json& message) {
+    std::string words = message.value("content", std::string{});
+    if (words.empty() && message.contains("tool_calls")) {
+        words = "calls";
+        for (const nlohmann::json& call : message["tool_calls"]) {
+            words +=
+                " " + call.value(nlohmann::json::json_pointer{"/function/name"}, std::string{"?"});
+        }
+    }
+    return words;
+}
+
+/// An entry of a staged export, in a line.
+std::string entry_summary(const StagedEntry& entry) {
+    const nlohmann::json line = nlohmann::json::parse(entry.line, nullptr, false);
+    if (!line.is_object()) {
+        return "(unreadable)";
+    }
+    if (entry.kind == "pair") {
+        const auto first = [&line](const char* key) {
+            const auto it = line.find(key);
+            return it != line.end() && it->is_array() && !it->empty() ? said_by(it->front())
+                                                                      : std::string{};
+        };
+        return one_line("rejected: " + first("rejected"), 34) +
+               "  chosen: " + one_line(first("chosen"), 30);
+    }
+    const auto messages = line.find("messages");
+    if (messages == line.end() || !messages->is_array() || messages->empty()) {
+        return "(unreadable)";
+    }
+    return one_line(said_by(messages->back()), 72);
+}
+
+/// What the scrub did, in a line.
+std::string scrub_line(const training::ScrubCounts& counts) {
+    return "scrubbed: " + std::to_string(counts.secret) + " known secret(s), " +
+           std::to_string(counts.pattern) + " key-shaped value(s), " + std::to_string(counts.path) +
+           " path(s), " + std::to_string(counts.withheld) + " credential-file read(s) withheld\n";
+}
+
+/// What was left out, in a line, or nothing.
+std::string left_out_line(const std::map<std::string, int>& left_out) {
+    if (left_out.empty()) {
+        return {};
+    }
+    std::string out = "left out:";
+    bool first = true;
+    for (const auto& [why, count] : left_out) {
+        out += (first ? " " : ", ") + why + " " + std::to_string(count);
+        first = false;
+    }
+    return out + "\n";
+}
+
+/// The paths the scrub could not rewrite, for the person to check.
+std::string unrewritten_line(const training::ScrubCounts& counts) {
+    if (counts.unrewritten.empty()) {
+        return {};
+    }
+    std::string out = "paths left as they are -- check them:";
+    for (const std::string& path : counts.unrewritten) {
+        out += " " + path;
+    }
+    return out + "\n";
+}
+
+/// `--drop 2,5` or `--drop 2 --drop 5`: the numbers named.
+std::vector<int> drop_numbers(const std::vector<std::string>& words) {
+    std::vector<int> numbers;
+    for (const std::string& word : words) {
+        std::size_t used = 0;
+        int number = 0;
+        try {
+            number = std::stoi(word, &used);
+        } catch (const std::exception&) {
+            used = 0;
+        }
+        if (used == 0 || used != word.size() || number < 1) {
+            fail_user("--drop takes entry numbers, as review lists them (got '" + word + "')");
+        }
+        numbers.push_back(number);
+    }
+    return numbers;
+}
+
+/// The review on a terminal: each kept entry shown, and the person's
+/// keep, drop, pair or quit. Ends on quit or after the last entry.
+void review_interactively(const std::string& name) {
+    const StagedExport staged = read_staged(name);
+    for (const StagedEntry& entry : staged.entries) {
+        if (entry.dropped) {
+            continue;
+        }
+        std::cout << "\n#" << entry.number << " " << entry.kind << "\n"
+                  << nlohmann::json::parse(entry.line, nullptr, false).dump(2) << "\n";
+        const bool pairable = entry.kind == "step" && entry.pair_with != 0;
+        std::cout << "[k]eep, [d]rop" << (pairable ? ", [p]air" : "") << ", [q]uit? " << std::flush;
+        std::string answer;
+        if (!std::getline(std::cin, answer) || answer == "q" || answer == "quit") {
+            break;
+        }
+        try {
+            if (answer == "d" || answer == "drop") {
+                const int number = entry.number;
+                drop_staged(name, std::span<const int>{&number, 1});
+            } else if (pairable && (answer == "p" || answer == "pair")) {
+                (void)pair_staged(name, entry.number);
+            }
+        } catch (const std::runtime_error& e) {
+            fail_user(e.what());
+        }
+    }
+}
+
 }  // namespace
+
+SessionScrub cli_session_scrub(const std::filesystem::path& config_path) {
+    std::vector<std::string> also;
+    if (std::optional<std::string> token = httpserver::read_admin_token(config_path);
+        token.has_value()) {
+        also.push_back(std::move(*token));
+    }
+    return session_scrub(config_path, also);
+}
+
+std::string staged_export_text(const StagedExport& staged) {
+    std::ostringstream out;
+    out << staged.name << ": staged " << staged.created_at << " from " << staged.chats.size()
+        << " chat(s) -- " << staged.kept() << " of " << staged.entries.size() << " entries kept\n"
+        << scrub_line(staged.scrub) << left_out_line(staged.left_out)
+        << unrewritten_line(staged.scrub) << "\n";
+    out << pad("#", 4) << "  " << pad("KIND", 8) << "  " << pad("KEEP", 4) << "  SAYS\n";
+    for (const StagedEntry& entry : staged.entries) {
+        out << pad(std::to_string(entry.number), 4) << "  " << pad(entry.kind, 8) << "  "
+            << pad(entry.dropped ? "no" : "yes", 4) << "  " << entry_summary(entry);
+        if (!entry.dropped && entry.pair_with != 0) {
+            out << "  (--pair: with #" << entry.pair_with << ")";
+        }
+        out << "\n";
+    }
+    return out.str();
+}
 
 std::string human_size(std::int64_t bytes) {
     if (bytes < 1024) {
@@ -454,6 +622,15 @@ void DatasetsCommand::bind(CLI::App& root, const RootContext& context) {
             request.filter.person = *id;
             request.person_name = secrets::clean_person_name(*create_person);
         }
+        if (*source == training::CreateSource::Sessions) {
+            // Scrubbed before a byte is written (61a), the admin token too.
+            try {
+                request.scrub =
+                    cli_session_scrub(harness::resolve_config_path(context.config_path));
+            } catch (const std::exception& e) {
+                fail_user(e.what());
+            }
+        }
         const training::DatasetStore store{harness::training_datasets_dir()};
         DatasetCreateResult result;
         try {
@@ -469,6 +646,257 @@ void DatasetsCommand::bind(CLI::App& root, const RootContext& context) {
             }
         }
         std::cout << "\n";
+    });
+
+    // ---- export / review (61a) ---------------------------------------------
+    // The person's own sessions as training data: step records and
+    // preference pairs, scrubbed, staged for their review. Nothing staged is
+    // listed as a dataset, trained on or moved but by `review --accept`.
+    auto export_name = std::make_shared<std::string>();
+    auto export_chats = std::make_shared<std::vector<std::string>>();
+    auto export_backend = std::make_shared<std::string>();
+    auto export_since = std::make_shared<std::string>();
+    auto export_until = std::make_shared<std::string>();
+    auto export_task = std::make_shared<std::string>();
+    auto export_all = std::make_shared<bool>(false);
+    auto export_shape = std::make_shared<std::string>("both");
+    CLI::App* exporter = cmd->add_subcommand(
+        "export",
+        "Stage your own chats as training data -- step records and preference pairs, scrubbed "
+        "-- for 'datasets review'");
+    exporter->add_option("name", *export_name, "The export's name, and the datasets it becomes")
+        ->required();
+    exporter->add_option("--chat", *export_chats, "A chat to export, by id or name (repeatable)")
+        ->type_name(kChatValue);
+    exporter->add_option("--backend", *export_backend, "Every chat on this backend")
+        ->type_name(kBackendValue);
+    exporter->add_option("--since", *export_since, "Every chat started on or after YYYY-MM-DD");
+    exporter->add_option("--until", *export_until, "Every chat started on or before YYYY-MM-DD");
+    exporter->add_option("--task", *export_task, "Every chat a task drove")->type_name(kTaskValue);
+    exporter->add_flag("--all", *export_all, "Every chat that is not /private");
+    exporter
+        ->add_option("--shape", *export_shape,
+                     "steps (SFT step records), pairs (preference pairs), or both")
+        ->type_name(words_value(training::export_shape_names()));
+    exporter->callback([&context, export_name, export_chats, export_backend, export_since,
+                        export_until, export_task, export_all, export_shape]() {
+        // The owner's chats alone: a member's run exports nothing of anyone.
+        if (!harness::process_person().empty()) {
+            fail_user("export reads the owner's own chats, so a member's run cannot run it");
+        }
+        const std::optional<training::ExportShape> shape =
+            training::export_shape_from_string(*export_shape);
+        if (!shape.has_value()) {
+            fail_user("--shape must be steps, pairs or both (got '" + *export_shape + "')");
+        }
+        SessionExportRequest request;
+        request.name = *export_name;
+        request.shape = *shape;
+        request.selection.chats = *export_chats;
+        request.selection.filter.backend = *export_backend;
+        request.selection.filter.since = *export_since;
+        request.selection.filter.until = *export_until;
+        request.selection.task = *export_task;
+        request.selection.all = *export_all;
+        SessionExportOutcome outcome;
+        try {
+            request.scrub = cli_session_scrub(harness::resolve_config_path(context.config_path));
+            outcome = export_to_staging(request);
+        } catch (const std::runtime_error& e) {
+            fail_user(e.what());
+        }
+        const training::ExportResult& result = outcome.result;
+        const int records = static_cast<int>(result.steps.size()) - result.plain;
+        std::cout << "staged '" << request.name << "' from " << result.chats.size()
+                  << " chat(s): " << records << " step record(s), " << result.plain
+                  << " plain exchange(s), " << result.pairs.size() << " pair(s)\n"
+                  << scrub_line(result.scrub) << left_out_line(result.left_out)
+                  << unrewritten_line(result.scrub);
+        say_note("datasets", "nothing is a dataset until you review it: " +
+                                 harness::render({.verbs = {"datasets", "review"},
+                                                  .parts = {harness::operand(request.name)}}));
+    });
+
+    auto review_name = std::make_shared<std::string>();
+    auto review_show = std::make_shared<int>(0);
+    auto review_drop = std::make_shared<std::vector<std::string>>();
+    auto review_pair = std::make_shared<int>(0);
+    auto review_accept = std::make_shared<bool>(false);
+    auto review_discard = std::make_shared<bool>(false);
+    CLI::App* review = cmd->add_subcommand(
+        "review",
+        "Look over a staged export, drop or pair its entries, then accept it as datasets or "
+        "discard it");
+    review->add_option("name", *review_name, "A staged export")
+        ->type_name(kStagedExportValue)
+        ->required();
+    review->add_option("--show", *review_show, "Print entry N whole");
+    review->add_option("--drop", *review_drop, "Drop entries by number (N,N,...)")
+        ->type_name("INT")
+        ->delimiter(',');
+    review->add_option("--pair", *review_pair,
+                       "Mark step N's answer rejected, paired with the step after your correction");
+    CLI::Option* accept_flag =
+        review->add_flag("--accept", *review_accept,
+                         "Write what is kept as datasets: <name> (steps) and <name>-pairs (pairs)");
+    review->add_flag("--discard", *review_discard, "Remove the staged export, writing nothing")
+        ->excludes(accept_flag);
+    review->callback([review_name, review_show, review_drop, review_pair, review_accept,
+                      review_discard]() {
+        const std::string& name = *review_name;
+        const bool editing = !review_drop->empty() || *review_pair != 0;
+        try {
+            if (*review_discard) {
+                if (editing || *review_show != 0) {
+                    fail_user("--discard drops the whole export, so it takes no other flag");
+                }
+                discard_staged(name);
+                std::cout << "discarded '" << name << "' -- nothing was written\n";
+                return;
+            }
+            if (!review_drop->empty()) {
+                const std::vector<int> numbers = drop_numbers(*review_drop);
+                drop_staged(name, numbers);
+            }
+            if (*review_pair != 0) {
+                const int made = pair_staged(name, *review_pair);
+                std::cout << "paired #" << *review_pair << " as entry #" << made << "\n";
+            }
+            if (*review_show != 0) {
+                const StagedExport staged = read_staged(name);
+                if (*review_show < 1 || std::cmp_greater(*review_show, staged.entries.size())) {
+                    fail_user("no entry " + std::to_string(*review_show) + " in '" + name + "'");
+                }
+                const StagedEntry& entry =
+                    staged.entries[static_cast<std::size_t>(*review_show - 1)];
+                std::cout << nlohmann::json::parse(entry.line, nullptr, false).dump(2) << "\n";
+                return;
+            }
+            if (*review_accept) {
+                const AcceptOutcome accepted = accept_staged(name, version::semantic());
+                std::cout << "accepted '" << name << "': " << accepted.steps << " step line(s), "
+                          << accepted.pairs << " pair(s)\n";
+                for (const std::string& dataset : accepted.datasets) {
+                    std::cout << "  " << dataset << "\n";
+                }
+                if (accepted.steps > 0) {
+                    say_note("datasets", "train on it with: " + train_on_command(name));
+                }
+                return;
+            }
+            if (!editing && platform::is_terminal(platform::StandardStream::In) &&
+                platform::is_terminal(platform::StandardStream::Out)) {
+                review_interactively(name);
+            }
+            std::cout << staged_export_text(read_staged(name));
+            say_note("datasets", "accept what is kept with " +
+                                     harness::render({.verbs = {"datasets", "review"},
+                                                      .parts = {harness::operand(name),
+                                                                harness::option("--accept")}}));
+        } catch (const std::runtime_error& e) {
+            fail_user(e.what());
+        }
+    });
+
+    // ---- holdout (61b) -----------------------------------------------------
+    // Whole sessions held out of an accepted export by a hash of their id:
+    // the rest a dataset to train on, the held-out part a protocol suite the
+    // `apogee` regime gates on. Both private to the owner (0600).
+    auto holdout_name = std::make_shared<std::string>();
+    auto holdout_fraction = std::make_shared<double>(training::kDefaultHoldoutFraction);
+    auto holdout_force = std::make_shared<bool>(false);
+    CLI::App* holdout = cmd->add_subcommand(
+        "holdout",
+        "Split an accepted export: <name>-train to train on, and the held-out sessions as the "
+        "protocol suite <name>.protocol");
+    holdout->add_option("name", *holdout_name, "An accepted export's step dataset")
+        ->type_name(kDatasetNameValue)
+        ->required();
+    holdout->add_option("--fraction", *holdout_fraction,
+                        "The share of sessions held out, between 0 and 1 (default 0.1)");
+    holdout->add_flag("--force", *holdout_force, "Overwrite an earlier split of the same name");
+    holdout->callback([holdout_name, holdout_fraction, holdout_force]() {
+        if (!harness::process_person().empty()) {
+            fail_user("holdout splits the owner's own sessions, so a member's run cannot run it");
+        }
+        const std::string& name = *holdout_name;
+        if (const std::string refused = training::dataset_read_error(name); !refused.empty()) {
+            fail_user(refused);
+        }
+        const training::DatasetStore store{harness::training_datasets_dir()};
+        if (!store.exists(name)) {
+            fail_user("no dataset named '" + name + "' in " + store.dir().string());
+        }
+        const std::string train_name = name + std::string{training::kTrainPartSuffix};
+        const std::filesystem::path suite_path =
+            harness::training_suites_dir() /
+            (name + std::string{training::kProtocolSuiteSuffix} + ".jsonl");
+        std::error_code code;
+        if (!*holdout_force &&
+            (store.exists(train_name) || std::filesystem::exists(suite_path, code))) {
+            fail_user("'" + name + "' is already split (" + train_name + ", " +
+                      suite_path.string() + ") -- pass --force to split it again");
+        }
+        std::vector<std::string> lines;
+        {
+            std::ifstream in{store.path_for(name), std::ios::binary};
+            for (std::string line; std::getline(in, line);) {
+                if (!line.empty() && line.back() == '\r') {
+                    line.pop_back();
+                }
+                if (!line.empty()) {
+                    lines.push_back(std::move(line));
+                }
+            }
+        }
+        const training::HoldoutResult split = training::holdout(lines, *holdout_fraction);
+        if (!split.error.empty()) {
+            fail_user("'" + name + "': " + split.error);
+        }
+        std::filesystem::path train_path;
+        if (const std::string error = store.write(train_name, split.training, true, &train_path);
+            !error.empty()) {
+            fail_user(error);
+        }
+        std::filesystem::permissions(
+            train_path, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
+            std::filesystem::perm_options::replace, code);
+        std::filesystem::create_directories(suite_path.parent_path(), code);
+        std::filesystem::path temp = suite_path;
+        temp += ".tmp-" + std::to_string(std::random_device{}());
+        {
+            std::ofstream out{temp, std::ios::binary};
+            if (!out) {
+                fail_user("could not write " + temp.string());
+            }
+            std::filesystem::permissions(
+                temp, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
+                std::filesystem::perm_options::replace, code);
+            out << training::protocol_suite_text(split.held);
+            out.close();
+            if (!out) {
+                std::filesystem::remove(temp, code);
+                fail_user("could not write " + temp.string());
+            }
+        }
+        std::filesystem::rename(temp, suite_path, code);
+        if (code) {
+            std::filesystem::remove(temp, code);
+            fail_user("could not write " + suite_path.string() + ": " + code.message());
+        }
+        std::cout << "split '" << name << "': " << split.training_sessions
+                  << " session(s) to train on, " << split.held_sessions << " held out ("
+                  << split.held.size() << " step(s))\n"
+                  << "  " << train_name << "  " << train_path.string() << "\n"
+                  << "  " << name << training::kProtocolSuiteSuffix << "  " << suite_path.string()
+                  << "\n";
+        say_note(
+            "datasets",
+            "tune a student on it with: " +
+                harness::render({.verbs = {"train", "regime", "run"},
+                                 .parts = {harness::operand("apogee"),
+                                           harness::option_placeholder("--student", "<model dir>"),
+                                           harness::option("--dataset", name)}}));
     });
 
     // ---- consent -----------------------------------------------------------
@@ -651,8 +1079,20 @@ void DatasetsCommand::bind(CLI::App& root, const RootContext& context) {
             write_document(std::cout, nlohmann::json{{"object", "list"}, {"data", data}});
             return;
         }
+        // Staged exports (61a) are not datasets: named apart, in text alone.
+        const std::vector<std::string> staged = staged_exports();
+        const auto say_staged = [&staged]() {
+            if (staged.empty()) {
+                return;
+            }
+            std::cout << "\nstaged for review (not datasets until accepted):\n";
+            for (const std::string& name : staged) {
+                std::cout << "  " << name << "\n";
+            }
+        };
         if (datasets.empty()) {
             std::cout << "no datasets under " << store.dir().string() << "\n";
+            say_staged();
             return;
         }
         std::size_t width = 4;
@@ -664,6 +1104,7 @@ void DatasetsCommand::bind(CLI::App& root, const RootContext& context) {
             std::cout << pad(info.name, width) << "  " << pad(std::to_string(info.lines), 5) << "  "
                       << pad(info.shape, 5) << "  " << human_size(info.bytes) << "\n";
         }
+        say_staged();
     });
 
     auto info_name = std::make_shared<std::string>();

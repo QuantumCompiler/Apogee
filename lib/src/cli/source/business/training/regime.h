@@ -41,7 +41,14 @@ struct RegimeFlags {
     std::string promote_as;
     int iters = 0;
     double temperature = 0.0;
+    /// 61b: `--dataset <name>`, the split `datasets holdout <name>` wrote:
+    /// the regime trains on `<name>-train` and holds out `<name>.protocol`.
+    std::string dataset{};
 };
+
+/// Whether `spec` trains on a dataset with no teacher (61b): it names a
+/// dataset and no kits.
+[[nodiscard]] bool trains_dataset(const harness::RegimeSpec& spec) noexcept;
 
 /// `base` with the flags applied: every given flag replaces its field;
 /// `--all-kits` fills `kits` with `installed` (alphabetical) only when no
@@ -75,6 +82,14 @@ struct RegimeKitResult {
 };
 
 struct RegimeRequest {
+    /// 61b, a regime that trains a dataset: the dataset's file, and the
+    /// protocol gate the stage is held to, built by the caller over the
+    /// suites, the guards and the runners (`run_protocol_gate`). No teacher
+    /// is asked for.
+    std::filesystem::path dataset{};
+    std::function<EvalRun(const std::filesystem::path& base, const std::filesystem::path& adapter,
+                          const harness::CancellationToken& cancellation)>
+        protocol_gate{};
     harness::RegimeSpec spec;
     std::filesystem::path kits_dir;
     /// `training/regime/<id>`.

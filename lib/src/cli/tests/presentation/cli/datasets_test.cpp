@@ -126,10 +126,10 @@ struct Fixture {
     }
 
     int run(const std::vector<std::string>& args, std::string* out = nullptr,
-            std::string* err = nullptr) const {
+            std::string* err = nullptr, std::string_view input = {}) const {
         std::ostringstream captured_out;
         std::ostringstream captured_err;
-        std::istringstream fed{std::string{}};
+        std::istringstream fed{std::string{input}};
         std::streambuf* old_out = std::cout.rdbuf(captured_out.rdbuf());
         std::streambuf* old_err = std::cerr.rdbuf(captured_err.rdbuf());
         std::streambuf* old_in = std::cin.rdbuf(fed.rdbuf());
@@ -1078,4 +1078,231 @@ TEST_CASE("datasets create --person reads a member's chats only with their datas
     CHECK(fixture.run({"datasets", "create", "z", "--person", "bob"}, &out, &err) == 1);
     CHECK(err.find("--person") != std::string::npos);
     REQUIRE(apogee::commands::adopt_scope_file({}).empty());
+}
+
+// --- Sessions as training data (61a) ----------------------------------------
+
+namespace {
+
+/// A home whose default model calls `write_file` with a planted key into the
+/// home's own path, then answers twice -- the ticket's acceptance chat. HOME
+/// is the scratch home too, so its path is the one the scrub writes `~`; and
+/// USERPROFILE with it, which Windows reads first.
+struct ToolChat {
+    Fixture fixture;
+    apogee::testing::EnvGuard home_guard{"HOME", fixture.home.path().string()};
+    apogee::testing::EnvGuard profile_guard{"USERPROFILE", fixture.home.path().string()};
+    std::filesystem::path work = fixture.home.path() / "work";
+
+    ToolChat() {
+        std::filesystem::create_directories(work);
+        const nlohmann::json turns = nlohmann::json::array(
+            {{{"tool_calls",
+               {{{"name", "write_file"},
+                 {"arguments",
+                  {{"path", (work / "x.txt").string()}, {"content", "sk-ant-api03-PLANTED"}}}}}}},
+             {{"text", "I could not write it."}},
+             {{"text", "Understood, leaving it."}}});
+        write(fixture.home.path() / "toolsy.json", nlohmann::json{{"turns", turns}}.dump());
+        write(fixture.config_path,
+              "models:\n  default: toolsy\nbackends:\n  toolsy:\n    type: mock\n"
+              "    model_path: " +
+                  (fixture.home.path() / "toolsy.json").string() +
+                  "\ntools:\n  fs_root: " + work.string() + "\n");
+    }
+
+    /// The one saved chat.
+    [[nodiscard]] static apogee::logger::Session only_session() {
+        const std::vector<apogee::logger::Session> sessions = apogee::logger::list_sessions();
+        REQUIRE(sessions.size() == 1);
+        return sessions.front();
+    }
+
+    /// The permission word the record kept for the chat's one call.
+    [[nodiscard]] static std::string recorded_permission(const apogee::logger::Session& session) {
+        for (const apogee::logger::RecordedStep& step : session.record.steps) {
+            for (const auto& [id, call] : step.calls) {
+                return call.permission;
+            }
+        }
+        return {};
+    }
+};
+
+std::string staged_file(const Fixture& fixture, std::string_view name, std::string_view file) {
+    return bytes(fixture.home.path() / "training" / "staged" / std::string{name} /
+                 std::string{file});
+}
+
+}  // namespace
+
+TEST_CASE("a chat's tool call is recorded unasked on a pipe, and no when the driver refuses",
+          "[commands][datasets][export][61a]") {
+    SECTION("on a pipe nobody can be asked") {
+        const ToolChat chat;
+        std::string out;
+        std::string err;
+        INFO(err);
+        REQUIRE(chat.fixture.run({"chat", "--tools"}, &out, &err, "write x\n") == 0);
+        const apogee::logger::Session session = ToolChat::only_session();
+        CHECK(ToolChat::recorded_permission(session) == "unasked");
+        REQUIRE_FALSE(session.record.definitions.empty());
+        CHECK_FALSE(std::filesystem::exists(chat.work / "x.txt"));
+    }
+    SECTION("a driver's no") {
+        const ToolChat chat;
+        std::string out;
+        std::string err;
+        const std::string input = std::string{R"({"type":"user","text":"write x"})"} + "\n" +
+                                  R"({"type":"answer","text":"no"})" + "\n";
+        INFO(out << err);
+        REQUIRE(chat.fixture.run({"chat", "--tools", "--input-format", "stream-json",
+                                  "--output-format", "stream-json"},
+                                 &out, &err, input) == 0);
+        CHECK(ToolChat::recorded_permission(ToolChat::only_session()) == "no");
+    }
+}
+
+TEST_CASE("datasets export stages step records and the no's pair, scrubbed; review accepts them",
+          "[commands][datasets][export][61a]") {
+    const ToolChat chat;
+    const Fixture& fixture = chat.fixture;
+    std::string out;
+    std::string err;
+    const std::string input = std::string{R"({"type":"user","text":"write x"})"} + "\n" +
+                              R"({"type":"answer","text":"no"})" + "\n" +
+                              R"({"type":"user","text":"no, that was wrong; leave it"})" + "\n";
+    REQUIRE(fixture.run({"chat", "--tools", "--input-format", "stream-json", "--output-format",
+                         "stream-json"},
+                        &out, &err, input) == 0);
+    const std::string id = ToolChat::only_session().chat_id;
+
+    INFO(out << err);
+    REQUIRE(fixture.run({"datasets", "export", "mine", "--chat", id}, &out, &err) == 0);
+    CHECK(out.find("staged 'mine' from 1 chat(s)") != std::string::npos);
+    CHECK(out.find("1 pair(s)") != std::string::npos);
+    CHECK(last_line(err).find(apogee::harness::render(
+              {.verbs = {"datasets", "review"}, .parts = {apogee::harness::operand("mine")}})) !=
+          std::string::npos);
+
+    // Staged with the call and its result in `messages`, the definitions in
+    // `tools`; the refused step is no completion, and the pair is staged.
+    const std::string steps = staged_file(fixture, "mine", "steps.jsonl");
+    const std::string pairs = staged_file(fixture, "mine", "pairs.jsonl");
+    std::vector<nlohmann::json> records;
+    std::istringstream lines{steps};
+    for (std::string line; std::getline(lines, line);) {
+        records.push_back(nlohmann::json::parse(line));
+    }
+    REQUIRE(records.size() == 2);
+    const nlohmann::json& first = records.front();
+    CHECK(first["messages"].back()["content"] == "I could not write it.");
+    bool called = false;
+    bool answered = false;
+    for (const nlohmann::json& message : first["messages"]) {
+        called = called || message.contains("tool_calls");
+        answered = answered || message["role"] == "tool";
+    }
+    CHECK(called);
+    CHECK(answered);
+    CHECK_FALSE(first["tools"].empty());
+    for (const nlohmann::json& record : records) {
+        CHECK_FALSE(record["messages"].back().contains("tool_calls"));
+    }
+    const nlohmann::json pair = nlohmann::json::parse(pairs);
+    CHECK(pair["rejected"][0]["tool_calls"][0]["function"]["name"] == "write_file");
+    CHECK(pair["chosen"][0]["content"] == "Understood, leaving it.");
+
+    // The planted key and the home are nowhere staged, and the summary counts both.
+    for (const std::string& staged : {steps, pairs, staged_file(fixture, "mine", "review.json")}) {
+        CHECK(staged.find("sk-ant-api03-PLANTED") == std::string::npos);
+        CHECK(staged.find(fixture.home.path().string()) == std::string::npos);
+    }
+    CHECK(steps.find("[secret]") != std::string::npos);
+    // The call's path as its JSON holds it: `~/work/x.txt`, or on Windows
+    // `~\\work\\x.txt`, the home's spelling with each `\` doubled.
+#ifdef _WIN32
+    const std::string sep{R"(\\)"};
+#else
+    const std::string sep{"/"};
+#endif
+    CHECK(steps.find("~" + sep + "work" + sep + "x.txt") != std::string::npos);
+    REQUIRE(fixture.run({"datasets", "review", "mine"}, &out, &err) == 0);
+    CHECK(out.find("0 key-shaped value(s)") == std::string::npos);
+    CHECK(out.find("0 path(s)") == std::string::npos);
+    CHECK(out.find("left out: refused 1") != std::string::npos);
+
+    // Staged is not a dataset: nothing in training/datasets until accepted.
+    const std::filesystem::path datasets = fixture.home.path() / "training" / "datasets";
+    CHECK_FALSE(std::filesystem::exists(fixture.dataset("mine")));
+    REQUIRE(fixture.run({"datasets", "list"}, &out, &err) == 0);
+    CHECK(out.find("staged for review") != std::string::npos);
+    REQUIRE(fixture.run({"datasets", "review", "mine", "--accept"}, &out, &err) == 0);
+    CHECK(std::filesystem::exists(fixture.dataset("mine")));
+    CHECK(std::filesystem::exists(datasets / "mine.from-sessions.json"));
+    CHECK_FALSE(std::filesystem::exists(fixture.home.path() / "training" / "staged" / "mine"));
+    REQUIRE(fixture.run({"datasets", "info", "mine"}, &out, &err) == 0);
+    CHECK(out.find("chat") != std::string::npos);
+    REQUIRE(fixture.run({"datasets", "info", "mine-pairs", "--output-format", "json"}, &out,
+                        &err) == 0);
+    CHECK(nlohmann::json::parse(out)["shape"] == "preference");
+    const nlohmann::json provenance =
+        nlohmann::json::parse(bytes(datasets / "mine.from-sessions.json"));
+    CHECK(provenance["chats"] == nlohmann::json::array({id}));
+    CHECK(provenance["selection"]["chats"] == nlohmann::json::array({id}));
+    CHECK_FALSE(provenance["version"].get<std::string>().empty());
+
+    // Deleting the dataset takes its provenance with it.
+    REQUIRE(fixture.run({"datasets", "delete", "mine", "--yes"}, &out, &err) == 0);
+    CHECK_FALSE(std::filesystem::exists(datasets / "mine.from-sessions.json"));
+}
+
+TEST_CASE("datasets export refuses a bare name, a /private chat, and an export already staged",
+          "[commands][datasets][export][61a]") {
+    using apogee::harness::ChatMessage;
+    const Fixture fixture;
+    fixture.save_session("teacher", "2026-09-19T10:00:00Z",
+                         {ChatMessage::user("What is 2+2?"), ChatMessage::assistant("4")});
+    apogee::logger::Session secret;
+    secret.chat_id = apogee::logger::new_chat_id();
+    secret.backend = "teacher";
+    secret.started_at = "2026-09-20T10:00:00Z";
+    secret.private_chat = true;
+    secret.messages = {ChatMessage::user("tell no one"), ChatMessage::assistant("my secret thing")};
+    apogee::logger::save(secret);
+    std::string out;
+    std::string err;
+
+    CHECK(fixture.run({"datasets", "export", "mine"}, &out, &err) == 1);
+    for (const char* way : {"--chat", "--backend", "--all"}) {
+        CHECK(err.find(way) != std::string::npos);
+    }
+    CHECK(fixture.run({"datasets", "export", "mine", "--chat", secret.chat_id}, &out, &err) == 1);
+    CHECK(err.find("/private") != std::string::npos);
+    CHECK_FALSE(std::filesystem::exists(fixture.home.path() / "training" / "staged" / "mine"));
+
+    // A collection skips it: a session with no record is plain exchanges.
+    REQUIRE(fixture.run({"datasets", "export", "mine", "--all"}, &out, &err) == 0);
+    CHECK(out.find("1 plain exchange(s)") != std::string::npos);
+    CHECK(out.find("private 1") != std::string::npos);
+    CHECK(staged_file(fixture, "mine", "steps.jsonl").find("my secret thing") == std::string::npos);
+    CHECK(fixture.run({"datasets", "export", "mine", "--all"}, &out, &err) == 1);
+    CHECK(err.find("--discard") != std::string::npos);
+
+    // Review's flags: drop, show, discard.
+    CHECK(fixture.run({"datasets", "review", "mine", "--drop", "9"}, &out, &err) == 1);
+    REQUIRE(fixture.run({"datasets", "review", "mine", "--show", "1"}, &out, &err) == 0);
+    CHECK(out.find("What is 2+2?") != std::string::npos);
+    REQUIRE(fixture.run({"datasets", "review", "mine", "--drop", "1"}, &out, &err) == 0);
+    CHECK(out.find("0 of 1 entries kept") != std::string::npos);
+    CHECK(fixture.run({"datasets", "review", "mine", "--accept"}, &out, &err) == 1);
+    CHECK(err.find("nothing to accept") != std::string::npos);
+    REQUIRE(fixture.run({"datasets", "review", "mine", "--discard"}, &out, &err) == 0);
+    CHECK_FALSE(std::filesystem::exists(fixture.home.path() / "training" / "staged" / "mine"));
+    CHECK(fixture.run({"datasets", "review", "mine"}, &out, &err) == 1);
+
+    // `create --from sessions` skips the private chat too.
+    REQUIRE(fixture.run({"datasets", "create", "all", "--from", "sessions"}, &out, &err) == 0);
+    CHECK(bytes(fixture.dataset("all")).find("my secret thing") == std::string::npos);
+    CHECK(bytes(fixture.dataset("all")) == chat_line("What is 2+2?", "4") + "\n");
 }

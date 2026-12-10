@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "agent/tool.h"
+#include "agent/tool_definition.h"
 #include "agentloop/query_rewrite.h"
 #include "agentloop/structured.h"
 #include "agentloop/tool_summary.h"
@@ -131,8 +132,10 @@ struct StageHead {
 }
 
 /// The product's tools, each as the declaration a template is handed --
-/// `{"name", "description", "parameters"}` -- with the sandbox's path said
-/// as the kit's root.
+/// `{"name", "description", "parameters"}`, the IR projection of its 60a
+/// definition (61a: the definitions a session's record keeps, so the kit's
+/// copied declarations and an exported step's `tools` are held to one
+/// shape) -- with the sandbox's path said as the kit's root.
 [[nodiscard]] const std::map<std::string, nlohmann::json>& product_tools() {
     static const std::map<std::string, nlohmann::json> tools = [] {
         const apogee::testing::TempDir root{"role-kits-tools-" +
@@ -147,8 +150,9 @@ struct StageHead {
                                        root.path().string()};
         std::map<std::string, nlohmann::json> out;
         for (const std::string& name : registry.names()) {
-            const apogee::agent::Tool* tool = registry.find(name);
-            std::string description = tool->description;
+            const apogee::agent::ToolDefinition definition =
+                apogee::agent::definition_of(*registry.find(name));
+            std::string description = definition.description;
             for (const std::string& path : roots) {
                 for (std::size_t at = description.find(path); at != std::string::npos;
                      at = description.find(path, at)) {
@@ -159,7 +163,7 @@ struct StageHead {
             out[name] =
                 nlohmann::json{{"name", name},
                                {"description", description},
-                               {"parameters", nlohmann::json::parse(tool->parameters_schema)}};
+                               {"parameters", nlohmann::json::parse(definition.parameters_schema)}};
         }
         return out;
     }();

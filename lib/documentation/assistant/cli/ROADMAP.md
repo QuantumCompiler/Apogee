@@ -2,7 +2,7 @@
 
 How we work: features get discussed in chat, written up here (and in [SPEC.md](SPEC.md)), given their own document in [`backlog/`](../../backlog/cli/README.md) when they're specced, written as a ticket, then an agent takes the backlog item and builds it straight from that document (there is no separate TODO file — the backlog is the queue). When work ships it's recorded in detail in [MILESTONES.md](MILESTONES.md); this file stays high-level — the running board of themes per release, plus what's next.
 
-**Version scheme:** feature releases are `v0.x.0`, patch releases are `v0.x.y`; development happens on a branch named for the release being built (currently `v0.2.4`) and merges into `stable` — **and that merge is the release** (decided 2026-09-22): the pipeline publishes the version `lib/release/VERSION` names, if it hasn't shipped already (since 2026-09-25; the CLI's own version in `lib/src/cli/CMakeLists.txt` moves only when the CLI changes, and then to the same number). Checked boxes are shipped; the detailed write-up of each is in MILESTONES.md.
+**Version scheme:** feature releases are `v0.x.0`, patch releases are `v0.x.y`; development happens on a branch named for the release being built (currently `v0.2.5`) and merges into `stable` — **and that merge is the release** (decided 2026-09-22): the pipeline publishes the version `lib/release/VERSION` names, if it hasn't shipped already (since 2026-09-25; the CLI's own version in `lib/src/cli/CMakeLists.txt` moves only when the CLI changes, and then to the same number). Checked boxes are shipped; the detailed write-up of each is in MILESTONES.md.
 
 ---
 
@@ -353,11 +353,7 @@ Opened 2026-11-07 from the Apple-platforms brainstorm (the user's vision: a priv
 - [x] **What may I use: capability discovery** *(59g, shipped 2026-11-30 — [Milestone AU](MILESTONES.md#2026-11-30--capability-discovery-backlog-item-59g-an-app-asks-once-what-its-scope-lets-it-use))* — a paired app or device asks once what its scope lets it use: the backends (kind, generate/embed/see), collections, graphs, tools, recipes, agents and command families. It is served on the harness plane and as a local stdio verb, and the OpenAI door's /v1/models is filtered to the same backends. It grows only by addition, and a local caller with no scope sees everything the config has.
 - [x] **Structured output on every door** *(59h, shipped 2026-11-30 — [Milestone AU](MILESTONES.md#2026-11-30--structured-output-on-every-door-backlog-item-59h-every-door-holds-an-answer-to-a-schema-and-refuses-one-it-cannot))* — A JSON Schema can go with any single request: `complete --json-schema` (plus a one-document `--output-format json`), an optional `schema` on a machine-mode `user` line, and `response_format` on `/v1/chat/completions`. Every door runs the agents' existing checker (`agentloop/structured`), which uses the backend's native mode where it has one and the prompt elsewhere, validates every answer, allows one correction and then fails clearly. Today serve silently ignores `response_format`; after this it honors it or refuses it with a 400.
 
----
-
-## In progress
-
-### v0.2.4 — One tool definition and device tools (track 60), the server console (track 62), people and access (track 63), and the browser UI's CLI siblings (track 65)
+### v0.2.4 — One tool definition and device tools (track 60), the server console (track 62), people and access (track 63), and the browser UI's CLI siblings (track 65) *(released 2026-12-09 · [release notes](https://github.com/QuantumCompiler/Apogee/releases/tag/v0.2.4))*
 
 Merged 2026-11-18 (the user's call): v0.2.4 took in v0.2.6 (track 62) and v0.2.7 (track 63), and v0.3.1 (track 61) became v0.2.6. The items kept their ids; nothing had shipped under those versions.
 
@@ -405,6 +401,19 @@ From the mod's browser-UI spike, 2026-12-05: four gaps in the documents the mod'
 - [x] **`models status` states its roles as data** *(65b, shipped 2026-12-05 — [Milestone AV](MILESTONES.md#2026-12-05--models-status-roles-as-data-backlog-item-65b-models-status-states-its-roles-as-data))* — `models status --output-format json` gains `roles` (each role's backend, its rung's word, configured, helper) and `suite` beside the unchanged `fields`; one builder with `GET /v1/admin/backends`' `roles`.
 - [x] **A pipeline writes its events beside its manifest** *(65c, shipped 2026-12-05 — [Milestone AV](MILESTONES.md#2026-12-05--pipeline-events-file-backlog-item-65c-a-pipeline-writes-its-events-beside-its-manifest))* — every pipeline run keeps its stream in `training/pipelines/<id>/events.jsonl`, and `train pipeline attach` (and `GET /v1/admin/training/pipelines/{id}/events`) replays it from a cursor and follows a live run, so a run started elsewhere can be watched.
 - [x] **Promote and rollback answer in JSON** *(65d, shipped 2026-12-05 — [Milestone AV](MILESTONES.md#2026-12-05--promote-and-rollback-answer-in-json-backlog-item-65d-promote-and-rollback-answer-in-json))* — `train promote` and `train rollback` take `--output-format json` and answer one document: the backend, the version now active, the one before it, what the backend runs, and the new version's ledger row as `train versions` prints it; the progress stays on stderr and the text is unchanged.
+
+---
+
+## In progress
+
+### v0.2.5 — Apogee-tuned training (track 61)
+
+The release in progress (the user's call; it was v0.2.6, after the Apple platforms, until 2026-12-09, when it moved ahead of them: their v0.2.5 became v0.3.0, and one executable's v0.2.7 became v0.2.6): Apogee's own sessions, opt-in, train a local model to work better inside Apogee.
+
+- [x] **Apogee's own sessions as training data** *(61a, shipped 2026-12-09 — [Milestone Z](MILESTONES.md#2026-12-09--sessions-as-training-data-backlog-item-61a-apogees-own-sessions-as-training-data))* — each turn keeps a record (the tool definitions offered, each call's permission outcome and error), and `datasets export` turns named sessions or a collection into scrubbed step records and preference pairs, staged until `datasets review --accept`; the shared miner stops taking `/private` chats, so `datasets create --from sessions` and the cycle stop too.
+- [x] **An Apogee-tuning regime and its eval** *(61b, shipped 2026-12-09 — [Milestone Z](MILESTONES.md#2026-12-09--apogee-tuning-regime-backlog-item-61b-an-apogee-tuning-regime-and-its-eval))* — a local model tuned on the person's own sessions to work inside Apogee, measured by a deterministic protocol eval: calls the provider actually parsed, checked against the offered definitions, with denials respected and ask_user used. Only a candidate that beats its untuned base, without regressing the guard suites or the served version, is promoted.
+
+*v0.2.6, one executable, follows; the Apple apps' iPad, iPhone and three platforms whole are v0.3.0.*
 
 ---
 
@@ -489,29 +498,26 @@ The standing upkeep queue *(created 2026-10-03, the user's call)* — release-ag
 
 ## Up next
 
-### v0.2.6 — Apogee-tuned training (track 61)
+### v0.2.6 — One executable (track 66)
 
-After v0.2.5 (the user's call): Apogee's own sessions, opt-in, train a local model to work better inside Apogee.
+From the 2026-12-05 spike (the user's request): every dependency bundled into the one executable. The core already ships alone, and the user's calls took every feature in. **Rewritten 2026-12-09 from the no-external-dependencies spike** (the user's calls, reversing the relicensing): Apogee stays MIT and depends on nothing outside itself, a hard rule; no GPL code is linked; what git, `pdftotext` and ffmpeg did is done by Apogee's own code written from public specifications; the small libraries are replaced by Apogee's own code; the build fetches nothing from the network; and the programs that cannot be bundled or owned (the vendor CLIs, the person's own forge logins, the operating system's tools, the shell, the editor, the person's MCP servers) are a named exceptions list.
 
-- [ ] **Apogee's own sessions as training data** *(61a — [backlog](../../backlog/cli/v0.2.6/sessions-as-training-data.md))* — each turn keeps a record (the tool definitions offered, each call's permission outcome and error), and `datasets export` turns named sessions or a collection into scrubbed step records and preference pairs, staged until `datasets review --accept`; the shared miner stops taking `/private` chats, so `datasets create --from sessions` and the cycle stop too.
-- [ ] **An Apogee-tuning regime and its eval** *(61b — [backlog](../../backlog/cli/v0.2.6/apogee-tuning-regime.md), gated on 61a)* — a local model tuned on the person's own sessions to work inside Apogee, measured by a deterministic protocol eval: calls the provider actually parsed, checked against the offered definitions, with denials respected and ask_user used. Only a candidate that beats its untuned base, without regressing the guard suites or the served version, is promoted.
+- [ ] **The rule: no external dependencies, MIT kept** *(66h — [backlog](../../backlog/cli/v0.2.6/the-no-external-dependencies-rule.md))* — the ADR and licence allowlist, the notices built in and printed by `apogee licenses`, three checks.
+- [ ] **Every dependency's source lives in the repository** *(66i — [backlog](../../backlog/cli/v0.2.6/dependency-sources-in-the-repo.md))* — a clean checkout builds offline.
+- [ ] **Linux ships alone too** *(66b — [backlog](../../backlog/cli/v0.2.6/linux-ships-alone.md), gated on 66i)* — curl over the built-in mbedTLS, the C++ runtime static.
+- [ ] **Media in-process, no ffmpeg** *(66c — [backlog](../../backlog/cli/v0.2.6/media-in-process.md), gated on 66h, split first)* — the operating system's frameworks on macOS and Windows, Apogee's own code on Linux, no Homebrew step.
+- [ ] **PDFs read in-process** *(66d — [backlog](../../backlog/cli/v0.2.6/pdfs-in-process.md), gated on 66h, split first)* — Apogee's own text extractor from the PDF standard.
+- [ ] **git read in-process** *(66e — [backlog](../../backlog/cli/v0.2.6/git-in-process.md), gated on 66h, split first)* — Apogee's own reader, every hardening kept.
+- [ ] **The Python runtime comes with Apogee** *(66f — [backlog](../../backlog/cli/v0.2.6/bundled-python-runtime.md))* — no system python3.
+- [ ] **The Python packages come with Apogee** *(66g — [backlog](../../backlog/cli/v0.2.6/bundled-python-packages.md), gated on 66f, split first)* — never pip from the internet; one open question for the user: how they ship.
+- [ ] **The exceptions list** *(66j — [backlog](../../backlog/cli/v0.2.6/the-exceptions-list.md), gated on 66h)* — the only outside programs Apogee may start.
+- [ ] **The small libraries become Apogee's own** *(66k — [backlog](../../backlog/cli/v0.2.6/small-libraries-first-party.md), gated on 66h, split first)* — argument parsing, line editing, YAML, JSON, JSON Schema, HTTP, QR codes, the terminal UI.
 
-*v0.2.7, one executable, follows.*
-
-### v0.2.7 — One executable (track 66)
-
-From the 2026-12-05 spike (the user's request): every dependency bundled into the one executable. The core already ships alone; the user's calls take every feature in, relicense Apogee to GPLv3 for the GPL links, and link curl statically on Linux. The vendor CLIs, the person's own forge logins, Xcode, the shell and the person's MCP servers stay outside.
-
-- [ ] **Apogee relicensed to GPLv3** *(66a — [backlog](../../backlog/cli/v0.2.7/relicense-to-gplv3.md))* — the licence, a notices file built in and printed by `apogee licenses`, the source offer in every release.
-- [ ] **Linux ships alone too** *(66b — [backlog](../../backlog/cli/v0.2.7/linux-ships-alone.md))* — curl over the built-in mbedTLS, the C++ runtime static.
-- [ ] **ffmpeg linked in** *(66c — [backlog](../../backlog/cli/v0.2.7/ffmpeg-in-process.md), gated on 66a, split first)* — media decoded and encoded in-process, no Homebrew step.
-- [ ] **PDFs read in-process** *(66d — [backlog](../../backlog/cli/v0.2.7/pdfs-in-process.md), gated on 66a)*.
-- [ ] **git in-process** *(66e — [backlog](../../backlog/cli/v0.2.7/git-in-process.md), split first)* — libgit2, every hardening kept.
-- [ ] **The Python runtime comes with Apogee** *(66f — [backlog](../../backlog/cli/v0.2.7/bundled-python-runtime.md))* — no system python3.
-- [ ] **The Python packages come with Apogee** *(66g — [backlog](../../backlog/cli/v0.2.7/bundled-python-packages.md), gated on 66f, split first)* — never pip from the internet; one open question for the user: how they ship.
+*Cancelled 2026-12-09 (the user's call): Apogee relicensed to GPLv3 (66a — [backlog](../../backlog/cli/v0.2.6/relicense-to-gplv3.md)); its notices and `apogee licenses` moved to 66h.*
 
 ## Unspecced ideas
 
+- **The big engines become Apogee's own code** *(2026-12-09, the user's direction: everything in the executable is Apogee's own eventually, split into future tickets; recorded in [SPEC.md](SPEC.md) → Background)* — after track 66's outside programs and small libraries, one future track each, none specced yet: llama.cpp (the local inference engine); SQLite; tree-sitter and its grammars; mbedTLS and curl (TLS and HTTP transport); the Python stack (each Python-driven feature — MLX inference, conversion, training, video, speech — replaced by a native engine, by its own spike); Catch2 (the tests' framework). Until each lands, the component stays as permissive third-party code pinned in the repository with its notice.
 - **GUI sibling applications** *(committed direction 2026-08-24; one app per platform under `lib/src/darwin|linux|windows`, the macOS one, `lib/src/darwin`, begun 2026-10-20)* — graphical front-ends shipped alongside the harness, powering the CLI directly over stdin/stdout via the structured JSONL machine mode (never a localhost port; mutations shell out to the same CLI commands). Its contract exists — see the [machine-mode protocol](../../reference/cli/machine-mode.md) (shipped 2026-09-06) — and since 2026-10-20 the GUI is planned in its own docs: the spec every GUI app shares in [`assistant/gui/`](../gui/SPEC.md), the Apple apps' roadmap and milestones (A–H so far) in [`assistant/darwin/`](../darwin/ROADMAP.md), and their backlog in [`backlog/darwin/`](../../backlog/darwin/README.md). *(The "No TUI, ever" that used to close this line was revised 2026-10-04, the user's call: an in-binary full-screen TUI is now specced — v0.1.6, 32b–32d — standing beside the GUI direction, not replacing it.)*
 
 ## Ideas / candidate features

@@ -5,7 +5,7 @@
 | **Type** | ✨ Feature |
 | **Project** | CLI |
 | **Status** | 🔒 Blocked |
-| **Fix version** | v0.2.7 |
+| **Fix version** | v0.2.6 |
 | **Component** | `training/python_env` (`PythonEnv::install`), `train setup`, `bootstrap`, the release pipeline's per-target builds, `check`'s Training rows |
 | **Labels** | `one-executable` `python-runtime` `offline-install` `split-first` |
 | **Epic** | Track 66 · one executable |
@@ -30,7 +30,7 @@ Every requirement set (`prepare`, `mlx`, `peft`, `convert`, `mlx-vlm`, `video`, 
 
 ### Background
 
-The user asked on 2026-12-05 to bundle every dependency into Apogee, and called it (Decision log): every feature ships inside Apogee; v0.2.7, track 66. [SPEC.md](../../../assistant/cli/SPEC.md):22 (Revised 2026-12-05): "the Python runtime and its requirement sets come from Apogee itself instead of the system Python and pip, still run as a captured child".
+The user asked on 2026-12-05 to bundle every dependency into Apogee, and called it (Decision log): every feature ships inside Apogee; v0.2.6, track 66. [SPEC.md](../../../assistant/cli/SPEC.md):22 (Revised 2026-12-05): "the Python runtime and its requirement sets come from Apogee itself instead of the system Python and pip, still run as a captured child".
 
 The shape: CI resolves each set per target into an exact lock (every package and transitive dependency, by version and hash), downloads or builds the wheels, and publishes them as one wheelhouse per target (and per accelerator on Linux). `PythonEnv::install` stops naming floors to the index and runs `pip install --no-index --find-links <wheelhouse> --require-hashes -r <set's lock>`. The floors stay in the source as the minimum the lock must meet; the lock is the release's.
 
@@ -65,7 +65,7 @@ The grooming produces these documents (one per set family), each 🔒 on the one
 - [ ] **Given** a wheelhouse altered by one byte, **when** a set installs, **then** the hash check refuses it, nothing is installed, and the words say the carried packages failed verification.
 - [ ] **Given** a fresh home, **when** `apogee bootstrap` runs, **then** the host's sets install from Apogee (inside the binary, or from Apogee's own release, per the **[user]** answer) and nothing is fetched from the package index or any other third party; `--minimal` still skips it whole.
 - [ ] **Given** an environment installed from the index before this ships, **when** `check` runs, **then** each set reads as installed, with a note where its versions differ from the release's lock, and `train setup --with <set>` moves it onto the lock.
-- [ ] **Given** a release, **when** its archives are published, **then** every wheelhouse's lock and the licences of every package in it are recorded beside it (and in [66a](relicense-to-gplv3.md)'s notices).
+- [ ] **Given** a release, **when** its archives are published, **then** every wheelhouse's lock and the licences of every package in it are recorded beside it (and in [66h](the-no-external-dependencies-rule.md)'s notices).
 - [ ] The full suite is green on all five targets.
 
 ## Constraints
@@ -119,16 +119,19 @@ Hermetic: a temporary `APOGEE_HOME`, a tiny fake wheelhouse (one pure-Python whe
 | Linux torch: one pack, or CPU and CUDA packs? | `[default]` | Two per Linux architecture: CPU `torch` for hosts without an NVIDIA GPU, CUDA `torch` with `peft` for hosts with one, chosen by the existing host detection (`detect_host`). |
 | May the CUDA libraries be redistributed in Apogee's pack? | `[default]` | 66g4 reads NVIDIA's terms for the runtime libraries `torch` pulls before building; those its redistribution list covers are carried with their licence in the notices. If any is not covered, 66g4 stops and returns to the user. |
 | Does a set's lock move between releases? | `[default]` | Only deliberately: each release re-resolves, and the lock's diff is reviewed like a dependency bump; the floors' review dates stay as today. |
+| Do the pinned CPython build and the wheels live in the repository, as the CLI's C++ sources do under [66i](dependency-sources-in-the-repo.md)? | `[default]` | No. They are gigabytes of prebuilt files per target, too large for the repository. The release pipeline takes them at packaging time by pinned version and recorded hash, refusing any mismatch, and a user's machine never downloads them. They are named in [66h](the-no-external-dependencies-rule.md)'s rule as the one packaging-time input, and the user may veto this. |
 
 ## Decision log
 
 | Date | Decision | Whose call |
 |---|---|---|
 | 2026-12-05 | Scope: every feature ships inside Apogee, not only the everyday ones. | the user |
-| 2026-12-05 | Placement: a new later release, v0.2.7, CLI track 66. | the user |
+| 2026-12-05 | Placement: a new later release, v0.2.6, CLI track 66. | the user |
 | 2026-12-05 | Apogee is relicensed from MIT to GPLv3 ([66a](relicense-to-gplv3.md)); recorded in [SPEC.md](../../../assistant/cli/SPEC.md) (Revised 2026-12-05). | the user |
 | 2026-12-05 | Blocked by 66f: the locks resolve and install on the interpreter Apogee carries. | the spike |
 | 2026-12-05 | Split first, one sub-item per set family. | the spike |
+| 2026-12-09 | **Re-targeted from v0.2.7 to v0.2.6** (the user's call), when track 61 moved from v0.2.6 to v0.2.5 and the Apple platforms from v0.2.5 to v0.3.0. The id and the gates are unchanged. | the user |
+| 2026-12-09 | **Kept** (the no-external-dependencies spike). The relicensing above is cancelled: Apogee stays MIT. Python and its packages still come inside Apogee now (the user's call the same day); they are permissive third-party code, the stopgap, and replacing each Python feature with Apogee's own native code is later spikes. The notices are [66h](the-no-external-dependencies-rule.md)'s. | the user |
 
 ## Out of scope
 
@@ -142,5 +145,5 @@ Hermetic: a temporary `APOGEE_HOME`, a tiny fake wheelhouse (one pure-Python whe
 - **Follows from:** [66f](bundled-python-runtime.md).
 - **Relates to:**
   - [66e](git-in-process.md): git in-process; this item retires the last git need (pip's, for `mlx-video`).
-  - [66a](relicense-to-gplv3.md): the notices list every carried package.
-  - [66b](linux-ships-alone.md), [66c](ffmpeg-in-process.md), [66d](pdfs-in-process.md): the track's other walls.
+  - [66h](the-no-external-dependencies-rule.md): the notices list every carried package.
+  - [66b](linux-ships-alone.md), [66c](media-in-process.md), [66d](pdfs-in-process.md), [66i](dependency-sources-in-the-repo.md), [66j](the-exceptions-list.md), [66k](small-libraries-first-party.md): the track's other items. Cancelled: [66a](relicense-to-gplv3.md).

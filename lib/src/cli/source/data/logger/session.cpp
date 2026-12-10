@@ -7,6 +7,7 @@
 #include <chrono>
 #include <fstream>
 #include <iomanip>
+#include <optional>
 #include <random>
 #include <sstream>
 #include <stdexcept>
@@ -311,6 +312,114 @@ std::string new_chat_id() {
     return out.str();
 }
 
+void SessionRecord::merge(const SessionRecord& turn) {
+    for (const auto& [hash, definition] : turn.definitions) {
+        definitions.emplace(hash, definition);
+    }
+    steps.insert(steps.end(), turn.steps.begin(), turn.steps.end());
+}
+
+void SessionRecord::move_steps(std::size_t from, std::ptrdiff_t by) {
+    for (RecordedStep& step : steps) {
+        if (step.message >= from) {
+            step.message = static_cast<std::size_t>(static_cast<std::ptrdiff_t>(step.message) + by);
+        }
+    }
+}
+
+namespace {
+
+nlohmann::json record_to_json(const SessionRecord& record) {
+    nlohmann::json definitions = nlohmann::json::object();
+    for (const auto& [hash, text] : record.definitions) {
+        nlohmann::json parsed = nlohmann::json::parse(text, nullptr, false);
+        definitions[hash] = parsed.is_discarded() ? nlohmann::json(text) : std::move(parsed);
+    }
+    nlohmann::json steps = nlohmann::json::array();
+    for (const RecordedStep& step : record.steps) {
+        nlohmann::json calls = nlohmann::json::object();
+        for (const auto& [id, call] : step.calls) {
+            calls[id] = {{"permission", call.permission}, {"error", call.error}};
+        }
+        nlohmann::json entry{{"message", step.message},
+                             {"offered", step.offered},
+                             {"ask_offered", step.ask_offered},
+                             {"calls", std::move(calls)}};
+        if (!step.permission_mode.empty()) {
+            entry["permission_mode"] = step.permission_mode;
+        }
+        steps.push_back(std::move(entry));
+    }
+    return nlohmann::json{{"definitions", std::move(definitions)}, {"steps", std::move(steps)}};
+}
+
+std::optional<SessionRecord> record_from_json(const nlohmann::json& document) {
+    if (!document.is_object()) {
+        return std::nullopt;
+    }
+    SessionRecord record;
+    if (const auto it = document.find("definitions"); it != document.end()) {
+        if (!it->is_object()) {
+            return std::nullopt;
+        }
+        for (const auto& [hash, definition] : it->items()) {
+            record.definitions[hash] =
+                definition.is_string() ? definition.get<std::string>() : definition.dump();
+        }
+    }
+    if (const auto it = document.find("steps"); it != document.end()) {
+        if (!it->is_array()) {
+            return std::nullopt;
+        }
+        for (const nlohmann::json& entry : *it) {
+            const auto message = entry.find("message");
+            if (!entry.is_object() || message == entry.end() || !message->is_number_unsigned()) {
+                return std::nullopt;
+            }
+            RecordedStep step;
+            step.message = message->get<std::size_t>();
+            if (const auto offered = entry.find("offered");
+                offered != entry.end() && offered->is_array()) {
+                for (const nlohmann::json& hash : *offered) {
+                    if (hash.is_string()) {
+                        step.offered.push_back(hash.get<std::string>());
+                    }
+                }
+            }
+            if (const auto mode = entry.find("permission_mode");
+                mode != entry.end() && mode->is_string()) {
+                step.permission_mode = mode->get<std::string>();
+            }
+            if (const auto ask = entry.find("ask_offered");
+                ask != entry.end() && ask->is_boolean()) {
+                step.ask_offered = ask->get<bool>();
+            }
+            if (const auto calls = entry.find("calls");
+                calls != entry.end() && calls->is_object()) {
+                for (const auto& [id, call] : calls->items()) {
+                    if (!call.is_object()) {
+                        continue;
+                    }
+                    RecordedCall recorded;
+                    if (const auto word = call.find("permission");
+                        word != call.end() && word->is_string()) {
+                        recorded.permission = word->get<std::string>();
+                    }
+                    if (const auto error = call.find("error");
+                        error != call.end() && error->is_boolean()) {
+                        recorded.error = error->get<bool>();
+                    }
+                    step.calls[id] = std::move(recorded);
+                }
+            }
+            record.steps.push_back(std::move(step));
+        }
+    }
+    return record;
+}
+
+}  // namespace
+
 std::string serialize(const Session& session) {
     nlohmann::json out{
         {"schema_version", kCurrentSchemaVersion},
@@ -398,6 +507,12 @@ std::string serialize(const Session& session) {
             attachments.push_back(std::move(entry));
         }
         out["attachments"] = std::move(attachments);
+    }
+
+    // What the tool turns did (61a): a chat that never offered a tool has
+    // none, and writes nothing.
+    if (!session.record.empty()) {
+        out["record"] = record_to_json(session.record);
     }
 
     nlohmann::json params = nlohmann::json::object();
@@ -497,6 +612,17 @@ LoadedSession deserialize(std::string_view text, const KnownDependencies& known)
     session.compactions = parsed.value("compactions", 0);
     if (const auto it = parsed.find("private"); it != parsed.end() && it->is_boolean()) {
         session.private_chat = it->get<bool>();
+    }
+    // The record (61a): an older file has none; a malformed one is dropped
+    // with a warning, never fatal.
+    if (const auto it = parsed.find("record"); it != parsed.end()) {
+        if (std::optional<SessionRecord> record = record_from_json(*it); record.has_value()) {
+            session.record = std::move(*record);
+        } else {
+            loaded.warnings.push_back(
+                ResumeWarning{WarningKind::FieldDropped, "record",
+                              "field 'record' had an unexpected shape and was ignored"});
+        }
     }
 
     if (const auto params = parsed.find("params"); params != parsed.end() && params->is_object()) {

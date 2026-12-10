@@ -81,7 +81,12 @@ namespace {
         {"temperature", spec.temperature},
         {"teacher", spec.teacher},
         {"student", spec.student},
-        {"promote_as", spec.promote_as}};
+        {"promote_as", spec.promote_as},
+        {"dataset", spec.dataset},
+        {"protocol_suite", spec.protocol_suite},
+        {"guard_suites", spec.guard_suites},
+        {"mask_prompt", spec.mask_prompt},
+        {"regression_threshold", spec.regression_threshold}};
 }
 
 }  // namespace
