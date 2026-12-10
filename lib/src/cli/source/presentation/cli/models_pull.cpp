@@ -3984,6 +3984,10 @@ void pull_stored(const PullRequest& request, const TransportMaker& transport,
 
     std::unique_ptr<backends::HttpClient> client;
     models::HfRef hf;
+    // The repository's projector for the model pulled, when it ships one
+    // (APG-35): fetched beside the weights, as Ollama's layer is copied.
+    models::ProjectorPick projector_pick;
+    std::string token;
 
     if (entry.has_value()) {
         promise = models::promise_for(*entry);
@@ -3996,15 +4000,24 @@ void pull_stored(const PullRequest& request, const TransportMaker& transport,
         hf = *parsed;
 
         client = std::make_unique<backends::HttpClient>(transport());
-        const std::string token = models::hf_token({});
+        token = models::hf_token({});
 
+        if (!hf.file.empty() && models::is_projector_name(std::filesystem::path{hf.file})) {
+            // A projector alone is no model: stored, it would sit in a set
+            // with no weights, listed nowhere (APG-35).
+            fail("'" + hf.file +
+                 "' is a vision projector, not a model -- pull the model it belongs to (" +
+                 harness::render({.verbs = {"models", "pull"},
+                                  .parts = {harness::operand(hf.repo_id() + ":<model>.gguf")}}) +
+                 ") and its projector comes with it");
+        }
+        models::HfListing listing;
         if (hf.file.empty()) {
             // A diffusion pipeline is a directory, pulled whole, when
             // its root carries model_index.json (49a); an MLX model is
             // one when its model card says so and there is no GGUF to
             // prefer (27b).
-            const models::HfListing listing =
-                models::list_gguf_files(*client, hf, token, cancellation);
+            listing = models::list_gguf_files(*client, hf, token, cancellation);
             if (listing.ok && listing.pipeline()) {
                 const auto pulled = pull_pipeline(ref, roots, *client, cancellation);
                 note_stored(pulled.model, models::kPipelineFormat, pulled.dir.filename().string());
@@ -4031,6 +4044,13 @@ void pull_stored(const PullRequest& request, const TransportMaker& transport,
             if (!models::choose_file(listing, hf, error)) {
                 fail(error);
             }
+        } else {
+            // The file was named: the repository is listed only to find its
+            // projector, and a listing that fails costs the pull nothing.
+            listing = models::list_gguf_files(*client, hf, token, cancellation);
+        }
+        if (listing.ok) {
+            projector_pick = models::choose_projector(listing, hf.file);
         }
         source = models::http_source(*client, hf, token, cancellation, promise);
     } else if (models::store_has_manifest(store, ref)) {
@@ -4088,6 +4108,8 @@ void pull_stored(const PullRequest& request, const TransportMaker& transport,
     // id once the bytes are verified and hashed.
     const std::filesystem::path staging =
         models::make_incoming_dir(roots, models::kGgufFormat, model);
+    // Removed on every way out but its commit, a throw included (APG-27).
+    StagingClaim claim{staging, /*owns_directory=*/true};
     DownloadProgress progress{std::cout, job_download_options()};
     const models::AcquireResult result = models::acquire(
         staging / file_name, promise, source,
@@ -4127,6 +4149,45 @@ void pull_stored(const PullRequest& request, const TransportMaker& transport,
             projector_copied = true;
         }
     }
+    // A Hugging Face repository's projector (APG-35), the one
+    // `choose_projector` takes for this file, through the same ladder and
+    // into the same staging as the weights: a Ctrl-C leaves neither, and a
+    // failure leaves a model that reads text, said.
+    if (client != nullptr && !projector_pick.file.empty()) {
+        std::cout << "this repository ships a vision projector; downloading " << projector_pick.file
+                  << " too (" << projector_pick.why << ")\n";
+        models::HfRef projector_ref = hf;
+        projector_ref.file = projector_pick.file;
+        models::SourcePromise projector_promise;
+        const models::ByteSource projector_source =
+            models::http_source(*client, projector_ref, token, cancellation, projector_promise);
+        DownloadProgress projector_progress{std::cout, job_download_options()};
+        const models::AcquireResult vision =
+            models::acquire(staging / projector_name, projector_promise, projector_source,
+                            [&projector_progress](std::int64_t written, std::int64_t total) {
+                                projector_progress.bytes(written, total);
+                            });
+        projector_progress.finish();
+        if (cancellation.stop_requested()) {
+            cancelled_nothing_written(staging);
+        }
+        if (!vision.ok) {
+            say_note("models", "warning: the projector " + projector_pick.file +
+                                   " could not be downloaded -- " + vision.error +
+                                   " -- this model will work for text but not for images");
+        } else {
+            projector_copied = true;
+        }
+    } else if (client != nullptr && !projector_pick.unmatched.empty()) {
+        std::string listed;
+        for (const std::string& file : projector_pick.unmatched) {
+            listed += (listed.empty() ? "" : ", ") + file;
+        }
+        say_note("models", "note: this repository ships projectors (" + listed +
+                               ") but none is named for " + hf.file +
+                               ", so none was taken -- put the right one beside the model as "
+                               "mmproj-<name>.gguf to give it vision");
+    }
 
     std::string id = models::weight_id_from_digest(result.sidecar.file_digest);
     if (id.empty()) {
@@ -4137,6 +4198,7 @@ void pull_stored(const PullRequest& request, const TransportMaker& transport,
     if (!commit.error.empty()) {
         fail(commit.error);
     }
+    claim.release();
     std::filesystem::path model_file = commit.dir / file_name;
     std::filesystem::path projector = projector_copied ? commit.dir / projector_name : "";
     if (commit.existed) {
@@ -4149,6 +4211,9 @@ void pull_stored(const PullRequest& request, const TransportMaker& transport,
         }
         std::cout << "\nalready here -- these exact weights are at\n  " << model_file.string()
                   << "\n";
+        if (commit.projector_added) {
+            std::cout << "its projector, which the stored copy lacked, is beside it now\n";
+        }
     } else {
         std::cout << "\n" << model_file.string() << "\n";
         std::cout << "verified: " << result.sidecar.verification.summary() << "\n";

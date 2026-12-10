@@ -92,7 +92,49 @@ struct HfListing {
     [[nodiscard]] bool voice() const noexcept {
         return has_root_config && has_root_checkpoint && has_voice_packs;
     }
+
+    /// The `.gguf` paths that are models: every one but a projector
+    /// (`is_projector_name`, APG-35), in the API's order. What a bare
+    /// `owner/repo` pull chooses among -- a repository's one model and its
+    /// `mmproj-*.gguf` is a repository with one GGUF to pull.
+    [[nodiscard]] std::vector<std::string> model_ggufs() const;
+
+    /// The `.gguf` paths named as projectors, in the API's order.
+    [[nodiscard]] std::vector<std::string> projector_ggufs() const;
 };
+
+/// Which of a repository's projectors goes with the model file it pulls
+/// (APG-35), or why none does.
+struct ProjectorPick {
+    /// The repository path of the projector to fetch; empty when none is.
+    std::string file{};
+    /// Why it was taken, said beside its name: "named for this model, F16",
+    /// "the repository's only projector". Empty with no `file`.
+    std::string why{};
+    /// The repository ships projectors, but several models' and none named
+    /// for this one: these, so the pull can say what it did not guess.
+    std::vector<std::string> unmatched{};
+};
+
+/// The projector `model_file` (a path in the repository) takes from
+/// `listing`'s projectors (APG-35). The rule, in order:
+///
+///  1. **Which model's.** A projector whose name, its `mmproj` and precision
+///     taken off, is the model file's name with its precision taken off
+///     (letters and digits alone, case aside -- `mmproj-google_gemma-3-4b-it-f16`
+///     for `google_gemma-3-4b-it-Q4_K_M`) is this model's, and only those are
+///     taken when any is. Else a projector named for no model
+///     (`mmproj-F16.gguf`) is the repository's, so this model's. Else, when
+///     every projector names the one same other model, that is the repo's
+///     one model under another spelling, and taken. Else -- several models'
+///     projectors, none this one's -- nothing is taken, and `unmatched` says
+///     what was there.
+///  2. **Which precision**, among those: the weights' own (an F16 model's
+///     F16, a BF16 model's BF16, a Q8_0 model's Q8_0), else F16, else BF16,
+///     else the only one, else the first in the repository's order.
+///
+/// No projector at all is an empty pick, and nothing to say.
+[[nodiscard]] ProjectorPick choose_projector(const HfListing& listing, std::string_view model_file);
 
 /// Which kind of repository a ref names. Models and datasets live under
 /// different API prefixes and download URLs on Hugging Face.

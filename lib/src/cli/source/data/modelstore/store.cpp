@@ -56,11 +56,17 @@ constexpr std::array<std::string_view, 5> kFormats{kGgufFormat, kSafetensorsForm
     return out;
 }
 
-[[nodiscard]] bool is_projector_file(const std::filesystem::path& path) {
+/// The flat layout's projector name, `<stem>-mmproj.gguf`, the only one a
+/// layout that old was ever given: its model's name is the stem before it.
+[[nodiscard]] bool has_projector_suffix(const std::filesystem::path& path) {
     return path.stem().string().ends_with("-mmproj");
 }
 
-/// The one `*-mmproj.gguf` directly inside `dir`, if any.
+[[nodiscard]] bool is_projector_file(const std::filesystem::path& path) {
+    return is_projector_name(path);
+}
+
+/// The one projector-named GGUF directly inside `dir`, if any.
 [[nodiscard]] std::optional<std::filesystem::path> projector_in(const std::filesystem::path& dir) {
     std::error_code code;
     for (const auto& entry : std::filesystem::directory_iterator(dir, code)) {
@@ -353,6 +359,17 @@ std::string move_path(const std::filesystem::path& from, const std::filesystem::
     }
     std::filesystem::remove_all(from, code);
     return {};
+}
+
+bool is_projector_name(const std::filesystem::path& file) {
+    if (file.extension() != ".gguf") {
+        return false;
+    }
+    std::string stem = file.stem().string();
+    std::ranges::transform(stem, stem.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return stem == "mmproj" || stem.starts_with("mmproj-") || stem.starts_with("mmproj_") ||
+           stem.ends_with("-mmproj");
 }
 
 std::filesystem::path projector_path_for(const std::filesystem::path& model_file) {
@@ -1101,7 +1118,7 @@ LegacyLayout find_legacy(const StoreRoots& roots) {
         }
         std::ranges::sort(files);
         for (const std::filesystem::path& file : files) {
-            if (is_projector_file(file)) {
+            if (has_projector_suffix(file)) {
                 std::string base = file.stem().string();
                 base.erase(base.size() - std::string_view{"-mmproj"}.size());
                 if (std::filesystem::exists(file.parent_path() / (base + ".gguf"), code)) {
@@ -1114,7 +1131,7 @@ LegacyLayout find_legacy(const StoreRoots& roots) {
                 gguf.sidecar = sidecar_path_for(file);
             }
             const std::filesystem::path projector = projector_path_for(file);
-            if (!is_projector_file(file) && std::filesystem::exists(projector, code)) {
+            if (!has_projector_suffix(file) && std::filesystem::exists(projector, code)) {
                 gguf.projector = projector;
                 if (std::filesystem::exists(sidecar_path_for(projector), code)) {
                     gguf.projector_sidecar = sidecar_path_for(projector);

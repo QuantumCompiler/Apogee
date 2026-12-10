@@ -36,6 +36,7 @@
 #include "models/lineage.h"
 #include "modelstore/base_model.h"
 #include "modelstore/gguf_inspect.h"
+#include "modelstore/hf_ref.h"
 #include "modelstore/kv_cache.h"
 #include "modelstore/mlx_info.h"
 #include "modelstore/pipeline_info.h"
@@ -1445,6 +1446,56 @@ void render_gguf(std::ostream& out, const std::filesystem::path& path,
     return out;
 }
 
+/// `models info`'s `projector:` line on a GGUF (APG-35): the projector it
+/// reads images with -- `configured`, a backend's `mmproj_path`, else the one
+/// stored beside `model_file` -- or that it has none and how to get one: a
+/// Hugging Face pull again, which fetches the repository's mmproj where it
+/// ships one, or the file put beside the model by hand. Named for a backend
+/// (`backend`), a stored projector it does not point at is said with the
+/// edit that points it. Empty for a file that is itself a projector.
+[[nodiscard]] std::string projector_line(const std::filesystem::path& model_file,
+                                         const std::filesystem::path& configured,
+                                         const std::filesystem::path& stored,
+                                         std::string_view backend = {}) {
+    if (models::is_projector_name(model_file)) {
+        return {};
+    }
+    if (!configured.empty()) {
+        return "projector:    " + configured.string() + "\n";
+    }
+    if (!stored.empty()) {
+        if (backend.empty()) {
+            return "projector:    " + stored.string() + "\n";
+        }
+        return "projector:    none set -- " + stored.string() + " sits beside the model; '" +
+               harness::render({.verbs = {"config", "set-backend"},
+                                .parts = {harness::operand(std::string{backend}),
+                                          harness::option("--mmproj-path", stored.string())}}) +
+               "' lets it read images\n";
+    }
+    std::string how;
+    if (const std::optional<models::Sidecar> record = models::load_sidecar(model_file);
+        record.has_value() && record->source == "huggingface" &&
+        models::parse_hf_ref(record->ref).has_value()) {
+        how = "'" +
+              harness::render(
+                  {.verbs = {"models", "pull"}, .parts = {harness::operand(record->ref)}}) +
+              "' fetches its repository's mmproj where it ships one (the weights download "
+              "again), or put the model's mmproj-*.gguf beside it in " +
+              model_file.parent_path().string();
+    } else if (backend.empty()) {
+        how = "put the model's mmproj-*.gguf beside it in " + model_file.parent_path().string();
+    } else {
+        how = "point mmproj_path at the model's mmproj GGUF ('" +
+              harness::render(
+                  {.verbs = {"config", "set-backend"},
+                   .parts = {harness::operand(std::string{backend}),
+                             harness::option_placeholder("--mmproj-path", "<projector>")}}) +
+              "')";
+    }
+    return "projector:    none -- vision needs one; " + how + "\n";
+}
+
 /// `info` on one stored GGUF, by its handle: the file, where it came from,
 /// and its header -- for a model no backend points at yet (M4).
 [[nodiscard]] std::string render_stored_gguf(const harness::Config& config,
@@ -1462,9 +1513,7 @@ void render_gguf(std::ostream& out, const std::filesystem::path& path,
                 : backends)
         << "\n";
     out << "model_path:   " << stored.file.string() << "\n";
-    if (!stored.projector.empty()) {
-        out << "mmproj_path:  " << stored.projector.string() << "\n";
-    }
+    out << projector_line(stored.file, {}, stored.projector);
     render_lineage(out, lineage, lineage.origin_of(stored.file, std::nullopt));
     render_gguf(out, stored.file, harness::BackendConfig{}, progress);
     return out.str();
@@ -2149,6 +2198,20 @@ std::string render_model_info(const harness::Config& config, std::string_view na
 
     out << "model_path:   " << expanded << "\n";
     const std::filesystem::path path{expanded};
+    if (value.type == harness::BackendType::LlamaCpp) {
+        // Its projector, or how it gets one (APG-35): the store's beside the
+        // model is offered when the entry names none.
+        std::filesystem::path stored;
+        if (!models_dir.empty()) {
+            if (const std::optional<models::StoredGguf> found = models::stored_gguf_at(
+                    models::list_store_ggufs(store_roots_for(config, models_dir)), path);
+                found.has_value()) {
+                stored = found->projector;
+            }
+        }
+        out << projector_line(path, std::filesystem::path{harness::expand_env(value.mmproj_path)},
+                              stored, name);
+    }
     if (!models_dir.empty()) {
         // Where it came from, back to the upstream it was pulled as (M4).
         const models::Lineage lineage = models::read_lineage(store_roots_for(config, models_dir));
@@ -2243,6 +2306,9 @@ namespace {
         {"format", target.format},           {"handle", handle},  {"bytes", nullptr},
         {"architecture", nullptr},           {"window", nullptr}, {"cache", nullptr},
         {"lineage", nlohmann::json::array()}};
+    // A GGUF set's projector (APG-35), below: its path, or null for none and
+    // for every other format.
+    data["projector"] = nullptr;
     // A SafeTensors set's conversions, below; null for what conversions make.
     data["converts_to"] = nullptr;
     // Which converter its MLX conversion runs (53f), below; null where none.
@@ -2263,6 +2329,9 @@ namespace {
                 continue;
             }
             data["bytes"] = bytes_under(stored.dir);
+            if (!stored.projector.empty()) {
+                data["projector"] = stored.projector.string();
+            }
             data["lineage"] =
                 lineage_entries(lineage, lineage.origin_of(stored.file, std::nullopt));
             const models::GgufInfo info = models::inspect_gguf(stored.file);

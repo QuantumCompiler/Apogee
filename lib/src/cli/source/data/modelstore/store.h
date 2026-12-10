@@ -237,8 +237,19 @@ struct Commit {
 [[nodiscard]] std::string move_path(const std::filesystem::path& from,
                                     const std::filesystem::path& to);
 
+/// Whether `file` is named as a vision or audio projector (APG-35): a GGUF
+/// whose stem ends `-mmproj` -- the name the store gives one,
+/// `projector_path_for` -- or begins `mmproj-` (or `mmproj_`, or is
+/// `mmproj`), the name Hugging Face's GGUF repositories and llama.cpp's
+/// converter give one, case aside. A projector-named file is never a model:
+/// the store's GGUF listing takes it as its set's projector, so no list,
+/// scan or registration offers it as weights of its own.
+[[nodiscard]] bool is_projector_name(const std::filesystem::path& file);
+
 /// Where a model file's vision or audio projector sits: `<stem>-mmproj.gguf`
-/// beside it, the name llama.cpp's own releases and Ollama's layers use.
+/// beside it, the name llama.cpp's own releases and Ollama's layers use. A
+/// hand-placed `mmproj-*.gguf` in the same directory is found too
+/// (`is_projector_name`, APG-35).
 [[nodiscard]] std::filesystem::path projector_path_for(const std::filesystem::path& model_file);
 
 /// Completes `record` for the file it describes -- name, size, sha256, and

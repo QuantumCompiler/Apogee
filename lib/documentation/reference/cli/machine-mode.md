@@ -2350,7 +2350,16 @@ text, never a document here ([tools.md](tools.md#refreshing-what-you-list-graph_
   `pulled`, `converted`, `quantized`, `trained`). Each is what the format's own
   reader states — the GGUF header, an MLX model's files — and `null` where it
   states nothing (a pipeline's window, any cache but a GGUF's): an unknown is
-  never guessed. Since APG-33 `models info` on a whole stored model (`<model>`,
+  never guessed. Since APG-35 a GGUF's record has a `projector` field in place
+  of the old `mmproj_path` one -- on a stored set, and on a `llamacpp`
+  backend's after its `model_path` -- whose value is the vision projector's
+  path, or `none -- vision needs one; …` with how to get one (the pull of its
+  Hugging Face repository again, which fetches the repository's mmproj where
+  it ships one, or an `mmproj-*.gguf` put beside the model; on a backend, the
+  `config set-backend … --mmproj-path` edit, naming the store's projector
+  beside the model when there is one); and a stored set's `data` carries
+  `projector`, its path, or `null` with none and for every format but GGUF.
+  Since APG-33 `models info` on a whole stored model (`<model>`,
   or `<model>/<format>` for one format's sets) is a read, never a refusal: a
   model holding one set prints exactly the document naming that set prints
   (its `name` the set's handle); one holding several prints `name` as given,
