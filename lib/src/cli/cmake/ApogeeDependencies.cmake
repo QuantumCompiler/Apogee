@@ -175,7 +175,7 @@ if(MINGW)
     message(STATUS "Apogee: zlib on MinGW links ${_apogee_zlib_files}")
 endif()
 
-# The two adjustments below set properties on curl's imported target, and
+# The adjustments below set properties on curl's imported target, and
 # CURL::libcurl is not always that target: curl's own CURLConfig.cmake (a curl
 # built with CMake, which some packagers ship) makes it an ALIAS of
 # CURL::libcurl_static or CURL::libcurl_shared, and an alias cannot carry
@@ -203,32 +203,56 @@ if(MINGW AND CURL_USE_STATIC_LIBS AND TARGET CURL::libcurl)
     message(STATUS "Apogee: static libcurl on MinGW links ${APOGEE_CURL_PC_STATIC_LIBRARIES}")
 endif()
 
-# Drop a redundant system include directory from curl's imported target.
+# Drop a redundant system include directory from curl's and zlib's imported
+# targets.
 #
-# On macOS, CURL_INCLUDE_DIRS is the SDK's own /usr/include -- already searched
-# implicitly. Propagating it as an explicit -isystem is not merely redundant: it
-# places the SDK's C headers AHEAD of the compiler's own, so a toolchain whose
-# stddef.h lives elsewhere (Homebrew LLVM, which is what `make lint` runs) never
-# defines size_t, and every system header that uses it fails to parse. The
-# symptom is bizarre -- hundreds of "unknown type name 'size_t'" errors inside
-# Apple's _stdio.h -- and it points nowhere near the actual cause.
+# On macOS, CURL_INCLUDE_DIRS and ZLIB_INCLUDE_DIRS are the SDK's own
+# /usr/include -- already searched implicitly. Propagating it as an explicit
+# -isystem is not merely redundant: it places the SDK's C headers AHEAD of the
+# headers that must come first. Two failures have been seen:
 #
-# Compiling is unaffected because the build uses Apple clang, whose own headers
-# are in that same SDK. Only the mixed-toolchain case breaks, which is exactly
-# the lint job.
-if(TARGET CURL::libcurl)
-    get_target_property(_apogee_curl_includes ${_apogee_curl_target} INTERFACE_INCLUDE_DIRECTORIES)
-    if(_apogee_curl_includes)
-        set(_apogee_curl_kept "")
-        foreach(dir IN LISTS _apogee_curl_includes)
-            if(NOT dir MATCHES "/usr/include$")
-                list(APPEND _apogee_curl_kept "${dir}")
-            endif()
-        endforeach()
-        set_target_properties(${_apogee_curl_target} PROPERTIES
-            INTERFACE_INCLUDE_DIRECTORIES "${_apogee_curl_kept}")
+#   - A toolchain whose stddef.h lives elsewhere (Homebrew LLVM, which is what
+#     `make lint` runs) never defines size_t, and every system header that uses
+#     it fails to parse: hundreds of "unknown type name 'size_t'" errors inside
+#     Apple's _stdio.h, pointing nowhere near the cause.
+#   - Apple clang itself, when the SDK moved under a build tree: CMake drops an
+#     include directory it recognises as one of the compiler's implicit ones,
+#     and that list is recorded once, at the tree's first configure. A tree
+#     first configured against one SDK (the Command Line Tools' MacOSX26.sdk)
+#     and later finding zlib in another (Xcode's MacOSX27.2.sdk) no longer
+#     recognises the folder, emits it as -isystem ahead of libc++'s c++/v1, and
+#     every <cstring> fails: "tried including <string.h> but didn't find
+#     libc++'s <string.h> header" (build/default, 2026-12-10).
+#
+# So the folder is stripped by name, whatever the compiler's cached list says.
+# On Linux /usr/include is implicit too, so nothing is lost there. An imported
+# target named through an ALIAS cannot carry properties: pass the resolved one.
+function(_apogee_drop_usr_include target)
+    if(NOT TARGET ${target})
+        return()
+    endif()
+    get_target_property(_includes ${target} INTERFACE_INCLUDE_DIRECTORIES)
+    if(NOT _includes)
+        return()
+    endif()
+    set(_kept "")
+    foreach(dir IN LISTS _includes)
+        if(NOT dir MATCHES "/usr/include/?$")
+            list(APPEND _kept "${dir}")
+        endif()
+    endforeach()
+    set_target_properties(${target} PROPERTIES INTERFACE_INCLUDE_DIRECTORIES "${_kept}")
+endfunction()
+
+_apogee_drop_usr_include(${_apogee_curl_target})
+set(_apogee_zlib_target ZLIB::ZLIB)
+if(TARGET ZLIB::ZLIB)
+    get_target_property(_apogee_zlib_aliased ZLIB::ZLIB ALIASED_TARGET)
+    if(_apogee_zlib_aliased)
+        set(_apogee_zlib_target "${_apogee_zlib_aliased}")
     endif()
 endif()
+_apogee_drop_usr_include(${_apogee_zlib_target})
 
 # SYSTEM on every declaration: third-party headers are included by our
 # translation units, and Apogee's warning bar (-Wconversion, -Wold-style-cast,

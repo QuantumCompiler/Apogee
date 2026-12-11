@@ -5480,6 +5480,14 @@ The user's four Assistant snapshots (12B, 26B, E2B, E4B) are all draft heads, ea
 - **The macOS app** was not built or run; it reads neither label.
 - **CI has not run.**
 
+### 2026-12-10 — `build/default` compiles against the macOS 27.2 SDK: zlib's SDK include folder is stripped as curl's is
+
+APG-35's builder found the default build tree failing every `<cstring>` under Apple clang itself: "tried including <string.h> but didn't find libc++'s <string.h> header". The tree had first been configured against the Command Line Tools' `MacOSX26.sdk`, and CMake records the compiler's implicit include folders once, at that first configure. Now building with Xcode's `MacOSX27.2.sdk` as its sysroot, it found zlib in that SDK. `ZLIB::ZLIB`'s `usr/include` no longer matched the recorded list, so it went onto 153 compile lines as `-isystem`, ahead of libc++'s `c++/v1`.
+
+- [x] **One strip for both imported targets** (`cmake/ApogeeDependencies.cmake`): the curl-only loop became `_apogee_drop_usr_include(<target>)`, called for curl's resolved target and for zlib's (resolved through an alias the same way). It removes any `/usr/include` entry by name, whatever the compiler's cached list says. This also keeps zlib's folder out of the Homebrew LLVM lint build, the reason curl's was stripped in the first place.
+- **Verified:** after the change, `build/default`'s compile database holds no `-isystem …/usr/include` (153 before), and every source compiles. Its link then failed on a second stale state of that same tree: cache entries naming the removed `MacOSX27.0.sdk` (`CURL_LIBRARY_RELEASE` and the frameworks). That is local, not the repository's, so `cmake --fresh --preset default` rewrote them and the whole tree built.
+- **Not verified:** the full gate (`cicd.sh --test`) was not run for this CMake-only change; the lint build and CI have not run.
+
 ## Milestone O — Local multimodal
 
 **Goal.** Make `VisionCapable` tell the truth on the local backend: wire llama.cpp's `mtmd`, add `mmproj_path`, and close the cross-surface guard gap that let one surface accept a picture the other refused.
